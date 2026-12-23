@@ -147,6 +147,9 @@ impl App {
             self.wallpaper = None;
             return self.overlay.hide();
         };
+        if !self.args.cloak && desktop::full_screen(progman, monitor) {
+            return self.overlay.hide();
+        }
 
         self.overlay.fit(monitor)?;
         let mut list = desktop::top_level();

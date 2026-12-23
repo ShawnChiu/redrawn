@@ -138,6 +138,32 @@ fn constant_alpha(hwnd: HWND) -> u8 {
     }
 }
 
+/// Does the window in front cover the whole monitor, as games and full-screen videos do?
+pub fn full_screen(progman: HWND, monitor: RECT) -> bool {
+    let hwnd = unsafe { GetForegroundWindow() };
+    // The desktop itself, the task view and the like cover everything as well.
+    if hwnd.is_invalid() || process(hwnd) == process(progman) {
+        return false;
+    }
+    let Some(frame) = dwm_attribute(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS) else {
+        return false;
+    };
+    let style = WINDOW_STYLE(unsafe { GetWindowLongPtrW(hwnd, GWL_STYLE) } as u32);
+    is_full_screen(&frame, style, &monitor)
+}
+
+/// A maximized window may cover everything too when the taskbar hides itself, but it still has a
+/// frame to restore it to. Programs take that frame off when they go full screen.
+fn is_full_screen(frame: &RECT, style: WINDOW_STYLE, monitor: &RECT) -> bool {
+    let covers = frame.left <= monitor.left
+        && frame.top <= monitor.top
+        && frame.right >= monitor.right
+        && frame.bottom >= monitor.bottom;
+    let framed = style.contains(WS_CAPTION) || style.contains(WS_THICKFRAME);
+    let usable = style.contains(WS_VISIBLE) && !style.contains(WS_MINIMIZE);
+    covers && usable && !(style.contains(WS_MAXIMIZE) && framed)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -148,6 +174,51 @@ mod tests {
         right: 1920,
         bottom: 1080,
     };
+
+    fn decide(frame: (i32, i32, i32, i32), style: WINDOW_STYLE) -> bool {
+        let (left, top, right, bottom) = frame;
+        let frame = RECT {
+            left,
+            top,
+            right,
+            bottom,
+        };
+        is_full_screen(&frame, style | WS_VISIBLE, &MONITOR)
+    }
+
+    #[test]
+    fn a_bare_window_over_everything_is_full_screen() {
+        assert!(decide((0, 0, 1920, 1080), WS_POPUP));
+        assert!(decide((-1, -1, 1921, 1081), WS_POPUP));
+        // Some programs stay maximized and only drop their frame.
+        assert!(decide((0, 0, 1920, 1080), WS_POPUP | WS_MAXIMIZE));
+        // Others keep the frame and push it off the screen.
+        assert!(decide((-8, -31, 1928, 1088), WS_OVERLAPPEDWINDOW));
+    }
+
+    #[test]
+    fn a_maximized_window_is_not() {
+        let whole = (0, 0, 1920, 1080);
+        assert!(!decide(whole, WS_OVERLAPPEDWINDOW | WS_MAXIMIZE));
+        assert!(!decide(whole, WS_POPUP | WS_THICKFRAME | WS_MAXIMIZE));
+        assert!(!decide(
+            (0, 0, 1920, 1079),
+            WS_OVERLAPPEDWINDOW | WS_MAXIMIZE
+        ));
+    }
+
+    #[test]
+    fn a_window_that_leaves_something_free_is_not() {
+        assert!(!decide((0, 0, 1920, 1079), WS_POPUP));
+        assert!(!decide((1, 0, 1920, 1080), WS_POPUP));
+        assert!(!decide((8, 59, 1912, 1072), WS_OVERLAPPEDWINDOW));
+        assert!(!decide((1920, 0, 3840, 1080), WS_POPUP));
+    }
+
+    #[test]
+    fn a_minimized_window_is_not() {
+        assert!(!decide((0, 0, 1920, 1080), WS_POPUP | WS_MINIMIZE));
+    }
 
     #[test]
     fn touching_is_not_overlapping() {
