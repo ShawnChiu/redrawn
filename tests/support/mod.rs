@@ -27,6 +27,7 @@ pub const RED: Rgb = (200, 40, 20);
 pub const GREEN: Rgb = (30, 180, 60);
 pub const BLUE: Rgb = (20, 60, 220);
 pub const YELLOW: Rgb = (230, 200, 10);
+pub const MARK: Rgb = (255, 0, 255);
 pub const NOTHING: [u8; 4] = [0; 4];
 
 pub type Rgb = (u8, u8, u8);

@@ -111,7 +111,7 @@ struct App {
 impl App {
     fn new(args: Args) -> Result<Self> {
         let overlay = Overlay::new(desktop::monitor()?)?;
-        let painter = Painter::new(overlay.stage, args.no_147, args.no_interop)?;
+        let painter = Painter::new(overlay.stage, args.mark, args.no_147, args.no_interop)?;
         Ok(Self {
             args,
             on: true,

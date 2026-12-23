@@ -4,6 +4,8 @@ use std::time::Duration;
 pub struct Args {
     /// Exit after this time.
     pub seconds: Option<Duration>,
+    /// Outline every drawn window, to tell the stage from the real thing.
+    pub mark: bool,
     /// Never show the two windows and take no hotkey.
     pub cloak: bool,
     /// Draw only this process's windows, also those it cloaked itself.
@@ -23,6 +25,7 @@ impl Args {
             match word.as_str() {
                 "--seconds" => args.seconds = Some(Duration::from_secs(number()?.into())),
                 "--only-pid" => args.only_pid = Some(number()?),
+                "--mark" => args.mark = true,
                 "--cloak" => args.cloak = true,
                 "--no-147" => args.no_147 = true,
                 "--no-interop" => args.no_interop = true,
@@ -43,9 +46,10 @@ mod tests {
 
     #[test]
     fn reads_every_argument() {
-        let all = parse("--seconds 5 --cloak --only-pid 42 --no-147 --no-interop");
+        let all = parse("--seconds 5 --mark --cloak --only-pid 42 --no-147 --no-interop");
         let expected = Args {
             seconds: Some(Duration::from_secs(5)),
+            mark: true,
             cloak: true,
             only_pid: Some(42),
             no_147: true,

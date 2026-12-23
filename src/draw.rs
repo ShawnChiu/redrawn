@@ -7,18 +7,28 @@ use std::time::{Duration, Instant};
 use windows::System::DispatcherQueueController;
 use windows::UI::Composition::Compositor;
 use windows::Win32::Foundation::*;
+use windows::Win32::Graphics::Direct2D::Common::*;
 use windows::Win32::Graphics::Direct2D::*;
 use windows::Win32::Graphics::Direct3D::*;
 use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::DirectComposition::*;
 use windows::Win32::Graphics::Dwm::*;
+use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::Win32::Graphics::Dxgi::IDXGIDevice;
 use windows::Win32::System::LibraryLoader::*;
 use windows::Win32::System::WinRT::*;
 use windows::Win32::UI::WindowsAndMessaging::IsWindow;
 use windows::core::*;
+use windows_numerics::Matrix3x2;
 
 const RETRY: Duration = Duration::from_secs(2);
+const MARK: D2D1_COLOR_F = D2D1_COLOR_F {
+    r: 1.0,
+    g: 0.0,
+    b: 1.0,
+    a: 1.0,
+};
+const MARK_WIDTH: i32 = 3;
 
 /// dwmapi ordinal 147, `DwmpCreateSharedThumbnailVisual`.
 type CreateVisual = unsafe extern "system" fn(
@@ -41,6 +51,7 @@ pub struct Painter {
     root: IDCompositionVisual2,
     /// Empty and below all others, so that every window has a neighbour to be put above.
     floor: IDCompositionVisual2,
+    mark: Option<IDCompositionSurface>,
     /// Top to bottom.
     drawn: Vec<Drawn>,
     failed: HashMap<isize, Instant>,
@@ -54,6 +65,7 @@ struct Drawn {
     /// None only while a public thumbnail is still to be registered.
     picture: Option<Thumbnail>,
     visual: IDCompositionVisual3,
+    edges: Vec<IDCompositionVisual2>,
 }
 
 /// Unregisters itself.
@@ -66,7 +78,7 @@ impl Drop for Thumbnail {
 }
 
 impl Painter {
-    pub fn new(stage: HWND, no_147: bool, no_interop: bool) -> Result<Self> {
+    pub fn new(stage: HWND, mark: bool, no_147: bool, no_interop: bool) -> Result<Self> {
         unsafe {
             let mut device = None;
             D3D11CreateDevice(
@@ -108,6 +120,7 @@ impl Painter {
             let (root, floor) = (dcomp.CreateVisual()?, dcomp.CreateVisual()?);
             target.SetRoot(&root)?;
             root.AddVisual(&floor, true, None)?;
+            let mark = mark.then(|| mark_surface(&dcomp)).transpose()?;
             dcomp.Commit()?;
             Ok(Self {
                 stage,
@@ -116,6 +129,7 @@ impl Painter {
                 create_visual,
                 root,
                 floor,
+                mark,
                 drawn: vec![],
                 failed: HashMap::new(),
                 failures: 0,
@@ -236,6 +250,7 @@ impl Painter {
         unsafe {
             let visual = self.dcomp.CreateVisual()?;
             let mut picture = None;
+            let mut top: Option<IDCompositionVisual> = None;
             if let Some(create) = self.create_visual {
                 let (mut raw, mut id) = (std::ptr::null_mut(), 0);
                 let properties = picture_properties(reach(window));
@@ -253,11 +268,26 @@ impl Painter {
                 picture = Some(Thumbnail(id));
                 let content: IDCompositionVisual = IUnknown::from_raw(raw).cast()?;
                 visual.AddVisual(&content, true, None)?;
+                top = Some(content);
+            }
+            let mut edges = vec![];
+            if let Some(mark) = &self.mark {
+                for _ in 0..4 {
+                    let edge = self.dcomp.CreateVisual()?;
+                    edge.SetContent(mark)?;
+                    edge.SetBitmapInterpolationMode(
+                        DCOMPOSITION_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR,
+                    )?;
+                    visual.AddVisual(&edge, true, top.as_ref())?;
+                    top = Some(edge.cast()?);
+                    edges.push(edge);
+                }
             }
             let drawn = Drawn {
                 window: *window,
                 picture,
                 visual: visual.cast()?,
+                edges,
             };
             self.arrange(&drawn, monitor)?;
             Ok(drawn)
@@ -266,12 +296,27 @@ impl Painter {
 
     /// Puts a drawn window where its real one is.
     fn arrange(&self, drawn: &Drawn, monitor: &RECT) -> Result<()> {
-        let rect = &drawn.window.rect;
+        let Window { rect, frame, .. } = &drawn.window;
+        let (left, top) = (frame.left - rect.left, frame.top - rect.top);
+        let (w, h) = size(frame);
         unsafe {
             let visual = &drawn.visual;
             visual.SetOffsetX2((rect.left - monitor.left) as f32)?;
             visual.SetOffsetY2((rect.top - monitor.top) as f32)?;
             visual.SetOpacity2(drawn.window.alpha as f32 / 255.0)?;
+            let m = MARK_WIDTH;
+            let strips = [
+                (0, 0, w, m),
+                (0, h - m, w, m),
+                (0, 0, m, h),
+                (w - m, 0, m, h),
+            ];
+            for (edge, (x, y, w, h)) in drawn.edges.iter().zip(strips) {
+                let stretch = Matrix3x2::scale(w as f32, h as f32);
+                edge.SetTransform2(
+                    &(stretch * Matrix3x2::translation((left + x) as f32, (top + y) as f32)),
+                )?;
+            }
         }
         if self.create_visual.is_none()
             && let Some(picture) = &drawn.picture
@@ -305,14 +350,24 @@ impl Painter {
     }
 
     fn arrange_public(&self, picture: &Thumbnail, window: &Window, monitor: &RECT) -> Result<()> {
-        let rect = window.rect;
+        let Window { rect, frame, .. } = window;
         let moved = |r: RECT, x: i32, y: i32| RECT {
             left: r.left + x,
             top: r.top + y,
             right: r.right + x,
             bottom: r.bottom + y,
         };
-        let source = reach(window);
+        let mut source = reach(window);
+        if self.mark.is_some() {
+            // Public thumbnails cover our own visuals, so they have to leave the outline free.
+            let inside = RECT {
+                left: frame.left + MARK_WIDTH,
+                top: frame.top + MARK_WIDTH,
+                right: frame.right - MARK_WIDTH,
+                bottom: frame.bottom - MARK_WIDTH,
+            };
+            source = moved(inside, -rect.left, -rect.top);
+        }
         let destination = moved(source, rect.left - monitor.left, rect.top - monitor.top);
         set_public(picture, source, destination, window.alpha)
     }
@@ -451,5 +506,18 @@ fn interop_compositor(d2d: &ID2D1Device) -> Result<IDCompositionDesktopDevice> {
         let none = std::ptr::null_mut();
         create(partner.as_raw(), d2d.as_raw(), none, &DEVICE, &mut raw).ok()?;
         IUnknown::from_raw(raw).cast()
+    }
+}
+
+/// One loud pixel, to be stretched.
+fn mark_surface(dcomp: &IDCompositionDesktopDevice) -> Result<IDCompositionSurface> {
+    unsafe {
+        let format = DXGI_FORMAT_B8G8R8A8_UNORM;
+        let surface = dcomp.CreateSurface(1, 1, format, DXGI_ALPHA_MODE_PREMULTIPLIED)?;
+        let mut offset = POINT::default();
+        let context: ID2D1DeviceContext = surface.BeginDraw(None, &mut offset)?;
+        context.Clear(Some(&MARK));
+        surface.EndDraw()?;
+        Ok(surface)
     }
 }

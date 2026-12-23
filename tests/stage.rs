@@ -220,6 +220,37 @@ fn draws_a_framed_window_one_to_one() {
     });
 }
 
+#[test]
+fn marks_every_window() {
+    let _alone = alone();
+    let (a, b) = ((100, 100, 400, 300), (300, 250, 500, 300));
+    let _red = TestWindow::new(RED, a);
+    let w = unsafe { GetSystemMetrics(SM_CXSCREEN) } as usize;
+    for way in [&["--mark"][..], &["--mark", "--no-interop"]] {
+        let green = TestWindow::new(GREEN, b);
+        let program = Program::start(way);
+        let mut camera = Camera::on(&program);
+        wait_for(|| {
+            let seen = camera.look().ok_or("no picture arrived")?;
+            let edges = [(100, 200), (102, 200), (300, 400), (500, 251), (799, 549)];
+            let inside = [((103, 200), RED), ((303, 400), GREEN), ((500, 253), GREEN)];
+            let marked = edges.iter().all(|&(x, y)| seen.at(x, y) == MARK);
+            let kept = inside.iter().all(|&((x, y), color)| seen.at(x, y) == color);
+            if marked && kept {
+                Ok(())
+            } else {
+                Err(format!("marked {marked}, kept the inside {kept}"))
+            }
+        });
+        // The outline is our own drawing and does not vanish with the window by itself.
+        drop(green);
+        wait_for(|| match camera.look().unwrap().pixels[549 * w + 799] {
+            NOTHING => Ok(()),
+            pixel => Err(format!("{pixel:?} left of a closed window")),
+        });
+    }
+}
+
 /// The stage directly above the wallpaper, and only topmost windows above both.
 fn in_place(program: &Program) -> Result<(), String> {
     let list = top_level();
