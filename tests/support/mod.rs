@@ -1,0 +1,496 @@
+//! Cloaked windows to draw, the program to draw them, and a camera to look at the result.
+//! Nothing here is ever visible on the screen, takes focus or looks at another program's window.
+use std::ffi::c_void;
+use std::os::windows::process::CommandExt;
+use std::process::{Child, Command, Stdio};
+use std::sync::{Mutex, MutexGuard, Once};
+use std::time::{Duration, Instant};
+use windows::Graphics::Capture::*;
+use windows::Graphics::DirectX::Direct3D11::IDirect3DDevice;
+use windows::Graphics::DirectX::DirectXPixelFormat;
+use windows::Win32::Foundation::*;
+use windows::Win32::Graphics::Direct3D::*;
+use windows::Win32::Graphics::Direct3D11::*;
+use windows::Win32::Graphics::Dwm::*;
+use windows::Win32::Graphics::Dxgi::Common::*;
+use windows::Win32::Graphics::Dxgi::IDXGIDevice;
+use windows::Win32::Graphics::Gdi::*;
+use windows::Win32::System::Threading::CREATE_NO_WINDOW;
+use windows::Win32::System::WinRT::Direct3D11::*;
+use windows::Win32::System::WinRT::Graphics::Capture::IGraphicsCaptureItemInterop;
+use windows::Win32::System::WinRT::*;
+use windows::Win32::UI::HiDpi::*;
+use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::core::*;
+
+pub const RED: Rgb = (200, 40, 20);
+pub const GREEN: Rgb = (30, 180, 60);
+pub const BLUE: Rgb = (20, 60, 220);
+pub const YELLOW: Rgb = (230, 200, 10);
+pub const NOTHING: [u8; 4] = [0; 4];
+
+pub type Rgb = (u8, u8, u8);
+/// Left, top, width, height.
+pub type Place = (i32, i32, i32, i32);
+
+/// The program draws all windows of this process, so only one test at a time may have any.
+pub fn alone() -> MutexGuard<'static, ()> {
+    static LOCK: Mutex<()> = Mutex::new(());
+    static SETUP: Once = Once::new();
+    let guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    SETUP.call_once(|| unsafe {
+        SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2).unwrap();
+        let class = WNDCLASSW {
+            style: CS_HREDRAW | CS_VREDRAW,
+            lpfnWndProc: Some(window_proc),
+            lpszClassName: w!("DesktopStageTest"),
+            ..Default::default()
+        };
+        assert_ne!(RegisterClassW(&class), 0);
+    });
+    unsafe { RoInitialize(RO_INIT_MULTITHREADED).unwrap() };
+    guard
+}
+
+/// Lets this thread's windows answer for a while.
+pub fn pump(time: Duration) {
+    let end = Instant::now() + time;
+    let mut message = MSG::default();
+    loop {
+        while unsafe { PeekMessageW(&mut message, None, 0, 0, PM_REMOVE) }.as_bool() {
+            unsafe { DispatchMessageW(&message) };
+        }
+        // Neither these windows nor the program's may ever take the focus.
+        let front = class_name(unsafe { GetForegroundWindow() });
+        assert!(!front.starts_with("DesktopStage"), "{front} took the focus");
+        if Instant::now() >= end {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+/// Asks again until `check` is content, or fails with its last complaint.
+pub fn wait_for<T>(mut check: impl FnMut() -> std::result::Result<T, String>) -> T {
+    let end = Instant::now() + Duration::from_secs(5);
+    loop {
+        match check() {
+            Ok(value) => return value,
+            Err(e) if Instant::now() > end => panic!("{e}"),
+            Err(_) => pump(Duration::from_millis(5)),
+        }
+    }
+}
+
+/// One colour with a darker outline of one pixel, so that a shift by a pixel shows.
+pub struct TestWindow {
+    pub hwnd: HWND,
+    pub color: Rgb,
+}
+
+impl TestWindow {
+    pub fn new(color: Rgb, at: Place) -> Self {
+        Self::with(color, at, WS_POPUP, WINDOW_EX_STYLE(0))
+    }
+
+    pub fn with(color: Rgb, at: Place, style: WINDOW_STYLE, ex: WINDOW_EX_STYLE) -> Self {
+        let (x, y, w, h) = at;
+        // Tool windows are left alone by tiling window managers.
+        let ex = ex | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
+        unsafe {
+            let class = w!("DesktopStageTest");
+            let name = w!("desktop-stage test");
+            let hwnd = CreateWindowExW(ex, class, name, style, x, y, w, h, None, None, None, None);
+            let hwnd = hwnd.unwrap();
+            let on = TRUE;
+            DwmSetWindowAttribute(hwnd, DWMWA_CLOAK, &raw const on as _, 4).unwrap();
+            let packed = u32::from_le_bytes([color.0, color.1, color.2, 0]);
+            SetWindowLongPtrW(hwnd, GWLP_USERDATA, packed as isize);
+            let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+            let _ = UpdateWindow(hwnd);
+            Self { hwnd, color }
+        }
+    }
+
+    pub fn show(&self, how: SHOW_WINDOW_CMD) {
+        let _ = unsafe { ShowWindow(self.hwnd, how) };
+    }
+
+    pub fn place(&self, at: Place) {
+        let (x, y, w, h) = at;
+        let flags = SWP_NOZORDER | SWP_NOACTIVATE;
+        unsafe { SetWindowPos(self.hwnd, None, x, y, w, h, flags).unwrap() };
+    }
+
+    pub fn put_below(&self, other: HWND) {
+        restack(self.hwnd, other);
+    }
+
+    pub fn set_alpha(&self, alpha: u8) {
+        unsafe { SetLayeredWindowAttributes(self.hwnd, COLORREF(0), alpha, LWA_ALPHA).unwrap() };
+    }
+}
+
+impl Drop for TestWindow {
+    fn drop(&mut self) {
+        let _ = unsafe { DestroyWindow(self.hwnd) };
+    }
+}
+
+pub fn restack(hwnd: HWND, below: HWND) {
+    let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
+    unsafe { SetWindowPos(hwnd, Some(below), 0, 0, 0, 0, flags).unwrap() };
+}
+
+fn dark(c: Rgb) -> Rgb {
+    (c.0 / 2, c.1 / 2, c.2 / 2)
+}
+
+extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    unsafe {
+        if message != WM_PAINT {
+            return DefWindowProcW(hwnd, message, w, l);
+        }
+        let color = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as u32;
+        let [r, g, b, _] = color.to_le_bytes();
+        let outline = dark((r, g, b));
+        let outline = u32::from_le_bytes([outline.0, outline.1, outline.2, 0]);
+        let mut paint = PAINTSTRUCT::default();
+        let dc = BeginPaint(hwnd, &mut paint);
+        let mut area = RECT::default();
+        let _ = GetClientRect(hwnd, &mut area);
+        for color in [outline, color] {
+            let brush = CreateSolidBrush(COLORREF(color));
+            FillRect(dc, &area, brush);
+            let _ = DeleteObject(brush.into());
+            let _ = InflateRect(&mut area, -1, -1);
+        }
+        let _ = EndPaint(hwnd, &paint);
+        LRESULT(0)
+    }
+}
+
+/// The built program, cloaked and drawing only this process's windows.
+pub struct Program {
+    pub child: Child,
+    pub stage: HWND,
+    pub wallpaper: HWND,
+}
+
+impl Program {
+    pub fn start(more: &[&str]) -> Self {
+        let child = Command::new(env!("CARGO_BIN_EXE_desktop-stage"))
+            .args(["--cloak", "--only-pid", &std::process::id().to_string()])
+            .args(more)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .creation_flags(CREATE_NO_WINDOW.0)
+            .spawn()
+            .unwrap();
+        let find = |class| {
+            wait_for(|| {
+                let found = windows_of(child.id());
+                let found = found.into_iter().find(|&h| class_name(h) == class);
+                found.ok_or(format!("the program has no {class} window"))
+            })
+        };
+        let (wallpaper, stage) = (find("DesktopStageWallpaper"), find("DesktopStage"));
+        for hwnd in [wallpaper, stage] {
+            wait_for(|| {
+                is_cloaked(hwnd)
+                    .then_some(())
+                    .ok_or("the program's window is not cloaked".into())
+            });
+        }
+        Self {
+            child,
+            stage,
+            wallpaper,
+        }
+    }
+
+    /// Everything it printed, once it has ended by itself.
+    pub fn finish(mut self) -> (Option<i32>, String) {
+        let status = wait_for(|| match self.child.try_wait().unwrap() {
+            Some(status) => Ok(status),
+            None => Err("the program is still running".into()),
+        });
+        let mut text = String::new();
+        use std::io::Read;
+        let (out, err) = (self.child.stdout.take(), self.child.stderr.take());
+        out.unwrap().read_to_string(&mut text).unwrap();
+        err.unwrap().read_to_string(&mut text).unwrap();
+        (status.code(), text)
+    }
+}
+
+impl Drop for Program {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+pub fn top_level() -> Vec<HWND> {
+    unsafe extern "system" fn each(hwnd: HWND, list: LPARAM) -> BOOL {
+        unsafe { (*(list.0 as *mut Vec<HWND>)).push(hwnd) };
+        TRUE
+    }
+    let mut list = vec![];
+    unsafe { EnumWindows(Some(each), LPARAM(&raw mut list as isize)).unwrap() };
+    list
+}
+
+pub fn pid_of(hwnd: HWND) -> u32 {
+    let mut pid = 0;
+    unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
+    pid
+}
+
+pub fn is_topmost(hwnd: HWND) -> bool {
+    ex_style(hwnd).contains(WS_EX_TOPMOST)
+}
+
+pub fn ex_style(hwnd: HWND) -> WINDOW_EX_STYLE {
+    WINDOW_EX_STYLE(unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) } as u32)
+}
+
+pub fn place_of(hwnd: HWND) -> Place {
+    let mut r = RECT::default();
+    unsafe { GetWindowRect(hwnd, &mut r).unwrap() };
+    (r.left, r.top, r.right - r.left, r.bottom - r.top)
+}
+
+pub fn windows_of(pid: u32) -> Vec<HWND> {
+    let mut list = top_level();
+    list.retain(|&h| pid_of(h) == pid);
+    list
+}
+
+fn class_name(hwnd: HWND) -> String {
+    let mut name = [0; 64];
+    let n = unsafe { GetClassNameW(hwnd, &mut name) };
+    String::from_utf16_lossy(&name[..n as usize])
+}
+
+pub fn is_cloaked(hwnd: HWND) -> bool {
+    let mut cloaked = 0u32;
+    let to = &raw mut cloaked as *mut c_void;
+    unsafe { DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, to, 4) }.is_ok() && cloaked != 0
+}
+
+/// Rows of BGRA pixels with premultiplied alpha.
+#[derive(Clone)]
+pub struct Picture {
+    pub width: usize,
+    pub height: usize,
+    pub pixels: Vec<[u8; 4]>,
+}
+
+/// Looks at one window through Windows.Graphics.Capture.
+pub struct Camera {
+    device: ID3D11Device,
+    context: ID3D11DeviceContext,
+    pool: Direct3D11CaptureFramePool,
+    session: GraphicsCaptureSession,
+    last: Option<Picture>,
+}
+
+impl Camera {
+    /// Only ever the stage of a program that draws nothing but this process's windows.
+    pub fn on(program: &Program) -> Self {
+        Self::open(program.stage).unwrap()
+    }
+
+    fn open(hwnd: HWND) -> Result<Self> {
+        let (mut device, mut context) = (None, None);
+        unsafe {
+            D3D11CreateDevice(
+                None,
+                D3D_DRIVER_TYPE_HARDWARE,
+                HMODULE::default(),
+                D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+                None,
+                D3D11_SDK_VERSION,
+                Some(&mut device),
+                None,
+                Some(&mut context),
+            )?;
+        }
+        let device = device.unwrap();
+        let dxgi: IDXGIDevice = device.cast()?;
+        let winrt: IDirect3DDevice =
+            unsafe { CreateDirect3D11DeviceFromDXGIDevice(&dxgi)? }.cast()?;
+        let interop = factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()?;
+        let item: GraphicsCaptureItem = unsafe { interop.CreateForWindow(hwnd)? };
+        let format = DirectXPixelFormat::B8G8R8A8UIntNormalized;
+        let pool = Direct3D11CaptureFramePool::CreateFreeThreaded(&winrt, format, 2, item.Size()?)?;
+        let session = pool.CreateCaptureSession(&item)?;
+        session.SetIsCursorCaptureEnabled(false)?;
+        session.SetIsBorderRequired(false)?;
+        session.StartCapture()?;
+        Ok(Self {
+            device,
+            context: context.unwrap(),
+            pool,
+            session,
+            last: None,
+        })
+    }
+
+    /// The newest picture. Frames arrive only when something changed.
+    pub fn look(&mut self) -> Option<&Picture> {
+        let mut newest = None;
+        while let Ok(frame) = self.pool.TryGetNextFrame() {
+            newest = Some(frame);
+        }
+        if let Some(frame) = newest {
+            self.last = Some(self.read(&frame).unwrap());
+        }
+        self.last.as_ref()
+    }
+
+    fn read(&self, frame: &Direct3D11CaptureFrame) -> Result<Picture> {
+        let access: IDirect3DDxgiInterfaceAccess = frame.Surface()?.cast()?;
+        unsafe {
+            let texture: ID3D11Texture2D = access.GetInterface()?;
+            let mut desc = D3D11_TEXTURE2D_DESC::default();
+            texture.GetDesc(&mut desc);
+            let desc = D3D11_TEXTURE2D_DESC {
+                Usage: D3D11_USAGE_STAGING,
+                BindFlags: 0,
+                MiscFlags: 0,
+                CPUAccessFlags: D3D11_CPU_ACCESS_READ.0 as u32,
+                SampleDesc: DXGI_SAMPLE_DESC {
+                    Count: 1,
+                    Quality: 0,
+                },
+                ..desc
+            };
+            let mut copy = None;
+            self.device.CreateTexture2D(&desc, None, Some(&mut copy))?;
+            let copy = copy.unwrap();
+            self.context.CopyResource(&copy, &texture);
+            let mut map = D3D11_MAPPED_SUBRESOURCE::default();
+            self.context
+                .Map(&copy, 0, D3D11_MAP_READ, 0, Some(&mut map))?;
+            let (width, height) = (desc.Width as usize, desc.Height as usize);
+            let mut pixels = Vec::with_capacity(width * height);
+            for y in 0..height {
+                let row = (map.pData as *const u8).add(y * map.RowPitch as usize);
+                pixels.extend_from_slice(std::slice::from_raw_parts(row.cast(), width));
+            }
+            self.context.Unmap(&copy, 0);
+            Ok(Picture {
+                width,
+                height,
+                pixels,
+            })
+        }
+    }
+
+    /// Waits until the stage shows exactly these windows, given top to bottom, and nothing else.
+    pub fn expect(&mut self, scene: &[(&TestWindow, Place)]) {
+        let scene: Vec<_> = scene.iter().map(|&(w, at)| (w.color, at, 255)).collect();
+        self.expect_colors(&scene);
+    }
+
+    /// The same with an opacity for each.
+    pub fn expect_colors(&mut self, scene: &[(Rgb, Place, u8)]) {
+        let mut ideal: Option<Picture> = None;
+        wait_for(|| {
+            let seen = self.look().ok_or("no picture arrived")?;
+            let ideal = ideal.get_or_insert_with(|| paint(scene, seen.width, seen.height));
+            difference(seen, ideal)
+        });
+        save(self.last.as_ref().unwrap());
+    }
+}
+
+impl Drop for Camera {
+    fn drop(&mut self) {
+        let _ = self.session.Close();
+        let _ = self.pool.Close();
+    }
+}
+
+impl Picture {
+    pub fn at(&self, x: i32, y: i32) -> Rgb {
+        let [b, g, r, _] = self.pixels[y as usize * self.width + x as usize];
+        (r, g, b)
+    }
+}
+
+fn paint(scene: &[(Rgb, Place, u8)], width: usize, height: usize) -> Picture {
+    let mut pixels = vec![NOTHING; width * height];
+    for &(color, (x, y, w, h), alpha) in scene.iter().rev() {
+        for py in y.max(0)..(y + h).min(height as i32) {
+            for px in x.max(0)..(x + w).min(width as i32) {
+                let outline = px == x || py == y || px == x + w - 1 || py == y + h - 1;
+                let c = if outline { dark(color) } else { color };
+                let pixel = &mut pixels[py as usize * width + px as usize];
+                for (to, from) in pixel.iter_mut().zip([c.2, c.1, c.0, 255]) {
+                    let (from, to_, a) = (from as u32, *to as u32, alpha as u32);
+                    *to = ((from * a + to_ * (255 - a) + 127) / 255) as u8;
+                }
+            }
+        }
+    }
+    Picture {
+        width,
+        height,
+        pixels,
+    }
+}
+
+pub fn difference(seen: &Picture, ideal: &Picture) -> std::result::Result<(), String> {
+    if (seen.width, seen.height) != (ideal.width, ideal.height) {
+        return Err("the picture has another size".into());
+    }
+    if seen.pixels == ideal.pixels {
+        return Ok(());
+    }
+    // Blending rounds a little differently.
+    let differs = |a: &[u8; 4], b: &[u8; 4]| a.iter().zip(b).any(|(a, b)| a.abs_diff(*b) > 2);
+    let mut wrong = 0;
+    let mut first = String::new();
+    for (i, (a, b)) in seen.pixels.iter().zip(&ideal.pixels).enumerate() {
+        if differs(a, b) {
+            if wrong == 0 {
+                let (x, y) = (i % seen.width, i / seen.width);
+                first = format!("the first at {x},{y}: BGRA {a:?} instead of {b:?}");
+            }
+            wrong += 1;
+        }
+    }
+    if wrong == 0 {
+        return Ok(());
+    }
+    Err(format!("{wrong} wrong pixels, {first}"))
+}
+
+/// With DESKTOP_STAGE_PICTURES set to a folder, every checked picture is kept there as a BMP.
+fn save(picture: &Picture) {
+    let Some(folder) = std::env::var_os("DESKTOP_STAGE_PICTURES") else {
+        return;
+    };
+    let test = std::thread::current().name().unwrap_or("test").to_string();
+    let path = (0..)
+        .map(|n| std::path::Path::new(&folder).join(format!("{test}-{n}.bmp")))
+        .find(|p| !p.exists())
+        .unwrap();
+    let bytes = picture.pixels.as_flattened();
+    let mut out = b"BM".to_vec();
+    out.extend((54 + bytes.len() as u32).to_le_bytes());
+    out.extend([0; 4]);
+    out.extend(54u32.to_le_bytes());
+    out.extend(40u32.to_le_bytes());
+    out.extend((picture.width as i32).to_le_bytes());
+    out.extend((-(picture.height as i32)).to_le_bytes());
+    out.extend(1u16.to_le_bytes());
+    out.extend(32u16.to_le_bytes());
+    out.extend([0; 24]);
+    out.extend(bytes);
+    std::fs::write(path, out).unwrap();
+}

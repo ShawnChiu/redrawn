@@ -1,0 +1,455 @@
+//! Draws windows into the stage with DWM's live pictures of them.
+use crate::desktop::Window;
+use crate::overlay::size;
+use std::collections::HashMap;
+use std::ffi::c_void;
+use std::time::{Duration, Instant};
+use windows::System::DispatcherQueueController;
+use windows::UI::Composition::Compositor;
+use windows::Win32::Foundation::*;
+use windows::Win32::Graphics::Direct2D::*;
+use windows::Win32::Graphics::Direct3D::*;
+use windows::Win32::Graphics::Direct3D11::*;
+use windows::Win32::Graphics::DirectComposition::*;
+use windows::Win32::Graphics::Dwm::*;
+use windows::Win32::Graphics::Dxgi::IDXGIDevice;
+use windows::Win32::System::LibraryLoader::*;
+use windows::Win32::System::WinRT::*;
+use windows::Win32::UI::WindowsAndMessaging::IsWindow;
+use windows::core::*;
+
+const RETRY: Duration = Duration::from_secs(2);
+
+/// dwmapi ordinal 147, `DwmpCreateSharedThumbnailVisual`.
+type CreateVisual = unsafe extern "system" fn(
+    HWND,
+    HWND,
+    u32,
+    *const DWM_THUMBNAIL_PROPERTIES,
+    *mut c_void,
+    *mut *mut c_void,
+    *mut isize,
+) -> HRESULT;
+/// Undocumented; without it, ordinal 147 refuses the properties.
+const DWM_TNP_ENABLE3D: u32 = 0x4000000;
+
+pub struct Painter {
+    stage: HWND,
+    device: ID3D11Device,
+    dcomp: IDCompositionDesktopDevice,
+    create_visual: Option<CreateVisual>,
+    root: IDCompositionVisual2,
+    /// Empty and below all others, so that every window has a neighbour to be put above.
+    floor: IDCompositionVisual2,
+    /// Top to bottom.
+    drawn: Vec<Drawn>,
+    failed: HashMap<isize, Instant>,
+    pub failures: u32,
+    _target: IDCompositionTarget,
+    _queue: Option<DispatcherQueueController>,
+}
+
+struct Drawn {
+    window: Window,
+    /// None only while a public thumbnail is still to be registered.
+    picture: Option<Thumbnail>,
+    visual: IDCompositionVisual3,
+}
+
+/// Unregisters itself.
+struct Thumbnail(isize);
+
+impl Drop for Thumbnail {
+    fn drop(&mut self) {
+        let _ = unsafe { DwmUnregisterThumbnail(self.0) };
+    }
+}
+
+impl Painter {
+    pub fn new(stage: HWND, no_147: bool, no_interop: bool) -> Result<Self> {
+        unsafe {
+            let mut device = None;
+            D3D11CreateDevice(
+                None,
+                D3D_DRIVER_TYPE_HARDWARE,
+                HMODULE::default(),
+                D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+                None,
+                D3D11_SDK_VERSION,
+                Some(&mut device),
+                None,
+                None,
+            )?;
+            let device = device.unwrap();
+            let d2d: ID2D1Factory1 = D2D1CreateFactory(D2D1_FACTORY_TYPE_MULTI_THREADED, None)?;
+            let d2d = d2d.CreateDevice(&device.cast::<IDXGIDevice>()?)?;
+
+            let mut queue = None;
+            let mut interop = Err(Error::empty());
+            if !no_interop {
+                interop = dispatcher_queue().and_then(|q| {
+                    queue = Some(q);
+                    interop_compositor(&d2d)
+                });
+                if let Err(e) = &interop {
+                    eprintln!("no InteropCompositor, using DirectComposition: {e}");
+                }
+            }
+            let dcomp = match interop {
+                Ok(device) => device,
+                Err(_) => DCompositionCreateDevice3(&d2d)?,
+            };
+            let create_visual = if no_147 { None } else { ordinal_147() };
+            if create_visual.is_none() && !no_147 {
+                eprintln!("no dwmapi ordinal 147, using public thumbnails");
+            }
+
+            let target = dcomp.CreateTargetForHwnd(stage, true)?;
+            let (root, floor) = (dcomp.CreateVisual()?, dcomp.CreateVisual()?);
+            target.SetRoot(&root)?;
+            root.AddVisual(&floor, true, None)?;
+            dcomp.Commit()?;
+            Ok(Self {
+                stage,
+                device,
+                dcomp,
+                create_visual,
+                root,
+                floor,
+                drawn: vec![],
+                failed: HashMap::new(),
+                failures: 0,
+                _target: target,
+                _queue: queue,
+            })
+        }
+    }
+
+    pub fn count(&self) -> usize {
+        self.drawn.len()
+    }
+
+    /// Fails when the graphics device is gone.
+    pub fn check_device(&self) -> Result<()> {
+        unsafe { self.device.GetDeviceRemovedReason() }
+    }
+
+    /// Makes the stage show `windows`, given top to bottom. Touches only what differs.
+    pub fn draw(&mut self, windows: &[Window], monitor: &RECT) -> Result<()> {
+        if self.drawn.iter().map(|d| &d.window).eq(windows) {
+            return Ok(());
+        }
+        let before: Vec<Window> = self.drawn.iter().map(|d| d.window).collect();
+        self.failed
+            .retain(|&id, _| windows.iter().any(|w| w.hwnd.0 as isize == id));
+
+        let (mut now, gone): (Vec<_>, Vec<_>) = std::mem::take(&mut self.drawn)
+            .into_iter()
+            .partition(|d| windows.iter().any(|w| same(w, &d.window)));
+        for drawn in &gone {
+            unsafe { self.root.RemoveVisual(&drawn.visual)? };
+        }
+        // From the top, because raising one window is the most common change of order: only
+        // that one is then out of place.
+        let mut at = 0;
+        for window in windows {
+            match now[at..].iter().position(|d| same(&d.window, window)) {
+                Some(0) => {}
+                Some(further) => {
+                    let moved = now.remove(at + further);
+                    unsafe { self.root.RemoveVisual(&moved.visual)? };
+                    self.insert(&moved, now.get(at))?;
+                    now.insert(at, moved);
+                }
+                None => {
+                    let Some(new) = self.try_create(window, monitor) else {
+                        continue;
+                    };
+                    self.insert(&new, now.get(at))?;
+                    now.insert(at, new);
+                }
+            }
+            if now[at].window != *window
+                && let Err(e) = self.follow(&mut now[at], window, monitor)
+            {
+                self.report(window, &e);
+                unsafe { self.root.RemoveVisual(&now[at].visual)? };
+                now.remove(at);
+                continue;
+            }
+            at += 1;
+        }
+        if self.create_visual.is_none() {
+            self.restack(&mut now, &before, monitor);
+        }
+        self.drawn = now;
+        unsafe { self.dcomp.Commit() }
+    }
+
+    fn insert(&self, new: &Drawn, below: Option<&Drawn>) -> Result<()> {
+        let floor: &IDCompositionVisual = &self.floor;
+        let below = below.map_or(floor, |b| &b.visual);
+        unsafe { self.root.AddVisual(&new.visual, true, below) }
+    }
+
+    /// A window that cannot be drawn is left out and tried again later.
+    fn try_create(&mut self, window: &Window, monitor: &RECT) -> Option<Drawn> {
+        let id = window.hwnd.0 as isize;
+        if self.failed.get(&id).is_some_and(|t| t.elapsed() < RETRY) {
+            return None;
+        }
+        match self.create(window, monitor) {
+            Ok(drawn) => {
+                self.failed.remove(&id);
+                Some(drawn)
+            }
+            Err(e) => {
+                self.report(window, &e);
+                None
+            }
+        }
+    }
+
+    fn follow(&self, drawn: &mut Drawn, window: &Window, monitor: &RECT) -> Result<()> {
+        let before = std::mem::replace(&mut drawn.window, *window);
+        if let (Some(_), Some(picture)) = (self.create_visual, &drawn.picture)
+            && reach(&before) != reach(window)
+        {
+            let properties = picture_properties(reach(window));
+            unsafe { DwmUpdateThumbnailProperties(picture.0, &properties)? };
+        }
+        self.arrange(drawn, monitor)
+    }
+
+    fn report(&mut self, window: &Window, e: &Error) {
+        if !unsafe { IsWindow(Some(window.hwnd)) }.as_bool() {
+            return; // It closed in the meantime, which is no failure.
+        }
+        let id = window.hwnd.0 as isize;
+        if self.failed.insert(id, Instant::now()).is_none() {
+            self.failures += 1;
+            eprintln!("cannot draw window {id:#x}: {e}");
+        }
+    }
+
+    fn create(&self, window: &Window, monitor: &RECT) -> Result<Drawn> {
+        unsafe {
+            let visual = self.dcomp.CreateVisual()?;
+            let mut picture = None;
+            if let Some(create) = self.create_visual {
+                let (mut raw, mut id) = (std::ptr::null_mut(), 0);
+                let properties = picture_properties(reach(window));
+                let device = self.dcomp.as_raw();
+                create(
+                    self.stage,
+                    window.hwnd,
+                    2,
+                    &properties,
+                    device,
+                    &mut raw,
+                    &mut id,
+                )
+                .ok()?;
+                picture = Some(Thumbnail(id));
+                let content: IDCompositionVisual = IUnknown::from_raw(raw).cast()?;
+                visual.AddVisual(&content, true, None)?;
+            }
+            let drawn = Drawn {
+                window: *window,
+                picture,
+                visual: visual.cast()?,
+            };
+            self.arrange(&drawn, monitor)?;
+            Ok(drawn)
+        }
+    }
+
+    /// Puts a drawn window where its real one is.
+    fn arrange(&self, drawn: &Drawn, monitor: &RECT) -> Result<()> {
+        let rect = &drawn.window.rect;
+        unsafe {
+            let visual = &drawn.visual;
+            visual.SetOffsetX2((rect.left - monitor.left) as f32)?;
+            visual.SetOffsetY2((rect.top - monitor.top) as f32)?;
+            visual.SetOpacity2(drawn.window.alpha as f32 / 255.0)?;
+        }
+        if self.create_visual.is_none()
+            && let Some(picture) = &drawn.picture
+        {
+            self.arrange_public(picture, &drawn.window, monitor)?;
+        }
+        Ok(())
+    }
+
+    /// Public thumbnails lie in the order in which they were registered. Registers all again
+    /// from the lowest one that is out of place.
+    fn restack(&mut self, now: &mut Vec<Drawn>, before: &[Window], monitor: &RECT) {
+        let in_place = now.iter().rev().zip(before.iter().rev());
+        let in_place = in_place.take_while(|(d, b)| same(&d.window, b)).count();
+        let out_of_place = now.len() - in_place;
+        // Unregistered only when the new ones are there, so that nothing flashes.
+        let mut old = vec![];
+        for at in (0..out_of_place).rev() {
+            let window = now[at].window;
+            let new = unsafe { DwmRegisterThumbnail(self.stage, window.hwnd) }.map(Thumbnail);
+            let new = new.and_then(|t| self.arrange_public(&t, &window, monitor).map(|_| t));
+            match new {
+                Ok(new) => old.push(now[at].picture.replace(new)),
+                Err(e) => {
+                    self.report(&window, &e);
+                    let failed = now.remove(at);
+                    let _ = unsafe { self.root.RemoveVisual(&failed.visual) };
+                }
+            }
+        }
+    }
+
+    fn arrange_public(&self, picture: &Thumbnail, window: &Window, monitor: &RECT) -> Result<()> {
+        let rect = window.rect;
+        let moved = |r: RECT, x: i32, y: i32| RECT {
+            left: r.left + x,
+            top: r.top + y,
+            right: r.right + x,
+            bottom: r.bottom + y,
+        };
+        let source = reach(window);
+        let destination = moved(source, rect.left - monitor.left, rect.top - monitor.top);
+        set_public(picture, source, destination, window.alpha)
+    }
+}
+
+/// How much of a window's picture to take, from the window's top left corner. DWM draws it 1:1
+/// whatever the size, but the shadow needs room as well. The same for most windows, so that a
+/// resize rarely needs an update.
+fn reach(window: &Window) -> RECT {
+    let (w, h) = size(&window.rect);
+    RECT {
+        left: 0,
+        top: 0,
+        right: (w + 120).max(3000),
+        bottom: (h + 120).max(3000),
+    }
+}
+
+/// Only flags and values known to work: others can bring down DWM.
+fn picture_properties(area: RECT) -> DWM_THUMBNAIL_PROPERTIES {
+    DWM_THUMBNAIL_PROPERTIES {
+        dwFlags: DWM_TNP_SOURCECLIENTAREAONLY
+            | DWM_TNP_VISIBLE
+            | DWM_TNP_RECTDESTINATION
+            | DWM_TNP_RECTSOURCE
+            | DWM_TNP_OPACITY
+            | DWM_TNP_ENABLE3D,
+        rcDestination: area,
+        rcSource: area,
+        opacity: 255,
+        fVisible: TRUE,
+        fSourceClientAreaOnly: FALSE,
+    }
+}
+
+fn same(a: &Window, b: &Window) -> bool {
+    (a.hwnd, a.thread) == (b.hwnd, b.thread)
+}
+
+fn set_public(picture: &Thumbnail, source: RECT, destination: RECT, alpha: u8) -> Result<()> {
+    let properties = DWM_THUMBNAIL_PROPERTIES {
+        dwFlags: DWM_TNP_VISIBLE
+            | DWM_TNP_RECTDESTINATION
+            | DWM_TNP_RECTSOURCE
+            | DWM_TNP_OPACITY
+            | DWM_TNP_SOURCECLIENTAREAONLY,
+        rcDestination: destination,
+        rcSource: source,
+        opacity: alpha,
+        fVisible: TRUE,
+        fSourceClientAreaOnly: FALSE,
+    };
+    unsafe { DwmUpdateThumbnailProperties(picture.0, &properties) }
+}
+
+/// The desktop's picture, filling a window of its own: public thumbnails cover everything else
+/// in their window.
+pub struct Wallpaper {
+    pub progman: HWND,
+    picture: Thumbnail,
+    source: RECT,
+}
+
+impl Wallpaper {
+    pub fn new(host: HWND, progman: HWND) -> Result<Self> {
+        Ok(Self {
+            progman,
+            picture: Thumbnail(unsafe { DwmRegisterThumbnail(host, progman)? }),
+            source: RECT::default(),
+        })
+    }
+
+    /// `desktop` is the source window's place; it covers all monitors.
+    pub fn draw(&mut self, desktop: &RECT, monitor: &RECT) -> Result<()> {
+        let (w, h) = size(monitor);
+        let (x, y) = (monitor.left - desktop.left, monitor.top - desktop.top);
+        let at = |left, top| RECT {
+            left,
+            top,
+            right: left + w,
+            bottom: top + h,
+        };
+        let source = at(x, y);
+        if source != self.source {
+            set_public(&self.picture, source, at(0, 0), 255)?;
+            self.source = source;
+        }
+        Ok(())
+    }
+}
+
+fn ordinal_147() -> Option<CreateVisual> {
+    unsafe {
+        let dwmapi = GetModuleHandleW(w!("dwmapi.dll")).ok()?;
+        let found = GetProcAddress(dwmapi, PCSTR(147 as *const u8))?;
+        Some(std::mem::transmute::<
+            unsafe extern "system" fn() -> isize,
+            CreateVisual,
+        >(found))
+    }
+}
+
+fn dispatcher_queue() -> Result<DispatcherQueueController> {
+    unsafe {
+        CreateDispatcherQueueController(DispatcherQueueOptions {
+            dwSize: size_of::<DispatcherQueueOptions>() as u32,
+            threadType: DQTYPE_THREAD_CURRENT,
+            apartmentType: DQTAT_COM_STA,
+        })
+    }
+}
+
+/// A `Compositor` that is also a DirectComposition device, so that windows drawn by ordinal 147
+/// can use Windows.UI.Composition too. Undocumented:
+/// https://blog.adeltax.com/interopcompositor-and-coredispatcher/
+fn interop_compositor(d2d: &ID2D1Device) -> Result<IDCompositionDesktopDevice> {
+    type Create = unsafe extern "system" fn(
+        *mut c_void,
+        *mut c_void,
+        *mut c_void,
+        *const GUID,
+        *mut *mut c_void,
+    ) -> HRESULT;
+    const PARTNER: GUID = GUID::from_u128(0x22118adf_23f1_4801_bcfa_66cbf48cc51b);
+    const DEVICE: GUID = GUID::from_u128(0xe7894c70_af56_4f52_b382_4b3cd263dc6f);
+    unsafe {
+        let mut raw = std::ptr::null_mut();
+        factory::<Compositor, IActivationFactory>()?
+            .query(&PARTNER, &mut raw)
+            .ok()?;
+        let partner = IUnknown::from_raw(raw);
+        // The first method after IUnknown's three and IInspectable's three.
+        let methods = *(partner.as_raw() as *const *const *const c_void);
+        let create = std::mem::transmute::<*const c_void, Create>(*methods.add(6));
+        let mut raw = std::ptr::null_mut();
+        let none = std::ptr::null_mut();
+        create(partner.as_raw(), d2d.as_raw(), none, &DEVICE, &mut raw).ok()?;
+        IUnknown::from_raw(raw).cast()
+    }
+}
