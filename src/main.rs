@@ -8,9 +8,10 @@ mod overlay;
 use args::Args;
 use draw::{Painter, Wallpaper};
 use overlay::Overlay;
-use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::*;
+use windows::Win32::System::Threading::*;
 use windows::Win32::UI::Accessibility::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -18,11 +19,15 @@ use windows::core::*;
 
 /// Catches what has no event, such as a changed opacity.
 const POLL: Duration = Duration::from_millis(250);
-/// How long to sleep when there is nothing to do.
+/// The watchdog has to hear from the main loop, also when there is nothing to do.
 const IDLE: Duration = Duration::from_secs(1);
+const WATCHDOG_TICK: Duration = Duration::from_millis(500);
+const WATCHDOG_TICKS: u32 = 6;
 
 /// Set by the event hooks: the desktop is not as it was last drawn.
 static CHANGED: AtomicBool = AtomicBool::new(true);
+/// Watchdog ticks since the main loop last came round.
+static SILENT: AtomicU32 = AtomicU32::new(0);
 
 fn main() {
     let args = Args::parse(std::env::args().skip(1)).unwrap_or_else(|e| {
@@ -43,8 +48,10 @@ fn run(args: Args) -> Result<()> {
     }
     unsafe { DisableProcessWindowsGhosting() };
     let mut app = App::new(args)?;
+    std::thread::spawn(watchdog);
     let mut last = None;
     loop {
+        SILENT.store(0, Relaxed);
         let mut wait = if app.on { POLL } else { IDLE };
         if let Some(limit) = app.args.seconds {
             let Some(left) = limit
@@ -92,6 +99,20 @@ fn take_hotkey() -> Result<()> {
     let keys = MOD_CONTROL | MOD_ALT | MOD_NOREPEAT;
     unsafe { RegisterHotKey(None, 1, keys, VK_F12.0 as u32) }
         .inspect_err(|_| eprintln!("Ctrl+Alt+F12 is taken, perhaps by another desktop-stage"))
+}
+
+/// A stage that no longer follows the desktop is a frozen picture over it. The main thread may
+/// be stuck, so this ends the process from outside. It counts its own ticks instead of
+/// comparing times, because the clock goes on while the computer sleeps.
+fn watchdog() {
+    loop {
+        std::thread::sleep(WATCHDOG_TICK);
+        if SILENT.fetch_add(1, Relaxed) >= WATCHDOG_TICKS {
+            unsafe {
+                let _ = TerminateProcess(GetCurrentProcess(), 3);
+            }
+        }
+    }
 }
 
 struct App {

@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 use support::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::ClientToScreen;
+use windows::Win32::System::Threading::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 const NO_STYLE: WINDOW_EX_STYLE = WINDOW_EX_STYLE(0);
@@ -341,4 +342,27 @@ fn leaves_no_window_behind_when_killed() {
             .then_some(())
             .ok_or(format!("{left} windows left"))
     });
+}
+
+#[test]
+fn the_watchdog_ends_a_stuck_program() {
+    let _alone = alone();
+    let mut program = Program::start(&[]);
+    // Healthy for longer than the watchdog waits.
+    pump(Duration::from_secs(4));
+    assert!(program.child.try_wait().unwrap().is_none());
+    unsafe {
+        let main = GetWindowThreadProcessId(program.stage, None);
+        let main = OpenThread(THREAD_SUSPEND_RESUME, false, main).unwrap();
+        assert_eq!(SuspendThread(main), 0);
+        CloseHandle(main).unwrap();
+    }
+    let start = Instant::now();
+    let code = wait_for(|| {
+        let ended = program.child.try_wait().unwrap();
+        ended.ok_or("the watchdog did nothing".into())
+    });
+    println!("ended after {:?}", start.elapsed());
+    assert_eq!(code.code(), Some(3));
+    assert!(windows_of(program.child.id()).is_empty());
 }
