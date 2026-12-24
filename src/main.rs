@@ -113,11 +113,11 @@ fn run(args: Args) -> Result<()> {
     Ok(())
 }
 
-/// Ctrl+Alt+F12. Fails when another program or another stage has it.
+/// Ctrl+Alt+Backspace. Fails when another program or another stage has it.
 fn take_hotkey() -> Result<()> {
     let keys = MOD_CONTROL | MOD_ALT | MOD_NOREPEAT;
-    unsafe { RegisterHotKey(None, 1, keys, VK_F12.0 as u32) }
-        .inspect_err(|_| eprintln!("Ctrl+Alt+F12 is taken, perhaps by another desktop-stage"))
+    unsafe { RegisterHotKey(None, 1, keys, VK_BACK.0 as u32) }
+        .inspect_err(|_| eprintln!("Ctrl+Alt+Backspace is taken, perhaps by another desktop-stage"))
 }
 
 /// A stage that no longer follows the desktop is a frozen picture over it. The main thread may
