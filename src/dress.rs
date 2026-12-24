@@ -1,7 +1,7 @@
 //! What the look puts around DWM's picture of a window: corners cut along a superellipse, a
 //! border along the same curve, and less colour while it is not active.
 use crate::fade::Fade;
-use crate::look::{Border, LOOK, State};
+use crate::look::{Border, LOOK, Look, State};
 use crate::overlay::size;
 use crate::shadow::{covered, upload};
 use std::collections::HashMap;
@@ -25,7 +25,7 @@ pub struct Dresser {
     /// What it takes to cut along a path. None without the InteropCompositor.
     pub paths: Option<(Compositor, ID2D1Factory1)>,
     /// For dark or light windows, active or not: one column from top to bottom, to be stretched.
-    borders: HashMap<(bool, bool), IDCompositionSurface>,
+    borders: HashMap<(&'static Look, bool, bool), IDCompositionSurface>,
     /// The border's four corners, side by side as in a tiny window.
     corners: HashMap<Corners, IDCompositionSurface>,
     /// Off once that has failed. Windows then keep their colour.
@@ -77,15 +77,15 @@ impl Dresser {
         }
         let (w, h) = size(&frame);
         let (w, h) = (w as f32, h as f32);
-        let (radius, wide) = (LOOK.radius * state.scale(), state.border());
+        let (radius, wide) = (state.look.radius * state.scale(), state.border());
         let (left, top) = (frame.left as f32, frame.top as f32);
         place(&dress.all, left, top)?;
         place(dress.picture.outer(), wide, wide)?;
         let (inner_w, inner_h) = (w - 2.0 * wide, h - 2.0 * wide);
-        self.shape(&dress.picture, inner_w, inner_h, radius - wide)?;
+        self.shape(&dress.picture, inner_w, inner_h, radius - wide, state.look)?;
         self.surround(dress, (w, h), radius, state)?;
         if self.fades
-            && let Err(e) = self.fade(dress, state.active)
+            && let Err(e) = self.fade(dress, state)
         {
             crate::complain(&format!("cannot change colours: {e}"));
             self.fades = false;
@@ -140,6 +140,7 @@ impl Dresser {
             }
         }
         let kind = Corners {
+            look: state.look,
             dark: state.dark,
             wide: wide as u32,
             radius: radius.to_bits(),
@@ -181,12 +182,12 @@ impl Dresser {
         if !self.corners.contains_key(&kind) {
             let (radius, wide) = (f32::from_bits(kind.radius), kind.wide as f32);
             let across = 2 * radius.ceil() as usize;
-            let color = border_of(kind.dark).color;
+            let color = border_of(kind.look, kind.dark).color;
             let pixel = |i: usize| {
                 let into = |at: usize| at.min(across - 1 - at) as f32;
                 let (x, y) = (into(i % across), into(i / across));
-                let shape = covered((x, y), radius, LOOK.exponent);
-                let picture = covered((x - wide, y - wide), radius - wide, LOOK.exponent);
+                let shape = covered((x, y), radius, kind.look.exponent);
+                let picture = covered((x - wide, y - wide), radius - wide, kind.look.exponent);
                 if picture == 1.0 {
                     return [0; 4];
                 }
@@ -212,19 +213,19 @@ impl Dresser {
         Ok(surface)
     }
 
-    fn fade(&self, dress: &mut Dress, active: bool) -> Result<()> {
+    fn fade(&self, dress: &mut Dress, state: State) -> Result<()> {
         let picture = dress.picture.outer();
         match &mut dress.fade {
-            Some(fade) => fade.turn(&self.dcomp, picture, active)?,
-            none => *none = Some(Fade::new(&self.dcomp, picture, active)?),
+            Some(fade) => fade.turn(&self.dcomp, picture, state)?,
+            none => *none = Some(Fade::new(&self.dcomp, picture, state)?),
         }
         Ok(())
     }
 
     fn border(&mut self, state: State) -> Result<&IDCompositionSurface> {
-        let kind = (state.dark, state.active);
+        let kind = (state.look, state.dark, state.active);
         if !self.borders.contains_key(&kind) {
-            let color = border_of(state.dark).color;
+            let color = border_of(state.look, state.dark).color;
             let pixel = |row: usize| {
                 let alpha = shade(state, (row as f32 + 0.5) / SHADES as f32);
                 let [r, g, b] = color.map(|c| (c as f32 / 255.0 * alpha).round() as u8);
@@ -258,19 +259,25 @@ impl Dresser {
     }
 
     /// The shape of a window as a clip, which takes the InteropCompositor.
-    pub fn clip(&self, w: f32, h: f32, radius: f32) -> Result<CompositionGeometricClip> {
+    pub fn clip(
+        &self,
+        w: f32,
+        h: f32,
+        radius: f32,
+        look: &Look,
+    ) -> Result<CompositionGeometricClip> {
         let (compositor, d2d) = self.paths.as_ref().ok_or(Error::from(E_NOTIMPL))?;
-        clip(compositor, superellipse(d2d, w, h, radius)?)
+        clip(compositor, superellipse(d2d, w, h, radius, look.exponent)?)
     }
 
     /// Cuts all that is in `cut` to a rectangle whose corners are superellipses.
-    fn shape(&self, cut: &Cut, w: f32, h: f32, radius: f32) -> Result<()> {
+    fn shape(&self, cut: &Cut, w: f32, h: f32, radius: f32, look: &Look) -> Result<()> {
         if self.paths.is_some() {
-            let clip = self.clip(w, h, radius)?;
+            let clip = self.clip(w, h, radius, look)?;
             return cut.outer().cast::<Visual>()?.SetClip(&clip);
         }
         let (w, h, radius) = fitting(w, h, radius);
-        for (visual, (x, y)) in cut.0.iter().zip(LOOK.ellipses) {
+        for (visual, (x, y)) in cut.0.iter().zip(look.ellipses) {
             let (x, y) = (x * radius, y * radius);
             unsafe {
                 let clip = self.dcomp.CreateRectangleClip()?;
@@ -321,6 +328,7 @@ impl Dress {
 /// What the corners of a border depend on.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 struct Corners {
+    look: &'static Look,
     dark: bool,
     wide: u32,
     /// Its bits. Smaller than usual only in tiny windows.
@@ -347,13 +355,13 @@ impl Cut {
     }
 }
 
-fn border_of(dark: bool) -> &'static Border {
-    if dark { &LOOK.dark } else { &LOOK.light }
+fn border_of(look: &Look, dark: bool) -> &Border {
+    if dark { &look.dark } else { &look.light }
 }
 
 /// The border's opacity, from 0 to 255, this part of the way down.
 fn shade(state: State, down: f32) -> f32 {
-    let border = border_of(state.dark);
+    let border = border_of(state.look, state.dark);
     let shades = if state.active {
         border.active
     } else {
@@ -400,13 +408,19 @@ impl IGeometrySource2DInterop_Impl for Geometry_Impl {
 }
 
 /// A rectangle whose corners follow |x|^n + |y|^n = radius^n.
-fn superellipse(d2d: &ID2D1Factory1, w: f32, h: f32, radius: f32) -> Result<ID2D1Geometry> {
+fn superellipse(
+    d2d: &ID2D1Factory1,
+    w: f32,
+    h: f32,
+    radius: f32,
+    exponent: f32,
+) -> Result<ID2D1Geometry> {
     const STEPS: usize = 64;
     let (w, h, radius) = fitting(w, h, radius);
     // From the middle of a side towards the next one, seen from the corner's centre.
     let corner = |i: usize| {
         let (sin, cos) = (std::f32::consts::FRAC_PI_2 * i as f32 / STEPS as f32).sin_cos();
-        let along = |v: f32| radius * v.max(0.0).powf(2.0 / LOOK.exponent);
+        let along = |v: f32| radius * v.max(0.0).powf(2.0 / exponent);
         (along(sin), along(cos))
     };
     let (left, top, right, bottom) = (radius, radius, w - radius, h - radius);

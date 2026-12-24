@@ -1,8 +1,10 @@
 //! The look that program windows are drawn with. All of its numbers are here and nowhere else.
 
 use crate::shadow::Layer;
+use std::hash::{Hash, Hasher};
 
 /// Lengths are in DIPs.
+#[derive(Clone, Debug, PartialEq)]
 pub struct Look {
     /// How far from a corner its curve begins.
     pub radius: f32,
@@ -21,10 +23,9 @@ pub struct Look {
     pub shadow_inactive: Layer,
     /// How much colour the picture of a window that is not active keeps, from 0 to 1.
     pub inactive_colour: f32,
-    /// How long it takes to lose the rest or to get it back, in seconds.
-    pub fade: f32,
-    /// How long a window glides to another place or size, or takes to open, in seconds.
-    pub motion: f32,
+    /// How long a window takes to lose the rest or to get it back, to glide to another place or size, to open or to
+    /// close, in seconds.
+    pub animation: f32,
     /// How much of its size a window has when it begins to open.
     pub opening: f32,
     /// The two inner points of the Bezier curve that all changes follow.
@@ -39,14 +40,23 @@ pub struct Look {
     pub saturation: f32,
 }
 
+/// No number is ever NaN.
+impl Eq for Look {}
+
+/// There are only a few of them, so all may have the same hash.
+impl Hash for Look {
+    fn hash<H: Hasher>(&self, _: &mut H) {}
+}
+
 /// The opacities are those at the top and at the bottom, with an even change in between.
+#[derive(Clone, Debug, PartialEq)]
 pub struct Border {
     pub color: [u8; 3],
     pub active: [u8; 2],
     pub inactive: [u8; 2],
 }
 
-pub const LOOK: Look = Look {
+pub static LOOK: Look = Look {
     radius: 13.0,
     exponent: 2.618,
     ellipses: [(0.6469, 0.8984), (0.8984, 0.6469), (0.7984, 0.7984)],
@@ -74,8 +84,7 @@ pub const LOOK: Look = Look {
         y: 1.7,
     },
     inactive_colour: 0.5,
-    fade: 0.25,
-    motion: 0.25,
+    animation: 0.25,
     opening: 0.944272,
     curve: [0.17, 0.0, 0.11, 1.0],
     dark_opacity: 0.92,
@@ -87,6 +96,7 @@ pub const LOOK: Look = Look {
 /// What a program window is like right now, as far as its look depends on it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct State {
+    pub look: &'static Look,
     pub dark: bool,
     pub active: bool,
     pub dpi: u32,
@@ -102,15 +112,15 @@ impl State {
 
     pub fn opacity(&self) -> f32 {
         if self.dark {
-            LOOK.dark_opacity
+            self.look.dark_opacity
         } else {
-            LOOK.light_opacity
+            self.look.light_opacity
         }
     }
 
     /// In pixels. Never less than DWM's line, whose place it takes.
     pub fn border(&self) -> f32 {
-        let wide = (LOOK.border * self.scale()).round().max(1.0);
+        let wide = (self.look.border * self.scale()).round().max(1.0);
         wide.max(self.line as f32)
     }
 }
@@ -154,6 +164,7 @@ mod tests {
             (192, 4, 4.0),
         ] {
             let state = State {
+                look: &LOOK,
                 dark: false,
                 active: false,
                 dpi,

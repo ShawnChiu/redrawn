@@ -1,5 +1,5 @@
 //! What is on the desktop right now. Only reads, never changes anything.
-use crate::look::State;
+use crate::look::{LOOK, Look, State};
 use crate::overlay::size;
 use crate::shadow::{DwmShadow, Kind};
 use std::collections::HashSet;
@@ -274,6 +274,11 @@ pub fn program(hwnd: HWND) -> Option<String> {
 }
 
 impl Window {
+    /// Of its look, even while it has none.
+    pub fn numbers(&self) -> &'static Look {
+        self.state.map_or(&LOOK, |state| state.look)
+    }
+
     /// Keeps DWM's picture of it from being larger than at another place. Where it was, in width or in
     /// height, a window that is not gliding goes back there in that direction. True when it was.
     pub fn limit(&mut self, (rect, frame): (RECT, RECT), glides: bool) -> bool {
@@ -350,6 +355,7 @@ pub fn state(hwnd: HWND, front: HWND, testing: bool) -> Option<State> {
         return None;
     }
     Some(State {
+        look: &LOOK,
         dark: is_dark(hwnd),
         active: hwnd == front || (looks_active(&info) && (testing || goes_with(hwnd, front))),
         dpi: dpi()?,

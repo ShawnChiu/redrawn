@@ -2,7 +2,7 @@
 //! one that goes closes.
 use crate::desktop::Window;
 use crate::fade::eased;
-use crate::look::LOOK;
+use crate::look::Look;
 use crate::overlay::size;
 use std::collections::{HashMap, HashSet};
 use windows::Win32::Foundation::{HWND, RECT};
@@ -63,7 +63,7 @@ impl Motion {
                     changed: now,
                     sizes: [window.size; 2],
                     from: if opens {
-                        inwards(window.frame)
+                        inwards(window.frame, window.numbers())
                     } else {
                         [0.0; 4]
                     },
@@ -83,7 +83,7 @@ impl Motion {
             if window.kept && !before.kept {
                 let mut seen = *window;
                 show(&mut seen, away);
-                let inwards = inwards(seen.frame);
+                let inwards = inwards(seen.frame, seen.numbers());
                 track.from = away;
                 track.to = std::array::from_fn(|i| away[i] + inwards[i]);
                 track.begin = now;
@@ -125,7 +125,7 @@ impl Motion {
     /// What is to be drawn of a window that has gone, until it has closed.
     pub fn kept(&self, hwnd: HWND, now: f64) -> Option<Window> {
         let track = self.windows.get(&(hwnd.0 as isize))?;
-        let closed = track.window.kept && done(track.begin, now) >= 1.0;
+        let closed = track.window.kept && track.done(track.begin, now) >= 1.0;
         (!closed).then_some(Window {
             kept: true,
             ..track.window
@@ -152,27 +152,28 @@ impl Track {
     }
 
     fn away(&self, now: f64) -> Sides {
-        let done = done(self.begin, now);
+        let done = self.done(self.begin, now);
         // Exactly there at the end.
         std::array::from_fn(|i| self.from[i] * (1.0 - done) + self.to[i] * done)
     }
 
     fn opacity(&self, now: f64) -> f32 {
-        let ([from, to], done) = (self.opacity, done(self.fade, now));
+        let ([from, to], done) = (self.opacity, self.done(self.fade, now));
         from * (1.0 - done) + to * done
+    }
+
+    /// How much is done of what began then.
+    fn done(&self, begin: f64, now: f64) -> f32 {
+        let look = self.window.numbers();
+        eased(look.curve, (now - begin) as f32 / look.animation)
     }
 }
 
 /// How far the sides of a window go in when it closes.
-fn inwards(frame: RECT) -> Sides {
+fn inwards(frame: RECT, look: &Look) -> Sides {
     let (w, h) = size(&frame);
-    let [x, y] = [w, h].map(|length| length as f32 * (1.0 - LOOK.opening) / 2.0);
+    let [x, y] = [w, h].map(|length| length as f32 * (1.0 - look.opening) / 2.0);
     [x, y, -x, -y]
-}
-
-/// How much is done of what began then.
-fn done(begin: f64, now: f64) -> f32 {
-    eased((now - begin) as f32 / LOOK.motion)
 }
 
 fn sides(r: RECT) -> [i32; 4] {
@@ -201,6 +202,7 @@ fn show(window: &mut Window, away: Sides) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::look::LOOK;
 
     const NOBODY: HWND = HWND(std::ptr::null_mut());
 

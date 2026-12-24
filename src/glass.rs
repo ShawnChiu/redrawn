@@ -2,7 +2,7 @@
 //! blurred and with its colours made stronger.
 use crate::draw::Behind;
 use crate::dress::Dresser;
-use crate::look::{LOOK, State};
+use crate::look::State;
 use crate::overlay::size;
 use crate::tree::Outer;
 use windows::Foundation::{IPropertyValue, PropertyValue};
@@ -102,8 +102,13 @@ impl Glass {
         let (w, h) = size(&frame);
         // Only below the picture: the border lies on what is really behind the window.
         let edge = state.border();
-        let radius = LOOK.radius * state.scale() - edge;
-        let clip = dresser.clip(w as f32 - 2.0 * edge, h as f32 - 2.0 * edge, radius)?;
+        let radius = state.look.radius * state.scale() - edge;
+        let clip = dresser.clip(
+            w as f32 - 2.0 * edge,
+            h as f32 - 2.0 * edge,
+            radius,
+            state.look,
+        )?;
         clip.SetOffset(Vector2::new(
             frame.left as f32 + edge - left,
             frame.top as f32 + edge - top,
@@ -117,7 +122,7 @@ impl Glass {
         let factory = match &self.effect {
             Some((dpi, factory)) if *dpi == state.dpi => factory,
             _ => {
-                let effect = effect(LOOK.blur * state.scale(), LOOK.saturation)?;
+                let effect = effect(state.look.blur * state.scale(), state.look.saturation)?;
                 let factory = self.compositor.CreateEffectFactory(&effect)?;
                 &self.effect.insert((state.dpi, factory)).1
             }

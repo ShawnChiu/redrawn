@@ -2,7 +2,7 @@
 //! covers. DWM's picture has what is between a rounded corner and the frame, so its shadow leaves out the whole frame;
 //! that of the look leaves out only what is inside the border. Each kind is drawn
 //! once into a surface of which every window shows eight pieces, so that a resize changes only properties.
-use crate::look::{LOOK, State};
+use crate::look::State;
 use std::collections::HashMap;
 use windows::Win32::Foundation::{POINT, RECT};
 use windows::Win32::Graphics::Direct2D::Common::*;
@@ -13,7 +13,7 @@ use windows::core::{Interface, Result};
 use windows_numerics::Matrix3x2;
 
 /// A blurred copy of the window's shape, shifted by x, y. Lengths are in DIPs.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Layer {
     pub opacity: f32,
     pub sigma: f32, // of the Gaussian blur
@@ -49,17 +49,18 @@ impl Shadow {
     }
 
     fn look(state: State, cover: f32) -> Self {
+        let look = state.look;
         let layer = if state.active {
-            LOOK.shadow_active
+            look.shadow_active
         } else {
-            LOOK.shadow_inactive
+            look.shadow_inactive
         };
         // From here on inwards, a side no longer feels the corner.
-        let inset = LOOK.radius + 3.0 * layer.sigma + layer.y;
+        let inset = look.radius + 3.0 * layer.sigma + layer.y;
         Shadow {
             color: [0; 3],
-            radius: LOOK.radius,
-            exponent: LOOK.exponent,
+            radius: look.radius,
+            exponent: look.exponent,
             layers: [
                 layer,
                 Layer {
@@ -69,7 +70,7 @@ impl Shadow {
             ],
             model: [2.0 * inset + 1.0; 2],
             inset,
-            hole: [state.border(), LOOK.radius * state.scale() - state.border()],
+            hole: [state.border(), look.radius * state.scale() - state.border()],
             cover,
         }
     }
@@ -524,12 +525,14 @@ pub fn upload(surface: &IDCompositionSurface, size: [usize; 2], bgra: &[u8]) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::look::LOOK;
 
     /// Of a pixel at the edge of the picture, only the part beside the picture may show the shadow, however much the
     /// picture lets through.
     #[test]
     fn does_not_shine_through_the_picture() {
         let state = State {
+            look: &LOOK,
             dark: false,
             active: true,
             dpi: 120,

@@ -6,7 +6,7 @@ use crate::dress::{Dress, Dresser};
 use crate::events::CHANGED;
 use crate::fade::eased;
 use crate::glass::{Glass, Pane};
-use crate::look::LOOK;
+use crate::look::Look;
 use crate::overlay::size;
 use crate::shader::{Output, Shaded, Shaders};
 use crate::shadow::{Kind, Shadows, WindowShadow};
@@ -618,16 +618,16 @@ impl Painter {
         let Some(old) = &drawn.old else {
             return Ok(());
         };
-        let opacity = self.opacity(old);
+        let opacity = self.opacity(old, drawn.window.numbers());
         if opacity <= 0.0 {
             return uncover(drawn);
         }
         unsafe { old.visual.SetOpacity2(opacity) }
     }
 
-    fn opacity(&self, old: &Old) -> f32 {
-        let time = (self.next_frame() - old.begin) as f32 / LOOK.motion;
-        1.0 - eased((time - HOLD).max(0.0) / (1.0 - HOLD))
+    fn opacity(&self, old: &Old, look: &Look) -> f32 {
+        let time = (self.next_frame() - old.begin) as f32 / look.animation;
+        1.0 - eased(look.curve, (time - HOLD).max(0.0) / (1.0 - HOLD))
     }
 
     /// Puts the last picture of a window in the place of DWM's.
@@ -805,7 +805,9 @@ impl Painter {
         };
         let glides = size(&drawn.window.frame) != drawn.window.size;
         // There can be more than one new size on the way to the last one.
-        let covered = drawn.old.as_ref().is_some_and(|o| self.opacity(o) >= 1.0);
+        let look = drawn.window.numbers();
+        let covers = |o: &Old| self.opacity(o, look) >= 1.0;
+        let covered = drawn.old.as_ref().is_some_and(covers);
         if !glides || covered {
             return unsafe { old.SetContent(&output.chain) };
         }
