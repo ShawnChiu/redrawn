@@ -149,6 +149,16 @@ pub struct Behind {
     output: u32,
 }
 
+impl Behind {
+    /// Puts it where it belongs, for a parent that is at this point of the stage.
+    pub fn seen_from(&self, x: i32, y: i32) -> Result<()> {
+        unsafe {
+            self.visual.SetOffsetX2((self.place.left - x) as f32)?;
+            self.visual.SetOffsetY2((self.place.top - y) as f32)
+        }
+    }
+}
+
 /// Unregisters itself.
 pub struct Thumbnail(pub isize);
 
@@ -321,25 +331,9 @@ impl Painter {
         captured: Option<Output>,
     ) -> Result<()> {
         // A new picture for a new size too: it is rare, and the area may have to grow.
-        let (picture, visual) = match &captured {
-            Some(output) => (None, self.through(&output.chain)?.cast()?),
-            None => {
-                let (picture, visual) = self.picture(progman, area(&place))?;
-                (Some(picture), visual)
-            }
-        };
-        unsafe {
-            visual.SetOffsetX2(place.left as f32)?;
-            visual.SetOffsetY2(place.top as f32)?;
-            self.tree.floor.AddVisual(&visual, false, None)?;
-        }
-        let new = Behind {
-            progman,
-            place,
-            visual,
-            _picture: picture,
-            output: captured.map_or(0, |o| o.number),
-        };
+        let new = self.behind(progman, place, captured)?;
+        new.seen_from(0, 0)?;
+        unsafe { self.tree.floor.AddVisual(&new.visual, false, None)? };
         // Kept until the new one is there, so that nothing flashes.
         let old = self.wallpaper.replace(new);
         if old.is_none() {
@@ -351,6 +345,23 @@ impl Painter {
             }
             self.dcomp.Commit()
         }
+    }
+
+    fn behind(&self, progman: HWND, place: RECT, captured: Option<Output>) -> Result<Behind> {
+        let (picture, visual) = match &captured {
+            Some(output) => (None, self.through(&output.chain)?.cast()?),
+            None => {
+                let (picture, visual) = self.picture(progman, area(&place))?;
+                (Some(picture), visual)
+            }
+        };
+        Ok(Behind {
+            progman,
+            place,
+            visual,
+            _picture: picture,
+            output: captured.map_or(0, |o| o.number),
+        })
     }
 
     pub fn clear_wallpaper(&mut self) -> Result<()> {
