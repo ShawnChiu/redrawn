@@ -391,6 +391,28 @@ fn a_window_glides_in_from_outside_and_out_again() {
     }
 }
 
+/// Window managers put the windows of other workspaces there, which is as good as hiding them.
+#[test]
+fn a_window_does_not_fly_to_where_it_is_parked_or_back() {
+    let _alone = alone();
+    let program = Program::with_motion(ALL[0]);
+    let mut camera = Camera::on(&program);
+    let (inside, parked) = ((700, 200, 400, 300), (-32768, -32768, 400, 300));
+    let window = settled(&mut camera, inside);
+    for (to, before, after) in [(parked, Some(inside), None), (inside, None, Some(inside))] {
+        jump(&window, to);
+        let film = camera.film(ON_THE_WAY);
+        let mut seen: Vec<_> = film.iter().map(|(_, seen)| seen.place_of(RED)).collect();
+        // The first picture may still be from before.
+        seen.dedup();
+        assert!(
+            [&[after][..], &[before, after]].contains(&&seen[..]),
+            "{seen:?}"
+        );
+        pump(REST);
+    }
+}
+
 #[test]
 fn a_window_glides_to_the_whole_screen_and_back() {
     let _alone = alone();

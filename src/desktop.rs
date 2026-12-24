@@ -207,6 +207,9 @@ fn visible(hwnd: HWND, only_pid: Option<u32>, plain: bool, front: HWND) -> Optio
         return None;
     }
     let (rect, frame) = rect_and_frame(hwnd)?;
+    if is_parked(&rect) {
+        return None;
+    }
     let state = if plain {
         None
     } else {
@@ -256,6 +259,13 @@ impl Window {
         let reach = self.shadow.map_or(self.frame, |s| s.reach(self.frame));
         overlap(&reach, monitor)
     }
+}
+
+/// Window managers put the windows of other workspaces this far away, which is as good as hiding them.
+fn is_parked(rect: &RECT) -> bool {
+    [rect.left, rect.top]
+        .iter()
+        .any(|v| v.unsigned_abs() >= 30_000)
 }
 
 /// Both of the same moment, although the window may be moving: the picture is cut by the
