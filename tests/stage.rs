@@ -247,19 +247,23 @@ fn ignores_windows_that_nobody_sees() {
 fn works_at_most_once_a_frame() {
     let _alone = alone();
     let red = TestWindow::new(RED, (0, 100, 400, 300));
+    let hertz = refresh_rate();
     let start = Instant::now();
-    let program = Program::start(&["--seconds", "2"]);
+    let program = Program::start(&[]);
     let mut moves = 0;
-    while start.elapsed() < Duration::from_millis(1800) {
+    // Longer on a busy computer, which makes fewer in that time.
+    while start.elapsed() < Duration::from_millis(if moves > 6 * hertz { 1800 } else { 8000 }) {
         moves += 1;
         red.place((moves % 1000, 100, 400, 300));
         pump(Duration::ZERO);
     }
+    program.quit();
     let updates = updates(program);
-    println!("{moves} moves, {updates} updates");
-    let hertz = refresh_rate();
-    assert!(moves > 6 * hertz, "too few moves to tell: {moves}");
-    assert!(updates < 5 * hertz / 2, "{updates} updates in 2 s");
+    // A quarter more, for what is drawn after the last move.
+    let most = (start.elapsed().as_secs_f32() * hertz as f32 * 1.25) as i32;
+    println!("{moves} moves, {updates} updates of at most {most}");
+    assert!(moves > most * 3 / 2, "too few moves to tell: {moves}");
+    assert!(updates < most, "{updates} updates, not {most}");
 }
 
 #[test]

@@ -272,6 +272,14 @@ impl Program {
         }
     }
 
+    /// Lets it end by itself.
+    pub fn quit(&self) {
+        unsafe {
+            let main = GetWindowThreadProcessId(self.stage, None);
+            PostThreadMessageW(main, WM_QUIT, WPARAM(0), LPARAM(0)).unwrap();
+        }
+    }
+
     /// Presses the hotkey, but only for this program.
     pub fn press_hotkey(&self) {
         unsafe {

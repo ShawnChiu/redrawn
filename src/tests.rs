@@ -198,8 +198,10 @@ fn steps_aside_and_starts_afresh_after_a_failure() {
     // Only one painter can have the stage, so a new one cannot be made.
     let other = app.painter.take();
     assert!(!is_shown(&mut app));
-    assert!(app.painter.is_none());
+    assert!(app.painter.is_none() && app.retry.is_some());
     drop(other);
+    // However long the steps before took.
+    app.retry = Some(Instant::now() + Duration::from_secs(60));
     assert!(!is_shown(&mut app), "it waits a little");
     app.retry = None;
     assert!(is_shown(&mut app));
