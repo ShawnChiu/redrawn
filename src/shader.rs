@@ -741,6 +741,21 @@ mod tests {
     }
 
     #[test]
+    fn the_examples_are_good() {
+        let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/shaders");
+        let mut moving = vec![];
+        for file in std::fs::read_dir(folder).unwrap() {
+            let file = file.unwrap();
+            let name = file.file_name().into_string().unwrap();
+            let source = std::fs::read(file.path()).unwrap();
+            if Compiled::new(&source, &name).unwrap().uses_time {
+                moving.push(name);
+            }
+        }
+        assert_eq!(moving, ["waves.hlsl"]);
+    }
+
+    #[test]
     fn says_what_is_wrong_and_where() {
         for (name, text, wanted) in [
             ("name", body("return Pictures[at.xy];"), "name.hlsl(3,8"),
