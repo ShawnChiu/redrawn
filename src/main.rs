@@ -11,6 +11,8 @@ mod glass;
 mod look;
 mod motion;
 mod overlay;
+#[allow(dead_code)] // Only the tests use it so far.
+mod shader;
 mod shadow;
 #[cfg(test)]
 mod tests;
