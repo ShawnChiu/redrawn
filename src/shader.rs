@@ -489,7 +489,9 @@ impl Job {
         };
         let capture = self.capture.get_or_insert_with(|| {
             let (shared, hwnd) = (shared.clone(), HWND(window.hwnd as _));
-            Capture::new(&gpu.device, hwnd, EVERY_FRAME, move || shared.wake.set())
+            Capture::new(&gpu.device, hwnd, EVERY_FRAME, false, move || {
+                shared.wake.set()
+            })
         });
         let Some(picture) = capture.newest() else {
             if capture.has_failed() && !window.failed.swap(true, SeqCst) {

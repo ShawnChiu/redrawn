@@ -1,17 +1,21 @@
 //! The newest picture of a window, from Windows.Graphics.Capture. It outlives the window, and only takes public functions.
 use std::sync::{Arc, Mutex, Weak};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use windows::Foundation::TypedEventHandler;
 use windows::Graphics::Capture::*;
 use windows::Graphics::DirectX::Direct3D11::IDirect3DDevice;
 use windows::Graphics::DirectX::DirectXPixelFormat;
 use windows::Graphics::SizeInt32;
 use windows::Win32::Foundation::HWND;
-use windows::Win32::Graphics::Direct3D11::{ID3D11Device, ID3D11Texture2D};
-use windows::Win32::Graphics::Dxgi::IDXGIDevice;
+use windows::Win32::Graphics::Direct3D11::*;
+use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC};
+use windows::Win32::Graphics::Dxgi::{DXGI_ERROR_WAS_STILL_DRAWING, IDXGIDevice};
 use windows::Win32::System::WinRT::Direct3D11::*;
 use windows::Win32::System::WinRT::Graphics::Capture::IGraphicsCaptureItemInterop;
 use windows::core::*;
+
+/// The alpha of what counts as opaque. Terminals with a blurred background of their own have a little less than 255.
+const OPAQUE: u8 = 250;
 
 /// Ends soon after it is dropped.
 pub struct Capture(Arc<Mutex<State>>);
@@ -38,14 +42,20 @@ pub struct Picture {
     pub size: (i32, i32),
     /// Of a window that has just grown, the rest may still be empty. Windows tells the new size one picture too early.
     pub filled: (i32, i32),
+    /// Nothing behind the window shines through. False if nobody wanted to know.
+    pub opaque: bool,
+    /// When it came.
+    pub at: Instant,
 }
 
 impl Capture {
-    /// With at most one picture in the time `every`. It takes 10 ms to begin, so that is done by another thread.
+    /// With at most one picture in the time `every`. It takes 10 ms to begin, so that is done by another thread. With
+    /// `alpha` it finds out whether they are opaque. A thread of Windows does that, so `device` has to be protected.
     pub fn new(
         device: &ID3D11Device,
         hwnd: HWND,
         every: Duration,
+        alpha: bool,
         tell: impl Fn() + Send + Sync + 'static,
     ) -> Self {
         let new = Self(Arc::new(Mutex::new(State {
@@ -60,7 +70,7 @@ impl Capture {
                 let interop = factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()?;
                 let item: GraphicsCaptureItem =
                     unsafe { interop.CreateForWindow(HWND(hwnd as _))? };
-                start(&state, &device, &item, item.Size()?, every)
+                start(&state, &device, &item, item.Size()?, (every, alpha))
             };
             let running = begin();
             let Some(state) = state.upgrade() else {
@@ -119,6 +129,65 @@ impl Picture {
         let access: IDirect3DDxgiInterfaceAccess = self.frame.Surface()?.cast()?;
         unsafe { access.GetInterface() }
     }
+
+    /// Looks at its middle row and its middle column, but for their ends: those may belong to a frame. That takes the
+    /// graphics card a moment.
+    fn is_opaque(&self, device: &ID3D11Device) -> Result<bool> {
+        let (w, h) = (self.size.0 as u32, self.size.1 as u32);
+        let from = self.texture()?;
+        for (x, y, across, down) in [(0, h / 2, w, 1), (w / 2, 0, 1, h)] {
+            let line = D3D11_TEXTURE2D_DESC {
+                Width: across,
+                Height: down,
+                MipLevels: 1,
+                ArraySize: 1,
+                Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                SampleDesc: DXGI_SAMPLE_DESC {
+                    Count: 1,
+                    Quality: 0,
+                },
+                Usage: D3D11_USAGE_STAGING,
+                CPUAccessFlags: D3D11_CPU_ACCESS_READ.0 as u32,
+                ..Default::default()
+            };
+            let part = D3D11_BOX {
+                left: x,
+                top: y,
+                front: 0,
+                right: x + across,
+                bottom: y + down,
+                back: 1,
+            };
+            unsafe {
+                let mut to = None;
+                device.CreateTexture2D(&line, None, Some(&mut to))?;
+                let to = to.ok_or(Error::empty())?;
+                let context = device.GetImmediateContext()?;
+                context.CopySubresourceRegion(&to, 0, 0, 0, 0, &from, 0, Some(&part));
+                context.Flush();
+                let mut map = D3D11_MAPPED_SUBRESOURCE::default();
+                // Whoever waits in there keeps all others from the device.
+                let now = D3D11_MAP_FLAG_DO_NOT_WAIT.0 as u32;
+                while let Err(e) = context.Map(&to, 0, D3D11_MAP_READ, now, Some(&mut map)) {
+                    if e.code() != DXGI_ERROR_WAS_STILL_DRAWING {
+                        return Err(e);
+                    }
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                let (length, step) = match down {
+                    1 => (across as usize, 4),
+                    _ => (down as usize, map.RowPitch as usize),
+                };
+                let alpha = |i: usize| *(map.pData as *const u8).add(i * step + 3);
+                let opaque = (length / 16..length - length / 16).all(|i| alpha(i) >= OPAQUE);
+                context.Unmap(&to, 0);
+                if !opaque {
+                    return Ok(false);
+                }
+            }
+        }
+        Ok(true)
+    }
 }
 
 /// How large a buffer is for a window of this size. A little larger, so that one that the user pulls at rarely needs
@@ -137,7 +206,7 @@ fn start(
     device: &ID3D11Device,
     item: &GraphicsCaptureItem,
     size: SizeInt32,
-    every: Duration,
+    (every, alpha): (Duration, bool),
 ) -> Result<Running> {
     let room = room(size);
     let format = DirectXPixelFormat::B8G8R8A8UIntNormalized;
@@ -154,20 +223,26 @@ fn start(
             };
             let size = frame.ContentSize()?;
             let all = (size.Width.min(room.Width), size.Height.min(room.Height));
-            let mut now = state.lock().unwrap();
-            let before = now.newest.as_ref().map_or(all, |p| p.size);
-            now.newest = Some(Picture {
+            let mut new = Picture {
                 frame,
                 size: all,
-                filled: (all.0.min(before.0), all.1.min(before.1)),
-            });
+                filled: all,
+                opaque: false,
+                at: Instant::now(),
+            };
+            new.opaque = alpha && new.is_opaque(&device).unwrap_or(false);
+            let mut now = state.lock().unwrap();
+            let before = now.newest.as_ref().map_or(all, |p| p.size);
+            new.filled = (all.0.min(before.0), all.1.min(before.1));
+            now.newest = Some(new);
             let tell = now.tell.clone();
             drop(now);
             tell();
             if self::room(size) != room {
                 // The picture may be only a part of the window. If that stays as it is, there would be no
                 // other one, not even after `Recreate`.
-                let new = start(&Arc::downgrade(&state), &device, &again, size, every)?;
+                let state_for_it = Arc::downgrade(&state);
+                let new = start(&state_for_it, &device, &again, size, (every, alpha))?;
                 let old = state.lock().unwrap().running.replace(new);
                 drop(old); // The state is free by now. Another picture may be waiting for it.
                 break;

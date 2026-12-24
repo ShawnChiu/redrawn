@@ -635,13 +635,20 @@ fn captures_the_last_picture_of_a_window() {
     let device = device();
     let told = Arc::new(AtomicU32::new(0));
     let tell = told.clone();
-    let capture = Capture::new(&device, window.0, Duration::from_millis(250), move || {
-        tell.fetch_add(1, Relaxed);
-    });
+    let capture = Capture::new(
+        &device,
+        window.0,
+        Duration::from_millis(250),
+        true,
+        move || {
+            tell.fetch_add(1, Relaxed);
+        },
+    );
     // The size of the newest picture, and the colour in its last corner.
     let seen = || {
         let picture = capture.newest()?;
         let (w, h) = picture.size;
+        assert!(picture.opaque);
         Some((w, h, pixel(&picture.texture().unwrap(), w - 2, h - 2)))
     };
     let expect = |wanted: (i32, i32, [u8; 4])| {
@@ -682,7 +689,7 @@ fn a_capture_leaves_nothing_behind() {
     let after = |times: i32| {
         for _ in 0..times {
             let window = Test::window(WINDOW_EX_STYLE(0));
-            let capture = Capture::new(&device, window.0, Duration::from_millis(250), || ());
+            let capture = Capture::new(&device, window.0, Duration::from_millis(250), false, || ());
             while capture.newest().is_none() {
                 std::thread::sleep(Duration::from_millis(1));
             }

@@ -16,7 +16,7 @@ use std::collections::HashSet;
 use std::ffi::c_void;
 use std::sync::LazyLock;
 use std::sync::mpsc::{Sender, channel};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use windows::System::DispatcherQueueController;
 use windows::UI::Composition::Compositor;
 use windows::Win32::Foundation::*;
@@ -44,6 +44,8 @@ const MARK: D2D1_COLOR_F = D2D1_COLOR_F {
 const MARK_WIDTH: i32 = 3;
 /// How old the picture of a window that closes or jumps to another size may be.
 const PICTURES: Duration = Duration::from_millis(250);
+/// How long something may shine through a window that was opaque until it is believed. The window may be about to go.
+const SHINING: Duration = Duration::from_millis(100);
 /// How much of a glide the old contents of a window stay as they are, for those that need some time to paint.
 const HOLD: f32 = 0.2;
 
@@ -110,6 +112,9 @@ pub struct Drawn {
     edges: Vec<IDCompositionVisual2>,
     /// For the moment when the window goes or jumps to another size.
     capture: Option<Capture>,
+    /// The newest picture of one that shows nothing but a composition, below DWM's. Programs take that away before they
+    /// hide the window.
+    below: Option<Below>,
     /// The size of the picture that is shown since then, in the place of DWM's.
     kept: Option<(i32, i32)>,
     /// What it looked like before it jumped to another size, over what it looks like now.
@@ -134,6 +139,13 @@ impl Drawn {
             _ => Way::Dwm,
         }
     }
+}
+
+/// Of an opaque window, so that it is not seen while there is DWM's picture above it.
+struct Below {
+    visual: IDCompositionVisual3,
+    size: (i32, i32),
+    at: Instant,
 }
 
 struct Old {
@@ -204,6 +216,9 @@ impl Painter {
                 None,
             )?;
             let device = device.unwrap();
+            // Captures use it on threads of their own.
+            let shared: ID3D11Multithread = device.GetImmediateContext()?.cast()?;
+            let _ = shared.SetMultithreadProtected(true);
             let d2d: ID2D1Factory1 = D2D1CreateFactory(D2D1_FACTORY_TYPE_MULTI_THREADED, None)?;
             let drawing = d2d.CreateDevice(&device.cast::<IDXGIDevice>()?)?;
 
@@ -430,12 +445,12 @@ impl Painter {
     /// Makes the stage show `windows`, given top to bottom. Touches only what differs. False when
     /// one that is there to see cannot be drawn.
     pub fn draw(&mut self, windows: &[Window], monitor: &RECT) -> Result<bool> {
-        let mut settled = false;
+        let mut changed = self.lay_below();
         for dress in self.drawn.iter_mut().filter_map(|d| d.dress.as_mut()) {
-            settled |= dress.settle()?;
+            changed |= dress.settle()?;
         }
         if self.drawn.iter().map(|d| &d.window).eq(windows) && !self.covers() {
-            if settled {
+            if changed {
                 unsafe { self.dcomp.Commit()? };
             }
             return Ok(true);
@@ -533,8 +548,7 @@ impl Painter {
                 drawn.kept = Some(drawn.window.size);
                 self.closing
             } else {
-                let picture = drawn.capture.as_ref().and_then(Capture::newest);
-                picture.is_some_and(|p| self.keep(drawn, &p).is_ok())
+                self.keep(drawn).is_ok()
             };
             if !kept && let Err(e) = self.tree.remove(&drawn.outer) {
                 done = Err(e);
@@ -616,24 +630,68 @@ impl Painter {
         1.0 - eased((time - HOLD).max(0.0) / (1.0 - HOLD))
     }
 
-    /// Puts a picture of a window in the place of DWM's.
-    fn keep(&self, drawn: &mut Drawn, picture: &Picture) -> Result<()> {
+    /// Puts the last picture of a window in the place of DWM's.
+    fn keep(&self, drawn: &mut Drawn) -> Result<()> {
+        let newest = drawn.capture.as_ref().and_then(Capture::newest);
+        // If something shines through a newer one, the contents were already gone.
+        let is_last = |below: &Below| {
+            let newer = newest.as_ref().filter(|p| p.at != below.at);
+            newer.is_none_or(|p| !p.opaque)
+        };
+        let below = drawn.below.take().filter(is_last);
+        let (visual, size) = match (below, &newest) {
+            (Some(below), _) => (below.visual, below.size),
+            (None, Some(newest)) => (self.still(newest)?, newest.size),
+            _ => return Err(E_NOTIMPL.into()),
+        };
         let Some(content) = &drawn.content else {
             return Err(E_NOTIMPL.into());
         };
-        let visual = self.still(picture)?;
+        begin_with_frame(&visual, &drawn.window)?;
         unsafe {
-            // It has nothing of what is outside the frame.
-            let RECT { left, top, .. } = inside(&drawn.window);
-            visual.SetOffsetX2(left as f32)?;
-            visual.SetOffsetY2(top as f32)?;
             content.RemoveAllVisuals()?;
             content.AddVisual(&visual, true, None)?;
         }
         drawn.old = None;
         drawn.window.kept = true;
-        drawn.kept = Some(picture.size);
+        drawn.kept = Some(size);
         stretch(drawn)
+    }
+
+    /// Sees to it that what lies below DWM's pictures is up to date. True if something has changed.
+    fn lay_below(&mut self) -> bool {
+        let mut all = std::mem::take(&mut self.drawn);
+        let mut changed = false;
+        for drawn in &mut all {
+            let Some(picture) = drawn.capture.as_ref().and_then(Capture::newest) else {
+                continue;
+            };
+            if drawn.below.as_ref().is_some_and(|b| b.at == picture.at) {
+                continue;
+            }
+            if picture.opaque && picture.size == drawn.window.size {
+                changed |= self.put_below(drawn, &picture).is_ok();
+            } else if drawn.below.is_some() && picture.at.elapsed() > SHINING {
+                changed |= clear_below(drawn).is_ok();
+            }
+        }
+        self.drawn = all;
+        changed
+    }
+
+    fn put_below(&self, drawn: &mut Drawn, picture: &Picture) -> Result<()> {
+        let visual = self.still(picture)?;
+        begin_with_frame(&visual, &drawn.window)?;
+        if let Some(content) = &drawn.content {
+            unsafe { content.AddVisual(&visual, true, None)? };
+        }
+        clear_below(drawn)?;
+        drawn.below = Some(Below {
+            visual,
+            size: picture.size,
+            at: picture.at,
+        });
+        Ok(())
     }
 
     /// A copy of a picture as a visual.
@@ -844,8 +902,11 @@ impl Painter {
                 pane: None,
                 shadow: None,
                 edges,
-                capture: (self.closing && window.moves && way == Way::Dwm)
-                    .then(|| Capture::new(&self.device, window.hwnd, PICTURES, || ())),
+                capture: (self.closing && window.moves && way == Way::Dwm).then(|| {
+                    let alpha = desktop::only_composes(window.hwnd);
+                    Capture::new(&self.device, window.hwnd, PICTURES, alpha, || ())
+                }),
+                below: None,
                 kept: None,
                 old: None,
                 output,
@@ -876,6 +937,13 @@ impl Painter {
         let (x, y) = (rect.left - monitor.left, rect.top - monitor.top);
         let opacity = drawn.window.alpha as f32 / 255.0;
         drawn.outer.place(x as f32, y as f32, opacity)?;
+        if drawn
+            .below
+            .as_ref()
+            .is_some_and(|b| b.size != drawn.window.size)
+        {
+            clear_below(drawn)?;
+        }
         unsafe {
             let m = MARK_WIDTH;
             let strips = [
@@ -897,11 +965,7 @@ impl Painter {
             self.arrange_public(picture, &drawn.window, monitor)?;
         }
         if let Some(output) = &drawn.output {
-            // It begins with the frame.
-            unsafe {
-                output.SetOffsetX2(left as f32)?;
-                output.SetOffsetY2(top as f32)?;
-            }
+            begin_with_frame(output, &drawn.window)?;
         }
         // A window is better drawn without a part of its look than not at all.
         if let Err(e) = self.dress(drawn) {
@@ -1118,6 +1182,22 @@ fn stretch(drawn: &Drawn) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// Puts a picture that has nothing of what is outside the frame where that begins.
+fn begin_with_frame(visual: &IDCompositionVisual, window: &Window) -> Result<()> {
+    let RECT { left, top, .. } = inside(window);
+    unsafe {
+        visual.SetOffsetX2(left as f32)?;
+        visual.SetOffsetY2(top as f32)
+    }
+}
+
+fn clear_below(drawn: &mut Drawn) -> Result<()> {
+    match (drawn.below.take(), &drawn.content) {
+        (Some(below), Some(content)) => unsafe { content.RemoveVisual(&below.visual) },
+        _ => Ok(()),
+    }
 }
 
 fn uncover(drawn: &mut Drawn) -> Result<()> {

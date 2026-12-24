@@ -7,7 +7,9 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 use support::ideal::*;
 use support::*;
+use windows::Win32::Foundation::{RECT, TRUE};
 use windows::Win32::Graphics::DirectComposition::DCompositionWaitForCompositorClock;
+use windows::Win32::Graphics::Dwm::*;
 use windows::Win32::Graphics::Gdi::{InvalidateRect, UpdateWindow};
 use windows::Win32::UI::Accessibility::NotifyWinEvent;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -795,6 +797,103 @@ fn the_newest_picture_is_seen_closing() {
     window.show(SW_HIDE);
     let seen = closing(&camera.film(ON_THE_WAY), at);
     assert!(seen.len() > 8 && seen.last() == Some(&0.0), "{seen:?}");
+}
+
+/// Longer than it takes until the program has a new picture of a window and has looked at it.
+const LOOKED_AT: Duration = Duration::from_millis(700);
+
+/// A window that has nothing but a composition to show, like Windows Terminal. Here that is DWM's picture of another
+/// window, which is out of sight.
+struct Composed {
+    window: TestWindow,
+    picture: isize,
+    _source: TestWindow,
+}
+
+impl Composed {
+    fn new(at: Place) -> Self {
+        let window = bare_window(RED, at, FRAMED, WS_EX_NOREDIRECTIONBITMAP);
+        set_look(&window, false, true);
+        // Windows are only painted while they are on the screen.
+        let source = TestWindow::new(RED, at);
+        source.place((0, -3000, at.2, at.3));
+        let picture = unsafe { DwmRegisterThumbnail(window.hwnd, source.hwnd).unwrap() };
+        let new = Self {
+            window,
+            picture,
+            _source: source,
+        };
+        new.show(255);
+        new
+    }
+
+    /// Has contents of this opacity from the next frame on.
+    fn show(&self, opacity: u8) {
+        let (_, _, right, bottom) = place_of(self.window.hwnd);
+        let properties = DWM_THUMBNAIL_PROPERTIES {
+            dwFlags: DWM_TNP_VISIBLE | DWM_TNP_RECTDESTINATION | DWM_TNP_OPACITY,
+            rcDestination: RECT {
+                right,
+                bottom,
+                ..Default::default()
+            },
+            opacity,
+            fVisible: TRUE,
+            ..Default::default()
+        };
+        unsafe { DwmUpdateThumbnailProperties(self.picture, &properties).unwrap() };
+    }
+}
+
+/// Programs that draw with a composition take it down before they hide their window.
+#[test]
+fn a_window_that_loses_its_contents_first_closes_with_them_in_one_frame() {
+    let _alone = alone();
+    let at = (300, 200, 1000, 600);
+    for way in ALL {
+        let program = Program::with_motion(way);
+        let mut camera = Camera::on(&program);
+        for how in ["closed", "hidden"].repeat(2) {
+            let composed = Composed::new(at);
+            settle(&mut camera, at);
+            pump(LOOKED_AT);
+            camera.look();
+            composed.show(0);
+            // Without them for a frame or two.
+            let mut film = camera.film(Duration::from_millis(25));
+            match how {
+                "closed" => drop(composed),
+                _ => composed.window.show(SW_HIDE),
+            }
+            film.extend(camera.film(ON_THE_WAY));
+            let seen = closing(&film, at);
+            println!("{way:?} {how}: {seen:.2?}");
+            assert!(seen.is_sorted_by(|a, b| a >= b));
+            assert_eq!(seen.last(), Some(&0.0));
+            let between = seen.iter().filter(|o| (0.02..0.98).contains(*o));
+            assert!((8..=14).contains(&between.count()));
+        }
+    }
+}
+
+#[test]
+fn nothing_old_shines_through_a_window() {
+    let _alone = alone();
+    let at = (300, 200, 1000, 600);
+    for way in ALL {
+        let program = Program::with_motion(way);
+        let mut camera = Camera::on(&program);
+        let composed = Composed::new(at);
+        settle(&mut camera, at);
+        for opacity in [255, 128, 0, 255, 0, 128] {
+            composed.show(opacity);
+            camera.film(LOOKED_AT); // Or it would run out of buffers.
+            let seen = camera.look().unwrap();
+            let [.., alpha] = seen.pixels[500 * seen.width + 800];
+            println!("{way:?}: {opacity} is seen as {alpha}");
+            assert!(alpha.abs_diff(opacity) <= 1);
+        }
+    }
 }
 
 /// How much of each frame is still red in the middle of a window that has turned from red to blue.

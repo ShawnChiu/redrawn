@@ -442,6 +442,11 @@ fn is_rendered(hwnd: HWND) -> bool {
     rendered.is_some_and(|on| on.as_bool())
 }
 
+/// Does it show nothing but a composition? A program can take that away while the window is still there.
+pub fn only_composes(hwnd: HWND) -> bool {
+    ex_style(hwnd).contains(WS_EX_NOREDIRECTIONBITMAP)
+}
+
 /// Has it a frame that looks as before there was DWM?
 pub fn draws_its_own_frame(hwnd: HWND) -> bool {
     has_frame(style(hwnd)) && !is_rendered(hwnd)
