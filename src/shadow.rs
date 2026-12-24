@@ -94,6 +94,17 @@ pub struct Kind {
 }
 
 impl Kind {
+    /// `frame` grown by as far as the shadow reaches.
+    pub fn reach(self, frame: RECT) -> RECT {
+        let [left, top, right, bottom] = Shadow::dwm(self).margin(self.scale()).map(|m| m as i32);
+        RECT {
+            left: frame.left - left,
+            top: frame.top - top,
+            right: frame.right + right,
+            bottom: frame.bottom + bottom,
+        }
+    }
+
     fn scale(self) -> f32 {
         self.dpi as f32 / 96.0
     }

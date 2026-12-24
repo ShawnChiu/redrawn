@@ -155,6 +155,24 @@ fn steps_aside_when_a_window_cannot_be_drawn() {
 }
 
 #[test]
+fn a_shadow_that_cannot_be_drawn_is_no_reason_to_step_aside() {
+    let _alone = alone();
+    let mut app = app();
+    let monitor = desktop::monitor().unwrap();
+    let window = Test::window(WINDOW_EX_STYLE(0));
+    let list = [window.0];
+    let mut seen = desktop::to_draw(&list, HWND::default(), monitor, app.args.only_pid);
+    // As a window off the screen whose shadow alone reaches in.
+    seen[0].frame.left += monitor.right;
+    seen[0].frame.right += monitor.right;
+    let painter = app.painter.as_mut().unwrap();
+    // Without a window to draw into, neither kind of thumbnail works.
+    painter.stage = HWND::default();
+    assert!(painter.draw(&seen, &monitor).unwrap());
+    assert_eq!(painter.count(), 0);
+}
+
+#[test]
 fn a_window_that_closed_meanwhile_is_no_failure() {
     let _alone = alone();
     let mut app = app();

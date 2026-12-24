@@ -188,7 +188,9 @@ fn visible(hwnd: HWND, monitor: RECT, only_pid: Option<u32>) -> Option<Window> {
         return None;
     }
     let (rect, frame) = rect_and_frame(hwnd)?;
-    if !overlap(&frame, &monitor) {
+    let shadow = shadow(hwnd);
+    // A window just off the screen can throw its shadow into it.
+    if !overlap(&shadow.map_or(frame, |kind| kind.reach(frame)), &monitor) {
         return None;
     }
     let alpha = constant_alpha(hwnd);
@@ -201,7 +203,7 @@ fn visible(hwnd: HWND, monitor: RECT, only_pid: Option<u32>) -> Option<Window> {
         rect,
         frame,
         alpha,
-        shadow: shadow(hwnd),
+        shadow,
     })
 }
 
@@ -289,7 +291,7 @@ fn dpi() -> Option<u32> {
     Some(x)
 }
 
-fn overlap(a: &RECT, b: &RECT) -> bool {
+pub fn overlap(a: &RECT, b: &RECT) -> bool {
     a.left.max(b.left) < a.right.min(b.right) && a.top.max(b.top) < a.bottom.min(b.bottom)
 }
 

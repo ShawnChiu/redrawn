@@ -276,6 +276,29 @@ fn overlapping_shadows_keep_order_and_opacity() {
 }
 
 #[test]
+fn a_window_just_off_the_screen_throws_its_shadow_in() {
+    let _alone = alone();
+    let (width, height) = screen();
+    for (at, seen) in [
+        ((width + 1, 200, 400, 300), (width - 10, 350)),
+        ((-401, 200, 400, 300), (10, 350)),
+        ((300, height + 1, 400, 300), (500, height - 10)),
+    ] {
+        // Painted on the screen first, as a window has been that is moved off it.
+        let window = with_corners(RED, (300, 200, 400, 300), DWMWCP_ROUND);
+        window.place(at);
+        let wanted = with_shadow(&window);
+        let program = Program::start(&[]);
+        let mut camera = Camera::on(&program);
+        shows(&mut camera, &wanted);
+        assert!(
+            alpha(&mut camera, seen.0, seen.1) > 0,
+            "no shadow at {at:?}"
+        );
+    }
+}
+
+#[test]
 fn a_change_of_look_or_size_is_followed() {
     let _alone = alone();
     let (a, b) = ((300, 200, 400, 300), (340, 230, 700, 90));

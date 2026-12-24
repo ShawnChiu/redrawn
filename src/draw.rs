@@ -1,5 +1,5 @@
 //! Draws windows into the stage with DWM's live pictures of them.
-use crate::desktop::Window;
+use crate::desktop::{Window, overlap};
 use crate::overlay::size;
 use crate::shadow::{Shadows, WindowShadow};
 use std::cell::RefCell;
@@ -202,7 +202,9 @@ impl Painter {
                     // `now` keeps the old pictures until the new ones are there.
                     return self.draw(windows, monitor);
                 }
-                Err(e) => complete &= !self.report(window, &e),
+                // Of a window off the screen only the shadow is missed, which is no reason to
+                // step aside.
+                Err(e) => complete &= !(self.report(window, &e) && overlap(&window.frame, monitor)),
             }
         }
         if self.create_visual.is_none() {
@@ -394,7 +396,7 @@ impl Painter {
             match new {
                 Ok(new) => old.push(now[at].picture.replace(new)),
                 Err(e) => {
-                    complete &= !self.report(&window, &e);
+                    complete &= !(self.report(&window, &e) && overlap(&window.frame, monitor));
                     let failed = now.remove(at);
                     let _ = unsafe { self.root.RemoveVisual(&failed.visual) };
                 }
