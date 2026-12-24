@@ -144,6 +144,10 @@ pub fn process(hwnd: HWND) -> u32 {
     pid
 }
 
+pub fn thread(hwnd: HWND) -> u32 {
+    unsafe { GetWindowThreadProcessId(hwnd, None) }
+}
+
 pub fn is_topmost(hwnd: HWND) -> bool {
     ex_style(hwnd).contains(WS_EX_TOPMOST)
 }
@@ -196,7 +200,7 @@ pub fn is_there(hwnd: HWND) -> bool {
 
 /// Has it still a place, and is it not another one that has got its handle?
 pub fn is_the_same(hwnd: HWND, thread: u32) -> bool {
-    is_there(hwnd) && unsafe { GetWindowThreadProcessId(hwnd, None) } == thread
+    is_there(hwnd) && self::thread(hwnd) == thread
 }
 
 /// Is it there for the user to see? With `only_pid`, that process's cloaked windows count too.
@@ -245,7 +249,7 @@ fn visible(
     }
     Some(Window {
         hwnd,
-        thread: unsafe { GetWindowThreadProcessId(hwnd, None) },
+        thread: thread(hwnd),
         rect,
         frame,
         size: size(&frame),
@@ -379,7 +383,6 @@ pub fn state(
 /// focus still looks active, but only those of one thread can do so together. During a change there
 /// is no window in front for a moment. A test may not take the focus, and has to do without.
 fn goes_with(hwnd: HWND, front: HWND) -> bool {
-    let thread = |hwnd| unsafe { GetWindowThreadProcessId(hwnd, None) };
     front.is_invalid() || thread(hwnd) == thread(front)
 }
 

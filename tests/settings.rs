@@ -132,6 +132,50 @@ fn shape_border_and_shadow_go_by_the_file() {
     }
 }
 
+fn own_name() -> String {
+    let own = std::env::current_exe().unwrap();
+    own.file_name().unwrap().to_str().unwrap().to_string()
+}
+
+#[test]
+fn a_program_can_have_a_look_of_its_own() {
+    let _alone = alone();
+    let window = bare_window(RED, AT, FRAMED, NO_STYLE);
+    set_look(&window, false, true);
+    let square = Numbers {
+        radius: 0.0,
+        ..BUILT_IN
+    };
+    let wide = Numbers {
+        border: 3.0,
+        ..square
+    };
+    let config = Config::new("");
+    for (name, look) in [
+        (own_name().to_uppercase(), Some(wide)),
+        ("other.exe".into(), Some(square)),
+        (own_name(), None),
+    ] {
+        let more = if look.is_some() {
+            "border = 3"
+        } else {
+            "plain = true"
+        };
+        config.write(&format!(
+            "[look]\nradius = 0\n[[app]]\nexe = \"{name}\"\n{more}"
+        ));
+        let program = Program::with_looks(&["--config", config.path()]);
+        let mut camera = Camera::on(&program);
+        match look {
+            Some(look) => {
+                let ideal = Ideal::with(&look, RED, SIZE, (false, true));
+                expect_look(&mut camera, &ideal, AT, WAYS[0].1);
+            }
+            None => camera.expect(&[(&window, AT)]),
+        }
+    }
+}
+
 /// Black and white meet below the middle of a window.
 #[test]
 fn glass_goes_by_the_file() {

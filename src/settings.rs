@@ -1,15 +1,28 @@
 //! The user's settings: a TOML file that says how windows are to look.
 use crate::args::Args;
 use crate::complain;
+use crate::desktop;
 use crate::look::{Color, LOOK, Look};
 use std::borrow::Cow;
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::io::ErrorKind::NotFound;
 use std::path::{Path, PathBuf};
 use toml::Spanned;
 use toml::de::{DeTable, DeValue};
+use windows::Win32::Foundation::HWND;
 
 pub struct Settings {
-    pub look: &'static Look,
+    looks: &'static Looks,
+    /// Of windows that have been asked for, by handle and thread, as finding out the program takes some time.
+    known: RefCell<HashMap<(isize, u32), &'static Look>>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct Looks {
+    all: Look,
+    /// Those of single programs, whose names are in small letters.
+    apps: Vec<(String, Look)>,
 }
 
 type Key<'a> = Spanned<Cow<'a, str>>;
@@ -20,21 +33,50 @@ type Wrong = (usize, String);
 impl Settings {
     /// Without a file, or with one that is no good, all is as built in.
     pub fn new(args: &Args) -> Self {
-        let mut look = &LOOK;
-        if let Some(file) = args.config.clone().or_else(|| own_file(args)) {
+        let mut looks = Looks {
+            all: LOOK.clone(),
+            apps: vec![],
+        };
+        looks.all.plain = args.plain;
+        let file = args.config.clone().or_else(|| own_file(args));
+        if let Some(file) = file.filter(|_| !args.plain) {
             match read(&file) {
-                Ok(Some(new)) => look = Box::leak(Box::new(new)),
+                Ok(Some(new)) => looks = new,
                 Ok(None) if args.config.is_none() => {}
                 Ok(None) => complain(&format!("there is no {}", file.display())),
                 Err(e) => complain(&e),
             }
         }
-        Self { look }
+        Self {
+            looks: Box::leak(Box::new(looks)),
+            known: RefCell::default(),
+        }
+    }
+
+    /// How a program window is to look, if not as DWM draws it.
+    pub fn look(&self, hwnd: HWND) -> Option<&'static Look> {
+        let looks = self.looks;
+        let mut look = &looks.all;
+        if !looks.apps.is_empty() {
+            let mut known = self.known.borrow_mut();
+            if known.len() > 1000 {
+                known.clear(); // Most of them are long gone.
+            }
+            let id = (hwnd.0 as isize, desktop::thread(hwnd));
+            look = known.entry(id).or_insert_with(|| {
+                let program = desktop::program(hwnd);
+                let own = looks.apps.iter().find(|(p, _)| Some(p) == program.as_ref());
+                own.map_or(&looks.all, |(_, look)| look)
+            });
+        }
+        (!look.plain).then_some(look)
     }
 
     /// Does any window let through what lies behind it?
     pub fn see_through(&self) -> bool {
-        self.look.dark_opacity.min(self.look.light_opacity) < 1.0
+        let apps = self.looks.apps.iter().map(|(_, look)| look);
+        let mut all = apps.chain([&self.looks.all]);
+        all.any(|look| !look.plain && look.dark_opacity.min(look.light_opacity) < 1.0)
     }
 }
 
@@ -45,7 +87,7 @@ fn own_file(args: &Args) -> Option<PathBuf> {
 }
 
 /// None if there is no such file.
-fn read(file: &Path) -> Result<Option<Look>, String> {
+fn read(file: &Path) -> Result<Option<Looks>, String> {
     let name = file.display();
     let text = match std::fs::read_to_string(file) {
         Ok(text) => text,
@@ -63,27 +105,59 @@ fn tell(text: &str, (at, what): Wrong) -> String {
     format!("line {}: {what}\n    {}", number + 1, line.trim())
 }
 
-fn parse(text: &str) -> Result<Look, Wrong> {
+fn parse(text: &str) -> Result<Looks, Wrong> {
     let file = DeTable::parse(text).map_err(|e| {
         let at = e.span().map_or(0, |span| span.start);
         (at, e.message().to_string())
     })?;
-    let mut look = LOOK.clone();
+    let mut all = LOOK.clone();
+    let mut entries = [].iter();
     for (key, value) in in_order(file.get_ref()) {
         let what = match (key.get_ref().as_ref(), value.get_ref()) {
             ("look", DeValue::Table(table)) => {
                 for (key, value) in in_order(table) {
-                    set(&mut look, key, value)?;
+                    set(&mut all, key, value)?;
                 }
                 continue;
             }
+            ("app", DeValue::Array(array)) => {
+                entries = array.iter();
+                continue;
+            }
             ("look", _) => "this has to begin with [look]".into(),
+            ("app", _) => "this has to begin with [[app]]".into(),
             (name, DeValue::Table(_) | DeValue::Array(_)) => format!("there is no [{name}]"),
             (name, _) => format!("{name} has to be somewhere below [look]"),
         };
         return Err((key.span().start, what));
     }
-    Ok(look)
+    // What they do not mention is as for all, wherever in the file that is.
+    let mut apps: Vec<(String, Look)> = vec![];
+    for entry in entries {
+        let wrong = |what: &str| (entry.span().start, what.to_string());
+        let table = entry.get_ref().as_table();
+        let table = table.ok_or_else(|| wrong("this has to begin with [[app]]"))?;
+        let exe = table.get("exe").ok_or_else(|| {
+            wrong(r#"below [[app]] there has to be a program, such as exe = "notepad.exe""#)
+        })?;
+        let name = exe.get_ref().as_str().map(str::to_lowercase);
+        let name = name.filter(|n| n.ends_with(".exe") && !n.contains(['\\', '/']));
+        let name = name.ok_or_else(|| {
+            let what = r#"exe has to be the file name of a program, such as "notepad.exe""#;
+            (exe.span().start, what.to_string())
+        })?;
+        let at = apps.iter().position(|(n, _)| *n == name);
+        let at = at.unwrap_or_else(|| {
+            apps.push((name, all.clone()));
+            apps.len() - 1
+        });
+        for (key, value) in in_order(table) {
+            if key.get_ref() != "exe" {
+                set(&mut apps[at].1, key, value)?;
+            }
+        }
+    }
+    Ok(Looks { all, apps })
 }
 
 /// As they are in the file, so that the first mistake is the one that is told.
@@ -97,6 +171,7 @@ fn in_order<'t, 'a>(table: &'t DeTable<'a>) -> Vec<(&'t Key<'a>, &'t Value<'a>)>
 fn set(look: &mut Look, key: &Key, value: &Value) -> Result<(), Wrong> {
     let name = key.get_ref().as_ref();
     let done = match name {
+        "plain" => switch(value).map(|v| look.plain = v),
         "radius" => number(value, 0.0, 100.0).map(|v| look.radius = v),
         "exponent" => number(value, 1.0, 20.0).map(|v| look.exponent = v),
         "border" => number(value, 0.0, 20.0).map(|v| look.border = v),
@@ -117,6 +192,7 @@ fn set(look: &mut Look, key: &Key, value: &Value) -> Result<(), Wrong> {
         "animation" => number(value, 0.0, 10.0).map(|v| look.animation = v),
         "opening" => number(value, 0.0, 1.0).map(|v| look.opening = v),
         "curve" => curve(value).map(|v| look.curve = v),
+        "exe" => return Err((key.span().start, "exe has to be below [[app]]".into())),
         _ => return Err((key.span().start, format!("there is no setting {name}"))),
     };
     done.map_err(|wanted| (value.span().start, format!("{name} has to be {wanted}")))
@@ -171,12 +247,20 @@ fn color(value: &Value) -> Option<Color> {
 mod tests {
     use super::*;
 
+    /// Without looks of single programs.
+    fn for_all(text: &str) -> Look {
+        let looks = parse(text).unwrap();
+        assert_eq!(looks.apps, []);
+        looks.all
+    }
+
     #[test]
     fn a_file_changes_what_it_names() {
-        assert_eq!(parse(""), Ok(LOOK.clone()));
-        assert_eq!(parse("\u{feff}# Nothing.\r\n[look]\r\n"), Ok(LOOK.clone()));
+        assert_eq!(for_all(""), LOOK);
+        assert_eq!(for_all("\u{feff}# Nothing.\r\n[look]\r\n"), LOOK);
         let text = r##"
             [look]
+            plain = true
             radius = 20
             exponent = 2
             border = 2.5
@@ -197,6 +281,7 @@ mod tests {
         let (active, inactive) = ([[1, 2, 3, 255], [4, 5, 6, 7]], [[255; 4], [0; 4]]);
         let border = crate::look::Border { active, inactive };
         let wanted = Look {
+            plain: true,
             radius: 20.0,
             exponent: 2.0,
             border: 2.5,
@@ -215,7 +300,53 @@ mod tests {
             opening: 0.5,
             curve: [0.0, 0.25, 0.5, 1.0],
         };
-        assert_eq!(parse(text), Ok(wanted));
+        assert_eq!(for_all(text), wanted);
+    }
+
+    #[test]
+    fn a_program_differs_in_what_its_entries_name() {
+        let text = r#"
+            app = [{ exe = "c.exe", plain = true }]
+            [look]
+            radius = 20
+        "#;
+        let c = parse(text).unwrap().apps;
+        assert_eq!(
+            (c[0].0.as_str(), c[0].1.radius, c[0].1.plain),
+            ("c.exe", 20.0, true)
+        );
+        let text = r#"
+            [[app]]
+            exe = "One.EXE"
+            radius = 5
+            blur = 1
+            [[app]]
+            exe = "two.exe"
+            border = 3
+            [look]
+            radius = 20
+            opacity = 0.5
+            [[app]]
+            exe = "one.exe"
+            radius = 6
+        "#;
+        let all = Look {
+            radius: 20.0,
+            dark_opacity: 0.5,
+            light_opacity: 0.5,
+            ..LOOK.clone()
+        };
+        let one = Look {
+            radius: 6.0,
+            blur: 1.0,
+            ..all.clone()
+        };
+        let two = Look {
+            border: 3.0,
+            ..all.clone()
+        };
+        let apps = vec![("one.exe".into(), one), ("two.exe".into(), two)];
+        assert_eq!(parse(text), Ok(Looks { all, apps }));
     }
 
     /// The line of the mistake, and what is said about it.
@@ -260,6 +391,28 @@ mod tests {
                 "2: radius has to be somewhere below [look]",
             ),
             ("[looks]\nradius = 3", "1: there is no [looks]"),
+            ("[look]\nexe = \"a.exe\"", "2: exe has to be below [[app]]"),
+            (
+                "[app]\nexe = \"a.exe\"",
+                "1: this has to begin with [[app]]",
+            ),
+            ("[[look]]\nradius = 1", "1: this has to begin with [look]"),
+            (
+                "[[app]]\nradius = 1",
+                "1: below [[app]] there has to be a program, such as exe = \"notepad.exe\"",
+            ),
+            (
+                "[[app]]\nradius = 1\nexe = \"Notepad\"",
+                "3: exe has to be the file name of a program, such as \"notepad.exe\"",
+            ),
+            (
+                "[[app]]\nexe = 'C:\\a.exe'",
+                "2: exe has to be the file name of a program, such as \"notepad.exe\"",
+            ),
+            (
+                "[[app]]\nexe = \"a.exe\"\nblurr = 1",
+                "3: there is no setting blurr",
+            ),
             // The first of several.
             (
                 "[look]\nshadow_size = -1\nborder = -1",

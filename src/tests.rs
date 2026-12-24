@@ -515,6 +515,7 @@ fn only_what_goes_with_the_window_in_front_is_active() {
 fn app_with(window: &Test) -> App {
     let mut app = app();
     app.args.plain = false;
+    app.settings = Settings::new(&app.args);
     app.painter = None; // It was made without.
     activate(window, false);
     assert!(is_shown(&mut app));

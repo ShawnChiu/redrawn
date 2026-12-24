@@ -6,6 +6,8 @@ use std::hash::{Hash, Hasher};
 /// Lengths are in DIPs.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Look {
+    /// As DWM draws it, with nothing of all this.
+    pub plain: bool,
     /// How far from a corner its curve begins.
     pub radius: f32,
     /// Of the superellipse that a corner is part of. 2 is a circle; more is squarer.
@@ -82,6 +84,7 @@ pub struct Border {
 const ELLIPSES: [(f32, f32); 3] = [(0.6469, 0.8984), (0.8984, 0.6469), (0.7984, 0.7984)];
 
 pub static LOOK: Look = Look {
+    plain: false,
     radius: 13.0,
     exponent: 2.618,
     border: 1.0,
