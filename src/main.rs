@@ -10,6 +10,7 @@ mod overlay;
 mod shadow;
 #[cfg(test)]
 mod tests;
+mod tree;
 
 use args::Args;
 use desktop::Dwm;

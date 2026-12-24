@@ -3,6 +3,7 @@ use crate::desktop::{Window, overlap};
 use crate::dress::{Dress, Dresser};
 use crate::overlay::size;
 use crate::shadow::{Kind, Shadows, WindowShadow};
+use crate::tree::{Outer, Tree};
 use std::cell::RefCell;
 use std::collections::HashSet;
 use std::ffi::c_void;
@@ -51,11 +52,9 @@ pub struct Painter {
     device: ID3D11Device,
     dcomp: IDCompositionDesktopDevice,
     pub create_visual: Option<CreateVisual>,
-    root: IDCompositionVisual2,
+    tree: Tree,
     /// The window that 147 could not draw, and 147 itself, for when that window is gone.
     refused: Option<(Window, CreateVisual)>,
-    /// Empty and below all others, so that every window has a neighbour to be put above.
-    floor: IDCompositionVisual2,
     mark: Option<IDCompositionSurface>,
     /// None without ordinal 147.
     shadows: Option<Shadows>,
@@ -67,13 +66,14 @@ pub struct Painter {
     pub drawn: Vec<Drawn>,
     /// Those that cannot be drawn, to say so only once.
     failed: HashSet<isize>,
-    _target: IDCompositionTarget,
 }
 
 pub struct Drawn {
     window: Window,
     /// None only while a public thumbnail is still to be registered.
     picture: Option<Thumbnail>,
+    /// What is on the stage. Holds `visual`, in which all the rest is.
+    outer: Outer,
     visual: IDCompositionVisual3,
     /// The picture in it, when that is a visual.
     content: Option<IDCompositionVisual>,
@@ -145,9 +145,7 @@ impl Painter {
             let dresser = create_visual.map(|_| Dresser::new(dcomp.clone(), d2d));
 
             let target = dcomp.CreateTargetForHwnd(stage, true)?;
-            let (root, floor) = (dcomp.CreateVisual()?, dcomp.CreateVisual()?);
-            target.SetRoot(&root)?;
-            root.AddVisual(&floor, true, None)?;
+            let tree = Tree::new(&dcomp, target)?;
             let mark = mark.then(|| mark_surface(&dcomp)).transpose()?;
             dcomp.Commit()?;
             Ok(Self {
@@ -155,16 +153,14 @@ impl Painter {
                 device,
                 dcomp,
                 create_visual,
-                root,
+                tree,
                 refused: None,
-                floor,
                 mark,
                 shadows,
                 interop,
                 dresser,
                 drawn: vec![],
                 failed: HashSet::new(),
-                _target: target,
             })
         }
     }
@@ -199,7 +195,7 @@ impl Painter {
             // The public ones stay until the new pictures are on the screen.
             let old = std::mem::take(&mut self.drawn);
             for drawn in &old {
-                unsafe { self.root.RemoveVisual(&drawn.visual)? };
+                self.tree.remove(&drawn.outer)?;
             }
             let complete = self.draw(windows, monitor)?;
             unsafe { self.dcomp.WaitForCommitCompletion()? };
@@ -213,7 +209,7 @@ impl Painter {
             .into_iter()
             .partition(|d| windows.iter().any(|w| same(w, &d.window)));
         for drawn in &gone {
-            unsafe { self.root.RemoveVisual(&drawn.visual)? };
+            self.tree.remove(&drawn.outer)?;
         }
         // From the top, because raising one window is the most common change of order: only
         // that one is then out of place.
@@ -223,7 +219,7 @@ impl Painter {
             if let Some(further) = now[at..].iter().position(|d| same(&d.window, window)) {
                 if further > 0 {
                     let moved = now.remove(at + further);
-                    unsafe { self.root.RemoveVisual(&moved.visual)? };
+                    self.tree.remove(&moved.outer)?;
                     self.insert(&moved, now.get(at))?;
                     now.insert(at, moved);
                 }
@@ -232,7 +228,7 @@ impl Painter {
                     continue;
                 }
                 // Its thumbnail no longer works. A new one may.
-                unsafe { self.root.RemoveVisual(&now[at].visual)? };
+                self.tree.remove(&now[at].outer)?;
                 now.remove(at);
             }
             let mut new = self.create(window, monitor);
@@ -251,7 +247,7 @@ impl Painter {
                     eprintln!("dwmapi ordinal 147 fails, using public thumbnails: {e}");
                     self.refused = self.create_visual.take().map(|create| (*window, create));
                     for drawn in &now {
-                        unsafe { self.root.RemoveVisual(&drawn.visual)? };
+                        self.tree.remove(&drawn.outer)?;
                     }
                     // `now` keeps the old pictures until the new ones are there.
                     return self.draw(windows, monitor);
@@ -275,9 +271,7 @@ impl Painter {
     }
 
     fn insert(&self, new: &Drawn, below: Option<&Drawn>) -> Result<()> {
-        let floor: &IDCompositionVisual = &self.floor;
-        let below = below.map_or(floor, |b| &b.visual);
-        unsafe { self.root.AddVisual(&new.visual, true, below) }
+        self.tree.insert(&new.outer, below.map(|b| &b.outer))
     }
 
     fn follow(&mut self, drawn: &mut Drawn, window: &Window, monitor: &RECT) -> Result<()> {
@@ -305,7 +299,7 @@ impl Painter {
 
     fn create(&mut self, window: &Window, monitor: &RECT) -> Result<Drawn> {
         unsafe {
-            let visual = self.dcomp.CreateVisual()?;
+            let visual: IDCompositionVisual3 = self.dcomp.CreateVisual()?.cast()?;
             let mut picture = None;
             let mut content = None;
             if let Some(create) = self.create_visual {
@@ -344,7 +338,8 @@ impl Painter {
             let mut drawn = Drawn {
                 window: *window,
                 picture,
-                visual: visual.cast()?,
+                outer: self.tree.outer(&visual)?,
+                visual,
                 content,
                 dress: None,
                 shadow: None,
@@ -360,11 +355,10 @@ impl Painter {
         let Window { rect, frame, .. } = &drawn.window;
         let (left, top) = (frame.left - rect.left, frame.top - rect.top);
         let (w, h) = size(frame);
+        let (x, y) = (rect.left - monitor.left, rect.top - monitor.top);
+        let opacity = drawn.window.alpha as f32 / 255.0;
+        drawn.outer.place(x as f32, y as f32, opacity)?;
         unsafe {
-            let visual = &drawn.visual;
-            visual.SetOffsetX2((rect.left - monitor.left) as f32)?;
-            visual.SetOffsetY2((rect.top - monitor.top) as f32)?;
-            visual.SetOpacity2(drawn.window.alpha as f32 / 255.0)?;
             let m = MARK_WIDTH;
             let strips = [
                 (0, 0, w, m),
@@ -478,7 +472,7 @@ impl Painter {
                 Err(e) => {
                     complete &= !(self.report(&window, &e) && overlap(&window.frame, monitor));
                     let failed = now.remove(at);
-                    let _ = unsafe { self.root.RemoveVisual(&failed.visual) };
+                    let _ = self.tree.remove(&failed.outer);
                 }
             }
         }
