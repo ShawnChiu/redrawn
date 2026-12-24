@@ -1,4 +1,5 @@
 //! Hears what happens to windows, on a thread of its own: the main one is deaf while it waits for a frame.
+use crate::overlay::size;
 use crate::{complain, desktop};
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::mpsc::channel;
@@ -11,8 +12,8 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 /// The desktop is not as it was last drawn.
 pub static CHANGED: Signal = Signal::new(true);
-/// A window that we draw was hidden or closed.
-pub static GONE: Signal = Signal::new(false);
+/// A window that we draw was hidden or closed, or has become smaller.
+pub static URGENT: Signal = Signal::new(false);
 /// The windows on the stage and the desktop's own, and where each was last: the whole window and its frame.
 static DRAWN: Mutex<Vec<(isize, (RECT, RECT))>> = Mutex::new(vec![]);
 
@@ -135,11 +136,14 @@ extern "system" fn on_event(
     let mut all = DRAWN.lock().unwrap();
     let known = all.iter_mut().find(|(id, _)| *id == hwnd.0 as isize);
     let drawn = known.is_some();
+    let mut smaller = false;
     if let Some((_, place)) = known
         && event == EVENT_OBJECT_LOCATIONCHANGE
         && object == OBJID_WINDOW.0
         && let Some(now) = desktop::rect_and_frame(hwnd)
     {
+        let (before, after) = (size(&place.1), size(&now.1));
+        smaller = after.0 < before.0 || after.1 < before.1;
         *place = now;
     }
     drop(all);
@@ -154,8 +158,8 @@ extern "system" fn on_event(
     };
     if relevant {
         CHANGED.set();
-        if drawn && matches!(event, EVENT_OBJECT_HIDE | EVENT_OBJECT_DESTROY) {
-            GONE.set();
+        if smaller || (drawn && matches!(event, EVENT_OBJECT_HIDE | EVENT_OBJECT_DESTROY)) {
+            URGENT.set();
         }
     }
 }

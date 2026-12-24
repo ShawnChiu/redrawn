@@ -17,7 +17,7 @@ mod tree;
 use args::Args;
 use desktop::Dwm;
 use draw::{Painter, Wallpaper};
-use events::{CHANGED, Ears, GONE};
+use events::{CHANGED, Ears, URGENT};
 use overlay::Overlay;
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::time::{Duration, Instant};
@@ -85,7 +85,7 @@ fn run(args: Args) -> Result<()> {
         }
         unsafe {
             MsgWaitForMultipleObjectsEx(
-                Some(&[GONE.event(), CHANGED.event()]),
+                Some(&[URGENT.event(), CHANGED.event()]),
                 wait.as_millis() as u32,
                 QS_ALLINPUT,
                 MWMO_INPUTAVAILABLE,
@@ -97,13 +97,17 @@ fn run(args: Args) -> Result<()> {
         if app.dwm.as_mut().is_some_and(|dwm| dwm.restarted()) {
             return Err(Error::new(E_ABORT, "Windows has restarted its compositor"));
         }
-        app.take_off_gone();
+        app.catch_up();
         if app.is_due() {
             // DWM shows a moved window one frame later than it applies our commit. Only when both
             // reading and committing happen at the start of a frame do they stay together. It
             // also keeps us from working more than once a frame.
+            let start = Instant::now();
             while !wait_for_frame() {
-                app.take_off_gone();
+                app.catch_up();
+                if start.elapsed() > POLL {
+                    break; // One urgent thing after the other, but the rest may not wait for ever.
+                }
             }
             if !app.take_messages() {
                 break;
@@ -115,9 +119,9 @@ fn run(args: Args) -> Result<()> {
     Ok(())
 }
 
-/// True at the start of a frame, or after 100 ms without one. False as soon as a drawn window is gone.
+/// True at the start of a frame, or after 100 ms without one. False as soon as something is urgent.
 fn wait_for_frame() -> bool {
-    let woken = unsafe { DCompositionWaitForCompositorClock(Some(&[GONE.event()]), 100) };
+    let woken = unsafe { DCompositionWaitForCompositorClock(Some(&[URGENT.event()]), 100) };
     // Fails at once while the display is off. Then nobody sees when we draw, only how often.
     if woken > WAIT_OBJECT_0.0 + 1 && woken != WAIT_TIMEOUT.0 {
         std::thread::sleep(Duration::from_millis(16));
@@ -227,19 +231,22 @@ impl App {
         }
     }
 
-    /// A window that is gone has to go at once: DWM already shows something else in the place of its
-    /// picture, a grey card if it was hidden. Nothing else is touched, or it would be ahead of DWM.
-    fn take_off_gone(&mut self) {
-        if !GONE.clear() {
+    /// Does what cannot wait for the next frame. DWM already shows something else in the place of the
+    /// picture of a window that is gone, a grey card if it was hidden, and has cut the picture of one
+    /// that has become smaller. Nothing else is touched, or it would be ahead of DWM.
+    fn catch_up(&mut self) {
+        if !URGENT.clear() {
             return;
         }
-        let is_gone = |h| !unsafe { IsWindowVisible(h) }.as_bool();
+        // A minimized window has become tiny, too.
+        let is_gone = |h| unsafe { !IsWindowVisible(h).as_bool() || IsIconic(h).as_bool() };
         if self.wallpaper.as_ref().is_some_and(|w| is_gone(w.progman)) {
             self.update(); // Steps aside.
-        } else if let Some(painter) = &mut self.painter
-            && let Err(e) = painter.take_off(is_gone)
-        {
-            self.report(e);
+        } else if let (Some(painter), Ok(monitor)) = (&mut self.painter, desktop::monitor()) {
+            let done = painter.take_off(is_gone);
+            if let Err(e) = done.and_then(|_| painter.shrink(&monitor)) {
+                self.report(e);
+            }
         }
     }
 

@@ -1,5 +1,5 @@
 //! Draws windows into the stage with DWM's live pictures of them.
-use crate::desktop::{Window, overlap};
+use crate::desktop::{self, Window, overlap};
 use crate::dress::{Dress, Dresser};
 use crate::glass::{Glass, Pane};
 use crate::overlay::size;
@@ -388,6 +388,26 @@ impl Painter {
             unsafe { self.dcomp.Commit()? };
         }
         Ok(())
+    }
+
+    /// Makes windows smaller that have become so, and leaves all others as they are.
+    pub fn shrink(&mut self, monitor: &RECT) -> Result<()> {
+        let mut all = std::mem::take(&mut self.drawn);
+        let mut changed = false;
+        let done = all.iter_mut().try_for_each(|drawn| {
+            let mut window = drawn.window;
+            let place = desktop::rect_and_frame(window.hwnd);
+            if place.is_some_and(|place| window.limit(place)) {
+                changed = true;
+                self.follow(drawn, &window, monitor)?;
+            }
+            Ok(())
+        });
+        self.drawn = all;
+        if changed {
+            unsafe { self.dcomp.Commit()? };
+        }
+        done
     }
 
     fn has_public(&self, window: &Window) -> bool {

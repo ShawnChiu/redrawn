@@ -550,8 +550,8 @@ fn a_window_that_is_resized_is_never_torn() {
     never_apart(|left| (left, 200, 1000 - left, 300), false);
 }
 
-/// DWM's picture of a window gets larger later than the window. That may not leave a gap between the
-/// picture and the shadow beside it.
+/// DWM's picture of a window gets larger later than the window, and smaller sooner than what we draw.
+/// Neither may leave a gap between the picture and the shadow beside it.
 #[test]
 fn picture_and_frame_change_size_in_one_frame() {
     let _alone = alone();
@@ -561,23 +561,30 @@ fn picture_and_frame_change_size_in_one_frame() {
     let ideal = Ideal::new(RED, SIZE, LIGHT);
     expect_look(&mut camera, &ideal, AT, WAYS[0].1);
     let beside = ideal.at(SIZE.0, 150).0[3];
-    let (mut frames, mut wrong) = (0, 0);
-    for step in 1..=100 {
-        // The hardest moment is right after the start of a frame.
-        unsafe { DCompositionWaitForCompositorClock(None, 100) };
-        window.place((AT.0, AT.1, AT.2 + step * 5, AT.3));
-        pump(Duration::ZERO);
-        while let Some(seen) = camera.next() {
-            let row = &seen.pixels[350 * seen.width..][..seen.width];
-            let end = row.iter().rposition(|p| p[2] > p[1].saturating_add(60));
-            // Next comes the border, which is one pixel wide.
-            let next = end.map_or(0, |end| row[end + 2][3]);
-            frames += 1;
-            wrong += ((next as f32 - beside).abs() > 15.0) as u32;
+    for grows in [true, false] {
+        let (mut frames, mut wrong) = (0, 0);
+        for step in 1..=100 {
+            let more = if grows { step } else { 100 - step } * 5;
+            // The hardest moment to grow is right after the start of a frame. To shrink, it is any other.
+            if grows {
+                unsafe { DCompositionWaitForCompositorClock(None, 100) };
+            } else {
+                std::thread::sleep(Duration::from_millis(13));
+            }
+            window.place((AT.0, AT.1, AT.2 + more, AT.3));
+            pump(Duration::ZERO);
+            while let Some(seen) = camera.next() {
+                let row = &seen.pixels[350 * seen.width..][..seen.width];
+                let end = row.iter().rposition(|p| p[2] > p[1].saturating_add(60));
+                // Next comes the border, which is one pixel wide.
+                let next = end.map_or(0, |end| row[end + 2][3]);
+                frames += 1;
+                wrong += ((next as f32 - beside).abs() > 15.0) as u32;
+            }
         }
+        println!("larger {grows}: {wrong} of {frames} frames have a gap");
+        assert!(frames > 20 && wrong * 8 < frames);
     }
-    println!("{wrong} of {frames} frames have a gap");
-    assert!(frames > 20 && wrong * 8 < frames);
 }
 
 /// Watches how much colour a window of RED has in its middle: the time of each new picture, in
