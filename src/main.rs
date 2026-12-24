@@ -23,7 +23,6 @@ use draw::{Painter, Wallpaper};
 use events::{CHANGED, Ears, Signal, URGENT};
 use motion::Motion;
 use overlay::Overlay;
-use shader::Shaders;
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::*;
@@ -182,7 +181,7 @@ struct App {
 impl App {
     fn new(args: Args) -> Result<Self> {
         let overlay = Overlay::new(desktop::monitor()?, args.cloak)?;
-        let painter = new_painter(&overlay, &args)?;
+        let painter = Painter::new(overlay.stage, &args)?;
         Ok(Self {
             on: true,
             ears: Some(Ears::new(args.only_pid)),
@@ -344,7 +343,7 @@ impl App {
         };
         let painter = match &mut self.painter {
             Some(painter) => painter,
-            none => none.insert(new_painter(&self.overlay, &self.args)?),
+            none => none.insert(Painter::new(self.overlay.stage, &self.args)?),
         };
         painter.check_device()?;
         let mut windows = desktop::to_draw(below, progman, only_pid, self.args.plain);
@@ -421,17 +420,4 @@ impl App {
             ms(self.worst),
         );
     }
-}
-
-fn new_painter(overlay: &Overlay, args: &Args) -> Result<Painter> {
-    let glass = !args.plain && !args.no_glass;
-    Painter::new(
-        overlay.stage,
-        args.mark,
-        args.no_147,
-        args.no_interop,
-        glass,
-        !args.no_motion,
-        Shaders::new(&args.shaders),
-    )
 }

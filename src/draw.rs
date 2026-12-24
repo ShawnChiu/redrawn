@@ -1,4 +1,5 @@
 //! Draws windows into the stage with DWM's live pictures of them.
+use crate::args::Args;
 use crate::capture::{Capture, Picture};
 use crate::desktop::{self, Window, overlap};
 use crate::dress::{Dress, Dresser};
@@ -181,15 +182,7 @@ impl Drop for Thumbnail {
 }
 
 impl Painter {
-    pub fn new(
-        stage: HWND,
-        mark: bool,
-        no_147: bool,
-        no_interop: bool,
-        glass: bool,
-        closing: bool,
-        shaders: Shaders,
-    ) -> Result<Self> {
+    pub fn new(stage: HWND, args: &Args) -> Result<Self> {
         unsafe {
             let mut device = None;
             D3D11CreateDevice(
@@ -208,7 +201,7 @@ impl Painter {
             let drawing = d2d.CreateDevice(&device.cast::<IDXGIDevice>()?)?;
 
             let mut interop = Err(Error::empty());
-            if !no_interop {
+            if !args.no_interop {
                 interop = dispatcher_queue().and_then(|_| interop_compositor(&drawing));
                 if let Err(e) = &interop {
                     eprintln!("no InteropCompositor, using DirectComposition: {e}");
@@ -218,21 +211,21 @@ impl Painter {
                 Ok(device) => device,
                 Err(_) => DCompositionCreateDevice3(&drawing)?,
             };
-            let create_visual = if no_147 { None } else { ordinal_147() };
-            if create_visual.is_none() && !no_147 {
+            let create_visual = if args.no_147 { None } else { ordinal_147() };
+            if create_visual.is_none() && !args.no_147 {
                 eprintln!("no dwmapi ordinal 147, using captured pictures");
             }
 
             // Only the InteropCompositor's device is a `Compositor` as well.
             let compositor = dcomp.cast::<Compositor>().ok();
             let interop = compositor.is_some();
-            let glass = compositor.filter(|_| glass);
+            let glass = compositor.filter(|_| !args.plain && !args.no_glass);
             let shadows = Shadows::new(dcomp.clone());
             let dresser = Dresser::new(dcomp.clone(), d2d);
 
             let target = dcomp.CreateTargetForHwnd(stage, true)?;
             let tree = Tree::new(&dcomp, target)?;
-            let mark = mark.then(|| mark_surface(&dcomp)).transpose()?;
+            let mark = args.mark.then(|| mark_surface(&dcomp)).transpose()?;
             dcomp.Commit()?;
             Ok(Self {
                 stage,
@@ -243,8 +236,8 @@ impl Painter {
                 refused: None,
                 mark,
                 glass: glass.map(Glass::new),
-                closing,
-                shaders,
+                closing: !args.no_motion,
+                shaders: Shaders::new(&args.shaders),
                 wallpaper: None,
                 no_wallpaper: false,
                 shadows,
