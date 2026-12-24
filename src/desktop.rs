@@ -45,6 +45,32 @@ fn find(class: &str) -> Option<HWND> {
     unsafe { FindWindowW(&HSTRING::from(class), None) }.ok()
 }
 
+/// The window of the compositor, to notice when that has restarted. Nothing says so by itself,
+/// and what we have drawn is lost then.
+pub struct Dwm {
+    window: HWND,
+    process: u32,
+}
+
+impl Dwm {
+    pub fn find() -> Option<Self> {
+        let window = find("Dwm")?;
+        let process = process(window);
+        Some(Self { window, process })
+    }
+
+    pub fn restarted(&mut self) -> bool {
+        if process(self.window) == self.process {
+            return false;
+        }
+        match Self::find() {
+            Some(new) if new.process == self.process => *self = new,
+            _ => return true,
+        }
+        false
+    }
+}
+
 /// All top-level windows, top to bottom.
 pub fn top_level(ours: &[HWND]) -> Vec<HWND> {
     for _ in 0..3 {
@@ -299,6 +325,18 @@ mod tests {
             })
         });
         assert!(same);
+    }
+
+    #[test]
+    fn a_restarted_compositor_is_noticed() {
+        let mut dwm = Dwm::find().expect("the compositor's window");
+        assert!(!dwm.restarted());
+        // Only its window is another one.
+        dwm.window = HWND::default();
+        assert!(!dwm.restarted());
+        dwm.window = HWND::default();
+        dwm.process += 1;
+        assert!(dwm.restarted());
     }
 
     #[test]

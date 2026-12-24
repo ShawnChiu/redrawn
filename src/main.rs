@@ -8,6 +8,7 @@ mod overlay;
 mod tests;
 
 use args::Args;
+use desktop::Dwm;
 use draw::{Painter, Wallpaper};
 use overlay::Overlay;
 use std::cell::RefCell;
@@ -94,6 +95,9 @@ fn run(args: Args) -> Result<()> {
         if !app.take_messages() {
             break;
         }
+        if app.dwm.as_mut().is_some_and(|dwm| dwm.restarted()) {
+            return Err(Error::new(E_ABORT, "Windows has restarted its compositor"));
+        }
         if app.is_due() {
             // DWM shows a moved window one frame later than it applies our commit. Only when both
             // reading and committing happen at the start of a frame do they stay together. It
@@ -134,6 +138,7 @@ struct App {
     args: Args,
     on: bool,
     hooks: Vec<HWINEVENTHOOK>,
+    dwm: Option<Dwm>,
     // Dropped in this order.
     wallpaper: Option<Wallpaper>,
     painter: Option<Painter>,
@@ -155,6 +160,7 @@ impl App {
         Ok(Self {
             on: true,
             hooks: hook(&EVENTS, args.only_pid),
+            dwm: Dwm::find(),
             wallpaper: None,
             painter: Some(painter),
             overlay,
