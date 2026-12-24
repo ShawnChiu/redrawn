@@ -83,7 +83,11 @@ impl Overlay {
             && above
                 .iter()
                 .filter(matters)
-                .all(|&h| desktop::is_topmost(h));
+                .all(|&h| desktop::is_topmost(h))
+            && !below
+                .iter()
+                .filter(matters)
+                .any(|&h| desktop::is_topmost(h));
         placed.then_some(below)
     }
 

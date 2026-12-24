@@ -418,6 +418,29 @@ fn keeps_both_windows_in_place() {
 }
 
 #[test]
+fn stays_below_topmost_windows() {
+    let _alone = alone();
+    let (a, b) = ((100, 100, 400, 300), (300, 250, 500, 300));
+    let program = Program::start(&[]);
+    wait_for(|| in_place(&program));
+    let mut camera = Camera::on(&program);
+    let red = TestWindow::new(RED, a);
+    let green = TestWindow::with(GREEN, b, WS_POPUP, WS_EX_TOPMOST);
+    camera.expect(&[(&red, a)]);
+    green.put_below(program.wallpaper);
+    assert!(is_topmost(green.hwnd));
+    wait_for(|| {
+        let list = chain();
+        let place = |hwnd| list.iter().position(|&h| h == hwnd);
+        let above = place(green.hwnd) < place(program.stage);
+        above
+            .then_some(())
+            .ok_or("the topmost window is still below".into())
+    });
+    camera.expect(&[(&red, a)]);
+}
+
+#[test]
 fn ends_by_itself_after_the_given_time() {
     let _alone = alone();
     let start = Instant::now();
