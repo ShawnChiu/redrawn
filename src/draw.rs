@@ -181,7 +181,14 @@ impl Painter {
     /// Makes the stage show `windows`, given top to bottom. Touches only what differs. False when
     /// one that is there to see cannot be drawn.
     pub fn draw(&mut self, windows: &[Window], monitor: &RECT) -> Result<bool> {
+        let mut settled = false;
+        for dress in self.drawn.iter_mut().filter_map(|d| d.dress.as_mut()) {
+            settled |= dress.settle()?;
+        }
         if self.drawn.iter().map(|d| &d.window).eq(windows) {
+            if settled {
+                unsafe { self.dcomp.Commit()? };
+            }
             return Ok(true);
         }
         if let Some((refused, create)) = self.refused

@@ -19,6 +19,12 @@ pub struct Look {
     /// A blurred copy of the window's shape in black, lying below all but the picture.
     pub shadow_active: Layer,
     pub shadow_inactive: Layer,
+    /// How much colour the picture of a window that is not active keeps, from 0 to 1.
+    pub inactive_colour: f32,
+    /// How long it takes to lose the rest or to get it back, in seconds, and the two inner points of
+    /// the Bezier curve that this follows.
+    pub fade: f32,
+    pub fade_curve: [f32; 4],
 }
 
 /// The opacities are those at the top and at the bottom, with an even change in between.
@@ -55,6 +61,9 @@ pub const LOOK: Look = Look {
         x: 0.0,
         y: 1.7,
     },
+    inactive_colour: 0.5,
+    fade: 0.25,
+    fade_curve: [0.17, 0.0, 0.11, 1.0],
 };
 
 /// What a program window is like right now, as far as its look depends on it.

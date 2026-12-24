@@ -1,5 +1,6 @@
-//! What the look puts around DWM's picture of a window: corners cut along a superellipse, and a
-//! border along the same curve.
+//! What the look puts around DWM's picture of a window: corners cut along a superellipse, a
+//! border along the same curve, and less colour while it is not active.
+use crate::fade::Fade;
 use crate::look::{LOOK, State};
 use crate::overlay::size;
 use crate::shadow::upload;
@@ -25,6 +26,8 @@ pub struct Dresser {
     pub paths: Option<(Compositor, ID2D1Factory1)>,
     /// For dark or light windows, active or not: one column from top to bottom, to be stretched.
     borders: HashMap<(bool, bool), IDCompositionSurface>,
+    /// Off once that has failed. Windows then keep their colour.
+    pub fades: bool,
 }
 
 impl Dresser {
@@ -34,6 +37,7 @@ impl Dresser {
             dcomp,
             paths,
             borders: HashMap::new(),
+            fades: true,
         }
     }
 
@@ -56,6 +60,7 @@ impl Dresser {
                 ring: ring.cast()?,
                 border,
                 picture,
+                fade: None,
                 fitted: None,
             })
         }
@@ -94,7 +99,32 @@ impl Dresser {
             let stretch = Matrix3x2::scale(w, h / SHADES as f32);
             dress.border.SetTransform2(&stretch)?;
         }
+        if self.fades
+            && let Err(e) = self.fade(dress, state.active)
+        {
+            crate::complain(&format!("cannot change colours: {e}"));
+            self.fades = false;
+        }
+        if !self.fades {
+            // Or a window that was grey then would stay so.
+            dress.fade = None;
+            unsafe {
+                dress
+                    .picture
+                    .outer()
+                    .SetEffect(None::<&IDCompositionEffect>)?
+            };
+        }
         dress.fitted = Some((frame, state));
+        Ok(())
+    }
+
+    fn fade(&self, dress: &mut Dress, active: bool) -> Result<()> {
+        let picture = dress.picture.outer();
+        match &mut dress.fade {
+            Some(fade) => fade.turn(&self.dcomp, picture, active)?,
+            none => *none = Some(Fade::new(&self.dcomp, picture, active)?),
+        }
         Ok(())
     }
 
@@ -185,8 +215,19 @@ pub struct Dress {
     /// For DWM's picture of the window, cut to what is inside the border, which also cuts off the
     /// line that DWM draws there.
     pub picture: Cut,
+    pub fade: Option<Fade>,
     /// The frame and state that all of it was made for.
     fitted: Option<(RECT, State)>,
+}
+
+impl Dress {
+    /// Takes off what is no longer needed. True when that changed anything.
+    pub fn settle(&mut self) -> Result<bool> {
+        let Some(fade) = &mut self.fade else {
+            return Ok(false);
+        };
+        fade.settle(self.picture.outer())
+    }
 }
 
 /// Visuals one in the other that together cut what is in the innermost.

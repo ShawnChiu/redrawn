@@ -531,6 +531,8 @@ pub struct Camera {
     pool: Direct3D11CaptureFramePool,
     session: GraphicsCaptureSession,
     last: Option<Picture>,
+    /// When DWM drew the last picture.
+    pub time: Duration,
 }
 
 impl Camera {
@@ -583,6 +585,7 @@ impl Camera {
             pool,
             session,
             last: None,
+            time: Duration::ZERO,
         })
     }
 
@@ -594,6 +597,9 @@ impl Camera {
         }
         if let Some(frame) = newest {
             self.last = Some(self.read(&frame).unwrap());
+            // In units of 100 ns.
+            let time = frame.SystemRelativeTime().unwrap().Duration;
+            self.time = Duration::from_nanos(time as u64 * 100);
         }
         self.last.as_ref()
     }

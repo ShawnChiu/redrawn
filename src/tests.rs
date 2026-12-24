@@ -416,6 +416,42 @@ fn dress(app: &App) -> Option<&dress::Dress> {
     app.painter.as_ref().unwrap().drawn[0].dress.as_ref()
 }
 
+fn is_faded(app: &App) -> bool {
+    let fade = dress(app).unwrap().fade.as_ref();
+    fade.is_some_and(|fade| fade.effect.is_some())
+}
+
+#[test]
+fn an_active_window_has_no_effect_once_its_colour_is_back() {
+    let _alone = alone();
+    let window = framed();
+    let mut app = app_with(&window);
+    assert!(is_faded(&app));
+    activate(&window, true);
+    assert!(is_shown(&mut app));
+    assert!(is_faded(&app), "it comes back slowly");
+    std::thread::sleep(Duration::from_millis(400));
+    assert!(is_shown(&mut app));
+    assert!(!is_faded(&app));
+}
+
+#[test]
+fn an_active_window_is_not_left_grey_when_colours_fail() {
+    let _alone = alone();
+    let window = framed();
+    let mut app = app_with(&window);
+    app.painter
+        .as_mut()
+        .unwrap()
+        .dresser
+        .as_mut()
+        .unwrap()
+        .fades = false;
+    activate(&window, true);
+    assert!(is_shown(&mut app));
+    assert!(!is_faded(&app));
+}
+
 #[test]
 fn a_window_is_drawn_without_a_look_that_fails() {
     let _alone = alone();

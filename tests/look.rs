@@ -24,6 +24,12 @@ fn border((dark, active): State) -> (f32, f32, f32) {
     }
 }
 
+/// How much colour the picture of a window that is not active keeps, how long the change takes,
+/// and how much of it is at most done in a hundredth of that time.
+const INACTIVE_COLOUR: f32 = 0.5;
+const FADE: f32 = 0.25;
+const STEEPEST: f32 = 0.03;
+
 /// Dark, and active.
 type State = (bool, bool);
 const LIGHT: State = (false, false);
@@ -34,8 +40,9 @@ const SIZE: (i32, i32) = (400, 300);
 const NO_STYLE: WINDOW_EX_STYLE = WINDOW_EX_STYLE(0);
 
 /// The usual way and the fallback for corners, with how far a pixel on their edge may be off. In the
-/// fallback three soft edges lie on top of each other, which makes it a little too soft.
-const WAYS: [(&[&str], Soft); 2] = [(&[], (0.09, 1.5)), (&["--no-interop"], (0.25, 3.8))];
+/// fallback three soft edges lie on top of each other, which makes it a little too soft, and
+/// more so while an effect is on.
+const WAYS: [(&[&str], Soft); 2] = [(&[], (0.09, 1.5)), (&["--no-interop"], (0.45, 3.8))];
 
 /// How far off a pixel on a smooth edge may be, and how far all of a corner together.
 type Soft = (f32, f32);
@@ -64,6 +71,13 @@ fn covered((w, h): (i32, i32), radius: f32, (x, y): (i32, i32)) -> f32 {
     hits.count() as f32 / (FINE * FINE) as f32
 }
 
+/// With this much of its colour left, by Direct2D's definition.
+fn with_colour((r, g, b): Rgb, left: f32) -> [f32; 3] {
+    let [r, g, b] = [r, g, b].map(|c| c as f32);
+    let grey = 0.213 * r + 0.715 * g + 0.072 * b;
+    [r, g, b].map(|c| grey + (c - grey) * left)
+}
+
 /// What the stage has to show of a window of one colour, seen from the frame's top left corner.
 struct Ideal {
     size: (i32, i32),
@@ -81,6 +95,7 @@ impl Ideal {
         let radius = RADIUS * scale();
         let inner = (w - 2 * wide, h - 2 * wide);
         let (line, from, to) = border(state);
+        let color = with_colour(color, if state.1 { 1.0 } else { INACTIVE_COLOUR });
         let across = w + 2 * AROUND;
         let places =
             (0..across * (h + 2 * AROUND)).map(|i| (i % across - AROUND, i / across - AROUND));
@@ -92,7 +107,7 @@ impl Ideal {
             let mix = |color: f32, line: f32| {
                 shape * (picture * color + (1.0 - picture) * line_alpha * line)
             };
-            let [b, g, r] = [color.2, color.1, color.0].map(|c| mix(c as f32, line));
+            let [b, g, r] = [color[2], color[1], color[0]].map(|c| mix(c, line));
             let own = mix(255.0, 255.0);
             // Not where the picture is, even if that lets something through.
             let below = if picture < 1.0 {
@@ -310,7 +325,7 @@ fn the_content_stays_where_it_is() {
             let mut camera = Camera::on(&program);
             pictures.push(wait_for(|| {
                 let seen = camera.look().ok_or("no picture arrived")?;
-                let drawn = seen.at(left + w / 2, top + h / 2) == color;
+                let drawn = seen.at(left + w / 2, top + h / 2) != (0, 0, 0);
                 drawn.then(|| seen.clone()).ok_or("not drawn yet".into())
             }));
             save(&pictures[pictures.len() - 1]);
@@ -323,12 +338,14 @@ fn the_content_stays_where_it_is() {
             for x in left + cut..left + w - cut {
                 let [plain, look, fallback] = [0, 1, 2].map(|i: usize| pictures[i].at(x, y));
                 // Blending rounds a little differently.
-                let near = |a: Rgb, b: Rgb| {
-                    let off = [a.0.abs_diff(b.0), a.1.abs_diff(b.1), a.2.abs_diff(b.2)];
-                    off.iter().all(|&off| off <= 1)
+                let wanted = with_colour(plain, if state.1 { 1.0 } else { INACTIVE_COLOUR });
+                let near = |seen: Rgb| {
+                    let seen = [seen.0, seen.1, seen.2];
+                    let mut both = seen.iter().zip(wanted);
+                    both.all(|(a, b)| (*a as f32 - b).abs() <= 1.5)
                 };
                 assert!(
-                    near(plain, look) && near(plain, fallback),
+                    near(look) && near(fallback),
                     "{plain:?}, {look:?}, {fallback:?} at {x},{y}"
                 );
             }
@@ -530,4 +547,103 @@ fn a_moving_window_keeps_its_look() {
 fn a_window_that_is_resized_is_never_torn() {
     let _alone = alone();
     never_apart(|left| (left, 200, 1000 - left, 300), false);
+}
+
+/// Watches how much colour a window of RED has in its middle: the time of each new picture, in
+/// seconds, and the colour in it. None while there is no window.
+fn watch(camera: &mut Camera, time: Duration) -> Vec<(f32, f32)> {
+    let [grey, ..] = with_colour(RED, 0.0);
+    let mut list = vec![];
+    let (start, first) = (Instant::now(), camera.time);
+    let mut last = first;
+    while start.elapsed() < time {
+        if let Some(seen) = camera.look() {
+            let (r, g, _) = seen.at(500, 350);
+            // Before a new window has painted itself, DWM may show it in a neutral grey.
+            let there = seen.pixels[350 * seen.width + 500][3] == 255 && r != g;
+            if there && camera.time != last {
+                last = camera.time;
+                let at = (last - first).as_secs_f32();
+                list.push((at, (r as f32 - grey) / (RED.0 as f32 - grey)));
+            }
+        }
+        pump(Duration::from_millis(2));
+    }
+    list
+}
+
+/// Changes its look. That alone is no event for the program, but the move of another window is.
+fn activate(window: &TestWindow, other: &TestWindow, on: bool) {
+    set_look(window, false, on);
+    let (x, y, w, h) = place_of(other.hwnd);
+    other.place((x + 1, y, w, h));
+}
+
+#[test]
+fn colour_goes_and_comes_back_slowly() {
+    let _alone = alone();
+    let window = bare_window(RED, AT, FRAMED, NO_STYLE);
+    let other = TestWindow::new(GREEN, (900, 200, 50, 50));
+    for (way, _) in WAYS {
+        println!("with {way:?}");
+        set_look(&window, false, true);
+        let program = Program::with_looks(way);
+        let mut camera = Camera::on(&program);
+        wait_for(
+            || match watch(&mut camera, Duration::from_millis(50)).last() {
+                Some((_, colour)) if *colour > 0.98 => Ok(()),
+                seen => Err(format!("not drawn yet: {seen:?}")),
+            },
+        );
+        let mut between = 0;
+        // DWM draws only five frames a second while the display is off, and may miss it all.
+        for _ in 0..4 {
+            if between > 0 {
+                break;
+            }
+            // The last two turns come while the ones before them still go on.
+            for (on, time) in [
+                (false, 700),
+                (true, 700),
+                (false, 700),
+                (true, 60),
+                (false, 60),
+                (true, 700),
+            ] {
+                activate(&window, &other, on);
+                let seen = watch(&mut camera, Duration::from_millis(time));
+                println!("active {on}: {seen:.3?}");
+                for pair in seen.windows(2) {
+                    let ((t0, c0), (t1, c1)) = (pair[0], pair[1]);
+                    // A turn reaches the screen up to a frame late, and the change before it goes on.
+                    let time = t1 - t0 + 1.0 / refresh_rate() as f32;
+                    let most = STEEPEST * time / FADE * 100.0 * (1.0 - INACTIVE_COLOUR);
+                    assert!((c1 - c0).abs() <= most + 0.02, "a jump from {c0} to {c1}");
+                }
+                between += seen.iter().filter(|(_, c)| *c > 0.53 && *c < 0.97).count();
+                if time == 700 {
+                    let end = if on { 1.0 } else { INACTIVE_COLOUR };
+                    let last = seen.last().expect("nothing changed").1;
+                    assert!((last - end).abs() < 0.02, "ends at {last} instead of {end}");
+                }
+            }
+        }
+        assert!(between > 0, "never seen on its way");
+    }
+}
+
+#[test]
+fn a_new_window_starts_without_a_change_of_colour() {
+    let _alone = alone();
+    let program = Program::with_looks(&[]);
+    let mut camera = Camera::on(&program);
+    let mut seen = vec![];
+    // More than once, because a single one may come between two frames.
+    for _ in 0..6 {
+        let _window = bare_window(RED, AT, FRAMED, NO_STYLE);
+        seen.extend(watch(&mut camera, Duration::from_millis(500)));
+    }
+    assert!(!seen.is_empty());
+    let right = |(_, colour): &(f32, f32)| (colour - INACTIVE_COLOUR).abs() < 0.02;
+    assert!(seen.iter().all(right), "{seen:.3?}");
 }
