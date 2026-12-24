@@ -100,3 +100,31 @@ fn a_secret_window_has_no_shader() {
         });
     }
 }
+
+#[test]
+fn a_shader_of_windows_terminal_is_told_the_same() {
+    let _alone = alone();
+    let red = bare_window(RED, AT, FRAMED, WINDOW_EX_STYLE(0));
+    set_look(&red, false, true);
+    let file = ShaderFile::new("terminal", "");
+    let text = "
+        Texture2D shaderTexture;
+        SamplerState samplerState;
+        cbuffer PixelShaderSettings {
+            float  Time;
+            float  Scale;
+            float2 Resolution;
+            float4 Background;
+        };
+        float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET
+        {
+            if (pos.x < 100) return Background;
+            if (pos.x < 200) return shaderTexture.Sample(samplerState, tex).bgra;
+            return float4(Resolution / 400, Scale / 2, 1);
+        }";
+    std::fs::write(file.path(), text).unwrap();
+    let seen = seen(&["--no-glass", "--shader", file.path()]);
+    let colors = [350, 450, 600].map(|x| seen.at(x, 350));
+    let scale = (ideal::scale() / 2.0 * 255.0).round() as u8;
+    assert_eq!(colors, [(0, 0, 0), (20, 40, 200), (255, 191, scale)]);
+}

@@ -18,12 +18,12 @@ use windows::Win32::Graphics::Dxgi::*;
 use windows::Win32::System::Threading::WaitForSingleObject;
 use windows::core::*;
 
-/// In front of every file but one that declares a `cbuffer` itself. The slots and the first three fields are those
-/// of the pixel shaders of Windows Terminal.
+/// In front of every file but one that declares a `cbuffer` itself. The slots and the first four fields are those
+/// of the pixel shaders of Windows Terminal, whose files can be used as they are.
 const DECLARATIONS: &str = "
 Texture2D Picture : register(t0);
 SamplerState Smooth : register(s0);
-cbuffer Window : register(b0) { float Time; float Scale; float2 Size; float Active; float Dark; };
+cbuffer Window : register(b0) { float Time; float Scale; float2 Size; float4 Black; float Active; float Dark; };
 #line 1
 ";
 
@@ -502,6 +502,11 @@ impl Gpu {
             values.scale,
             w as f32,
             h as f32,
+            // The background in Windows Terminal: black.
+            0.0,
+            0.0,
+            0.0,
+            1.0,
             values.active as u8 as f32,
             values.dark as u8 as f32,
             0.0,
@@ -550,7 +555,7 @@ unsafe fn begin() -> Result<(ID3D11Device, ID3D11DeviceContext, Option<ID3D11Buf
         ..Default::default()
     };
     let buffer = D3D11_BUFFER_DESC {
-        ByteWidth: 32,
+        ByteWidth: 48,
         BindFlags: D3D11_BIND_CONSTANT_BUFFER.0 as u32,
         ..Default::default()
     };
