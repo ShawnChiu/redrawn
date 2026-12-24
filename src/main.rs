@@ -21,7 +21,7 @@ mod tree;
 use args::Args;
 use desktop::Dwm;
 use draw::{Painter, Wallpaper};
-use events::{CHANGED, Ears, URGENT};
+use events::{CHANGED, Ears, Signal, URGENT};
 use motion::Motion;
 use overlay::Overlay;
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
@@ -108,7 +108,7 @@ fn run(args: Args) -> Result<()> {
             // reading and committing happen at the start of a frame do they stay together. It
             // also keeps us from working more than once a frame.
             let start = Instant::now();
-            while !wait_for_frame() {
+            while !wait_for_frame(&URGENT) {
                 app.catch_up();
                 if start.elapsed() > POLL {
                     break; // One urgent thing after the other, but the rest may not wait for ever.
@@ -124,9 +124,9 @@ fn run(args: Args) -> Result<()> {
     Ok(())
 }
 
-/// True at the start of a frame, or after 100 ms without one. False as soon as something is urgent.
-fn wait_for_frame() -> bool {
-    let woken = unsafe { DCompositionWaitForCompositorClock(Some(&[URGENT.event()]), 100) };
+/// True at the start of a frame, or after 100 ms without one. False as soon as there is something urgent.
+fn wait_for_frame(urgent: &Signal) -> bool {
+    let woken = unsafe { DCompositionWaitForCompositorClock(Some(&[urgent.event()]), 100) };
     // Fails at once while the display is off. Then nobody sees when we draw, only how often.
     if woken > WAIT_OBJECT_0.0 + 1 && woken != WAIT_TIMEOUT.0 {
         std::thread::sleep(Duration::from_millis(16));

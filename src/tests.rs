@@ -1,6 +1,7 @@
 //! The parts that a whole program cannot be brought to do from outside. All windows are cloaked.
 use super::*;
 use capture::Capture;
+use shader::Shader;
 use std::ffi::c_void;
 use std::sync::{Arc, Mutex, MutexGuard};
 use windows::Win32::Graphics::Direct3D::*;
@@ -587,10 +588,10 @@ fn device() -> ID3D11Device {
     device.unwrap()
 }
 
-/// The colour of a pixel in a captured picture.
-fn pixel(device: &ID3D11Device, picture: &capture::Picture, x: i32, y: i32) -> [u8; 4] {
+/// The colour of a pixel.
+fn pixel(texture: &ID3D11Texture2D, x: i32, y: i32) -> [u8; 4] {
     unsafe {
-        let texture = picture.texture().unwrap();
+        let device = texture.GetDevice().unwrap();
         let mut desc = D3D11_TEXTURE2D_DESC::default();
         texture.GetDesc(&mut desc);
         let desc = D3D11_TEXTURE2D_DESC {
@@ -616,7 +617,7 @@ fn pixel(device: &ID3D11Device, picture: &capture::Picture, x: i32, y: i32) -> [
             bottom: top + 1,
             back: 1,
         };
-        context.CopySubresourceRegion(&copy, 0, 0, 0, 0, &texture, 0, Some(&part));
+        context.CopySubresourceRegion(&copy, 0, 0, 0, 0, texture, 0, Some(&part));
         let mut map = D3D11_MAPPED_SUBRESOURCE::default();
         context
             .Map(&copy, 0, D3D11_MAP_READ, 0, Some(&mut map))
@@ -627,11 +628,8 @@ fn pixel(device: &ID3D11Device, picture: &capture::Picture, x: i32, y: i32) -> [
     }
 }
 
-#[test]
-fn captures_the_last_picture_of_a_window() {
-    let _alone = alone();
-    let window = Test::window(WINDOW_EX_STYLE(0));
-    let fill = |color: u32| unsafe {
+fn fill(window: &Test, color: u32) {
+    unsafe {
         let dc = GetDC(Some(window.0));
         let brush = CreateSolidBrush(COLORREF(color));
         let mut all = RECT::default();
@@ -639,7 +637,14 @@ fn captures_the_last_picture_of_a_window() {
         FillRect(dc, &all, brush);
         let _ = DeleteObject(brush.into());
         ReleaseDC(Some(window.0), dc);
-    };
+    }
+}
+
+#[test]
+fn captures_the_last_picture_of_a_window() {
+    let _alone = alone();
+    let window = Test::window(WINDOW_EX_STYLE(0));
+    let fill = |color| fill(&window, color);
     let device = device();
     let told = Arc::new(AtomicU32::new(0));
     let tell = told.clone();
@@ -650,7 +655,7 @@ fn captures_the_last_picture_of_a_window() {
     let seen = || {
         let picture = capture.newest()?;
         let (w, h) = picture.size;
-        Some((w, h, pixel(&device, &picture, w - 2, h - 2)))
+        Some((w, h, pixel(&picture.texture().unwrap(), w - 2, h - 2)))
     };
     let expect = |wanted: (i32, i32, [u8; 4])| {
         let start = Instant::now();
@@ -706,4 +711,120 @@ fn a_capture_leaves_nothing_behind() {
     let (before, now) = (after(10), after(30));
     // Windows itself never gives back one for each window.
     assert!(now < before + 30 + 15, "{before} handles, and then {now}");
+}
+
+/// A file that is gone in the end.
+struct File(std::path::PathBuf);
+
+impl File {
+    fn new() -> Self {
+        let name = format!("desktop-stage-test-{}.hlsl", std::process::id());
+        Self(std::env::temp_dir().join(name))
+    }
+
+    fn write(&self, result: &str) {
+        let head = "float4 main(float4 at : SV_Position, float2 uv : TEXCOORD) : SV_Target";
+        std::fs::write(&self.0, format!("{head} {{ return {result}; }}")).unwrap();
+    }
+}
+
+impl Drop for File {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+#[test]
+fn a_window_goes_through_a_shader() {
+    let _alone = alone();
+    let (window, file) = (Test::window(WINDOW_EX_STYLE(0)), File::new());
+    let values = shader::Values {
+        scale: 1.25,
+        active: true,
+        dark: false,
+    };
+    fill(&window, 0x0000ff);
+    let before = FAILURES.load(Relaxed);
+    let shader = Shader::new(file.0.clone());
+    let shaded = shader.window(window.0, values);
+    // The size of what comes out, and the colour near the last corner.
+    let seen = || {
+        let output = shaded.output()?;
+        let (w, h) = output.size;
+        // The one that was shown last.
+        let texture = unsafe { output.chain.GetBuffer::<ID3D11Texture2D>(1) }.unwrap();
+        Some(((w, h), pixel(&texture, w - 2, h - 2)))
+    };
+    let expect = |wanted| {
+        let start = Instant::now();
+        while seen() != wanted {
+            assert!(
+                start.elapsed().as_secs() < 3,
+                "{:?}, not {wanted:?}",
+                seen()
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    let failed = |times: u32| {
+        let start = Instant::now();
+        while FAILURES.load(Relaxed) < before + times {
+            assert!(start.elapsed().as_secs() < 3, "nothing was said");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        std::thread::sleep(Duration::from_millis(600));
+        assert_eq!(FAILURES.load(Relaxed), before + times, "said once");
+    };
+    failed(1); // There is no file.
+    assert!(!shaded.is_coming() && seen().is_none());
+    file.write("Pictures[at.xy]");
+    failed(2);
+    assert!(seen().is_none());
+    // Red in BGRA is the third.
+    file.write("Picture[at.xy]");
+    expect(Some(((300, 200), [0, 0, 255, 255])));
+    file.write("Picture.Sample(Smooth, uv).bgra");
+    expect(Some(((300, 200), [255, 0, 0, 255])));
+    fill(&window, 0x00ff00);
+    expect(Some(((300, 200), [0, 255, 0, 255])));
+    let first = shaded.output().unwrap().number;
+    file.write("float4(Scale / 5, Active, Dark, 1) * (at.x == Size.x - 1.5 && abs(uv.y * Size.y - at.y) < 0.1)");
+    expect(Some(((300, 200), [0, 255, 64, 255])));
+    shaded.tell(shader::Values {
+        active: false,
+        dark: true,
+        ..values
+    });
+    expect(Some(((300, 200), [255, 0, 64, 255])));
+    file.write("nothing");
+    failed(3);
+    assert_eq!(
+        shaded.output().unwrap().number,
+        first,
+        "the last good one stays"
+    );
+    file.write("Picture.Sample(Smooth, uv)");
+    for (i, (w, h)) in [(800, 600), (310, 610), (290, 100)].into_iter().enumerate() {
+        let flags = SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE;
+        unsafe { SetWindowPos(window.0, None, 0, 0, w, h, flags).unwrap() };
+        fill(&window, 0x102030 + i as u32);
+        expect(Some(((w, h), [0x10, 0x20, 0x30 + i as u8, 255])));
+        assert_ne!(shaded.output().unwrap().number, first);
+    }
+    // At rest nothing is drawn, unless the shader goes by the time.
+    let count = || unsafe {
+        shaded
+            .output()
+            .unwrap()
+            .chain
+            .GetLastPresentCount()
+            .unwrap()
+    };
+    std::thread::sleep(Duration::from_millis(100));
+    let still = count();
+    std::thread::sleep(Duration::from_millis(400));
+    assert_eq!(count(), still);
+    file.write("frac(Time)");
+    std::thread::sleep(Duration::from_millis(700));
+    assert!(count() > still + 15, "only {} pictures", count() - still);
 }

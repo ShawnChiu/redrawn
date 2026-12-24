@@ -29,7 +29,7 @@ struct Running {
 }
 
 /// Of the visible part of a window. Windows has one buffer less as long as somebody has it.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub struct Picture {
     frame: Direct3D11CaptureFrame,
     /// What is in use of the texture, from its top left corner.

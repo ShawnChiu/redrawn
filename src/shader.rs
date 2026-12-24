@@ -1,8 +1,18 @@
 //! An HLSL file of the user's, through which the picture of a window goes before it is shown.
-use std::path::Path;
+use crate::capture::{Capture, Picture};
+use crate::events::{CHANGED, Signal};
+use crate::{complain, wait_for_frame};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::SeqCst};
+use std::sync::{Arc, Mutex, Weak};
+use std::time::{Duration, Instant, SystemTime};
+use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Direct3D::Fxc::*;
 use windows::Win32::Graphics::Direct3D::*;
 use windows::Win32::Graphics::Direct3D11::*;
+use windows::Win32::Graphics::Dxgi::Common::*;
+use windows::Win32::Graphics::Dxgi::*;
+use windows::Win32::System::Threading::WaitForSingleObject;
 use windows::core::*;
 
 /// In front of every file but one that declares a `cbuffer` itself. The slots and the first three fields are those
@@ -14,6 +24,466 @@ cbuffer Window : register(b0) { float Time; float Scale; float2 Size; float Acti
 #line 1
 ";
 
+/// One triangle that covers everything.
+const CORNERS: &str = "
+void main(uint i : SV_VertexID, out float4 at : SV_Position, out float2 uv : TEXCOORD)
+{
+    uv = float2((i << 1) & 2, i & 2);
+    at = float4(uv * float2(2, -2) + float2(-1, 1), 0, 1);
+}";
+
+/// How long a window is held back until its first picture has gone through the shader.
+const PATIENCE: Duration = Duration::from_millis(500);
+const EVERY_FRAME: Duration = Duration::from_millis(1);
+/// How often to see whether the file has changed, in milliseconds.
+const LOOK_AT_FILE: u32 = 250;
+
+/// One file, and the windows that go through it. It has a thread and a graphics device of its own, so that the worst
+/// that a shader can do is to lose them.
+pub struct Shader(Arc<Shared>);
+
+struct Shared {
+    file: PathBuf,
+    /// Something is new for the thread.
+    wake: Signal,
+    /// Those that it has not taken over yet.
+    new: Mutex<Vec<Weak<Shaded>>>,
+    /// The windows are to be drawn as without it.
+    broken: AtomicBool,
+    over: AtomicBool,
+}
+
+/// A window that goes through a shader, as long as somebody has it.
+pub struct Shaded {
+    hwnd: isize,
+    since: Instant,
+    shader: Arc<Shared>,
+    values: Mutex<Values>,
+    output: Mutex<Option<Output>>,
+}
+
+/// What a shader is told about a window besides its picture.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Values {
+    pub scale: f32,
+    pub active: bool,
+    pub dark: bool,
+}
+
+/// What came out of the shader. Another size has another one, which already shows its first picture. So whoever puts
+/// it on the stage can change all that goes by the size at the same time.
+#[derive(Clone)]
+pub struct Output {
+    pub chain: IDXGISwapChain1,
+    pub size: (i32, i32),
+    /// Never the same for two of them, and never 0.
+    pub number: u32,
+}
+
+impl Shader {
+    pub fn new(file: PathBuf) -> Self {
+        let shared = Arc::new(Shared {
+            file,
+            wake: Signal::new(true),
+            new: Mutex::default(),
+            broken: AtomicBool::new(false),
+            over: AtomicBool::new(false),
+        });
+        let worker = Worker {
+            shared: shared.clone(),
+            stamp: None,
+            said: String::new(),
+            gpu: None,
+            jobs: vec![],
+        };
+        std::thread::spawn(move || worker.run());
+        Self(shared)
+    }
+
+    pub fn window(&self, hwnd: HWND, values: Values) -> Arc<Shaded> {
+        let new = Arc::new(Shaded {
+            hwnd: hwnd.0 as isize,
+            since: Instant::now(),
+            shader: self.0.clone(),
+            values: Mutex::new(values),
+            output: Mutex::default(),
+        });
+        self.0.new.lock().unwrap().push(Arc::downgrade(&new));
+        self.0.wake.set();
+        new
+    }
+}
+
+impl Drop for Shader {
+    fn drop(&mut self) {
+        self.0.over.store(true, SeqCst);
+        self.0.wake.set();
+    }
+}
+
+impl Shaded {
+    pub fn output(&self) -> Option<Output> {
+        self.output.lock().unwrap().clone()
+    }
+
+    /// Is it worth waiting for the first output?
+    pub fn is_coming(&self) -> bool {
+        !self.shader.broken.load(SeqCst) && self.since.elapsed() < PATIENCE
+    }
+
+    pub fn tell(&self, values: Values) {
+        if std::mem::replace(&mut *self.values.lock().unwrap(), values) != values {
+            self.shader.wake.set();
+        }
+    }
+
+    fn put(&self, output: Option<Output>) {
+        *self.output.lock().unwrap() = output;
+        CHANGED.set();
+    }
+}
+
+/// Lives on the thread of a shader, with all that belongs to its device.
+struct Worker {
+    shared: Arc<Shared>,
+    /// When the file had been changed that was read last.
+    stamp: Option<SystemTime>,
+    said: String,
+    gpu: Option<Gpu>,
+    jobs: Vec<Job>,
+}
+
+struct Job {
+    window: Weak<Shaded>,
+    /// This and all below is of the present device.
+    capture: Option<Capture>,
+    canvas: Option<Canvas>,
+    drawn: Option<(Picture, Values)>,
+}
+
+struct Gpu {
+    device: ID3D11Device,
+    context: ID3D11DeviceContext,
+    values: Option<ID3D11Buffer>,
+    shader: ID3D11PixelShader,
+    uses_time: bool,
+    loaded: Instant,
+}
+
+/// For pictures of one size.
+struct Canvas {
+    output: Output,
+    /// The captured one is larger than what is in use of it.
+    picture: ID3D11Texture2D,
+    from: Option<ID3D11ShaderResourceView>,
+    to: Option<ID3D11RenderTargetView>,
+}
+
+impl Worker {
+    fn run(mut self) {
+        loop {
+            let uses_time = self.gpu.as_ref().is_some_and(|gpu| gpu.uses_time);
+            // A new picture never waits for the next frame.
+            let frame = if uses_time && !self.jobs.is_empty() {
+                wait_for_frame(&self.shared.wake)
+            } else {
+                unsafe { WaitForSingleObject(self.shared.wake.event(), LOOK_AT_FILE) };
+                false
+            };
+            self.shared.wake.clear();
+            if self.shared.over.load(SeqCst) {
+                return;
+            }
+            let again = self.load() || frame;
+            let new = std::mem::take(&mut *self.shared.new.lock().unwrap());
+            self.jobs.extend(new.into_iter().map(|window| Job {
+                window,
+                capture: None,
+                canvas: None,
+                drawn: None,
+            }));
+            self.jobs.retain(|job| job.window.strong_count() > 0);
+            if let Err(e) = self.draw(again) {
+                self.complain(format!("{}: {e}", self.shared.file.display()));
+                self.gpu = None;
+                self.give_up();
+            }
+        }
+    }
+
+    /// Fails when nothing can be drawn any more.
+    fn draw(&mut self, again: bool) -> Result<()> {
+        let Some(gpu) = &self.gpu else {
+            return Ok(());
+        };
+        let mut said = None;
+        for job in &mut self.jobs {
+            if let Err(e) = job.draw(gpu, &self.shared, again) {
+                unsafe { gpu.device.GetDeviceRemovedReason()? };
+                job.forget();
+                said = Some(e);
+            }
+        }
+        if let Some(e) = said {
+            self.complain(format!("cannot draw a window through a shader: {e}"));
+        }
+        Ok(())
+    }
+
+    /// Reads the file if it has changed. If the new one is no good, the last good one stays. True when there is
+    /// another one.
+    fn load(&mut self) -> bool {
+        let stamp = std::fs::metadata(&self.shared.file).and_then(|m| m.modified());
+        let stamp = stamp.ok();
+        // One that is just being replaced may be missing for a moment.
+        if self.stamp.is_some() && (stamp == self.stamp || stamp.is_none()) {
+            return false;
+        }
+        let name = self.shared.file.display().to_string();
+        let new = std::fs::read(&self.shared.file).map_err(|e| format!("{name}: {e}"));
+        let new = new.and_then(|source| {
+            self.stamp = stamp;
+            let compiled = Compiled::new(&source, &name)?;
+            let gpu = Gpu::new(&compiled, self.gpu.as_ref());
+            gpu.map_err(|e| format!("{name}: {e}"))
+        });
+        let error = match new {
+            Ok(gpu) => {
+                self.gpu = Some(gpu);
+                self.said.clear();
+                self.shared.broken.store(false, SeqCst);
+                return true;
+            }
+            Err(e) => e,
+        };
+        self.complain(error);
+        if self.gpu.is_none() {
+            self.give_up();
+        }
+        false
+    }
+
+    /// Until there is another file.
+    fn give_up(&mut self) {
+        self.jobs.iter_mut().for_each(Job::forget);
+        self.shared.broken.store(true, SeqCst);
+        CHANGED.set();
+    }
+
+    /// The same only once.
+    fn complain(&mut self, text: String) {
+        if text != self.said {
+            complain(&text);
+            self.said = text;
+        }
+    }
+}
+
+impl Job {
+    fn draw(&mut self, gpu: &Gpu, shared: &Arc<Shared>, again: bool) -> Result<()> {
+        let Some(window) = self.window.upgrade() else {
+            return Ok(());
+        };
+        let capture = self.capture.get_or_insert_with(|| {
+            let (shared, hwnd) = (shared.clone(), HWND(window.hwnd as _));
+            Capture::new(&gpu.device, hwnd, EVERY_FRAME, move || shared.wake.set())
+        });
+        let Some(picture) = capture.newest() else {
+            return Ok(());
+        };
+        let now = (picture, *window.values.lock().unwrap());
+        if !again && self.drawn.as_ref() == Some(&now) {
+            return Ok(());
+        }
+        let is_same_size = |c: &Canvas| c.output.size == now.0.size;
+        if self.canvas.as_ref().is_some_and(is_same_size)
+            && let Some(canvas) = &self.canvas
+        {
+            gpu.draw(canvas, &now)?;
+        } else {
+            let canvas = self.canvas.insert(Canvas::new(&gpu.device, now.0.size)?);
+            gpu.draw(canvas, &now)?;
+            window.put(Some(canvas.output.clone()));
+        }
+        self.drawn = Some(now);
+        Ok(())
+    }
+
+    /// The window is drawn as without a shader.
+    fn forget(&mut self) {
+        (self.capture, self.canvas, self.drawn) = (None, None, None);
+        if let Some(window) = self.window.upgrade() {
+            window.put(None);
+        }
+    }
+}
+
+impl Gpu {
+    /// On the device of the one before, if there is one.
+    fn new(compiled: &Compiled, before: Option<&Self>) -> Result<Self> {
+        unsafe {
+            let (device, context, values) = match before {
+                Some(b) => (b.device.clone(), b.context.clone(), b.values.clone()),
+                None => begin()?,
+            };
+            let mut shader = None;
+            device.CreatePixelShader(bytes(&compiled.code), None, Some(&mut shader))?;
+            Ok(Self {
+                device,
+                context,
+                values,
+                shader: shader.ok_or(Error::empty())?,
+                uses_time: compiled.uses_time,
+                loaded: Instant::now(),
+            })
+        }
+    }
+
+    fn draw(&self, canvas: &Canvas, (picture, values): &(Picture, Values)) -> Result<()> {
+        let (w, h) = picture.size;
+        let numbers = [
+            self.loaded.elapsed().as_secs_f32(),
+            values.scale,
+            w as f32,
+            h as f32,
+            values.active as u8 as f32,
+            values.dark as u8 as f32,
+            0.0,
+            0.0,
+        ];
+        let part = D3D11_BOX {
+            right: w as u32,
+            bottom: h as u32,
+            back: 1,
+            ..Default::default()
+        };
+        let all = D3D11_VIEWPORT {
+            Width: w as f32,
+            Height: h as f32,
+            MaxDepth: 1.0,
+            ..Default::default()
+        };
+        let context = &self.context;
+        unsafe {
+            let from = picture.texture()?;
+            context.CopySubresourceRegion(&canvas.picture, 0, 0, 0, 0, &from, 0, Some(&part));
+            if let Some(buffer) = &self.values {
+                context.UpdateSubresource(buffer, 0, None, numbers.as_ptr().cast(), 0, 0);
+            }
+            // It has to be bound again after each `Present`.
+            context.OMSetRenderTargets(Some(std::slice::from_ref(&canvas.to)), None);
+            context.RSSetViewports(Some(&[all]));
+            context.PSSetShader(&self.shader, None);
+            context.PSSetShaderResources(0, Some(std::slice::from_ref(&canvas.from)));
+            context.Draw(3, 0);
+            canvas.output.chain.Present(0, DXGI_PRESENT(0)).ok()
+        }
+    }
+}
+
+/// A device, all set for drawing but for the shader, and the buffer for `Window`.
+unsafe fn begin() -> Result<(ID3D11Device, ID3D11DeviceContext, Option<ID3D11Buffer>)> {
+    let (mut device, mut context) = (None, None);
+    let (mut corners, mut smooth, mut values) = (None, None, None);
+    let sampler = D3D11_SAMPLER_DESC {
+        Filter: D3D11_FILTER_MIN_MAG_MIP_LINEAR,
+        AddressU: D3D11_TEXTURE_ADDRESS_CLAMP,
+        AddressV: D3D11_TEXTURE_ADDRESS_CLAMP,
+        AddressW: D3D11_TEXTURE_ADDRESS_CLAMP,
+        MaxLOD: f32::MAX,
+        ..Default::default()
+    };
+    let buffer = D3D11_BUFFER_DESC {
+        ByteWidth: 32,
+        BindFlags: D3D11_BIND_CONSTANT_BUFFER.0 as u32,
+        ..Default::default()
+    };
+    unsafe {
+        D3D11CreateDevice(
+            None,
+            D3D_DRIVER_TYPE_HARDWARE,
+            HMODULE::default(),
+            D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+            None,
+            D3D11_SDK_VERSION,
+            Some(&mut device),
+            None,
+            Some(&mut context),
+        )?;
+        let device: ID3D11Device = device.ok_or(Error::empty())?;
+        let context: ID3D11DeviceContext = context.ok_or(Error::empty())?;
+        // The capture uses it as well, on threads of Windows.
+        let _ = context
+            .cast::<ID3D11Multithread>()?
+            .SetMultithreadProtected(true);
+        let code = compile(CORNERS, "corners", s!("vs_5_0"));
+        let code = code.map_err(|e| Error::new(E_FAIL, e))?;
+        device.CreateVertexShader(bytes(&code), None, Some(&mut corners))?;
+        device.CreateSamplerState(&sampler, Some(&mut smooth))?;
+        device.CreateBuffer(&buffer, None, Some(&mut values))?;
+        context.IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        context.VSSetShader(corners.as_ref(), None);
+        context.PSSetSamplers(0, Some(&[smooth]));
+        context.PSSetConstantBuffers(0, Some(std::slice::from_ref(&values)));
+        Ok((device, context, values))
+    }
+}
+
+impl Canvas {
+    fn new(device: &ID3D11Device, size: (i32, i32)) -> Result<Self> {
+        static LAST: AtomicU32 = AtomicU32::new(0);
+        let (w, h) = (size.0 as u32, size.1 as u32);
+        let one = DXGI_SAMPLE_DESC {
+            Count: 1,
+            Quality: 0,
+        };
+        let format = DXGI_FORMAT_B8G8R8A8_UNORM;
+        let chain = DXGI_SWAP_CHAIN_DESC1 {
+            Width: w,
+            Height: h,
+            Format: format,
+            SampleDesc: one,
+            BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
+            BufferCount: 2,
+            Scaling: DXGI_SCALING_STRETCH,
+            SwapEffect: DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL,
+            AlphaMode: DXGI_ALPHA_MODE_PREMULTIPLIED,
+            ..Default::default()
+        };
+        let texture = D3D11_TEXTURE2D_DESC {
+            Width: w,
+            Height: h,
+            MipLevels: 1,
+            ArraySize: 1,
+            Format: format,
+            SampleDesc: one,
+            BindFlags: D3D11_BIND_SHADER_RESOURCE.0 as u32,
+            ..Default::default()
+        };
+        let (mut picture, mut from, mut to) = (None, None, None);
+        unsafe {
+            let factory: IDXGIFactory2 = device.cast::<IDXGIDevice>()?.GetAdapter()?.GetParent()?;
+            let chain = factory.CreateSwapChainForComposition(device, &chain, None)?;
+            let back: ID3D11Texture2D = chain.GetBuffer(0)?;
+            device.CreateRenderTargetView(&back, None, Some(&mut to))?;
+            device.CreateTexture2D(&texture, None, Some(&mut picture))?;
+            let picture = picture.ok_or(Error::empty())?;
+            device.CreateShaderResourceView(&picture, None, Some(&mut from))?;
+            let number = LAST.fetch_add(1, SeqCst) + 1;
+            Ok(Self {
+                output: Output {
+                    chain,
+                    size,
+                    number,
+                },
+                picture,
+                from,
+                to,
+            })
+        }
+    }
+}
+
 /// Compiled from a file, for any device.
 struct Compiled {
     code: ID3DBlob,
@@ -21,20 +491,20 @@ struct Compiled {
     uses_time: bool,
 }
 
-/// The error says where in the file, and what.
-fn read(file: &Path) -> std::result::Result<Compiled, String> {
-    let name = file.display().to_string();
-    let source = std::fs::read(file).map_err(|e| format!("{name}: {e}"))?;
-    let source = String::from_utf8_lossy(&source);
-    let source = source.trim_start_matches('\u{feff}');
-    let before = if source.contains("cbuffer") {
-        ""
-    } else {
-        DECLARATIONS
-    };
-    let code = compile(&format!("{before}{source}"), &name, s!("ps_5_0"))?;
-    let uses_time = uses_time(&code).map_err(|e| format!("{name}: {e}"))?;
-    Ok(Compiled { code, uses_time })
+impl Compiled {
+    /// The error says where in the file, and what.
+    fn new(source: &[u8], name: &str) -> std::result::Result<Self, String> {
+        let source = String::from_utf8_lossy(source);
+        let source = source.trim_start_matches('\u{feff}');
+        let before = if source.contains("cbuffer") {
+            ""
+        } else {
+            DECLARATIONS
+        };
+        let code = compile(&format!("{before}{source}"), name, s!("ps_5_0"))?;
+        let uses_time = uses_time(&code).map_err(|e| format!("{name}: {e}"))?;
+        Ok(Self { code, uses_time })
+    }
 }
 
 fn compile(source: &str, name: &str, target: PCSTR) -> std::result::Result<ID3DBlob, String> {
@@ -98,14 +568,8 @@ fn uses_time(code: &ID3DBlob) -> Result<bool> {
 mod tests {
     use super::*;
 
-    /// What becomes of a file with this in it.
     fn read(name: &str, source: &str) -> std::result::Result<Compiled, String> {
-        let name = format!("desktop-stage-{}-{name}.hlsl", std::process::id());
-        let file = std::env::temp_dir().join(name);
-        std::fs::write(&file, source).unwrap();
-        let read = super::read(&file);
-        std::fs::remove_file(&file).unwrap();
-        read
+        Compiled::new(source.as_bytes(), &format!("{name}.hlsl"))
     }
 
     fn body(text: &str) -> String {
@@ -148,8 +612,6 @@ mod tests {
                 "{error}"
             );
         }
-        let error = super::read(Path::new("no such file.hlsl")).err().unwrap();
-        assert!(error.starts_with("no such file.hlsl: "), "{error}");
     }
 
     /// In the form of those of Windows Terminal, which bring their own declarations.

@@ -40,7 +40,7 @@ pub struct Signal {
 }
 
 impl Signal {
-    const fn new(on: bool) -> Self {
+    pub const fn new(on: bool) -> Self {
         Self {
             on: AtomicBool::new(on),
             event: OnceLock::new(),
@@ -66,6 +66,14 @@ impl Signal {
     pub fn event(&self) -> HANDLE {
         let new = || unsafe { CreateEventW(None, false, false, None) }.expect("an event");
         HANDLE(*self.event.get_or_init(|| new().0 as usize) as _)
+    }
+}
+
+impl Drop for Signal {
+    fn drop(&mut self) {
+        if let Some(event) = self.event.get() {
+            let _ = unsafe { CloseHandle(HANDLE(*event as _)) };
+        }
     }
 }
 
