@@ -35,8 +35,10 @@ void main(uint i : SV_VertexID, out float4 at : SV_Position, out float2 uv : TEX
 /// How long a window is held back until its first picture has gone through the shader.
 const PATIENCE: Duration = Duration::from_millis(500);
 const EVERY_FRAME: Duration = Duration::from_millis(1);
-/// How often to see whether the file has changed, in milliseconds.
-const LOOK_AT_FILE: u32 = 250;
+/// How often to see whether the file has changed.
+const LOOK_AT_FILE: Duration = Duration::from_millis(250);
+/// How long to wait for a picture of a window that has grown in which all of it is filled.
+const FILL: Duration = Duration::from_millis(40);
 
 /// One file, and the windows that go through it. It has a thread and a graphics device of its own, so that the worst
 /// that a shader can do is to lose them.
@@ -158,7 +160,10 @@ struct Job {
     /// This and all below is of the present device.
     capture: Option<Capture>,
     canvas: Option<Canvas>,
-    drawn: Option<(Picture, Values)>,
+    /// With its size, which is not always that of the picture.
+    drawn: Option<(Picture, Values, (i32, i32))>,
+    /// When the picture came.
+    since: Instant,
 }
 
 struct Gpu {
@@ -187,7 +192,11 @@ impl Worker {
             let frame = if uses_time && !self.jobs.is_empty() {
                 wait_for_frame(&self.shared.wake)
             } else {
-                unsafe { WaitForSingleObject(self.shared.wake.event(), LOOK_AT_FILE) };
+                let part = |job: &Job| job.drawn.as_ref().is_some_and(|d| d.0.size != d.2);
+                let any = self.jobs.iter().any(part);
+                let time = if any { FILL } else { LOOK_AT_FILE };
+                let time = time.as_millis() as u32;
+                unsafe { WaitForSingleObject(self.shared.wake.event(), time) };
                 false
             };
             self.shared.wake.clear();
@@ -201,6 +210,7 @@ impl Worker {
                 capture: None,
                 canvas: None,
                 drawn: None,
+                since: Instant::now(),
             }));
             self.jobs.retain(|job| job.window.strong_count() > 0);
             if let Err(e) = self.draw(again) {
@@ -291,18 +301,26 @@ impl Job {
         let Some(picture) = capture.newest() else {
             return Ok(());
         };
-        let now = (picture, *window.values.lock().unwrap());
+        if self.drawn.as_ref().is_none_or(|d| d.0 != picture) {
+            self.since = Instant::now();
+        }
+        let size = if self.since.elapsed() < FILL {
+            picture.filled
+        } else {
+            picture.size
+        };
+        let now = (picture, *window.values.lock().unwrap(), size);
         if !again && self.drawn.as_ref() == Some(&now) {
             return Ok(());
         }
-        let is_same_size = |c: &Canvas| c.output.size == now.0.size;
+        let is_same_size = |c: &Canvas| c.output.size == size;
         if self.canvas.as_ref().is_some_and(is_same_size)
             && let Some(canvas) = &self.canvas
         {
-            gpu.draw(canvas, &now)?;
+            gpu.draw(canvas, &now.0, now.1)?;
         } else {
-            let canvas = self.canvas.insert(Canvas::new(&gpu.device, now.0.size)?);
-            gpu.draw(canvas, &now)?;
+            let canvas = self.canvas.insert(Canvas::new(&gpu.device, size)?);
+            gpu.draw(canvas, &now.0, now.1)?;
             window.put(Some(canvas.output.clone()));
         }
         self.drawn = Some(now);
@@ -339,8 +357,8 @@ impl Gpu {
         }
     }
 
-    fn draw(&self, canvas: &Canvas, (picture, values): &(Picture, Values)) -> Result<()> {
-        let (w, h) = picture.size;
+    fn draw(&self, canvas: &Canvas, picture: &Picture, values: Values) -> Result<()> {
+        let (w, h) = canvas.output.size;
         let numbers = [
             self.loaded.elapsed().as_secs_f32(),
             values.scale,

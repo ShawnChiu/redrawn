@@ -34,6 +34,8 @@ pub struct Picture {
     frame: Direct3D11CaptureFrame,
     /// What is in use of the texture, from its top left corner.
     pub size: (i32, i32),
+    /// Of a window that has just grown, the rest may still be empty. Windows tells the new size one picture too early.
+    pub filled: (i32, i32),
 }
 
 impl Capture {
@@ -136,12 +138,14 @@ fn start(
                 break;
             };
             let size = frame.ContentSize()?;
-            let picture = Picture {
-                frame,
-                size: (size.Width.min(room.Width), size.Height.min(room.Height)),
-            };
+            let all = (size.Width.min(room.Width), size.Height.min(room.Height));
             let mut now = state.lock().unwrap();
-            now.newest = Some(picture);
+            let before = now.newest.as_ref().map_or(all, |p| p.size);
+            now.newest = Some(Picture {
+                frame,
+                size: all,
+                filled: (all.0.min(before.0), all.1.min(before.1)),
+            });
             let tell = now.tell.clone();
             drop(now);
             tell();
