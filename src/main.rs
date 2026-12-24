@@ -137,6 +137,10 @@ fn watchdog() {
     loop {
         std::thread::sleep(WATCHDOG_TICK);
         if SILENT.fetch_add(1, Relaxed) >= WATCHDOG_TICKS {
+            // From another thread: the main one may be stuck while it writes there itself.
+            let say = || eprintln!("desktop-stage stopped: its main thread was stuck for 3 s");
+            let _ = std::thread::Builder::new().spawn(say);
+            std::thread::sleep(Duration::from_millis(100));
             unsafe {
                 let _ = TerminateProcess(GetCurrentProcess(), 3);
             }

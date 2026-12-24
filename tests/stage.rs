@@ -563,4 +563,6 @@ fn the_watchdog_ends_a_stuck_program() {
     println!("ended after {:?}", start.elapsed());
     assert_eq!(code.code(), Some(3));
     assert!(windows_of(program.child.id()).is_empty());
+    let (_, text) = program.finish();
+    assert!(text.contains("was stuck"), "it said: {text}");
 }
