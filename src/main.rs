@@ -11,6 +11,7 @@ mod glass;
 mod look;
 mod motion;
 mod overlay;
+mod settings;
 mod shader;
 mod shadow;
 #[cfg(test)]
@@ -23,6 +24,7 @@ use draw::{Painter, Wallpaper};
 use events::{CHANGED, Ears, Signal, URGENT};
 use motion::Motion;
 use overlay::Overlay;
+use settings::Settings;
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::*;
@@ -160,6 +162,7 @@ fn watchdog() {
 
 struct App {
     args: Args,
+    settings: Settings,
     on: bool,
     ears: Option<Ears>,
     dwm: Option<Dwm>,
@@ -181,8 +184,10 @@ struct App {
 impl App {
     fn new(args: Args) -> Result<Self> {
         let overlay = Overlay::new(desktop::monitor()?, args.cloak)?;
-        let painter = Painter::new(overlay.stage, &args)?;
+        let settings = Settings::new(&args);
+        let painter = Painter::new(overlay.stage, &args, &settings)?;
         Ok(Self {
+            settings,
             on: true,
             ears: Some(Ears::new(args.only_pid)),
             dwm: Dwm::find(),
@@ -343,10 +348,15 @@ impl App {
         };
         let painter = match &mut self.painter {
             Some(painter) => painter,
-            none => none.insert(Painter::new(self.overlay.stage, &self.args)?),
+            none => none.insert(Painter::new(
+                self.overlay.stage,
+                &self.args,
+                &self.settings,
+            )?),
         };
         painter.check_device()?;
-        let mut windows = desktop::to_draw(below, progman, only_pid, self.args.plain);
+        let look = |_| (!self.args.plain).then_some(self.settings.look);
+        let mut windows = desktop::to_draw(below, progman, only_pid, look);
         let places = windows.iter().map(|w| (w.hwnd, (w.rect, w.frame)));
         events::set_drawn(places.chain([(progman, Default::default())]));
         // Nobody has heard of one that was new and went before that.

@@ -7,6 +7,7 @@ use crate::events::CHANGED;
 use crate::glass::{Glass, Pane};
 use crate::look::Look;
 use crate::overlay::size;
+use crate::settings::Settings;
 use crate::shader::{Output, Shaded, Shaders};
 use crate::shadow::{Kind, Shadows, WindowShadow};
 use crate::tree::{Outer, Tree};
@@ -76,6 +77,8 @@ pub struct Painter {
     pub dresser: Dresser,
     /// None when windows are to be opaque. Takes the InteropCompositor.
     glass: Option<Glass>,
+    /// Whether any window lets something through. If not, there need be no wallpaper on the stage.
+    see_through: bool,
     /// Whether only the wallpaper shows through, without the windows in between.
     xray: bool,
     /// Whether windows are seen closing, for which a picture of each has to be at hand.
@@ -200,7 +203,7 @@ impl Drop for Thumbnail {
 }
 
 impl Painter {
-    pub fn new(stage: HWND, args: &Args) -> Result<Self> {
+    pub fn new(stage: HWND, args: &Args, settings: &Settings) -> Result<Self> {
         unsafe {
             let mut device = None;
             D3D11CreateDevice(
@@ -257,6 +260,7 @@ impl Painter {
                 refused: None,
                 mark,
                 glass: glass.map(Glass::new),
+                see_through: settings.see_through(),
                 xray: args.xray,
                 closing: !args.no_motion,
                 shaders: Shaders::new(&args.shaders),
@@ -303,7 +307,7 @@ impl Painter {
     /// Puts the wallpaper on the stage, if there is to be one. `desktop` is the place of its
     /// window, which covers all monitors.
     pub fn draw_wallpaper(&mut self, progman: HWND, desktop: &RECT, monitor: &RECT) -> Result<()> {
-        if self.glass.is_none() {
+        if self.glass.is_none() || !self.see_through {
             return Ok(());
         }
         let place = RECT {
@@ -431,6 +435,7 @@ impl Painter {
                 }
             }
             if self.glass.is_some()
+                && self.see_through
                 && let Some(wallpaper) = self.shaders.wallpaper(progman)
                 && wallpaper.output().is_none()
                 && wallpaper.is_coming()

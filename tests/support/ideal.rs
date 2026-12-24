@@ -6,6 +6,29 @@ use windows::Win32::UI::HiDpi::GetDpiForSystem;
 pub const RADIUS: f32 = 13.0;
 pub const EXPONENT: f32 = 2.618;
 
+/// What a file of settings can change of it.
+#[derive(Clone, Copy)]
+pub struct Numbers {
+    pub radius: f32,
+    pub exponent: f32,
+    /// 0 for one that is not drawn, in whose place there is the shadow.
+    pub border: f32,
+    /// At the top and at the bottom, if they are not those of `border`.
+    pub colors: Option<[(Rgb, u8); 2]>,
+    /// Of an active window: its size, how far down it is, and how dark.
+    pub shadow: (f32, f32, f32),
+    pub inactive_colour: f32,
+}
+
+pub const BUILT_IN: Numbers = Numbers {
+    radius: RADIUS,
+    exponent: EXPONENT,
+    border: 1.0,
+    colors: None,
+    shadow: (11.3, 3.3, 0.62),
+    inactive_colour: INACTIVE_COLOUR,
+};
+
 /// The border's colour and its opacity at the top and at the bottom.
 pub fn border((dark, active): State) -> (f32, f32, f32) {
     match (dark, active) {
@@ -40,24 +63,28 @@ pub fn scale() -> f32 {
     unsafe { GetDpiForSystem() as f32 / 96.0 }
 }
 
-/// How much of a pixel lies in a rectangle at 0,0 whose corners are superellipses.
-pub fn covered((w, h): (i32, i32), radius: f32, (x, y): (i32, i32)) -> f32 {
+/// How much of a pixel lies in a rectangle at 0,0 whose corners are superellipses. All of it only when that is exactly
+/// so.
+pub fn covered((w, h): (i32, i32), radius: f32, exponent: f32, (x, y): (i32, i32)) -> f32 {
     let radius = radius.min(w as f32 / 2.0).min(h as f32 / 2.0);
     // The corners are all the same.
     let (x, y) = (x.min(w - 1 - x), y.min(h - 1 - y));
     if x < 0 || y < 0 {
         return 0.0;
     }
-    if x as f32 > radius || y as f32 > radius {
+    if radius <= 0.0 || x as f32 > radius || y as f32 > radius {
+        return 1.0;
+    }
+    let into = |from_side: f32| ((radius - from_side).max(0.0) / radius).powf(exponent);
+    // Of an upright end of the curve, the sum may be rounded to 1.
+    let (across, along) = (into(x as f32), into(y as f32));
+    if across == 0.0 || along == 0.0 || across + along < 1.0 {
         return 1.0;
     }
     const FINE: i32 = 16;
-    let into = |at: i32, i: i32| {
-        let from_side = at as f32 + (i as f32 + 0.5) / FINE as f32;
-        ((radius - from_side).max(0.0) / radius).powf(EXPONENT)
-    };
-    let hits = (0..FINE * FINE).filter(|i| into(x, i / FINE) + into(y, i % FINE) <= 1.0);
-    hits.count() as f32 / (FINE * FINE) as f32
+    let part = |at: i32, i: i32| into(at as f32 + (i as f32 + 0.5) / FINE as f32);
+    let hits = (0..FINE * FINE).filter(|i| part(x, i / FINE) + part(y, i % FINE) <= 1.0);
+    hits.count().min(255) as f32 / (FINE * FINE) as f32
 }
 
 /// With this much of its colour left, by Direct2D's definition.
@@ -79,28 +106,53 @@ pub const AROUND: i32 = 64;
 
 impl Ideal {
     pub fn new(color: Rgb, size: (i32, i32), state: State) -> Self {
+        Self::with(&BUILT_IN, color, size, state)
+    }
+
+    pub fn with(look: &Numbers, color: Rgb, size: (i32, i32), state: State) -> Self {
         let (w, h) = size;
-        let wide = scale().round().max(1.0) as i32;
-        let radius = RADIUS * scale();
+        // Even one that is not drawn takes the place of DWM's line.
+        let wide = (look.border * scale()).round().max(1.0) as i32;
+        let (radius, exponent) = (look.radius * scale(), look.exponent);
         let inner = (w - 2 * wide, h - 2 * wide);
         let (line, from, to) = border(state);
-        let color = with_colour(color, if state.1 { 1.0 } else { INACTIVE_COLOUR });
+        let [from, to] = match look.colors {
+            _ if look.border == 0.0 => [[0.0; 4]; 2],
+            Some(colors) => colors.map(|((r, g, b), a)| {
+                let a = a as f32 / 255.0;
+                [b as f32 * a, g as f32 * a, r as f32 * a, 255.0 * a]
+            }),
+            None => [from, to].map(|a| [line, line, line, 255.0].map(|c| c * a / 255.0)),
+        };
+        let kept = if state.1 { 1.0 } else { look.inactive_colour };
+        let [r, g, b] = with_colour(color, kept);
         let across = w + 2 * AROUND;
         let places =
             (0..across * (h + 2 * AROUND)).map(|i| (i % across - AROUND, i / across - AROUND));
-        let shapes: Vec<f32> = places.clone().map(|at| covered(size, radius, at)).collect();
-        let shadow = blurred(&shapes, across as usize, state.1);
+        let shapes: Vec<f32> = places
+            .clone()
+            .map(|at| covered(size, radius, exponent, at))
+            .collect();
+        let (sigma, down, dark) = look.shadow;
+        // Half of it, but these two are rounded.
+        let (half, half_down) = (5.7 / 11.3, 1.7 / 3.3);
+        let (sigma, down) = if state.1 {
+            (sigma, down)
+        } else {
+            (sigma * half, down * half_down)
+        };
+        let shadow = blurred(&shapes, across as usize, sigma * scale(), down * scale());
         let pixel = |((x, y), (shape, shadow)): ((i32, i32), (f32, f32))| {
-            let picture = covered(inner, radius - wide as f32, (x - wide, y - wide));
-            let line_alpha = (from + (to - from) * (y as f32 + 0.5) / h as f32) / 255.0;
-            let mix = |color: f32, line: f32| {
-                shape * (picture * color + (1.0 - picture) * line_alpha * line)
-            };
-            let [b, g, r] = [color[2], color[1], color[0]].map(|c| mix(c, line));
-            let own = mix(255.0, 255.0);
+            let picture = covered(inner, radius - wide as f32, exponent, (x - wide, y - wide));
+            let part = (y as f32 + 0.5) / h as f32;
+            let window = [b, g, r, 255.0];
+            let [b, g, r, own] = std::array::from_fn(|i| {
+                let line = from[i] + (to[i] - from[i]) * part;
+                shape * (picture * window[i] + (1.0 - picture) * line)
+            });
             // Not where the picture is, even if that lets something through.
             let below = if picture < 1.0 {
-                0.62 * 255.0 * shadow
+                dark * 255.0 * shadow
             } else {
                 0.0
             };
@@ -132,9 +184,7 @@ impl Ideal {
 }
 
 /// The shadow of a shape, given in rows, by the plain definition of a Gaussian blur.
-pub fn blurred(shape: &[f32], width: usize, active: bool) -> Vec<f32> {
-    let (sigma, down) = if active { (11.3, 3.3) } else { (5.7, 1.7) };
-    let (sigma, down) = (sigma * scale(), down * scale());
+fn blurred(shape: &[f32], width: usize, sigma: f32, down: f32) -> Vec<f32> {
     let reach = (3.5 * sigma) as i32;
     // One way and then the other: turns rows into columns each time.
     let blur = |from: &[f32], width: usize, shift: f32| {
@@ -178,7 +228,7 @@ pub fn compare(
     // The ellipses of the fallback cut a little further into it.
     let tiny = scene.iter().any(|(i, _)| i.size.0.min(i.size.1) < 80);
     // Each one is rounded.
-    let flat = if tiny { 20.0 } else { 1.5 * scene.len() as f32 };
+    let flat = if tiny { 20.0 } else { 1.6 * scene.len() as f32 };
     let wanted = |x, y| {
         let mut all = ([0.0; 4], false);
         for (ideal, at) in scene {

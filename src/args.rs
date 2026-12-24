@@ -11,6 +11,8 @@ pub struct Args {
     pub cloak: bool,
     /// Draw only this process's windows, also those it cloaked itself.
     pub only_pid: Option<u32>,
+    /// The settings, if not the user's own.
+    pub config: Option<PathBuf>,
     pub no_147: bool,
     pub no_interop: bool,
     /// Leave out the blur behind windows and the wallpaper it takes on the stage.
@@ -46,6 +48,10 @@ impl Args {
                         None => (None, value.into()),
                     });
                 }
+                "--config" => {
+                    let file = words.next().ok_or(format!("{word} needs a file"))?;
+                    args.config = Some(file.into());
+                }
                 "--seconds" => args.seconds = Some(Duration::from_secs(number()?.into())),
                 "--only-pid" => args.only_pid = Some(number()?),
                 "--mark" => args.mark = true,
@@ -74,7 +80,7 @@ mod tests {
     #[test]
     fn reads_every_argument() {
         let all = parse(
-            "--seconds 5 --mark --cloak --only-pid 42 --no-147 --no-interop --no-glass --xray --no-motion --plain \
+            "--seconds 5 --mark --cloak --only-pid 42 --config e.toml --no-147 --no-interop --no-glass --xray --no-motion --plain \
              --shader a=b.hlsl --shader Some.exe=c:/d.hlsl",
         );
         let expected = Args {
@@ -82,6 +88,7 @@ mod tests {
             mark: true,
             cloak: true,
             only_pid: Some(42),
+            config: Some("e.toml".into()),
             no_147: true,
             no_interop: true,
             no_glass: true,
@@ -102,6 +109,7 @@ mod tests {
         for line in [
             "--what",
             "--shader",
+            "--config",
             "--seconds",
             "--seconds soon",
             "--only-pid -1",

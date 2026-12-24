@@ -1,4 +1,4 @@
-//! The look that program windows are drawn with. All of its numbers are here and nowhere else.
+//! The look that program windows are drawn with. All of the built-in numbers are here and nowhere else.
 
 use crate::fade::eased;
 use std::hash::{Hash, Hasher};
@@ -22,7 +22,7 @@ pub struct Look {
     pub shadow_y: f32,
     pub shadow_opacity: f32,
     /// How much colour the picture of a window that is not active keeps, from 0 to 1.
-    pub inactive_colour: f32,
+    pub inactive_saturation: f32,
     /// How long a window takes to lose the rest or to get it back, to glide to another place or size, to open or to
     /// close, in seconds.
     pub animation: f32,
@@ -37,7 +37,7 @@ pub struct Look {
     /// The standard deviation of the blur of what lies behind.
     pub blur: f32,
     /// How strong its colours are. 1 leaves them as they are.
-    pub saturation: f32,
+    pub blur_saturation: f32,
 }
 
 /// No number is ever NaN.
@@ -97,14 +97,14 @@ pub static LOOK: Look = Look {
     shadow_size: 11.3,
     shadow_y: 3.3,
     shadow_opacity: 0.62,
-    inactive_colour: 0.5,
+    inactive_saturation: 0.5,
     animation: 0.25,
     opening: 0.944272,
     curve: [0.17, 0.0, 0.11, 1.0],
     dark_opacity: 0.92,
     light_opacity: 0.95,
     blur: 20.0,
-    saturation: 1.8,
+    blur_saturation: 1.8,
 };
 
 /// What a program window is like right now, as far as its look depends on it.

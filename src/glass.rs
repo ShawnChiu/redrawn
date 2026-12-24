@@ -82,7 +82,7 @@ impl Glass {
         }
         let look = state.look;
         // Direct2D knows no wider blur.
-        let kind = [(look.blur * state.scale()).min(250.0), look.saturation];
+        let kind = [(look.blur * state.scale()).min(250.0), look.blur_saturation];
         if pane.kind != Some(kind) {
             let brush = self.brush(kind)?;
             if pane.wallpaper.is_some() {

@@ -165,8 +165,14 @@ fn dwm_attribute<T: Default>(hwnd: HWND, which: DWMWINDOWATTRIBUTE) -> Option<T>
     Some(value)
 }
 
-/// The windows to draw, top to bottom, from those in `below`. Some may be off the screen.
-pub fn to_draw(below: &[HWND], progman: HWND, only_pid: Option<u32>, plain: bool) -> Vec<Window> {
+/// The windows to draw, top to bottom, from those in `below`. Some may be off the screen. `look` says how a program window
+/// is to look, if not as DWM draws it.
+pub fn to_draw(
+    below: &[HWND],
+    progman: HWND,
+    only_pid: Option<u32>,
+    look: impl Fn(HWND) -> Option<&'static Look>,
+) -> Vec<Window> {
     let mut list = vec![];
     // Once for all of them, so that no two windows can be active.
     let front = unsafe { GetForegroundWindow() };
@@ -178,7 +184,7 @@ pub fn to_draw(below: &[HWND], progman: HWND, only_pid: Option<u32>, plain: bool
             }
             continue;
         }
-        list.extend(visible(hwnd, only_pid, plain, front));
+        list.extend(visible(hwnd, only_pid, &look, front));
     }
     list
 }
@@ -214,7 +220,12 @@ pub fn matters(hwnd: HWND, only_pid: Option<u32>) -> bool {
     is_showing(hwnd, None) || (only_pid.is_some() && is_showing(hwnd, only_pid))
 }
 
-fn visible(hwnd: HWND, only_pid: Option<u32>, plain: bool, front: HWND) -> Option<Window> {
+fn visible(
+    hwnd: HWND,
+    only_pid: Option<u32>,
+    look: impl Fn(HWND) -> Option<&'static Look>,
+    front: HWND,
+) -> Option<Window> {
     if !is_showing(hwnd, only_pid) {
         return None;
     }
@@ -222,11 +233,7 @@ fn visible(hwnd: HWND, only_pid: Option<u32>, plain: bool, front: HWND) -> Optio
     if is_parked(&rect) {
         return None;
     }
-    let state = if plain {
-        None
-    } else {
-        state(hwnd, front, only_pid.is_some())
-    };
+    let state = state(hwnd, look, front, only_pid.is_some());
     let look = state.filter(|_| !unsafe { IsZoomed(hwnd) }.as_bool());
     let shadow = match look {
         Some(state) => state.look.shadow.then_some(Kind::Look(state)),
@@ -349,13 +356,18 @@ pub fn rect_and_frame(hwnd: HWND) -> Option<(RECT, RECT)> {
 
 /// The state of a program window. None for menus, input methods, the shell's helpers, and those that
 /// have a shape of their own.
-pub fn state(hwnd: HWND, front: HWND, testing: bool) -> Option<State> {
+pub fn state(
+    hwnd: HWND,
+    look: impl Fn(HWND) -> Option<&'static Look>,
+    front: HWND,
+    testing: bool,
+) -> Option<State> {
     let info = info(hwnd)?;
     if !dwm_draws_frame(hwnd, info.dwStyle) {
         return None;
     }
     Some(State {
-        look: &LOOK,
+        look: look(hwnd)?,
         dark: is_dark(hwnd),
         active: hwnd == front || (looks_active(&info) && (testing || goes_with(hwnd, front))),
         dpi: dpi()?,

@@ -6,7 +6,7 @@ pub mod ideal;
 use std::ffi::c_void;
 use std::io::Read;
 use std::os::windows::process::CommandExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Mutex, MutexGuard, Once};
 use std::time::{Duration, Instant};
@@ -345,6 +345,33 @@ impl ShaderFile {
 }
 
 impl Drop for ShaderFile {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+/// A file of settings that is gone in the end. No program that a test starts ever sees the user's own.
+pub struct Config(PathBuf);
+
+impl Config {
+    pub fn new(text: &str) -> Self {
+        let new = Self(
+            Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("{}.toml", std::process::id())),
+        );
+        new.write(text);
+        new
+    }
+
+    pub fn write(&self, text: &str) {
+        std::fs::write(&self.0, text).unwrap();
+    }
+
+    pub fn path(&self) -> &str {
+        self.0.to_str().unwrap()
+    }
+}
+
+impl Drop for Config {
     fn drop(&mut self) {
         let _ = std::fs::remove_file(&self.0);
     }

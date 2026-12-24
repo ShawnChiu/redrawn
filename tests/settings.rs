@@ -1,0 +1,310 @@
+//! Checks that windows look as a file of settings says, on cloaked windows.
+mod support;
+
+use std::time::Duration;
+use support::ideal::*;
+use support::*;
+use windows::Win32::Foundation::COLORREF;
+use windows::Win32::UI::WindowsAndMessaging::*;
+
+#[test]
+fn shape_border_and_shadow_go_by_the_file() {
+    let _alone = alone();
+    let window = bare_window(RED, AT, FRAMED, NO_STYLE);
+    let cases = [
+        ("", BUILT_IN),
+        (
+            "radius = 0",
+            Numbers {
+                radius: 0.0,
+                ..BUILT_IN
+            },
+        ),
+        (
+            "radius = 40",
+            Numbers {
+                radius: 40.0,
+                ..BUILT_IN
+            },
+        ),
+        (
+            "exponent = 2",
+            Numbers {
+                exponent: 2.0,
+                ..BUILT_IN
+            },
+        ),
+        (
+            "exponent = 6\nradius = 40",
+            Numbers {
+                exponent: 6.0,
+                radius: 40.0,
+                ..BUILT_IN
+            },
+        ),
+        (
+            "border = 0",
+            Numbers {
+                border: 0.0,
+                ..BUILT_IN
+            },
+        ),
+        (
+            "border = 4",
+            Numbers {
+                border: 4.0,
+                ..BUILT_IN
+            },
+        ),
+        // Wider than its corners are round.
+        (
+            "border = 12\nradius = 4",
+            Numbers {
+                border: 12.0,
+                radius: 4.0,
+                ..BUILT_IN
+            },
+        ),
+        (
+            "border = 0\nradius = 0",
+            Numbers {
+                border: 0.0,
+                radius: 0.0,
+                ..BUILT_IN
+            },
+        ),
+        (
+            "border = 3\nborder_active = [\"#ff0000\", \"#0000ff80\"]\nborder_inactive = [\"#ff0000\", \"#0000ff80\"]",
+            Numbers {
+                border: 3.0,
+                colors: Some([((255, 0, 0), 255), ((0, 0, 255), 128)]),
+                ..BUILT_IN
+            },
+        ),
+        (
+            "shadow = false",
+            Numbers {
+                shadow: (1.0, 0.0, 0.0),
+                ..BUILT_IN
+            },
+        ),
+        (
+            "shadow_size = 14\nshadow_y = 6\nshadow_opacity = 0.9",
+            Numbers {
+                shadow: (14.0, 6.0, 0.9),
+                ..BUILT_IN
+            },
+        ),
+        (
+            "inactive_saturation = 1",
+            Numbers {
+                inactive_colour: 1.0,
+                ..BUILT_IN
+            },
+        ),
+        (
+            "inactive_saturation = 0",
+            Numbers {
+                inactive_colour: 0.0,
+                ..BUILT_IN
+            },
+        ),
+    ];
+    for (text, look) in cases {
+        let config = Config::new(&format!("[look]\n{text}"));
+        for (way, soft) in WAYS {
+            // The fallback has a circle for other exponents. Its edges are too soft to compare any but the usual corners.
+            if !way.is_empty()
+                && (look.exponent != EXPONENT || look.radius > RADIUS || look.border > 1.0)
+            {
+                continue;
+            }
+            println!("with {way:?} and {text:?}");
+            let program = Program::with_looks(&[way, &["--config", config.path()]].concat());
+            let mut camera = Camera::on(&program);
+            for state in [(false, true), (true, false)] {
+                set_look(&window, state.0, state.1);
+                let ideal = Ideal::with(&look, RED, SIZE, state);
+                // Without a shadow behind them, soft corners are a little further off.
+                expect_look(&mut camera, &ideal, AT, (soft.0, 1.2 * soft.1));
+            }
+        }
+    }
+}
+
+/// Black and white meet below the middle of a window.
+#[test]
+fn glass_goes_by_the_file() {
+    let _alone = alone();
+    let black = TestWindow::new((0, 0, 0), (200, 100, 300, 600));
+    let white = TestWindow::new((255, 255, 255), (500, 100, 300, 600));
+    let window = bare_window((0, 0, 0), AT, FRAMED, WS_EX_LAYERED);
+    let key = |on| {
+        let how = if on { LWA_COLORKEY } else { LWA_ALPHA };
+        unsafe { SetLayeredWindowAttributes(window.hwnd, COLORREF(0), 255, how).unwrap() };
+    };
+    // A row of what is seen, in white, at these distances from where they meet.
+    let expect = |text: &str, wanted: [(i32, f32); 4]| {
+        println!("with {text:?}");
+        let config = Config::new(&format!("[look]\n{text}"));
+        let program = Program::with_glass(&["--config", config.path()]);
+        let mut camera = Camera::on(&program);
+        wait_for(|| {
+            let seen = camera.look().ok_or("no picture arrived")?;
+            // An empty picture is black, too.
+            let row = &seen.pixels[350 * seen.width..];
+            let now = wanted.map(|(x, _)| row[(500 + x) as usize]);
+            let mut both = now.iter().zip(wanted);
+            let near = both
+                .all(|(seen, (_, wanted))| seen[3] == 255 && (seen[2] as f32 - wanted).abs() < 5.0);
+            near.then_some(()).ok_or(format!("{now:?}, not {wanted:?}"))
+        });
+        save(camera.look().unwrap());
+    };
+    // All that is seen of it is glass.
+    key(true);
+    expect(
+        "blur = 0",
+        [(-150, 0.0), (-3, 0.0), (3, 255.0), (150, 255.0)],
+    );
+    // By the normal distribution.
+    let far = |sigmas: f32| (20.0 * sigmas * scale()).round() as i32;
+    let one = [
+        (-far(1.0), 40.5),
+        (-far(0.5), 78.7),
+        (far(0.5), 176.3),
+        (far(1.0), 214.5),
+    ];
+    expect("", one);
+    expect("blur = 40", one.map(|(x, wanted)| (2 * x, wanted)));
+    // Its own picture is black, too.
+    key(false);
+    for dark in [false, true] {
+        set_look(&window, dark, true);
+        expect(
+            "opacity = 0.6\nblur = 0",
+            [(-150, 0.0), (-3, 0.0), (3, 102.0), (150, 102.0)],
+        );
+        expect(
+            "opacity = 0\nblur = 0",
+            [(-150, 0.0), (-3, 0.0), (3, 255.0), (150, 255.0)],
+        );
+        expect(
+            "opacity = 1",
+            [(-150, 0.0), (-3, 0.0), (3, 0.0), (150, 0.0)],
+        );
+    }
+    drop((black, white));
+}
+
+#[test]
+fn colours_behind_a_window_go_by_the_file() {
+    let _alone = alone();
+    let _green = TestWindow::new(GREEN, (200, 100, 600, 600));
+    let window = bare_window((0, 0, 0), AT, FRAMED, WS_EX_LAYERED);
+    unsafe { SetLayeredWindowAttributes(window.hwnd, COLORREF(0), 0, LWA_COLORKEY).unwrap() };
+    for (text, left) in [
+        ("blur_saturation = 1", 1.0),
+        ("blur_saturation = 0", 0.0),
+        ("", 1.8),
+        ("blur_saturation = 2", 2.0),
+    ] {
+        println!("with {text:?}");
+        let config = Config::new(&format!("[look]\n{text}"));
+        let program = Program::with_glass(&["--config", config.path()]);
+        let mut camera = Camera::on(&program);
+        let wanted = with_colour(GREEN, left).map(|c| c.clamp(0.0, 255.0));
+        wait_for(|| {
+            let (r, g, b) = camera.look().ok_or("no picture arrived")?.at(500, 350);
+            let near = [r, g, b]
+                .iter()
+                .zip(wanted)
+                .all(|(a, b)| (*a as f32 - b).abs() < 3.0);
+            near.then_some(())
+                .ok_or(format!("{:?}, not {wanted:?}", (r, g, b)))
+        });
+    }
+}
+
+/// Then there is no need for the wallpaper on the stage either.
+#[test]
+fn what_is_off_costs_nothing() {
+    let _alone = alone();
+    let _window = bare_window(RED, AT, FRAMED, NO_STYLE);
+    for (text, there) in [("opacity = 1", false), ("", true)] {
+        let config = Config::new(&format!("[look]\n{text}"));
+        let program = Program::with_glass(&["--config", config.path()]);
+        let mut camera = Camera::on(&program);
+        program.expect_shown(true);
+        camera.film(Duration::from_millis(300));
+        let seen = camera.look().unwrap();
+        let alpha = |x: usize, y: usize| seen.pixels[y * seen.width + x][3];
+        assert_eq!(
+            (alpha(500, 350), alpha(1000, 800) == 255),
+            (255, there),
+            "{text}"
+        );
+    }
+}
+
+/// Every place and width at which it is seen while it jumps from one to the other.
+fn places(camera: &mut Camera, window: &TestWindow, to: Place) -> Vec<Place> {
+    window.place(to);
+    let film = camera.film(Duration::from_millis(600));
+    let mut seen: Vec<_> = film.iter().filter_map(|(_, p)| p.place_of(RED)).collect();
+    seen.dedup();
+    seen
+}
+
+#[test]
+fn animations_go_by_the_file() {
+    let _alone = alone();
+    let there = (900, 200, 400, 300);
+    for (text, least, most) in [("animation = 0", 1, 2), ("animation = 0.5", 15, 99)] {
+        let window = bare_window(RED, AT, FRAMED, NO_STYLE);
+        set_look(&window, false, true);
+        let config = Config::new(&format!("[look]\n{text}"));
+        let program = Program::with_motion(&["--config", config.path(), "--no-glass"]);
+        let mut camera = Camera::on(&program);
+        wait_for(|| {
+            let seen = camera.look().and_then(|p| p.place_of(RED));
+            seen.map(|_| ()).ok_or("not there".into())
+        });
+        pump(Duration::from_millis(400));
+        let seen = places(&mut camera, &window, there);
+        println!("with {text:?}: {seen:?}");
+        assert!((least..=most).contains(&seen.len()));
+        assert!((seen.last().unwrap().0 - there.0).abs() <= 1);
+        // And when it goes.
+        pump(Duration::from_millis(400));
+        drop(window);
+        let film = camera.film(Duration::from_millis(800));
+        let alphas = film.iter().map(|(_, p)| p.pixels[350 * p.width + 1100][3]);
+        let fading = alphas.filter(|a| (1..255).contains(a)).count();
+        println!("fading in {fading} pictures");
+        assert!(if least == 1 { fading == 0 } else { fading > 10 });
+    }
+}
+
+/// At the start there is no last good one, so all is as built in.
+#[test]
+fn a_file_that_is_no_good_changes_nothing() {
+    let _alone = alone();
+    let window = bare_window(RED, AT, FRAMED, NO_STYLE);
+    set_look(&window, false, true);
+    let config = Config::new("[look]\nradius = 40\nborder = -1\n");
+    for (file, said) in [
+        (
+            config.path(),
+            "line 3: border has to be a number from 0 to 20",
+        ),
+        ("no-such-file.toml", "there is no no-such-file.toml"),
+    ] {
+        let program = Program::with_looks(&["--config", file]);
+        let ideal = Ideal::new(RED, SIZE, (false, true));
+        expect_look(&mut Camera::on(&program), &ideal, AT, WAYS[0].1);
+        program.quit();
+        let (_, text) = program.finish();
+        assert_eq!(text.matches(said).count(), 1, "{text}");
+    }
+}

@@ -127,7 +127,7 @@ fn colour(state: State) -> f32 {
     if state.active {
         1.0
     } else {
-        state.look.inactive_colour
+        state.look.inactive_saturation
     }
 }
 

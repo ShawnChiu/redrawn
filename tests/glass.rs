@@ -4,7 +4,7 @@ mod support;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::time::{Duration, Instant};
-use support::ideal::covered;
+use support::ideal::{EXPONENT, covered};
 use support::*;
 use windows::Win32::Foundation::{COLORREF, RECT};
 use windows::Win32::Graphics::Dwm::DWMWCP_ROUND;
@@ -776,7 +776,12 @@ fn xray_has_no_rim() {
             let at = |p: &Picture| p.at(AT.0 + x, AT.1 + y).0 as f32;
             let seen = at(&over_black) / at(&over_gray);
             let inside = (AT.2 - 2 * line, AT.3 - 2 * line);
-            let wanted = covered(inside, 13.0 * scale() - line as f32, (x - line, y - line));
+            let wanted = covered(
+                inside,
+                13.0 * scale() - line as f32,
+                EXPONENT,
+                (x - line, y - line),
+            );
             let off = (seen - wanted).abs();
             assert!(off < 0.12, "{seen} instead of {wanted} at {x},{y}");
         }
