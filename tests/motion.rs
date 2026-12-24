@@ -797,12 +797,16 @@ fn the_newest_picture_is_seen_closing() {
 }
 
 /// How much of each frame is still red in the middle of a window that has turned from red to blue.
-fn still_red(film: &[(f32, Picture)], (x, y): (i32, i32)) -> Vec<f32> {
+fn still_red(film: &[(f32, Picture)], at: (i32, i32)) -> Vec<f32> {
+    still(film, at, [RED, BLUE])
+}
+
+fn still(film: &[(f32, Picture)], (x, y): (i32, i32), [old, new]: [Rgb; 2]) -> Vec<f32> {
     let each = film.iter().map(|(time, seen)| {
         let now = seen.at(x, y);
-        let red = (now.0 as f32 - BLUE.0 as f32) / (RED.0 as f32 - BLUE.0 as f32);
-        for (now, red_one, blue_one) in [(now.1, RED.1, BLUE.1), (now.2, RED.2, BLUE.2)] {
-            let both = red_one as f32 * red + blue_one as f32 * (1.0 - red);
+        let red = (now.0 as f32 - new.0 as f32) / (old.0 as f32 - new.0 as f32);
+        for (now, old, new) in [(now.1, old.1, new.1), (now.2, old.2, new.2)] {
+            let both = old as f32 * red + new as f32 * (1.0 - red);
             assert!((now as f32 - both).abs() < 4.0, "{time}: {now}, not {both}");
         }
         red
@@ -815,11 +819,24 @@ fn old_contents_give_way_to_new_ones_in_one_frame_after_the_other() {
     let _alone = alone();
     let (small, large) = ((300, 200, 600, 400), (300, 200, 1100, 800));
     let middle = (500, 350);
-    for (way, busy) in [(ALL[0], false), (ALL[0], true), (ALL[1], false)] {
+    // Swaps red and blue. A picture that did not go through it would show.
+    let shader = ShaderFile::new("swapped", "return Picture[at.xy].bgra;");
+    let through = ["--no-glass", "--shader", shader.path()];
+    for (way, busy) in [
+        (ALL[0], false),
+        (ALL[0], true),
+        (ALL[1], false),
+        (&through, false),
+        (&through, true),
+    ] {
+        let swapped = way == through;
+        let seen_as = |(r, g, b): Rgb| if swapped { (b, g, r) } else { (r, g, b) };
+        let colors = [RED, BLUE].map(seen_as);
         let program = Program::with_motion(way);
         let mut camera = Camera::on(&program);
         let _other = busy.then(Restless::start);
-        let window = settled(&mut camera, small);
+        let window = bare_window(RED, small, FRAMED, NO_STYLE);
+        set_look(&window, false, true);
         for to in [large, small, large, small] {
             recolour(&window, RED);
             pump(Duration::from_millis(700));
@@ -828,14 +845,18 @@ fn old_contents_give_way_to_new_ones_in_one_frame_after_the_other() {
             recolour(&window, BLUE);
             let _ = unsafe { UpdateWindow(window.hwnd) };
             let film = camera.film(ON_THE_WAY);
-            let red = still_red(&film, middle);
+            let red = still(&film, middle, colors);
             println!("{way:?} busy {busy}: {red:.2?}");
             // The old contents cover all of the new ones at first.
             let covered = red.iter().take_while(|r| **r > 0.99).count();
             assert!(covered >= 3);
             for (_, seen) in &film[..covered] {
                 let mut above_the_other = seen.pixels[..1000 * seen.width].iter();
-                assert!(above_the_other.all(|p| p[0] <= p[2].saturating_add(2)));
+                let is_old = |p: &[u8; 4]| {
+                    let (more, less) = if swapped { (p[0], p[2]) } else { (p[2], p[0]) };
+                    less <= more.saturating_add(2)
+                };
+                assert!(above_the_other.all(is_old));
             }
             assert!(red.is_sorted_by(|a, b| a + 0.01 >= *b));
             // Two steps of the curve at most.
@@ -849,7 +870,7 @@ fn old_contents_give_way_to_new_ones_in_one_frame_after_the_other() {
         window.place((320, 210, 600, 400));
         recolour(&window, BLUE);
         let _ = unsafe { UpdateWindow(window.hwnd) };
-        let red = still_red(&camera.film(ON_THE_WAY), middle);
+        let red = still(&camera.film(ON_THE_WAY), middle, colors);
         println!("moved: {red:.2?}");
         assert!(red.iter().all(|r| r.abs() < 0.01 || (r - 1.0).abs() < 0.01));
         assert!(red.iter().filter(|r| **r > 0.5).count() <= 3);

@@ -455,7 +455,11 @@ impl Job {
         if self.canvas.as_ref().is_some_and(is_same_size)
             && let Some(canvas) = &self.canvas
         {
-            gpu.draw(canvas, &now.0, now.1)?;
+            // One that has jumped to a larger size may have its new contents already. Until it is drawn in that size,
+            // the old ones are to be seen.
+            if now.0.size == size {
+                gpu.draw(canvas, &now.0, now.1)?;
+            }
         } else {
             let canvas = self.canvas.insert(Canvas::new(&gpu.device, size)?);
             gpu.draw(canvas, &now.0, now.1)?;

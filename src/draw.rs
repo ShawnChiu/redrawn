@@ -25,7 +25,7 @@ use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::DirectComposition::*;
 use windows::Win32::Graphics::Dwm::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
-use windows::Win32::Graphics::Dxgi::{IDXGIDevice, IDXGISurface};
+use windows::Win32::Graphics::Dxgi::{IDXGIDevice, IDXGISurface, IDXGISwapChain1};
 use windows::Win32::System::LibraryLoader::*;
 use windows::Win32::System::Performance::*;
 use windows::Win32::System::WinRT::*;
@@ -439,6 +439,7 @@ impl Painter {
                 return true;
             }
             let kept = if drawn.output.is_some() {
+                let _ = uncover(drawn);
                 self.shaders.end(&drawn.window);
                 drawn.window.kept = true;
                 drawn.kept = Some(drawn.window.size);
@@ -515,12 +516,16 @@ impl Painter {
         let Some(old) = &drawn.old else {
             return Ok(());
         };
-        let time = (self.next_frame() - old.begin) as f32 / LOOK.motion;
-        let opacity = 1.0 - eased((time - HOLD).max(0.0) / (1.0 - HOLD));
+        let opacity = self.opacity(old);
         if opacity <= 0.0 {
             return uncover(drawn);
         }
         unsafe { old.visual.SetOpacity2(opacity) }
+    }
+
+    fn opacity(&self, old: &Old) -> f32 {
+        let time = (self.next_frame() - old.begin) as f32 / LOOK.motion;
+        1.0 - eased((time - HOLD).max(0.0) / (1.0 - HOLD))
     }
 
     /// Puts a picture of a window in the place of DWM's.
@@ -638,13 +643,47 @@ impl Painter {
             let properties = picture_properties(reach(window));
             unsafe { DwmUpdateThumbnailProperties(picture.0, &properties)? };
         }
-        if let (Some(visual), Some(output)) = (&drawn.output, self.shaders.output(window))
-            && before.output != window.output
-            && !window.kept
-        {
-            unsafe { visual.SetContent(&output.chain)? };
+        if before.output != window.output && !window.kept {
+            self.renew(drawn, before.size)?;
         }
         self.arrange(drawn, monitor)
+    }
+
+    /// Shows the new output of a window. If it is on its way to another size, the one before lies over that as its old
+    /// contents: nothing is drawn into that any more.
+    fn renew(&self, drawn: &mut Drawn, before: (i32, i32)) -> Result<()> {
+        let output = self.shaders.output(&drawn.window);
+        let (Some(output), Some(content), Some(old)) = (output, &drawn.content, &drawn.output)
+        else {
+            return Ok(());
+        };
+        let glides = size(&drawn.window.frame) != drawn.window.size;
+        // There can be more than one new size on the way to the last one.
+        let covered = drawn.old.as_ref().is_some_and(|o| self.opacity(o) >= 1.0);
+        if !glides || covered {
+            return unsafe { old.SetContent(&output.chain) };
+        }
+        let (old, new) = (old.cast()?, self.through(&output.chain)?);
+        unsafe { content.AddVisual(&new, true, None)? };
+        uncover(drawn)?;
+        drawn.output = Some(new);
+        drawn.old = Some(Old {
+            visual: old,
+            size: before,
+            begin: self.next_frame(),
+        });
+        Ok(())
+    }
+
+    fn through(&self, output: &IDXGISwapChain1) -> Result<IDCompositionVisual2> {
+        unsafe {
+            let visual = self.dcomp.CreateVisual()?;
+            visual.SetContent(output)?;
+            // After a glide the InteropCompositor has it off by a few millionths. With soft edges, that can cost the
+            // last row.
+            visual.SetBorderMode(DCOMPOSITION_BORDER_MODE_HARD)?;
+            Ok(visual)
+        }
     }
 
     fn has_output(&self, window: &Window) -> bool {
@@ -675,11 +714,7 @@ impl Painter {
                 if self.has_output(window)
                     && let Some(from) = self.shaders.output(window)
                 {
-                    let made = self.dcomp.CreateVisual()?;
-                    made.SetContent(&from.chain)?;
-                    // After a glide the InteropCompositor has it off by a few millionths. With soft edges, that can
-                    // cost the last row.
-                    made.SetBorderMode(DCOMPOSITION_BORDER_MODE_HARD)?;
+                    let made = self.through(&from.chain)?;
                     around.AddVisual(&made, true, None)?;
                     output = Some(made);
                 } else {
