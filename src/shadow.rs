@@ -13,7 +13,7 @@ use windows::core::{Interface, Result};
 use windows_numerics::Matrix3x2;
 
 /// A blurred copy of the window's shape, shifted by x, y. Lengths are in DIPs.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy)]
 pub struct Layer {
     pub opacity: f32,
     pub sigma: f32, // of the Gaussian blur
@@ -50,10 +50,16 @@ impl Shadow {
 
     fn look(state: State, cover: f32) -> Self {
         let look = state.look;
-        let layer = if state.active {
-            look.shadow_active
+        let (size, down) = if state.active {
+            (1.0, 1.0)
         } else {
-            look.shadow_inactive
+            (5.7 / 11.3, 1.7 / 3.3)
+        };
+        let layer = Layer {
+            opacity: look.shadow_opacity,
+            sigma: look.shadow_size * size,
+            x: 0.0,
+            y: look.shadow_y * down,
         };
         // From here on inwards, a side no longer feels the corner.
         let inset = look.radius + 3.0 * layer.sigma + layer.y;

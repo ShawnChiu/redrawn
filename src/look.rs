@@ -1,6 +1,5 @@
 //! The look that program windows are drawn with. All of its numbers are here and nowhere else.
 
-use crate::shadow::Layer;
 use std::hash::{Hash, Hasher};
 
 /// Lengths are in DIPs.
@@ -18,9 +17,11 @@ pub struct Look {
     /// The border's colour for dark and for light windows.
     pub dark: Border,
     pub light: Border,
-    /// A blurred copy of the window's shape in black, lying below all but the picture.
-    pub shadow_active: Layer,
-    pub shadow_inactive: Layer,
+    /// Of a blurred copy of the active window's shape in black, lying below all but the picture: the standard deviation
+    /// of its blur, how far down it is, and how dark. Those of other windows are about half as large and half as far down.
+    pub shadow_size: f32,
+    pub shadow_y: f32,
+    pub shadow_opacity: f32,
     /// How much colour the picture of a window that is not active keeps, from 0 to 1.
     pub inactive_colour: f32,
     /// How long a window takes to lose the rest or to get it back, to glide to another place or size, to open or to
@@ -71,18 +72,9 @@ pub static LOOK: Look = Look {
         active: [[0, 0, 0, 0x33], [0, 0, 0, 0x1a]],
         inactive: [[0, 0, 0, 0x14], [0, 0, 0, 0x08]],
     },
-    shadow_active: Layer {
-        opacity: 0.62,
-        sigma: 11.3,
-        x: 0.0,
-        y: 3.3,
-    },
-    shadow_inactive: Layer {
-        opacity: 0.62,
-        sigma: 5.7,
-        x: 0.0,
-        y: 1.7,
-    },
+    shadow_size: 11.3,
+    shadow_y: 3.3,
+    shadow_opacity: 0.62,
     inactive_colour: 0.5,
     animation: 0.25,
     opening: 0.944272,
