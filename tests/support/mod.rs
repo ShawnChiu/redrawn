@@ -146,6 +146,20 @@ impl TestWindow {
         }
     }
 
+    /// One that is never shown at all.
+    pub fn hidden(at: Place) -> Self {
+        let (x, y, w, h) = at;
+        let (class, name) = (w!("DesktopStageTest"), w!("desktop-stage test"));
+        let ex = WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
+        let hwnd = unsafe {
+            CreateWindowExW(
+                ex, class, name, WS_POPUP, x, y, w, h, None, None, None, None,
+            )
+        };
+        let (hwnd, color) = (hwnd.unwrap(), GRAY);
+        Self { hwnd, color }
+    }
+
     pub fn show(&self, how: SHOW_WINDOW_CMD) {
         let _ = unsafe { ShowWindow(self.hwnd, how) };
     }

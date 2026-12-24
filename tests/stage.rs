@@ -215,6 +215,34 @@ fn wait_for_color(camera: &mut Camera, x: i32, y: i32, color: Rgb) {
     });
 }
 
+/// How often the program looked at the desktop, once it has ended.
+fn updates(program: Program) -> i32 {
+    let (_, text) = program.finish();
+    let updates = text.split("updates ").nth(1);
+    let updates = updates.and_then(|t| t.split(',').next());
+    updates.and_then(|n| n.parse().ok()).expect(&text)
+}
+
+#[test]
+fn ignores_windows_that_nobody_sees() {
+    let _alone = alone();
+    let start = Instant::now();
+    let program = Program::start(&["--seconds", "2"]);
+    let mut closed = 0;
+    while start.elapsed() < Duration::from_millis(1800) {
+        drop(TestWindow::hidden((100, 100, 400, 300)));
+        closed += 1;
+        pump(Duration::from_millis(5));
+    }
+    let updates = updates(program);
+    println!("{closed} hidden windows opened and closed, {updates} updates");
+    // Four a second for the poll, and a few at the start.
+    assert!(
+        closed > 60 && updates < 25,
+        "{closed} windows, {updates} updates"
+    );
+}
+
 #[test]
 fn works_at_most_once_a_frame() {
     let _alone = alone();
@@ -227,12 +255,7 @@ fn works_at_most_once_a_frame() {
         red.place((moves % 1000, 100, 400, 300));
         pump(Duration::ZERO);
     }
-    let (_, text) = program.finish();
-    let updates = text
-        .split("updates ")
-        .nth(1)
-        .and_then(|t| t.split(',').next());
-    let updates: i32 = updates.and_then(|n| n.parse().ok()).expect(&text);
+    let updates = updates(program);
     println!("{moves} moves, {updates} updates");
     let hertz = refresh_rate();
     assert!(moves > 6 * hertz, "too few moves to tell: {moves}");
