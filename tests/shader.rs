@@ -3,6 +3,7 @@ mod support;
 
 use std::time::{Duration, Instant};
 use support::*;
+use windows::Win32::Graphics::Gdi::InvalidateRect;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 const AT: Place = (300, 200, 400, 300);
@@ -101,6 +102,35 @@ fn a_secret_window_has_no_shader() {
     }
 }
 
+/// What a shader leaves out is glass, and half of it is half glass.
+#[test]
+fn what_lies_behind_is_seen_through_a_shader() {
+    let _alone = alone();
+    let popup = TestWindow::new(YELLOW, (400, 250, 200, 200));
+    let red = bare_window(RED, AT, FRAMED, WINDOW_EX_STYLE(0));
+    set_look(&red, false, true);
+    let with = |body: &str| {
+        let shader = ShaderFile::new("through", body);
+        seen(&["--shader", shader.path()])
+    };
+    let [none, half, all] = ["0", "Picture[at.xy] / 2", "Picture[at.xy]"]
+        .map(|color| with(&format!("return {color};")));
+    let points = [(320, 220), (500, 350), (600, 300), (690, 490)];
+    for (x, y) in points {
+        let [none, half, all] = [&none, &half, &all].map(|p| p.at(x, y));
+        println!("{none:?}, {half:?}, {all:?}");
+        let near = |none: u8, half: u8, all: u8| {
+            (none as f32 + all as f32 - 2.0 * half as f32).abs() <= 3.0
+        };
+        assert!(near(none.0, half.0, all.0) && near(none.1, half.1, all.1));
+        assert!(near(none.2, half.2, all.2));
+    }
+    // The popup below it, blurred.
+    let (middle, corner) = (none.at(500, 350), none.at(690, 490));
+    assert!(middle.0 > 200 && middle.2 < 60 && corner.0 < 120);
+    drop((popup, red));
+}
+
 #[test]
 fn a_shader_of_windows_terminal_is_told_the_same() {
     let _alone = alone();
@@ -127,4 +157,38 @@ fn a_shader_of_windows_terminal_is_told_the_same() {
     let colors = [350, 450, 600].map(|x| seen.at(x, 350));
     let scale = (ideal::scale() / 2.0 * 255.0).round() as u8;
     assert_eq!(colors, [(0, 0, 0), (20, 40, 200), (255, 191, scale)]);
+}
+
+/// No picture without a shader in between, and none that is empty.
+#[test]
+fn a_file_can_be_saved_at_any_time() {
+    let _alone = alone();
+    let red = bare_window(RED, AT, FRAMED, WINDOW_EX_STYLE(0));
+    set_look(&red, false, true);
+    let texts = ["return float4(0, 1, 0, 1);", "return float4(0, 0, 1, 1);"];
+    let file = ShaderFile::new("saved", texts[0]);
+    let program = Program::with_looks(&["--shader", file.path()]);
+    let mut camera = Camera::on(&program);
+    let mut seen = vec![];
+    wait_for(|| {
+        let now = camera.look().ok_or("no picture arrived")?.at(500, 350);
+        (now == (0, 255, 0)).then_some(()).ok_or(format!("{now:?}"))
+    });
+    for i in 0..400 {
+        file.write(texts[i / 40 % 2]);
+        unsafe {
+            let _ = InvalidateRect(Some(red.hwnd), None, true);
+        }
+        pump(Duration::from_millis(4));
+        while let Some(picture) = camera.next() {
+            seen.push(picture.at(500, 350));
+        }
+    }
+    let count = |color: Rgb| seen.iter().filter(|c| **c == color).count();
+    let counts = [count((0, 255, 0)), count((0, 0, 255))];
+    println!("{counts:?} of {} pictures", seen.len());
+    assert_eq!(counts[0] + counts[1], seen.len());
+    assert!(counts[0] > 0 && counts[1] > 0);
+    program.quit();
+    println!("{}", program.finish().1);
 }
