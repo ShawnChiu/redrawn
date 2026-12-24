@@ -21,11 +21,15 @@ pub struct Window {
     pub rect: RECT,
     /// The part of it that looks like the window.
     pub frame: RECT,
+    /// Of the real frame. The picture is stretched from this to `frame`.
+    pub size: (i32, i32),
     pub alpha: u8,
     /// The shadow that is ours to draw. None leaves DWM's picture of the window as it is.
     pub shadow: Option<Kind>,
     /// Of a window that is to have a look of our own.
     pub look: Option<State>,
+    /// Has a look, or would have one if it were not maximized, and so glides from place to place.
+    pub moves: bool,
 }
 
 /// The primary monitor.
@@ -143,6 +147,10 @@ pub fn rect(hwnd: HWND) -> Option<RECT> {
     Some(rect)
 }
 
+pub fn frame(hwnd: HWND) -> Option<RECT> {
+    dwm_attribute(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS)
+}
+
 fn dwm_attribute<T: Default>(hwnd: HWND, which: DWMWINDOWATTRIBUTE) -> Option<T> {
     let mut value = T::default();
     let size = size_of::<T>() as u32;
@@ -150,14 +158,8 @@ fn dwm_attribute<T: Default>(hwnd: HWND, which: DWMWINDOWATTRIBUTE) -> Option<T>
     Some(value)
 }
 
-/// The windows to draw, top to bottom, from those in `below`.
-pub fn to_draw(
-    below: &[HWND],
-    progman: HWND,
-    monitor: RECT,
-    only_pid: Option<u32>,
-    plain: bool,
-) -> Vec<Window> {
+/// The windows to draw, top to bottom, from those in `below`. Some may be off the screen.
+pub fn to_draw(below: &[HWND], progman: HWND, only_pid: Option<u32>, plain: bool) -> Vec<Window> {
     let mut list = vec![];
     // Once for all of them, so that no two windows can be active.
     let front = unsafe { GetForegroundWindow() };
@@ -169,7 +171,7 @@ pub fn to_draw(
             }
             continue;
         }
-        list.extend(visible(hwnd, monitor, only_pid, plain, front));
+        list.extend(visible(hwnd, only_pid, plain, front));
     }
     list
 }
@@ -195,30 +197,21 @@ pub fn matters(hwnd: HWND, only_pid: Option<u32>) -> bool {
     is_showing(hwnd, None) || (only_pid.is_some() && is_showing(hwnd, only_pid))
 }
 
-fn visible(
-    hwnd: HWND,
-    monitor: RECT,
-    only_pid: Option<u32>,
-    plain: bool,
-    front: HWND,
-) -> Option<Window> {
+fn visible(hwnd: HWND, only_pid: Option<u32>, plain: bool, front: HWND) -> Option<Window> {
     if !is_showing(hwnd, only_pid) {
         return None;
     }
     let (rect, frame) = rect_and_frame(hwnd)?;
-    let look = if plain {
+    let state = if plain {
         None
     } else {
-        look(hwnd, front, only_pid.is_some())
+        state(hwnd, front, only_pid.is_some())
     };
+    let look = state.filter(|_| !unsafe { IsZoomed(hwnd) }.as_bool());
     let shadow = match look {
         Some(state) => Some(Kind::Look(state)),
         None => shadow(hwnd).map(Kind::Dwm),
     };
-    // A window just off the screen can throw its shadow into it.
-    if !overlap(&shadow.map_or(frame, |kind| kind.reach(frame)), &monitor) {
-        return None;
-    }
     let alpha = constant_alpha(hwnd);
     if alpha == 0 {
         return None;
@@ -228,26 +221,35 @@ fn visible(
         thread: unsafe { GetWindowThreadProcessId(hwnd, None) },
         rect,
         frame,
+        size: size(&frame),
         alpha,
         shadow,
         look,
+        moves: state.is_some(),
     })
 }
 
 impl Window {
-    /// Keeps it from being larger than at another place. Where it is, in width or in height, it goes
-    /// back there in that direction. True when it was.
-    pub fn limit(&mut self, (rect, frame): (RECT, RECT)) -> bool {
-        let (now, other) = (size(&self.frame), size(&frame));
-        if now.0 > other.0 {
+    /// Keeps DWM's picture of it from being larger than at another place. Where it was, in width or in
+    /// height, a window that is not gliding goes back there in that direction. True when it was.
+    pub fn limit(&mut self, (rect, frame): (RECT, RECT), glides: bool) -> bool {
+        let (now, other) = (self.size, size(&frame));
+        self.size = (now.0.min(other.0), now.1.min(other.1));
+        if now.0 > other.0 && !glides {
             (self.rect.left, self.rect.right) = (rect.left, rect.right);
             (self.frame.left, self.frame.right) = (frame.left, frame.right);
         }
-        if now.1 > other.1 {
+        if now.1 > other.1 && !glides {
             (self.rect.top, self.rect.bottom) = (rect.top, rect.bottom);
             (self.frame.top, self.frame.bottom) = (frame.top, frame.bottom);
         }
-        now.0 > other.0 || now.1 > other.1
+        now != self.size
+    }
+
+    /// One just off the screen can throw its shadow into it.
+    pub fn is_on(&self, monitor: &RECT) -> bool {
+        let reach = self.shadow.map_or(self.frame, |s| s.reach(self.frame));
+        overlap(&reach, monitor)
     }
 }
 
@@ -257,7 +259,7 @@ pub fn rect_and_frame(hwnd: HWND) -> Option<(RECT, RECT)> {
     let mut now = rect(hwnd)?;
     let mut frame = now;
     for _ in 0..5 {
-        frame = dwm_attribute(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS)?;
+        frame = self::frame(hwnd)?;
         let before = std::mem::replace(&mut now, rect(hwnd)?);
         if before == now {
             break;
@@ -266,11 +268,11 @@ pub fn rect_and_frame(hwnd: HWND) -> Option<(RECT, RECT)> {
     Some((now, frame))
 }
 
-/// The state of a program window. None for menus, input methods, the shell's helpers, maximized
-/// windows, and those that have a shape of their own.
-pub fn look(hwnd: HWND, front: HWND, testing: bool) -> Option<State> {
+/// The state of a program window. None for menus, input methods, the shell's helpers, and those that
+/// have a shape of their own.
+pub fn state(hwnd: HWND, front: HWND, testing: bool) -> Option<State> {
     let info = info(hwnd)?;
-    if unsafe { IsZoomed(hwnd) }.as_bool() || !dwm_draws_frame(hwnd, info.dwStyle) {
+    if !dwm_draws_frame(hwnd, info.dwStyle) {
         return None;
     }
     Some(State {
@@ -413,7 +415,7 @@ pub fn full_screen(list: &[HWND], progman: HWND, monitor: &RECT, only_pid: Optio
     let Some(front) = front.filter(|h| !h.is_invalid()) else {
         return false;
     };
-    let Some(frame) = dwm_attribute(front, DWMWA_EXTENDED_FRAME_BOUNDS) else {
+    let Some(frame) = frame(front) else {
         return false;
     };
     is_full_screen(&frame, style(front), is_topmost(front), monitor)

@@ -492,6 +492,62 @@ fn glass_is_resized_with_its_window() {
     never_apart(|left| (left, 200, 1080 - left, 300));
 }
 
+/// Another window that glides beside it in the same way says where it is.
+#[test]
+fn glass_glides_with_its_window() {
+    let _alone = alone();
+    let stripe = |i: i32| TestWindow::new(YELLOW, (150 + 240 * i, 0, 90, 900));
+    let _stripes: Vec<_> = (0..5).map(stripe).collect();
+    let program = Program::with_motion(&[]);
+    let mut camera = Camera::on(&program);
+    wait_for(|| match camera.look().map(|p| p.at(200, 850)) {
+        Some(YELLOW) => Ok(()),
+        other => Err(format!("{other:?}")),
+    });
+    pump(Duration::from_millis(100));
+    let behind = camera.look().unwrap().clone();
+    let place = |x, y, w| (x, y, w, 200);
+    let guide = bare_window(RED, place(60, 100, 400), FRAMED, NO_STYLE);
+    set_look(&guide, false, true);
+    let window = hollow(place(60, 400, 400));
+    pump(Duration::from_millis(600));
+    // More than once, because the program may look at the desktop between the two jumps.
+    let mut wrong = vec![];
+    for (x, w) in [(900, 700), (60, 400), (900, 700)] {
+        guide.place(place(x, 100, w));
+        window.place(place(x, 400, w));
+        let film = camera.film(Duration::from_millis(400));
+        let mut seen = 0;
+        wrong = vec![];
+        for (_, picture) in &film {
+            let Some((x, _, w, _)) = picture.place_of(RED) else {
+                continue;
+            };
+            let line = (x, 500, w, 1);
+            let glass = through(&behind, line);
+            let at = place(x, 400, w);
+            let same = |glass: [f32; 3], _, _| glass;
+            if let Err(e) = difference_inside(picture, at, &glass, line, 16.0, same) {
+                wrong.push((at, e));
+            }
+            // It ends with the window: beside its shadow the stripes are sharp.
+            for x in [x - 60, x + w + 60] {
+                if (0..behind.width as i32).contains(&x) && picture.at(x, 500) != behind.at(x, 500)
+                {
+                    wrong.push((at, format!("{:?} beside it", picture.at(x, 500))));
+                }
+            }
+            seen += 1;
+        }
+        assert!(seen > 8, "seen only {seen} times");
+        if wrong.is_empty() {
+            return;
+        }
+        println!("{wrong:?}");
+    }
+    panic!("{wrong:?}");
+}
+
 /// Then a program window is opaque, and what it leaves free is just free.
 #[test]
 fn without_glass_all_is_sharp_and_opaque() {

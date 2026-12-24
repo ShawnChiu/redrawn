@@ -67,14 +67,7 @@ impl Dresser {
     }
 
     /// `frame` is where the window's frame is, in the coordinates of the parent of `shape`.
-    /// `content` is DWM's picture of the window, which begins at that parent's origin.
-    pub fn fit(
-        &mut self,
-        dress: &mut Dress,
-        content: &IDCompositionVisual,
-        frame: RECT,
-        state: State,
-    ) -> Result<()> {
+    pub fn fit(&mut self, dress: &mut Dress, frame: RECT, state: State) -> Result<()> {
         if dress.fitted == Some((frame, state)) {
             return Ok(());
         }
@@ -94,7 +87,6 @@ impl Dresser {
             let clip = clip(compositor, around(d2d, hole, w, h, wide)?)?;
             dress.ring.cast::<Visual>()?.SetClip(&clip)?;
         }
-        place(content, -left - wide, -top - wide)?;
         unsafe {
             dress.border.SetContent(self.border(state)?)?;
             let stretch = Matrix3x2::scale(w, h / SHADES as f32);

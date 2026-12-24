@@ -8,6 +8,7 @@ mod events;
 mod fade;
 mod glass;
 mod look;
+mod motion;
 mod overlay;
 mod shadow;
 #[cfg(test)]
@@ -18,6 +19,7 @@ use args::Args;
 use desktop::Dwm;
 use draw::{Painter, Wallpaper};
 use events::{CHANGED, Ears, URGENT};
+use motion::Motion;
 use overlay::Overlay;
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::time::{Duration, Instant};
@@ -163,6 +165,7 @@ struct App {
     wallpaper: Option<Wallpaper>,
     painter: Option<Painter>,
     overlay: Overlay,
+    motion: Motion,
     /// When it last looked at the desktop, and until when it stays away after a failure.
     last: Option<Instant>,
     retry: Option<Instant>,
@@ -184,6 +187,7 @@ impl App {
             wallpaper: None,
             painter: Some(painter),
             overlay,
+            motion: Motion::default(),
             last: None,
             retry: None,
             trouble: String::new(),
@@ -243,8 +247,10 @@ impl App {
         if self.wallpaper.as_ref().is_some_and(|w| is_gone(w.progman)) {
             self.update(); // Steps aside.
         } else if let (Some(painter), Ok(monitor)) = (&mut self.painter, desktop::monitor()) {
+            let (now, dragged) = (painter.next_frame(), events::dragged());
+            let glides = |h| self.motion.glides(h, now, dragged);
             let done = painter.take_off(is_gone);
-            if let Err(e) = done.and_then(|_| painter.shrink(&monitor)) {
+            if let Err(e) = done.and_then(|_| painter.shrink(&monitor, glides)) {
                 self.report(e);
             }
         }
@@ -281,6 +287,9 @@ impl App {
         }
         if ready {
             self.trouble.clear();
+        } else {
+            // Windows that come back with the stage are where they are.
+            self.motion = Motion::default();
         }
     }
 
@@ -320,25 +329,34 @@ impl App {
         let Some(below) = self.overlay.below(&list, only_pid) else {
             return Ok(false);
         };
-        let mut windows = desktop::to_draw(below, progman, monitor, only_pid, self.args.plain);
-        let places = windows.iter().map(|w| (w.hwnd, (w.rect, w.frame)));
-        events::set_drawn(places.chain([(progman, Default::default())]));
-        for window in &mut windows {
-            // DWM's picture has the size from before the frame began. If ours were larger than that,
-            // there would be nothing in the rest of it.
-            let known = before.iter().find(|(id, _)| *id == window.hwnd.0 as isize);
-            if known.is_some_and(|(_, place)| window.limit(*place)) {
-                CHANGED.set(); // The rest in the next frame.
-            }
-        }
-        // Nobody has heard of one that was new and went before that.
-        windows.retain(|w| unsafe { IsWindowVisible(w.hwnd) }.as_bool());
-
         let painter = match &mut self.painter {
             Some(painter) => painter,
             none => none.insert(new_painter(&self.overlay, &self.args)?),
         };
         painter.check_device()?;
+        let mut windows = desktop::to_draw(below, progman, only_pid, self.args.plain);
+        let places = windows.iter().map(|w| (w.hwnd, (w.rect, w.frame)));
+        events::set_drawn(places.chain([(progman, Default::default())]));
+        // Nobody has heard of one that was new and went before that.
+        windows.retain(|w| unsafe { IsWindowVisible(w.hwnd) }.as_bool());
+        let (now, dragged) = (painter.next_frame(), events::dragged());
+        // Public thumbnails cannot be fitted to a size.
+        if self.args.no_motion || painter.create_visual.is_none() {
+            self.motion = Motion::default();
+        } else if self.motion.step(&mut windows, now, dragged) {
+            CHANGED.set(); // Comes round with every frame.
+        }
+        for window in &mut windows {
+            // DWM's picture has the size from before the frame began. If ours were larger than that,
+            // there would be nothing in the rest of it.
+            let glides = self.motion.glides(window.hwnd, now, dragged);
+            let known = before.iter().find(|(id, _)| *id == window.hwnd.0 as isize);
+            if known.is_some_and(|(_, place)| window.limit(*place, glides)) {
+                CHANGED.set(); // The rest in the next frame.
+            }
+        }
+        windows.retain(|w| w.is_on(&monitor));
+
         let desktop = desktop::rect(progman);
         if let Some(place) = desktop {
             painter.draw_wallpaper(progman, &place, &monitor)?;

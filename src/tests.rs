@@ -224,10 +224,21 @@ fn a_window_is_limited_in_each_direction_by_itself() {
         let mut window = desktop::Window {
             rect,
             frame,
+            size: overlay::size(&frame),
             ..Default::default()
         };
-        assert_eq!(window.limit(place(before)), now != limited, "{now:?}");
+        let mut gliding = window;
+        assert_eq!(
+            window.limit(place(before), false),
+            now != limited,
+            "{now:?}"
+        );
         assert_eq!((window.rect, window.frame), place(limited), "{now:?}");
+        assert_eq!(window.size, overlay::size(&window.frame), "{now:?}");
+        // One that glides stays where it is, and only its picture is limited.
+        gliding.limit(place(before), true);
+        assert_eq!((gliding.rect, gliding.frame), place(now), "{now:?}");
+        assert_eq!(gliding.size, window.size, "{now:?}");
     }
 }
 
@@ -236,6 +247,8 @@ fn listens_to_everything_that_changes_the_picture() {
     // The end-to-end tests cannot bring about all of these.
     for event in [
         EVENT_SYSTEM_FOREGROUND,
+        EVENT_SYSTEM_MOVESIZESTART,
+        EVENT_SYSTEM_MOVESIZEEND,
         EVENT_OBJECT_DESTROY,
         EVENT_OBJECT_SHOW,
         EVENT_OBJECT_HIDE,
@@ -315,7 +328,7 @@ fn a_shadow_that_cannot_be_drawn_is_no_reason_to_step_aside() {
     let monitor = desktop::monitor().unwrap();
     let window = Test::window(WINDOW_EX_STYLE(0));
     let list = [window.0];
-    let mut seen = desktop::to_draw(&list, HWND::default(), monitor, app.args.only_pid, true);
+    let mut seen = desktop::to_draw(&list, HWND::default(), app.args.only_pid, true);
     // As a window off the screen whose shadow alone reaches in.
     seen[0].frame.left += monitor.right;
     seen[0].frame.right += monitor.right;
@@ -333,7 +346,7 @@ fn a_window_that_closed_meanwhile_is_no_failure() {
     let monitor = desktop::monitor().unwrap();
     let window = Test::window(WINDOW_EX_STYLE(0));
     let list = [window.0];
-    let seen = desktop::to_draw(&list, HWND::default(), monitor, app.args.only_pid, true);
+    let seen = desktop::to_draw(&list, HWND::default(), app.args.only_pid, true);
     assert_eq!(seen.len(), 1);
     drop(window);
     let before = FAILURES.load(Relaxed);
@@ -422,7 +435,6 @@ fn only_program_windows_have_a_look() {
     let _alone = alone();
     let window = Test::window(WS_EX_LAYERED);
     let me = Some(std::process::id());
-    let monitor = desktop::monitor().unwrap();
     let look = |style: WINDOW_STYLE, plain| {
         let style = WS_POPUP | WS_VISIBLE | style;
         let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED;
@@ -430,7 +442,7 @@ fn only_program_windows_have_a_look() {
             SetWindowLongPtrW(window.0, GWL_STYLE, style.0 as isize);
             SetWindowPos(window.0, None, 0, 0, 0, 0, flags).unwrap();
         }
-        desktop::to_draw(&[window.0], HWND::default(), monitor, me, plain)[0].look
+        desktop::to_draw(&[window.0], HWND::default(), me, plain)[0].look
     };
     assert!(look(WS_CAPTION, false).is_none(), "an unknown opacity");
     unsafe { SetLayeredWindowAttributes(window.0, COLORREF(0), 200, LWA_ALPHA).unwrap() };
@@ -475,7 +487,7 @@ fn only_what_goes_with_the_window_in_front_is_active() {
     let same_thread = Test::window(WINDOW_EX_STYLE(0));
     // That of another thread, and of another process.
     let other = unsafe { GetDesktopWindow() };
-    let active = |front, testing| desktop::look(window.0, front, testing).unwrap().active;
+    let active = |front, testing| desktop::state(window.0, front, testing).unwrap().active;
     activate(&window, true);
     assert!(!active(other, false));
     assert!(active(other, true));

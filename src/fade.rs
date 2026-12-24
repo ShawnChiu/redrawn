@@ -132,7 +132,7 @@ fn seconds(from: i64, to: i64) -> f32 {
 
 /// A point of the curve: how much of the time has passed, how much of the change is done, and how steep it is there.
 fn curve(s: f32) -> (f32, f32, f32) {
-    let [x1, y1, x2, y2] = LOOK.fade_curve;
+    let [x1, y1, x2, y2] = LOOK.curve;
     let r = 1.0 - s;
     let at = |a: f32, b: f32| 3.0 * r * r * s * a + 3.0 * r * s * s * b + s * s * s;
     let slope = |a: f32, b: f32| 3.0 * r * r * a + 6.0 * r * s * (b - a) + 3.0 * s * s * (1.0 - b);
@@ -144,7 +144,7 @@ fn knot(piece: usize) -> (f32, f32, f32) {
 }
 
 /// How much of the change is done after this part of the time.
-fn eased(t: f32) -> f32 {
+pub fn eased(t: f32) -> f32 {
     if t >= 1.0 {
         return 1.0;
     }

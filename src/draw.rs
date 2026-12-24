@@ -22,6 +22,7 @@ use windows::Win32::Graphics::Dwm::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::Win32::Graphics::Dxgi::IDXGIDevice;
 use windows::Win32::System::LibraryLoader::*;
+use windows::Win32::System::Performance::*;
 use windows::Win32::System::WinRT::*;
 use windows::Win32::UI::WindowsAndMessaging::IsWindowVisible;
 use windows::core::*;
@@ -82,7 +83,7 @@ pub struct Drawn {
     /// What is on the stage. Holds `visual`, in which all the rest is.
     outer: Outer,
     visual: IDCompositionVisual3,
-    /// The picture in it, when that is a visual.
+    /// The picture in it, when that is a visual. One of our own around DWM's, to be stretched.
     content: Option<IDCompositionVisual>,
     /// The look of a program window. Holds the picture then.
     pub dress: Option<Dress>,
@@ -205,6 +206,20 @@ impl Painter {
     /// Fails when the graphics device is gone.
     pub fn check_device(&self) -> Result<()> {
         unsafe { self.device.GetDeviceRemovedReason() }
+    }
+
+    /// When DWM draws what is committed now, in seconds.
+    pub fn next_frame(&self) -> f64 {
+        let (mut now, mut a_second) = (0, 1);
+        unsafe {
+            // Neither ever fails.
+            let _ = QueryPerformanceCounter(&mut now);
+            let _ = QueryPerformanceFrequency(&mut a_second);
+        }
+        // It stands still while the display is off.
+        let frames = unsafe { self.dcomp.GetFrameStatistics() };
+        let next = frames.map_or(now, |f| f.nextEstimatedFrameTime.max(now));
+        next as f64 / a_second as f64
     }
 
     /// Puts the wallpaper on the stage, if there is to be one. `desktop` is the place of its
@@ -390,14 +405,15 @@ impl Painter {
         Ok(())
     }
 
-    /// Makes windows smaller that have become so, and leaves all others as they are.
-    pub fn shrink(&mut self, monitor: &RECT) -> Result<()> {
+    /// Makes the pictures of windows smaller that have become so, and leaves all others as they are. One
+    /// that glides keeps its place, and what is left of its picture is stretched over it.
+    pub fn shrink(&mut self, monitor: &RECT, glides: impl Fn(HWND) -> bool) -> Result<()> {
         let mut all = std::mem::take(&mut self.drawn);
         let mut changed = false;
         let done = all.iter_mut().try_for_each(|drawn| {
             let mut window = drawn.window;
             let place = desktop::rect_and_frame(window.hwnd);
-            if place.is_some_and(|place| window.limit(place)) {
+            if place.is_some_and(|place| window.limit(place, glides(window.hwnd))) {
                 changed = true;
                 self.follow(drawn, &window, monitor)?;
             }
@@ -449,9 +465,12 @@ impl Painter {
             let mut content = None;
             if self.create_visual.is_some() {
                 let (thumbnail, made) = self.picture(window.hwnd, reach(window))?;
-                visual.AddVisual(&made, true, None)?;
+                let around: IDCompositionVisual = self.dcomp.CreateVisual()?.cast()?;
+                around.SetBitmapInterpolationMode(DCOMPOSITION_BITMAP_INTERPOLATION_MODE_LINEAR)?;
+                around.AddVisual(&made, true, None)?;
+                visual.AddVisual(&around, true, None)?;
                 picture = Some(thumbnail);
-                content = Some(made);
+                content = Some(around);
             }
             let mut edges = vec![];
             let mut top = content.clone();
@@ -529,6 +548,7 @@ impl Painter {
             self.lacks(drawn, "look", &e);
             undress(drawn)?;
         }
+        stretch(drawn)?;
         if let Err(e) = self.glaze(drawn, monitor) {
             self.lacks(drawn, "blur", &e);
             unglaze(drawn)?;
@@ -566,7 +586,7 @@ impl Painter {
                 new
             }
         };
-        dresser.fit(dress, content, inside(&drawn.window), state)
+        dresser.fit(dress, inside(&drawn.window), state)
     }
 
     /// Lets what lies behind a program window through, blurred.
@@ -616,19 +636,12 @@ impl Painter {
             }
         };
         shadows.dress(shadow, kind)?;
-        let inside = inside(&drawn.window);
-        shadow.place(inside)?;
+        shadow.place(inside(&drawn.window))?;
         if drawn.dress.is_some() {
             // Cut already.
             return unsafe { content.SetClip(None::<&IDCompositionClip>) };
         }
-        let clip = D2D_RECT_F {
-            left: inside.left as f32,
-            top: inside.top as f32,
-            right: inside.right as f32,
-            bottom: inside.bottom as f32,
-        };
-        unsafe { content.SetClip2(&clip) }
+        cut_to_frame(content, &drawn.window)
     }
 
     /// Public thumbnails lie in the order in which they were registered. Registers all again
@@ -690,6 +703,48 @@ fn inside(Window { rect, frame, .. }: &Window) -> RECT {
     }
 }
 
+/// Stretches DWM's picture from the real frame to the one that is shown.
+fn stretch(drawn: &Drawn) -> Result<()> {
+    let Some(content) = &drawn.content else {
+        return Ok(());
+    };
+    // With a border, only what is inside it: DWM's own line has to stay below it.
+    let wide = drawn.window.look.filter(|_| drawn.dress.is_some());
+    // From middle to middle of the outermost pixels, or that line would shine into them.
+    let edge = wide.map_or(0.0, |state| state.border()) + 0.5;
+    let part = |shown: i32, real: i32| {
+        let inside = |length: i32| (length as f32 - 2.0 * edge).max(1.0);
+        inside(shown) / inside(real)
+    };
+    let (w, h) = size(&drawn.window.frame);
+    let (across, down) = (part(w, drawn.window.size.0), part(h, drawn.window.size.1));
+    let RECT { left, top, .. } = inside(&drawn.window);
+    let (left, top) = (left as f32 + edge, top as f32 + edge);
+    // Where that begins: at the origin of what cuts it, or where it is without that.
+    let (x, y) = if drawn.dress.is_some() {
+        (0.5, 0.5)
+    } else {
+        (left, top)
+    };
+    unsafe {
+        content.SetTransform2(&Matrix3x2::scale(across, down))?;
+        content.SetOffsetX2(x - left * across)?;
+        content.SetOffsetY2(y - top * down)
+    }
+}
+
+/// `content` is DWM's picture, still in the size of the real window.
+fn cut_to_frame(content: &IDCompositionVisual, window: &Window) -> Result<()> {
+    let RECT { left, top, .. } = inside(window);
+    let clip = D2D_RECT_F {
+        left: left as f32,
+        top: top as f32,
+        right: (left + window.size.0) as f32,
+        bottom: (top + window.size.1) as f32,
+    };
+    unsafe { content.SetClip2(&clip) }
+}
+
 /// Leaves a window as opaque as it is.
 fn unglaze(drawn: &mut Drawn) -> Result<()> {
     if let Some(pane) = drawn.pane.take() {
@@ -709,8 +764,6 @@ fn undress(drawn: &mut Drawn) -> Result<()> {
             let _ = dress.picture.inner().RemoveVisual(content);
             drawn.visual.AddVisual(content, true, outer)?;
             drawn.visual.RemoveVisual(outer)?;
-            content.SetOffsetX2(0.0)?;
-            content.SetOffsetY2(0.0)?;
         }
     }
     Ok(())
@@ -722,6 +775,8 @@ fn unshade(drawn: &mut Drawn) -> Result<()> {
         unsafe { drawn.visual.RemoveVisual(&old.visual)? };
     }
     match &drawn.content {
+        // While it glides, what DWM has outside its frame would show.
+        Some(content) if drawn.window.moves => cut_to_frame(content, &drawn.window),
         Some(content) => unsafe { content.SetClip(None::<&IDCompositionClip>) },
         None => Ok(()),
     }

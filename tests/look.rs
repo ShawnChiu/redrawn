@@ -478,7 +478,7 @@ fn a_new_window_starts_without_a_change_of_colour() {
 /// How many frames showed something else than the window or what lies behind it, while one went away
 /// so many times. DWM puts a card in the place of a hidden window's picture. While the display is off
 /// it draws so few frames that this hardly ever sees one. Meanwhile, another one may be moving.
-fn wrong_frames(way: &[&str], hide: bool, times: u32, busy: bool) -> u32 {
+fn wrong_frames(way: &[&str], how: &str, times: u32, busy: bool) -> u32 {
     let (w, h) = screen();
     let _behind = TestWindow::new(GREEN, (0, 0, w - 1, h));
     let other = TestWindow::new(BLUE, (900, 600, 50, 50));
@@ -510,10 +510,10 @@ fn wrong_frames(way: &[&str], hide: bool, times: u32, busy: bool) -> u32 {
                 panic!("the window stays, {:?}", points.map(|(x, y)| seen.at(x, y)));
             }
             if window.is_some() && Instant::now() > start {
-                if hide {
-                    window.as_ref().unwrap().show(SW_HIDE);
-                } else {
-                    window = None;
+                match how {
+                    "hidden" => window.as_ref().unwrap().show(SW_HIDE),
+                    "minimized" => window.as_ref().unwrap().show(SW_SHOWMINNOACTIVE),
+                    _ => window = None,
                 }
             }
             if busy {
@@ -538,9 +538,11 @@ fn wrong_frames(way: &[&str], hide: bool, times: u32, busy: bool) -> u32 {
 fn a_window_goes_in_one_frame() {
     let _alone = alone();
     for (way, _) in WAYS {
-        for (hide, busy) in [(true, false), (false, false), (true, true), (false, true)] {
-            println!("with {way:?}, hidden {hide}, another moves {busy}");
-            assert_eq!(wrong_frames(way, hide, 20, busy), 0);
+        for how in ["hidden", "closed", "minimized"] {
+            for busy in [false, true] {
+                println!("with {way:?}, {how}, another moves {busy}");
+                assert_eq!(wrong_frames(way, how, 20, busy), 0);
+            }
         }
     }
 }

@@ -330,7 +330,12 @@ impl Program {
         Self::with_glass(&[more, &["--no-glass"]].concat())
     }
 
+    /// With all of the looks, but nothing glides.
     pub fn with_glass(more: &[&str]) -> Self {
+        Self::with_motion(&[more, &["--no-motion"]].concat())
+    }
+
+    pub fn with_motion(more: &[&str]) -> Self {
         let desk = Self::new_desk(GRAY);
         let child = Command::new(env!("CARGO_BIN_EXE_desktop-stage"))
             .args(["--cloak", "--only-pid", &std::process::id().to_string()])
@@ -669,6 +674,22 @@ impl Camera {
         }
     }
 
+    /// Every frame from now on that differs from the one before it, with its time in seconds.
+    pub fn film(&mut self, time: Duration) -> Vec<(f32, Picture)> {
+        self.look();
+        let start = Instant::now();
+        let first = self.time;
+        let mut film = vec![];
+        while start.elapsed() < time {
+            while self.next().is_some() {
+                let at = (self.time - first).as_secs_f32();
+                film.push((at, self.last.clone().unwrap()));
+            }
+            pump(Duration::from_millis(1));
+        }
+        film
+    }
+
     /// Waits until the stage shows exactly these windows, given top to bottom, and nothing else.
     pub fn expect(&mut self, scene: &[(&TestWindow, Place)]) {
         let scene: Vec<_> = scene.iter().map(|&(w, at)| (w.color, at, 255)).collect();
@@ -695,6 +716,27 @@ impl Drop for Camera {
 }
 
 impl Picture {
+    /// The place of the only window of this colour, which has a border of its own one pixel wide.
+    /// None when the middle of it cannot be seen.
+    pub fn place_of(&self, color: Rgb) -> Option<Place> {
+        let is_it = |pixel: &[u8; 4]| {
+            let near = |(a, b): (&u8, u8)| a.abs_diff(b) < 40;
+            pixel.iter().zip([color.2, color.1, color.0]).all(near)
+        };
+        let all = |of: Vec<bool>| {
+            let first = of.iter().position(|&is| is)?;
+            let last = of.iter().rposition(|&is| is)?;
+            (of[first..=last].iter().all(|&is| is)).then_some((first as i32, last as i32))
+        };
+        // Any row through it, and then the column in its middle.
+        let any = self.pixels.iter().position(is_it)? / self.width + 20;
+        let row = self.pixels.get(any * self.width..)?.get(..self.width)?;
+        let (left, right) = all(row.iter().map(is_it).collect())?;
+        let middle = self.pixels[(left + right) as usize / 2..].iter();
+        let (top, bottom) = all(middle.step_by(self.width).map(is_it).collect())?;
+        Some((left - 1, top - 1, right - left + 3, bottom - top + 3))
+    }
+
     pub fn at(&self, x: i32, y: i32) -> Rgb {
         let [b, g, r, _] = self.pixels[y as usize * self.width + x as usize];
         (r, g, b)

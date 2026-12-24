@@ -1,7 +1,7 @@
 //! Hears what happens to windows, on a thread of its own: the main one is deaf while it waits for a frame.
 use crate::overlay::size;
 use crate::{complain, desktop};
-use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering::SeqCst};
 use std::sync::mpsc::channel;
 use std::sync::{Mutex, OnceLock};
 use std::thread::JoinHandle;
@@ -17,6 +17,9 @@ pub static URGENT: Signal = Signal::new(false);
 /// The windows on the stage and the desktop's own, and where each was last: the whole window and its frame.
 static DRAWN: Mutex<Vec<(isize, (RECT, RECT))>> = Mutex::new(vec![]);
 
+/// The window that the user is moving or resizing.
+static DRAGGED: AtomicIsize = AtomicIsize::new(0);
+
 pub fn set_drawn(windows: impl Iterator<Item = (HWND, (RECT, RECT))>) {
     *DRAWN.lock().unwrap() = windows.map(|(h, place)| (h.0 as isize, place)).collect();
 }
@@ -24,6 +27,10 @@ pub fn set_drawn(windows: impl Iterator<Item = (HWND, (RECT, RECT))>) {
 /// Where they are, as far as heard or read.
 pub fn places() -> Vec<(isize, (RECT, RECT))> {
     DRAWN.lock().unwrap().clone()
+}
+
+pub fn dragged() -> HWND {
+    HWND(DRAGGED.load(SeqCst) as _)
 }
 
 /// Can be waited for.
@@ -101,8 +108,9 @@ impl Drop for Ears {
 }
 
 /// The events that can change what has to be drawn. Minimizing and restoring are moves too.
-pub const EVENTS: [(u32, u32); 4] = [
+pub const EVENTS: [(u32, u32); 5] = [
     (EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND),
+    (EVENT_SYSTEM_MOVESIZESTART, EVENT_SYSTEM_MOVESIZEEND),
     (EVENT_OBJECT_DESTROY, EVENT_OBJECT_REORDER),
     (EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE),
     (EVENT_OBJECT_CLOAKED, EVENT_OBJECT_UNCLOAKED),
@@ -132,6 +140,11 @@ extern "system" fn on_event(
     _: u32,
     _: u32,
 ) {
+    match event {
+        EVENT_SYSTEM_MOVESIZESTART => DRAGGED.store(hwnd.0 as isize, SeqCst),
+        EVENT_SYSTEM_MOVESIZEEND => DRAGGED.store(0, SeqCst),
+        _ => {}
+    }
     let desktop = unsafe { GetDesktopWindow() };
     let mut all = DRAWN.lock().unwrap();
     let known = all.iter_mut().find(|(id, _)| *id == hwnd.0 as isize);

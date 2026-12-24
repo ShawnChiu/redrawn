@@ -1,0 +1,525 @@
+//! Checks how windows get from one place to another on the stage, frame by frame, on cloaked windows.
+mod support;
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::thread::JoinHandle;
+use std::time::Duration;
+use support::ideal::*;
+use support::*;
+use windows::Win32::Graphics::DirectComposition::DCompositionWaitForCompositorClock;
+use windows::Win32::Graphics::Gdi::UpdateWindow;
+use windows::Win32::UI::Accessibility::NotifyWinEvent;
+use windows::Win32::UI::WindowsAndMessaging::*;
+
+/// The description, written down a second time: how long it takes, and the inner points of the curve.
+const TIME: f32 = 0.25;
+const CURVE: [f32; 4] = [0.17, 0.0, 0.11, 1.0];
+
+/// How much of the way is done after so many seconds.
+fn curve(time: f32) -> f32 {
+    let t = (time / TIME).clamp(0.0, 1.0);
+    let [x1, y1, x2, y2] = CURVE;
+    let bezier = |s: f32, a: f32, b: f32| {
+        let r = 1.0 - s;
+        3.0 * r * r * s * a + 3.0 * r * s * s * b + s * s * s
+    };
+    let steps = (0..=2000).map(|i| i as f32 / 2000.0);
+    let s = steps
+        .take_while(|&s| bezier(s, x1, x2) <= t)
+        .last()
+        .unwrap();
+    bezier(s, y1, y2)
+}
+
+const ALL: [&[&str]; 2] = [&["--no-glass"], &["--no-glass", "--no-interop"]];
+const ON_THE_WAY: Duration = Duration::from_millis(400);
+/// Longer than a window has to rest before a change is a jump.
+const REST: Duration = Duration::from_millis(120);
+
+/// One that keeps all of its colour, at rest on the stage.
+fn settled(camera: &mut Camera, at: Place) -> TestWindow {
+    let window = bare_window(RED, at, FRAMED, NO_STYLE);
+    set_look(&window, false, true);
+    settle(camera, at);
+    window
+}
+
+/// Waits until the window is seen in its place.
+fn settle(camera: &mut Camera, at: Place) {
+    wait_for(|| {
+        let seen = camera.look().ok_or("no picture arrived")?.place_of(RED);
+        let there = seen == Some(at);
+        there.then_some(()).ok_or(format!("{seen:?}, not {at:?}"))
+    });
+    pump(REST);
+}
+
+/// Repaints at once.
+fn jump(window: &TestWindow, to: Place) {
+    window.place(to);
+    let _ = unsafe { UpdateWindow(window.hwnd) };
+}
+
+/// Another window that never rests, so that the program is always waiting for a frame.
+struct Restless(Arc<AtomicBool>, Option<JoinHandle<()>>);
+
+impl Restless {
+    fn start() -> Self {
+        let stop = Arc::new(AtomicBool::new(false));
+        let thread = std::thread::spawn({
+            let stop = stop.clone();
+            move || {
+                let window = TestWindow::new(GREEN, (0, 1000, 50, 50));
+                for step in (0..1000).cycle() {
+                    if stop.load(Relaxed) {
+                        return;
+                    }
+                    window.place((step, 1000, 50, 50));
+                    pump(Duration::from_millis(1));
+                }
+            }
+        });
+        Self(stop, Some(thread))
+    }
+}
+
+impl Drop for Restless {
+    fn drop(&mut self) {
+        self.0.store(true, Relaxed);
+        let _ = self.1.take().map(JoinHandle::join);
+    }
+}
+
+fn sides((x, y, w, h): Place) -> [f32; 4] {
+    [x, y, x + w, y + h].map(|v| v as f32)
+}
+
+/// How many frames are not where the curve has them at their time, when it begins at the best moment
+/// for all of them, and that moment.
+fn off_the_curve(frames: &[(f32, Place)], from: Place, to: Place) -> (usize, f32) {
+    let (from, to) = (sides(from), sides(to));
+    let is_off = |&&(time, place): &&(f32, Place), begin: f32| {
+        let done = |late: f32| curve(time - begin + late);
+        // The times of the frames are not exact to the millisecond.
+        let (now, slack) = (done(0.0), done(0.001) - done(-0.001));
+        let mut each = sides(place).into_iter().zip(from.into_iter().zip(to));
+        each.any(|(seen, (from, to))| {
+            let way = to - from;
+            (seen - from - way * now).abs() > 1.0 + slack * way.abs()
+        })
+    };
+    let first = frames.first().map_or(0.0, |f| f.0);
+    let begins = (-160..160).map(|i| first + i as f32 / 4000.0);
+    let count = |begin| frames.iter().filter(|f| is_off(f, begin)).count();
+    let all = begins.map(|begin| (count(begin), begin));
+    all.min_by(|a, b| a.0.cmp(&b.0)).unwrap()
+}
+
+/// The places in a film, without the frames in which nothing of the window has changed.
+fn places(film: &[(f32, Picture)]) -> Vec<(f32, Place)> {
+    let place = |(time, seen): &(f32, Picture)| (*time, seen.place_of(RED).expect("no window"));
+    let mut places: Vec<_> = film.iter().map(place).collect();
+    places.dedup_by_key(|p| p.1);
+    places
+}
+
+#[test]
+fn a_window_glides_along_the_curve_in_one_frame_after_the_other() {
+    let _alone = alone();
+    let a = (100, 100, 400, 300);
+    let ways = [
+        ("moved", (1200, 500, 400, 300)),
+        ("resized", (100, 100, 1500, 800)),
+        ("both", (900, 300, 900, 160)),
+    ];
+    for (way, busy) in [(ALL[0], false), (ALL[0], true), (ALL[1], false)] {
+        let program = Program::with_motion(way);
+        let mut camera = Camera::on(&program);
+        let _other = busy.then(Restless::start);
+        let window = settled(&mut camera, a);
+        let (mut all, mut off, mut jumps, mut back) = (0, 0, 0, 0);
+        for (name, b) in ways {
+            for (from, to) in [(a, b), (b, a), (a, b), (b, a)] {
+                jump(&window, to);
+                let film = camera.film(ON_THE_WAY);
+                let mut places = places(&film);
+                assert_eq!(places.last().unwrap().1, to, "{places:?}");
+                // At first it is still where it was.
+                places.retain(|p| p.1 != from);
+                let (wrong, begin) = off_the_curve(&places, from, to);
+                println!(
+                    "{way:?} busy {busy} {name}: {wrong} of {} off the curve",
+                    places.len()
+                );
+                if wrong > 0 {
+                    for (time, place) in &places {
+                        let done = curve(time - begin);
+                        println!("  {:.1} ms, {done:.3}: {place:?}", (time - begin) * 1e3);
+                    }
+                }
+                all += places.len();
+                off += wrong;
+                let far = |place: Place| {
+                    let both = sides(place).into_iter().zip(sides(to));
+                    both.map(|(a, b)| (a - b).abs()).fold(0.0, f32::max)
+                };
+                let goes_back = |pair: &[(f32, Place)]| far(pair[0].1) < far(pair[1].1);
+                back += places.windows(2).any(goes_back) as u32;
+                jumps += 1;
+                pump(REST);
+            }
+        }
+        // Now and then a commit comes a frame late.
+        assert!(all > 100, "seen in {all} places");
+        assert!(off * 10 <= all, "{off} of {all}");
+        // DWM cuts a window that becomes smaller a frame before anything else. If that happens just before a
+        // frame, the program cannot hear of it in time.
+        assert!(back * 5 <= jumps, "{back} of {jumps} jumps went back");
+    }
+}
+
+/// All that belongs to it has the size of the same moment.
+#[test]
+fn a_window_keeps_its_look_in_one_frame_after_the_other() {
+    let _alone = alone();
+    let (a, b) = ((100, 100, 300, 200), (700, 300, 500, 330));
+    for (way, (_, soft)) in ALL.into_iter().zip(WAYS) {
+        let program = Program::with_motion(way);
+        let mut camera = Camera::on(&program);
+        let window = settled(&mut camera, a);
+        for (from, to) in [(a, b), (b, a)] {
+            jump(&window, to);
+            let film = camera.film(ON_THE_WAY);
+            let mut checked = 0;
+            for (time, seen) in &film {
+                let at = seen.place_of(RED).expect("no window");
+                if at != from {
+                    println!("{way:?}, {time}: {at:?}");
+                    let ideal = Ideal::new(RED, (at.2, at.3), (false, true));
+                    // At some sizes the corners are a little further off than at those that others test.
+                    let soft = (soft.0 + 0.02, soft.1 * 1.1);
+                    if let Err(e) = compare(seen, &[(&ideal, at)], soft) {
+                        save(seen);
+                        panic!("{e}, {at:?}");
+                    }
+                    checked += 1;
+                }
+            }
+            assert!(checked > 5);
+            settle(&mut camera, to);
+        }
+    }
+}
+
+/// DWM's picture of a window gets larger later than the window, and smaller sooner than what we draw.
+/// It has to reach the shadow on all sides nevertheless, from the first frame to the last.
+#[test]
+fn picture_and_shadow_stay_together_on_the_way_in_one_frame() {
+    let _alone = alone();
+    let program = Program::with_motion(ALL[0]);
+    let mut camera = Camera::on(&program);
+    let (small, large) = ((700, 300, 400, 300), (300, 200, 900, 700));
+    let window = settled(&mut camera, small);
+    let ideal = Ideal::new(RED, SIZE, (false, true));
+    let (x, y) = (SIZE.0 / 2, SIZE.1 / 2);
+    let beside = [(-1, y), (x, -1), (SIZE.0, y), (x, SIZE.1)].map(|(x, y)| ideal.at(x, y).0[3]);
+    for (from, to, name) in [(small, large, "larger"), (large, small, "smaller")] {
+        let (mut frames, mut wrong) = (0, 0);
+        for i in 0..20 {
+            window.place(from);
+            pump(ON_THE_WAY);
+            // At all moments of a frame.
+            unsafe { DCompositionWaitForCompositorClock(None, 100) };
+            std::thread::sleep(Duration::from_millis(i % 16));
+            jump(&window, to);
+            for (time, seen) in camera.film(ON_THE_WAY) {
+                let at = |x: usize, y: usize| seen.pixels[y * seen.width + x];
+                let red = |p: [u8; 4]| p[2] > p[1].saturating_add(60);
+                // These lines go through the window wherever it is.
+                let across: Vec<_> = (0..seen.width).map(|x| at(x, 450)).collect();
+                let down: Vec<_> = (0..seen.pixels.len() / seen.width)
+                    .map(|y| at(900, y))
+                    .collect();
+                let ends = |line: &[[u8; 4]]| {
+                    let Some(first) = line.iter().position(|p| red(*p)) else {
+                        return (0, 0); // It fills only a corner.
+                    };
+                    let last = line.iter().rposition(|p| red(*p)).unwrap();
+                    // Next comes the border, which is one pixel wide.
+                    (line[first - 2][3], line[last + 2][3])
+                };
+                let ((left, right), (top, bottom)) = (ends(&across), ends(&down));
+                let sides = [left, top, right, bottom];
+                let mut both = sides.iter().zip(beside);
+                frames += 1;
+                if both.any(|(seen, wanted)| (*seen as f32 - wanted).abs() > 15.0) {
+                    println!("{name} {i}, {time}: {sides:?} instead of {beside:?}");
+                    wrong += 1;
+                }
+            }
+        }
+        println!("{name}: {wrong} of {frames} frames have a gap");
+        assert!(frames > 200 && wrong * 50 < frames);
+    }
+}
+
+/// The largest part of the way that the curve takes in one frame, and a little more.
+const STEEPEST: f32 = 3.5 / TIME / 60.0;
+
+#[test]
+fn a_second_jump_goes_on_from_where_the_window_is_seen_in_one_frame() {
+    let _alone = alone();
+    let program = Program::with_motion(ALL[0]);
+    let mut camera = Camera::on(&program);
+    let (a, b) = ((100, 100, 400, 300), (1300, 100, 400, 300));
+    let window = settled(&mut camera, a);
+    for _ in 0..5 {
+        jump(&window, b);
+        let mut film = camera.film(Duration::from_millis(75));
+        let seen = film.last().map(|(_, seen)| seen.place_of(RED));
+        jump(&window, a);
+        film.extend(camera.film(ON_THE_WAY));
+        let places = film.iter().map(|(_, seen)| seen.place_of(RED).unwrap().0);
+        let places: Vec<i32> = places.collect();
+        println!("turned at {seen:?}: {places:?}");
+        assert!(places.iter().any(|&x| x > 400), "it never went");
+        // Two frames at once when one was late.
+        let most = 2.0 * STEEPEST * 1200.0;
+        for pair in places.windows(2) {
+            assert!((pair[0] - pair[1]).abs() as f32 <= most, "a jump: {pair:?}");
+        }
+        settle(&mut camera, a);
+    }
+}
+
+/// Moves a window and a popup, which never glides, together in many small steps. Returns how far apart they are seen in
+/// each frame.
+fn animated(window: &TestWindow, popup: &TestWindow, camera: &mut Camera) -> Vec<i32> {
+    let mut apart = vec![];
+    for step in 1..=60 {
+        jump(window, (100 + 15 * step, 100, 400, 300));
+        popup.place((100 + 15 * step, 600, 400, 100));
+        for (_, seen) in camera.film(Duration::from_millis(16)) {
+            let row = &seen.pixels[650 * seen.width..][..seen.width];
+            let left = row
+                .iter()
+                .position(|p| *p == [GREEN.2, GREEN.1, GREEN.0, 255]);
+            if let (Some(left), Some(at)) = (left, seen.place_of(RED)) {
+                apart.push(left as i32 - 1 - at.0);
+            }
+        }
+    }
+    apart
+}
+
+#[test]
+fn what_another_program_animates_is_followed_in_one_frame() {
+    let _alone = alone();
+    let program = Program::with_motion(ALL[0]);
+    let mut camera = Camera::on(&program);
+    let window = settled(&mut camera, (100, 100, 400, 300));
+    let popup = TestWindow::new(GREEN, (100, 600, 400, 100));
+    pump(REST);
+    let apart = animated(&window, &popup, &mut camera);
+    println!("{apart:?}");
+    assert!(apart.len() > 25);
+    // Its first step looks like a jump. If it comes between two windows being read, it is one more.
+    assert!(apart.iter().all(|a| a.abs() <= 45), "far behind");
+    let late = &apart[apart.len() / 2..];
+    let together = late.iter().filter(|a| **a == 0).count();
+    assert!(together * 10 > late.len() * 8, "still behind at the end");
+}
+
+/// A program that is dragged says so. No input is needed for that.
+#[test]
+fn a_dragged_window_is_followed() {
+    let _alone = alone();
+    let program = Program::with_motion(ALL[0]);
+    let mut camera = Camera::on(&program);
+    let (a, b) = ((100, 100, 400, 300), (900, 400, 600, 300));
+    let window = settled(&mut camera, a);
+    let tell = |event| unsafe { NotifyWinEvent(event, window.hwnd, OBJID_WINDOW.0, 0) };
+    for to in [b, a, b] {
+        tell(EVENT_SYSTEM_MOVESIZESTART);
+        pump(REST);
+        jump(&window, to);
+        let film = camera.film(ON_THE_WAY);
+        tell(EVENT_SYSTEM_MOVESIZEEND);
+        let corner = |seen: &Picture| seen.place_of(RED).map(|(x, y, ..)| (x, y));
+        let places: Vec<_> = film.iter().map(|(_, seen)| corner(seen)).collect();
+        // In a direction in which it gets smaller, it may be there a frame earlier.
+        let there = |(x, y)| [a.0, b.0].contains(&x) && [a.1, b.1].contains(&y);
+        let between = |p: &Option<(i32, i32)>| !p.is_some_and(there);
+        assert!(!places.iter().any(between), "{places:?}");
+        settle(&mut camera, to);
+    }
+    // And afterwards it glides again.
+    jump(&window, a);
+    assert!(places(&camera.film(ON_THE_WAY)).len() > 5);
+}
+
+#[test]
+fn a_window_glides_in_from_outside_and_out_again() {
+    let _alone = alone();
+    let (width, _) = screen();
+    let program = Program::with_motion(ALL[0]);
+    let mut camera = Camera::on(&program);
+    let inside = (700, 200, 400, 300);
+    let window = settled(&mut camera, inside);
+    for x in [width + 300, -900] {
+        let outside = (x, 200, 400, 300);
+        for to in [outside, inside] {
+            println!("to {to:?}");
+            jump(&window, to);
+            let film = camera.film(ON_THE_WAY);
+            // While it is only partly on the screen, one side of it is that of the screen.
+            let left = film
+                .iter()
+                .filter_map(|(_, seen)| Some(seen.place_of(RED)?.0));
+            let left: Vec<i32> = left.collect();
+            println!("  {left:?}");
+            let between = left.iter().filter(|&&x| x != inside.0).count();
+            assert!(between > 3);
+            if to == inside {
+                settle(&mut camera, to);
+            } else {
+                camera.expect(&[]);
+                pump(REST);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_window_glides_to_the_whole_screen_and_back() {
+    let _alone = alone();
+    let (w, h) = screen();
+    let (small, large) = ((500, 300, 400, 300), (0, 0, w, h));
+    let ideal = Ideal::new(RED, (400, 300), (false, true));
+    for (way, (_, soft)) in ALL.into_iter().zip(WAYS) {
+        let program = Program::with_motion(way);
+        let mut camera = Camera::on(&program);
+        let window = settled(&mut camera, small);
+        for maximized in [true, false, true, false] {
+            let more = if maximized {
+                WS_MAXIMIZE
+            } else {
+                WINDOW_STYLE(0)
+            };
+            let to = if maximized { large } else { small };
+            // In one step, as Windows does it.
+            unsafe {
+                SetWindowLongPtrW(
+                    window.hwnd,
+                    GWL_STYLE,
+                    (FRAMED | WS_VISIBLE | more).0 as isize,
+                )
+            };
+            jump(&window, to);
+            let film = camera.film(ON_THE_WAY);
+            let widths = film.iter().map(|(_, seen)| {
+                let row = &seen.pixels[450 * seen.width..][..seen.width];
+                row.iter().filter(|p| p[3] == 255).count()
+            });
+            let widths: Vec<_> = widths.collect();
+            println!("{way:?} {maximized}: {widths:?}");
+            assert!(widths.iter().filter(|w| (420..1900).contains(*w)).count() > 3);
+            if maximized {
+                camera.expect(&[(&window, large)]);
+            } else {
+                expect_look(&mut camera, &ideal, small, soft);
+            }
+            pump(REST);
+        }
+    }
+}
+
+/// A maximized window reaches a little beyond the screen, and that is not to be seen on the way.
+#[test]
+fn a_maximized_window_shows_only_its_frame_on_the_way() {
+    let _alone = alone();
+    let program = Program::with_motion(ALL[0]);
+    let mut camera = Camera::on(&program);
+    let window = TestWindow::with(GRAY, (500, 300, 600, 400), WS_OVERLAPPEDWINDOW, NO_STYLE);
+    let from = sides(frame_of(&window));
+    pump(ON_THE_WAY + REST);
+    let style = WS_OVERLAPPEDWINDOW | WS_VISIBLE | WS_MAXIMIZE;
+    unsafe { SetWindowLongPtrW(window.hwnd, GWL_STYLE, style.0 as isize) };
+    let (w, h) = screen();
+    jump(&window, (-8, -8, w + 16, h + 16));
+    let to = sides(frame_of(&window));
+    let mut checked = 0;
+    for (_, seen) in camera.film(ON_THE_WAY) {
+        let opaque = |p: &[u8; 4]| p[3] > 250;
+        let row = &seen.pixels[500 * seen.width..][..seen.width];
+        let left = row.iter().position(opaque).expect("no window") as f32;
+        let mut column = seen.pixels[800..].iter().step_by(seen.width);
+        let top = column.position(opaque).expect("no window") as f32;
+        let part = (left - from[0]) / (to[0] - from[0]);
+        // Without the look and its shadow, and not there yet.
+        if part > 0.1 && part < 0.99 {
+            let wanted = from[1] + part * (to[1] - from[1]);
+            assert!((top - wanted).abs() < 2.0, "{top} instead of {wanted}");
+            checked += 1;
+        }
+    }
+    assert!(checked > 5, "only {checked}");
+}
+
+/// Whatever happens to it on the way.
+#[test]
+fn a_window_can_go_on_the_way() {
+    let _alone = alone();
+    let program = Program::with_motion(ALL[0]);
+    let mut camera = Camera::on(&program);
+    let (a, b) = ((100, 100, 400, 300), (1300, 600, 500, 400));
+    let ideal = Ideal::new(RED, (500, 400), (false, true));
+    for how in ["closed", "hidden", "minimized"] {
+        println!("{how}");
+        let window = settled(&mut camera, a);
+        jump(&window, b);
+        wait_for(|| {
+            let at = camera.look().and_then(|seen| seen.place_of(RED));
+            (at != Some(a)).then_some(()).ok_or("it stays".into())
+        });
+        match how {
+            "closed" => _ = unsafe { DestroyWindow(window.hwnd) },
+            "hidden" => window.show(SW_HIDE),
+            _ => window.show(SW_SHOWMINNOACTIVE),
+        }
+        camera.expect(&[]);
+        if how != "closed" {
+            // It is seen where it is, not on its way from where it was.
+            window.show(SW_SHOWNOACTIVATE);
+            expect_look(&mut camera, &ideal, b, WAYS[0].1);
+        }
+    }
+}
+
+/// How many updates a program makes in two seconds, while a window jumps so many times.
+fn updates(jumps: i32) -> i32 {
+    let window = bare_window(RED, (100, 100, 400, 300), FRAMED, NO_STYLE);
+    let program = Program::with_motion(&["--seconds", "2"]);
+    pump(Duration::from_millis(500));
+    for i in 1..=jumps {
+        window.place((100 + 300 * i, 100, 400, 300));
+        pump(Duration::from_millis(300));
+    }
+    let (_, text) = program.finish();
+    let updates = text.split("updates ").nth(1);
+    let updates = updates.and_then(|t| t.split(',').next());
+    updates.and_then(|n| n.parse().ok()).expect(&text)
+}
+
+#[test]
+fn the_program_rests_when_all_have_arrived() {
+    let _alone = alone();
+    let (none, two) = (updates(0), updates(2));
+    println!("{none} updates, and {two} with two jumps");
+    // Four a second for the poll, and a few at the start.
+    assert!(none < 25, "{none}");
+    let most = 2.0 * TIME * refresh_rate() as f32 * 1.3;
+    assert!((two - none) as f32 <= most, "{two}, but {none} without");
+    assert!(two - none > 5, "{two}, and {none} without");
+}
