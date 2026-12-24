@@ -243,7 +243,7 @@ impl App {
             return;
         }
         // A minimized window has become tiny, too.
-        let is_gone = |h| unsafe { !IsWindowVisible(h).as_bool() || IsIconic(h).as_bool() };
+        let is_gone = |h| !desktop::is_there(h);
         if self.wallpaper.as_ref().is_some_and(|w| is_gone(w.progman)) {
             self.update(); // Steps aside.
         } else if let (Some(painter), Ok(monitor)) = (&mut self.painter, desktop::monitor()) {
@@ -343,8 +343,12 @@ impl App {
         // Public thumbnails cannot be fitted to a size.
         if self.args.no_motion || painter.create_visual.is_none() {
             self.motion = Motion::default();
-        } else if self.motion.step(&mut windows, now, dragged) {
-            CHANGED.set(); // Comes round with every frame.
+        } else {
+            let there = list.iter().filter(|&&h| desktop::is_there(h));
+            let there = there.map(|h| h.0 as isize).collect();
+            if self.motion.step(&mut windows, there, now, dragged) {
+                CHANGED.set(); // Comes round with every frame.
+            }
         }
         for window in &mut windows {
             // DWM's picture has the size from before the frame began. If ours were larger than that,

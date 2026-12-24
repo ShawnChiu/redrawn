@@ -497,6 +497,97 @@ fn a_window_can_go_on_the_way() {
     }
 }
 
+/// How much of its size a window has when it begins to open.
+const OPENING: f32 = 0.944272;
+
+/// How opaque the middle of the stage is in the row and column through a point, and how far that reaches: from the left,
+/// from the top, and the width and height. None while there is nothing.
+fn translucent(seen: &Picture, (x, y): (i32, i32)) -> Option<(f32, Place)> {
+    let alpha = |x: i32, y: i32| seen.pixels[y as usize * seen.width + x as usize][3];
+    let middle = alpha(x, y);
+    // What is around a window is fainter, but not by much while it is hardly there at all.
+    let same = |x: i32, y: i32| alpha(x, y) as f32 > 0.8 * middle as f32;
+    let (right, bottom) = (seen.width as i32, seen.height as i32);
+    let left = (0..x).rev().take_while(|&x| same(x, y)).last().unwrap_or(x);
+    let top = (0..y).rev().take_while(|&y| same(x, y)).last().unwrap_or(y);
+    let w = (left..right).take_while(|&x| same(x, y)).count() as i32;
+    let h = (top..bottom).take_while(|&y| same(x, y)).count() as i32;
+    // Without the border.
+    (middle > 5).then_some((middle as f32 / 255.0, (left - 1, top - 1, w + 2, h + 2)))
+}
+
+#[test]
+fn a_window_opens_along_the_curve_in_one_frame_after_the_other() {
+    let _alone = alone();
+    let at = (300, 200, 1000, 600);
+    let middle = (800, 500);
+    for way in ALL {
+        // Something to be seen when the window is not.
+        let small = TestWindow::new(GREEN, (0, 0, 50, 50));
+        let old = bare_window(RED, at, FRAMED, NO_STYLE);
+        set_look(&old, false, true);
+        let program = Program::with_motion(way);
+        let mut camera = Camera::on(&program);
+        // It was there when the stage came.
+        let film = camera.film(Duration::from_millis(700));
+        let seen: Vec<_> = film
+            .iter()
+            .filter_map(|(_, p)| translucent(p, middle))
+            .collect();
+        assert!(
+            !seen.is_empty() && seen.iter().all(|s| *s == (1.0, at)),
+            "{seen:?}"
+        );
+        old.show(SW_SHOWMINNOACTIVE);
+        camera.expect(&[(&small, (0, 0, 50, 50))]);
+        for how in ["new", "restored", "shown"] {
+            println!("{way:?} {how}");
+            let window = match how {
+                "new" => &bare_window(RED, at, FRAMED, NO_STYLE),
+                _ => &old,
+            };
+            set_look(window, false, true);
+            if how == "restored" {
+                window.show(SW_SHOWNOACTIVATE);
+            } else if how == "shown" {
+                window.show(SW_HIDE);
+                camera.expect(&[(&small, (0, 0, 50, 50))]);
+                window.show(SW_SHOWNOACTIVATE);
+            }
+            let film = camera.film(ON_THE_WAY);
+            let mut off = 0;
+            let seen = film
+                .iter()
+                .filter_map(|(t, p)| Some((t, translucent(p, middle)?)));
+            let seen: Vec<_> = seen.collect();
+            for (time, (opacity, place)) in &seen {
+                // By the opacity one can tell how far it is.
+                let part = 1.0 - (1.0 - OPENING) * (1.0 - opacity);
+                let (w, h) = (at.2 as f32 * part, at.3 as f32 * part);
+                let (x, y) = (middle.0 as f32 - w / 2.0, middle.1 as f32 - h / 2.0);
+                let wanted = [x, y, x + w, y + h];
+                let far = sides(*place)
+                    .into_iter()
+                    .zip(wanted)
+                    .map(|(a, b)| (a - b).abs());
+                let far = far.fold(0.0, f32::max);
+                println!("  {time:.3}: {opacity:.3} {place:?}, off by {far:.1}");
+                off += (far > 1.6) as u32;
+            }
+            assert!(seen.len() > 8, "seen only {} times", seen.len());
+            assert!(
+                off <= 1,
+                "in {off} frames size and opacity do not belong together"
+            );
+            assert_eq!(seen.last().unwrap().1, (1.0, at));
+            // The time that it takes from a third to nearly all.
+            let when = |least: f32| seen.iter().find(|s| s.1.0 >= least).unwrap().0;
+            let time = when(0.98) - when(0.33);
+            assert!((time - 0.155).abs() < 0.03, "{time}");
+        }
+    }
+}
+
 /// How many updates a program makes in two seconds, while a window jumps so many times.
 fn updates(jumps: i32) -> i32 {
     let window = bare_window(RED, (100, 100, 400, 300), FRAMED, NO_STYLE);

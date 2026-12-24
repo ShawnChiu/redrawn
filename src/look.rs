@@ -23,8 +23,10 @@ pub struct Look {
     pub inactive_colour: f32,
     /// How long it takes to lose the rest or to get it back, in seconds.
     pub fade: f32,
-    /// How long a window glides to another place or size, in seconds.
+    /// How long a window glides to another place or size, or takes to open, in seconds.
     pub motion: f32,
+    /// How much of its size a window has when it begins to open.
+    pub opening: f32,
     /// The two inner points of the Bezier curve that all changes follow.
     pub curve: [f32; 4],
     /// How opaque DWM's picture of a dark and of a light window is drawn, so that what lies behind
@@ -74,6 +76,7 @@ pub const LOOK: Look = Look {
     inactive_colour: 0.5,
     fade: 0.25,
     motion: 0.25,
+    opening: 0.944272,
     curve: [0.17, 0.0, 0.11, 1.0],
     dark_opacity: 0.92,
     light_opacity: 0.95,

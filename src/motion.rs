@@ -1,8 +1,8 @@
-//! Where windows are shown: a window that jumps to another place or size is seen gliding there.
+//! Where windows are shown: a window that jumps to another place or size is seen gliding there, and a new one opens.
 use crate::desktop::Window;
 use crate::fade::eased;
 use crate::look::LOOK;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use windows::Win32::Foundation::{HWND, RECT};
 
 /// A window that has rested this long, in seconds, and then changes has jumped. Any other change is one step of many,
@@ -15,6 +15,9 @@ type Sides = [f32; 4];
 #[derive(Default)]
 pub struct Motion {
     windows: HashMap<isize, Track>,
+    /// All that was on the desktop in the last step. None before the first one, for what is there when the stage comes does
+    /// not open.
+    there: Option<HashSet<isize>>,
 }
 
 struct Track {
@@ -27,24 +30,40 @@ struct Track {
     /// How far the sides were seen from the real ones when the glide began.
     from: Sides,
     begin: f64,
+    /// When it began to open.
+    opened: f64,
 }
 
 impl Motion {
     /// Changes `windows` from what they are to what is to be seen of them at the time `now`, in seconds. `dragged` is
-    /// followed directly. True as long as one is on its way.
-    pub fn step(&mut self, windows: &mut [Window], now: f64, dragged: HWND) -> bool {
+    /// followed directly. `there` are all windows that have a place on the desktop: one that only was cloaked, as window
+    /// managers do for their own animations, does not open. True as long as one is on its way.
+    pub fn step(
+        &mut self,
+        windows: &mut [Window],
+        there: HashSet<isize>,
+        now: f64,
+        dragged: HWND,
+    ) -> bool {
         let mut tracks = std::mem::take(&mut self.windows);
+        let there_before = self.there.replace(there);
         let mut on_the_way = false;
         for window in windows.iter_mut().filter(|w| w.moves) {
             let id = window.hwnd.0 as isize;
             let known = tracks.remove(&id).filter(|t| t.thread == window.thread);
-            let mut track = known.unwrap_or(Track {
-                thread: window.thread,
-                frame: window.frame,
-                changed: now,
-                sizes: [window.size; 2],
-                from: [0.0; 4],
-                begin: now,
+            let mut track = known.unwrap_or_else(|| {
+                let opens = there_before.as_ref().is_some_and(|t| !t.contains(&id));
+                let inwards = |length: i32| length as f32 * (1.0 - LOOK.opening) / 2.0;
+                let (x, y) = (inwards(window.size.0), inwards(window.size.1));
+                Track {
+                    thread: window.thread,
+                    frame: window.frame,
+                    changed: now,
+                    sizes: [window.size; 2],
+                    from: if opens { [x, y, -x, -y] } else { [0.0; 4] },
+                    begin: now,
+                    opened: if opens { now } else { f64::NEG_INFINITY },
+                }
             });
             let before = track.frame;
             if before != window.frame {
@@ -62,8 +81,10 @@ impl Motion {
             let sizes = track.sizes;
             track.sizes = [sizes[1], window.size];
             let left = track.left(now);
+            let opacity = done(track.opened, now);
+            window.alpha = (window.alpha as f32 * opacity).round() as u8;
+            on_the_way |= left != [0.0; 4] || opacity < 1.0;
             if left != [0.0; 4] {
-                on_the_way = true;
                 // When a window has grown, DWM's picture of it does so with the next frame, or with the one after
                 // that when the computer is busy. Taken for a large one too early, it would fill only a corner.
                 for (w, h) in sizes {
@@ -91,9 +112,14 @@ impl Track {
 
     /// How far the sides are still away.
     fn left(&self, now: f64) -> Sides {
-        let left = 1.0 - eased((now - self.begin) as f32 / LOOK.motion);
+        let left = 1.0 - done(self.begin, now);
         self.from.map(|from| from * left)
     }
+}
+
+/// How much is done of what began then.
+fn done(begin: f64, now: f64) -> f32 {
+    eased((now - begin) as f32 / LOOK.motion)
 }
 
 fn sides(r: RECT) -> [i32; 4] {
@@ -158,7 +184,7 @@ mod tests {
 
     fn seen_while(motion: &mut Motion, window: Window, now: f64, by: HWND) -> ([i32; 4], bool) {
         let mut list = [window];
-        let on_the_way = motion.step(&mut list, now, by);
+        let on_the_way = motion.step(&mut list, HashSet::from([7]), now, by);
         let [Window { rect, frame, .. }] = list;
         // The picture keeps its size, and its place in the frame.
         assert_eq!((frame.left - rect.left, frame.top - rect.top), (8, 0));
@@ -207,7 +233,10 @@ mod tests {
             (2.06, at(0, 0, 900, 300), (900, 300)),
         ] {
             let mut list = [window];
-            assert_eq!(motion.step(&mut list, now, NOBODY), now > 1.0);
+            assert_eq!(
+                motion.step(&mut list, HashSet::from([7]), now, NOBODY),
+                now > 1.0
+            );
             assert_eq!(list[0].size, wanted, "at {now}");
         }
     }
@@ -270,6 +299,73 @@ mod tests {
         assert_eq!((seen, on_the_way), ([900, 0, 400, 300], true));
     }
 
+    /// Its place and opacity at a time.
+    fn opening(motion: &mut Motion, window: Window, now: f64) -> ([i32; 4], u8, bool) {
+        let mut list = [window];
+        let on_the_way = motion.step(&mut list, HashSet::from([7]), now, NOBODY);
+        let RECT {
+            left,
+            top,
+            right,
+            bottom,
+        } = list[0].frame;
+        (
+            [left, top, right - left, bottom - top],
+            list[0].alpha,
+            on_the_way,
+        )
+    }
+
+    #[test]
+    fn a_new_window_opens() {
+        let mut motion = Motion::default();
+        motion.step(&mut [], HashSet::new(), 1.0, NOBODY);
+        let window = Window {
+            alpha: 200,
+            ..at(100, 100, 1000, 500)
+        };
+        for (t, place, alpha) in [
+            (0.0, [128, 114, 944, 472], 0),
+            // The curve has 0.1481 and 0.8497 here.
+            (0.1, [124, 112, 952, 476], 30),
+            (0.5, [104, 102, 992, 496], 170),
+            (1.0, [100, 100, 1000, 500], 200),
+        ] {
+            let seen = opening(&mut motion, window, 2.0 + 0.25 * t);
+            assert_eq!(seen, (place, alpha, t < 1.0), "at {t}");
+        }
+        // Put elsewhere in the meantime, it goes there and goes on opening.
+        let mut motion = Motion::default();
+        motion.step(&mut [], HashSet::new(), 1.0, NOBODY);
+        opening(&mut motion, window, 2.0);
+        let (before, alpha, _) = opening(&mut motion, window, 2.1);
+        let moved = Window {
+            alpha: 200,
+            ..at(700, 100, 1000, 500)
+        };
+        assert_eq!(opening(&mut motion, moved, 2.1), (before, alpha, true));
+        assert_eq!(opening(&mut motion, moved, 2.25).1, 200);
+        assert_eq!(
+            opening(&mut motion, moved, 2.35),
+            ([700, 100, 1000, 500], 200, false)
+        );
+    }
+
+    #[test]
+    fn what_was_there_does_not_open() {
+        let there = ([0, 0, 400, 300], 255, false);
+        let window = at(0, 0, 400, 300);
+        // When the stage comes.
+        let mut motion = Motion::default();
+        assert_eq!(opening(&mut motion, window, 1.0), there);
+        // Cloaked for a while.
+        motion.step(&mut [], HashSet::from([7]), 2.0, NOBODY);
+        assert_eq!(opening(&mut motion, window, 3.0), there);
+        // Minimized for a while.
+        motion.step(&mut [], HashSet::new(), 4.0, NOBODY);
+        assert_eq!(opening(&mut motion, window, 5.0).1, 0);
+    }
+
     #[test]
     fn only_a_window_that_was_there_glides() {
         let mut motion = Motion::default();
@@ -282,7 +378,7 @@ mod tests {
         };
         assert_eq!(seen(&mut motion, other, 2.0), there);
         // Hidden for a while, and shown somewhere else.
-        motion.step(&mut [], 3.0, NOBODY);
+        motion.step(&mut [], HashSet::from([7]), 3.0, NOBODY);
         assert_eq!(seen(&mut motion, at(900, 0, 400, 300), 4.0), there);
         // A menu or the like.
         let mut motion = Motion::default();

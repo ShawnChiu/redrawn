@@ -176,9 +176,14 @@ pub fn to_draw(below: &[HWND], progman: HWND, only_pid: Option<u32>, plain: bool
     list
 }
 
+/// Has a place on the desktop, even if it is cloaked.
+pub fn is_there(hwnd: HWND) -> bool {
+    unsafe { IsWindowVisible(hwnd).as_bool() && !IsIconic(hwnd).as_bool() }
+}
+
 /// Is it there for the user to see? With `only_pid`, that process's cloaked windows count too.
 pub fn is_showing(hwnd: HWND, only_pid: Option<u32>) -> bool {
-    if !unsafe { IsWindowVisible(hwnd).as_bool() && !IsIconic(hwnd).as_bool() } {
+    if !is_there(hwnd) {
         return false;
     }
     if only_pid.is_some_and(|only| only != process(hwnd)) {
