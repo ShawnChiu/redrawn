@@ -19,7 +19,9 @@ pub struct Capture(Arc<Mutex<State>>);
 struct State {
     running: Option<Running>,
     newest: Option<Picture>,
-    /// Called after each new picture, on a thread of Windows.
+    /// It could not begin.
+    failed: bool,
+    /// Called after each new picture, and when it has failed, on another thread.
     tell: Arc<dyn Fn() + Send + Sync>,
 }
 
@@ -39,8 +41,7 @@ pub struct Picture {
 }
 
 impl Capture {
-    /// With at most one picture in the time `every`. It takes 10 ms to begin, so that is done by another thread. If it
-    /// fails, there never is a picture.
+    /// With at most one picture in the time `every`. It takes 10 ms to begin, so that is done by another thread.
     pub fn new(
         device: &ID3D11Device,
         hwnd: HWND,
@@ -50,6 +51,7 @@ impl Capture {
         let new = Self(Arc::new(Mutex::new(State {
             running: None,
             newest: None,
+            failed: false,
             tell: Arc::new(tell),
         })));
         let (state, device, hwnd) = (Arc::downgrade(&new.0), device.clone(), hwnd.0 as isize);
@@ -60,19 +62,32 @@ impl Capture {
                     unsafe { interop.CreateForWindow(HWND(hwnd as _))? };
                 start(&state, &device, &item, item.Size()?, every)
             };
-            if let (Ok(running), Some(state)) = (begin(), state.upgrade()) {
-                let mut now = state.lock().unwrap();
-                // If the window has changed since, there already is a better one. This one ends when the state
-                // is free: a picture may be waiting for it.
-                let spare = match now.running {
-                    None => now.running.replace(running),
-                    Some(_) => Some(running),
-                };
-                drop(now);
-                drop(spare);
+            let running = begin();
+            let Some(state) = state.upgrade() else {
+                return;
+            };
+            let mut now = state.lock().unwrap();
+            now.failed = running.is_err();
+            let tell = now.tell.clone();
+            // If the window has changed since, there already is a better one. This one ends when the state is free: a
+            // picture may be waiting for it.
+            let spare = match (&now.running, running) {
+                (None, Ok(running)) => now.running.replace(running),
+                (_, running) => running.ok(),
+            };
+            let failed = now.failed;
+            drop(now);
+            drop(spare);
+            if failed {
+                tell();
             }
         });
         new
+    }
+
+    /// There will never be a picture.
+    pub fn has_failed(&self) -> bool {
+        self.0.lock().unwrap().failed
     }
 
     /// None as long as there is none yet.

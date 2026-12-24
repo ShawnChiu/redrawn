@@ -252,6 +252,13 @@ fn visible(hwnd: HWND, only_pid: Option<u32>, plain: bool, front: HWND) -> Optio
     })
 }
 
+/// Its program does not want anybody to have pictures of it. A capture of it is empty.
+pub fn is_secret(hwnd: HWND) -> bool {
+    let mut affinity = 0;
+    let known = unsafe { GetWindowDisplayAffinity(hwnd, &mut affinity) };
+    known.is_ok() && affinity != WDA_NONE.0
+}
+
 /// The file name of the program that a window is of, in small letters.
 pub fn program(hwnd: HWND) -> Option<String> {
     let mut path = [0; 1024];

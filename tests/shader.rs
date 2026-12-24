@@ -1,7 +1,7 @@
 //! Checks windows that go through an HLSL file of the user's, on cloaked windows.
 mod support;
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use support::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -60,4 +60,43 @@ fn a_shader_that_changes_nothing_changes_nothing() {
     assert_ne!(changed.0, plain.0);
     assert_eq!(changed.1, plain.1, "a menu has no shader");
     drop((menu, red, blue, green));
+}
+
+/// Nobody may have a picture of it, so it is drawn as without a shader, and at once.
+#[test]
+fn a_secret_window_has_no_shader() {
+    let _alone = alone();
+    let white = ShaderFile::new("white", "return 1;");
+    let program = Program::with_looks(&["--shader", white.path()]);
+    let mut camera = Camera::on(&program);
+    program.expect_shown(true);
+    for (kind, wanted) in [
+        (WDA_NONE, true),
+        (WDA_EXCLUDEFROMCAPTURE, false),
+        (WDA_MONITOR, false),
+    ] {
+        let window = bare_window(RED, AT, FRAMED, WINDOW_EX_STYLE(0));
+        set_look(&window, false, true);
+        unsafe { SetWindowDisplayAffinity(window.hwnd, kind).unwrap() };
+        let start = Instant::now();
+        let is_white = wait_for(|| {
+            let seen = camera.look().ok_or("no picture arrived")?;
+            // Its shadow is there as soon as the window.
+            let beside = seen.pixels[350 * seen.width + 298];
+            let there = beside[3] > 0;
+            there
+                .then(|| seen.at(500, 350) == (255, 255, 255))
+                .ok_or(format!("{beside:?}"))
+        });
+        println!("{kind:?}: white {is_white} after {:?}", start.elapsed());
+        assert_eq!(is_white, wanted);
+        // Nothing tells of this, so it may take until the program looks again.
+        assert!(start.elapsed() < Duration::from_millis(400));
+        drop(window);
+        wait_for(|| {
+            let seen = camera.look().ok_or("no picture arrived")?;
+            let gone = seen.pixels[350 * seen.width + 298][3] == 0;
+            gone.then_some(()).ok_or("it stays".into())
+        });
+    }
 }

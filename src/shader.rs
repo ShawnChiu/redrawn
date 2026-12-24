@@ -63,6 +63,8 @@ pub struct Shaded {
     hwnd: isize,
     since: Instant,
     shader: Arc<Shared>,
+    /// Windows gives no pictures of it.
+    failed: AtomicBool,
     /// Nothing is drawn of one that is out of sight.
     seen: AtomicBool,
     values: Mutex<Values>,
@@ -134,6 +136,10 @@ impl Shaders {
             let Some(state) = window.state else {
                 return true;
             };
+            if desktop::is_secret(window.hwnd) {
+                self.windows.remove(&id(window));
+                return true;
+            }
             let values = Values {
                 scale: state.scale(),
                 active: state.active,
@@ -226,6 +232,7 @@ impl Shader {
             hwnd: hwnd.0 as isize,
             since: Instant::now(),
             shader: self.0.clone(),
+            failed: AtomicBool::new(false),
             seen: AtomicBool::new(true),
             values: Mutex::new(values),
             output: Mutex::default(),
@@ -250,7 +257,8 @@ impl Shaded {
 
     /// Is it worth waiting for the first output?
     pub fn is_coming(&self) -> bool {
-        !self.shader.broken.load(SeqCst) && self.since.elapsed() < PATIENCE
+        let hopeless = self.failed.load(SeqCst) || self.shader.broken.load(SeqCst);
+        !hopeless && self.since.elapsed() < PATIENCE
     }
 
     pub fn see(&self, seen: bool) {
@@ -425,6 +433,9 @@ impl Job {
             Capture::new(&gpu.device, hwnd, EVERY_FRAME, move || shared.wake.set())
         });
         let Some(picture) = capture.newest() else {
+            if capture.has_failed() && !window.failed.swap(true, SeqCst) {
+                CHANGED.set();
+            }
             return Ok(());
         };
         if self.drawn.as_ref().is_none_or(|d| d.0 != picture) {

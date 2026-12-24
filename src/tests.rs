@@ -803,6 +803,12 @@ fn a_window_goes_through_a_shader() {
         first,
         "the last good one stays"
     );
+    let nothing = shader.window(HWND(1 as _), values);
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(
+        !nothing.is_coming(),
+        "it is known at once when a window cannot be captured"
+    );
     file.write("Picture.Sample(Smooth, uv)");
     for (i, (w, h)) in [(800, 600), (310, 610), (290, 100)].into_iter().enumerate() {
         let flags = SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE;
