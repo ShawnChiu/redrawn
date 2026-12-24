@@ -98,6 +98,16 @@ fn listens_to_everything_that_changes_the_picture() {
 }
 
 #[test]
+fn says_when_events_cannot_be_heard() {
+    let _alone = alone();
+    let before = FAILURES.load(Relaxed);
+    assert_eq!(hook(&EVENTS, None).len(), EVENTS.len());
+    assert_eq!(FAILURES.load(Relaxed), before);
+    assert_eq!(hook(&[(5, 3)], None).len(), 0);
+    assert_eq!(FAILURES.load(Relaxed), before + 1);
+}
+
+#[test]
 fn leaves_out_cloaked_windows() {
     let _alone = alone();
     let window = Test::window(WINDOW_EX_STYLE(0));

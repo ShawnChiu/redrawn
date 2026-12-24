@@ -314,6 +314,9 @@ fn hook(ranges: &[(u32, u32)], only_pid: Option<u32>) -> Vec<HWINEVENTHOOK> {
             hooks.push(hook);
         }
     }
+    if hooks.len() < ranges.len() {
+        complain("some events cannot be heard, so the stage follows only four times a second");
+    }
     hooks
 }
 
