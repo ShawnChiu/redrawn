@@ -1,4 +1,5 @@
 //! What is on the desktop right now. Only reads, never changes anything.
+use crate::look::State;
 use crate::shadow::Kind;
 use std::collections::HashSet;
 use std::ffi::c_void;
@@ -22,6 +23,8 @@ pub struct Window {
     pub alpha: u8,
     /// The shadow that is ours to draw. None leaves DWM's picture of the window as it is.
     pub shadow: Option<Kind>,
+    /// Of a window that is to have a look of our own.
+    pub look: Option<State>,
 }
 
 /// The primary monitor.
@@ -147,8 +150,16 @@ fn dwm_attribute<T: Default>(hwnd: HWND, which: DWMWINDOWATTRIBUTE) -> Option<T>
 }
 
 /// The windows to draw, top to bottom, from those in `below`.
-pub fn to_draw(below: &[HWND], progman: HWND, monitor: RECT, only_pid: Option<u32>) -> Vec<Window> {
+pub fn to_draw(
+    below: &[HWND],
+    progman: HWND,
+    monitor: RECT,
+    only_pid: Option<u32>,
+    plain: bool,
+) -> Vec<Window> {
     let mut list = vec![];
+    // Once for all of them, so that no two windows can be active.
+    let front = unsafe { GetForegroundWindow() };
     for &hwnd in below {
         if hwnd == progman {
             // "Show desktop" raises it, and it covers whatever is below it.
@@ -157,7 +168,7 @@ pub fn to_draw(below: &[HWND], progman: HWND, monitor: RECT, only_pid: Option<u3
             }
             continue;
         }
-        list.extend(visible(hwnd, monitor, only_pid));
+        list.extend(visible(hwnd, monitor, only_pid, plain, front));
     }
     list
 }
@@ -183,11 +194,22 @@ pub fn matters(hwnd: HWND, only_pid: Option<u32>) -> bool {
     is_showing(hwnd, None) || (only_pid.is_some() && is_showing(hwnd, only_pid))
 }
 
-fn visible(hwnd: HWND, monitor: RECT, only_pid: Option<u32>) -> Option<Window> {
+fn visible(
+    hwnd: HWND,
+    monitor: RECT,
+    only_pid: Option<u32>,
+    plain: bool,
+    front: HWND,
+) -> Option<Window> {
     if !is_showing(hwnd, only_pid) {
         return None;
     }
     let (rect, frame) = rect_and_frame(hwnd)?;
+    let look = if plain {
+        None
+    } else {
+        look(hwnd, front, only_pid.is_some())
+    };
     let shadow = shadow(hwnd);
     // A window just off the screen can throw its shadow into it.
     if !overlap(&shadow.map_or(frame, |kind| kind.reach(frame)), &monitor) {
@@ -204,6 +226,7 @@ fn visible(hwnd: HWND, monitor: RECT, only_pid: Option<u32>) -> Option<Window> {
         frame,
         alpha,
         shadow,
+        look,
     })
 }
 
@@ -222,6 +245,28 @@ fn rect_and_frame(hwnd: HWND) -> Option<(RECT, RECT)> {
     Some((now, frame))
 }
 
+/// The state of a program window. None for menus, input methods, the shell's helpers, maximized
+/// windows, and those that have a shape of their own.
+pub fn look(hwnd: HWND, front: HWND, testing: bool) -> Option<State> {
+    let info = info(hwnd)?;
+    if unsafe { IsZoomed(hwnd) }.as_bool() || !dwm_draws_frame(hwnd, info.dwStyle) {
+        return None;
+    }
+    Some(State {
+        dark: is_dark(hwnd),
+        active: hwnd == front || (looks_active(&info) && (testing || goes_with(hwnd, front))),
+        dpi: dpi()?,
+    })
+}
+
+/// Can its title bar be right about being active? A window that is slow to hear that it has lost the
+/// focus still looks active, but only those of one thread can do so together. During a change there
+/// is no window in front for a moment. A test may not take the focus, and has to do without.
+fn goes_with(hwnd: HWND, front: HWND) -> bool {
+    let thread = |hwnd| unsafe { GetWindowThreadProcessId(hwnd, None) };
+    front.is_invalid() || thread(hwnd) == thread(front)
+}
+
 /// Which shadow DWM gives a window. None when it has none, and also when it is not certain that it
 /// has one: a shadow that is not on the real screen must never be added.
 fn shadow(hwnd: HWND) -> Option<Kind> {
@@ -232,11 +277,7 @@ fn shadow(hwnd: HWND) -> Option<Kind> {
     if fixed || !shadows_wanted() {
         return None;
     }
-    let mut info = WINDOWINFO {
-        cbSize: size_of::<WINDOWINFO>() as u32,
-        ..Default::default()
-    };
-    unsafe { GetWindowInfo(hwnd, &mut info) }.ok()?;
+    let info = info(hwnd)?;
     let style = info.dwStyle;
     let mut small = corner == DWMWCP_ROUNDSMALL.0;
     // Asking for round corners brings a shadow to any window. Without that, only the windows
@@ -252,24 +293,51 @@ fn shadow(hwnd: HWND) -> Option<Kind> {
             && ex_style(hwnd).contains(WS_EX_TOOLWINDOW)
             && style.contains(WS_CAPTION | WS_SYSMENU);
     }
-    let dark = dwm_attribute::<BOOL>(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE);
     Some(Kind {
-        dark: !small && dark.is_some_and(|dark| dark.as_bool()),
-        // Whether the frame looks active, which is what DWM goes by.
-        active: !small && info.dwWindowStatus == WS_ACTIVECAPTION.0,
+        dark: !small && is_dark(hwnd),
+        active: !small && looks_active(&info),
         small,
         dpi: dpi()?,
     })
 }
 
+fn info(hwnd: HWND) -> Option<WINDOWINFO> {
+    let mut info = WINDOWINFO {
+        cbSize: size_of::<WINDOWINFO>() as u32,
+        ..Default::default()
+    };
+    unsafe { GetWindowInfo(hwnd, &mut info) }.ok()?;
+    Some(info)
+}
+
+/// Whether the frame looks active, which is what DWM goes by.
+fn looks_active(info: &WINDOWINFO) -> bool {
+    info.dwWindowStatus == WS_ACTIVECAPTION.0
+}
+
+fn is_dark(hwnd: HWND) -> bool {
+    let dark = dwm_attribute::<BOOL>(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE);
+    dark.is_some_and(|dark| dark.as_bool())
+}
+
+fn style(hwnd: HWND) -> WINDOW_STYLE {
+    WINDOW_STYLE(unsafe { GetWindowLongPtrW(hwnd, GWL_STYLE) } as u32)
+}
+
+fn has_frame(style: WINDOW_STYLE) -> bool {
+    style.contains(WS_CAPTION) || style.contains(WS_THICKFRAME)
+}
+
+/// Not of windows with per-pixel alpha, whose attributes cannot be read.
+fn has_known_alpha(hwnd: HWND) -> bool {
+    !ex_style(hwnd).contains(WS_EX_LAYERED)
+        || unsafe { GetLayeredWindowAttributes(hwnd, None, None, None) }.is_ok()
+}
+
 fn dwm_draws_frame(hwnd: HWND, style: WINDOW_STYLE) -> bool {
     // Off as well for a window with a region of its own.
     let rendered = dwm_attribute::<BOOL>(hwnd, DWMWA_NCRENDERING_ENABLED);
-    (style.contains(WS_CAPTION) || style.contains(WS_THICKFRAME))
-        && rendered.is_some_and(|on| on.as_bool())
-        // Not known for windows with per-pixel alpha, whose attributes cannot be read.
-        && (!ex_style(hwnd).contains(WS_EX_LAYERED)
-            || unsafe { GetLayeredWindowAttributes(hwnd, None, None, None) }.is_ok())
+    has_frame(style) && rendered.is_some_and(|on| on.as_bool()) && has_known_alpha(hwnd)
 }
 
 /// The system setting "Show shadows under windows".
@@ -326,8 +394,7 @@ pub fn full_screen(list: &[HWND], progman: HWND, monitor: &RECT, only_pid: Optio
     let Some(frame) = dwm_attribute(front, DWMWA_EXTENDED_FRAME_BOUNDS) else {
         return false;
     };
-    let style = WINDOW_STYLE(unsafe { GetWindowLongPtrW(front, GWL_STYLE) } as u32);
-    is_full_screen(&frame, style, is_topmost(front), monitor)
+    is_full_screen(&frame, style(front), is_topmost(front), monitor)
 }
 
 /// A maximized window may cover everything too when the taskbar hides itself, but it still has a
@@ -338,9 +405,8 @@ fn is_full_screen(frame: &RECT, style: WINDOW_STYLE, topmost: bool, monitor: &RE
         && frame.top <= monitor.top
         && frame.right >= monitor.right
         && frame.bottom >= monitor.bottom;
-    let framed = style.contains(WS_CAPTION) || style.contains(WS_THICKFRAME);
     let usable = style.contains(WS_VISIBLE) && !style.contains(WS_MINIMIZE);
-    covers && usable && !topmost && !(style.contains(WS_MAXIMIZE) && framed)
+    covers && usable && !topmost && !(style.contains(WS_MAXIMIZE) && has_frame(style))
 }
 
 #[cfg(test)]

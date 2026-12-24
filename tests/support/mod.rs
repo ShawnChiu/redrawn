@@ -233,7 +233,12 @@ pub struct Program {
 }
 
 impl Program {
+    /// Without looks of its own.
     pub fn start(more: &[&str]) -> Self {
+        Self::with_looks(&[more, &["--plain"]].concat())
+    }
+
+    pub fn with_looks(more: &[&str]) -> Self {
         let class = HSTRING::from(wallpaper_class());
         let class = PCWSTR(class.as_ptr());
         let (w, h) = screen();

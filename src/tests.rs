@@ -35,10 +35,29 @@ impl Drop for Test {
     }
 }
 
+/// One that gets a look.
+fn framed() -> Test {
+    let window = Test::window(WINDOW_EX_STYLE(0));
+    let style = WS_POPUP | WS_VISIBLE | WS_CAPTION;
+    let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED;
+    unsafe {
+        SetWindowLongPtrW(window.0, GWL_STYLE, style.0 as isize);
+        SetWindowPos(window.0, None, 0, 0, 0, 0, flags).unwrap();
+    }
+    window
+}
+
+/// Only changes how its title bar looks.
+fn activate(window: &Test, on: bool) {
+    let on = Some(WPARAM(on as usize));
+    unsafe { SendMessageW(window.0, WM_NCACTIVATE, on, Some(LPARAM(0))) };
+}
+
 /// Draws this process's windows, all cloaked.
 fn app() -> App {
     let args = Args {
         cloak: true,
+        plain: true,
         only_pid: Some(std::process::id()),
         ..Args::default()
     };
@@ -211,7 +230,7 @@ fn a_shadow_that_cannot_be_drawn_is_no_reason_to_step_aside() {
     let monitor = desktop::monitor().unwrap();
     let window = Test::window(WINDOW_EX_STYLE(0));
     let list = [window.0];
-    let mut seen = desktop::to_draw(&list, HWND::default(), monitor, app.args.only_pid);
+    let mut seen = desktop::to_draw(&list, HWND::default(), monitor, app.args.only_pid, true);
     // As a window off the screen whose shadow alone reaches in.
     seen[0].frame.left += monitor.right;
     seen[0].frame.right += monitor.right;
@@ -229,7 +248,7 @@ fn a_window_that_closed_meanwhile_is_no_failure() {
     let monitor = desktop::monitor().unwrap();
     let window = Test::window(WINDOW_EX_STYLE(0));
     let list = [window.0];
-    let seen = desktop::to_draw(&list, HWND::default(), monitor, app.args.only_pid);
+    let seen = desktop::to_draw(&list, HWND::default(), monitor, app.args.only_pid, true);
     assert_eq!(seen.len(), 1);
     drop(window);
     let before = FAILURES.load(Relaxed);
@@ -314,6 +333,41 @@ fn shows_and_hides_one_window_at_a_time() {
 }
 
 #[test]
+fn only_program_windows_have_a_look() {
+    let _alone = alone();
+    let window = Test::window(WS_EX_LAYERED);
+    let me = Some(std::process::id());
+    let monitor = desktop::monitor().unwrap();
+    let look = |style: WINDOW_STYLE, plain| {
+        let style = WS_POPUP | WS_VISIBLE | style;
+        let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED;
+        unsafe {
+            SetWindowLongPtrW(window.0, GWL_STYLE, style.0 as isize);
+            SetWindowPos(window.0, None, 0, 0, 0, 0, flags).unwrap();
+        }
+        desktop::to_draw(&[window.0], HWND::default(), monitor, me, plain)[0].look
+    };
+    assert!(look(WS_CAPTION, false).is_none(), "an unknown opacity");
+    unsafe { SetLayeredWindowAttributes(window.0, COLORREF(0), 200, LWA_ALPHA).unwrap() };
+    assert!(look(WS_CAPTION, false).is_some());
+    assert!(look(WS_THICKFRAME, false).is_some());
+    assert!(look(WS_CAPTION, true).is_none());
+    assert!(look(WS_BORDER, false).is_none());
+    assert!(look(WS_CAPTION | WS_MAXIMIZE, false).is_none());
+
+    let on = TRUE;
+    unsafe {
+        let which = DWMWA_USE_IMMERSIVE_DARK_MODE;
+        DwmSetWindowAttribute(window.0, which, &raw const on as _, 4).unwrap();
+    }
+    for active in [true, false] {
+        activate(&window, active);
+        let state = look(WS_CAPTION, false).unwrap();
+        assert_eq!((state.dark, state.active), (true, active));
+    }
+}
+
+#[test]
 fn a_dropped_thumbnail_is_unregistered() {
     let _alone = alone();
     let app = app();
@@ -327,4 +381,24 @@ fn a_dropped_thumbnail_is_unregistered() {
         assert!(start.elapsed() < Duration::from_secs(5));
         std::thread::sleep(Duration::from_millis(5));
     }
+}
+
+#[test]
+fn only_what_goes_with_the_window_in_front_is_active() {
+    let _alone = alone();
+    let window = framed();
+    let same_thread = Test::window(WINDOW_EX_STYLE(0));
+    // That of another thread, and of another process.
+    let other = unsafe { GetDesktopWindow() };
+    let active = |front, testing| desktop::look(window.0, front, testing).unwrap().active;
+    activate(&window, true);
+    assert!(!active(other, false));
+    assert!(active(other, true));
+    assert!(active(same_thread.0, false));
+    assert!(active(HWND::default(), false));
+    activate(&window, false);
+    for front in [other, same_thread.0, HWND::default()] {
+        assert!(!active(front, false) && !active(front, true));
+    }
+    assert!(active(window.0, false));
 }

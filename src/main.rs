@@ -3,6 +3,7 @@
 mod args;
 mod desktop;
 mod draw;
+mod look;
 mod overlay;
 mod shadow;
 #[cfg(test)]
@@ -297,7 +298,7 @@ impl App {
         let Some(below) = self.overlay.below(&list, only_pid) else {
             return Ok(false);
         };
-        let windows = desktop::to_draw(below, progman, monitor, only_pid);
+        let windows = desktop::to_draw(below, progman, monitor, only_pid, self.args.plain);
         DRAWN.set(windows.iter().map(|w| w.hwnd).chain([progman]).collect());
 
         let painter = match &mut self.painter {

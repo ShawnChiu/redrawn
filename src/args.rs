@@ -12,6 +12,8 @@ pub struct Args {
     pub only_pid: Option<u32>,
     pub no_147: bool,
     pub no_interop: bool,
+    /// Draw every window as DWM does, without a look of our own.
+    pub plain: bool,
 }
 
 impl Args {
@@ -29,6 +31,7 @@ impl Args {
                 "--cloak" => args.cloak = true,
                 "--no-147" => args.no_147 = true,
                 "--no-interop" => args.no_interop = true,
+                "--plain" => args.plain = true,
                 _ => return Err(format!("unknown argument {word}")),
             }
         }
@@ -46,7 +49,7 @@ mod tests {
 
     #[test]
     fn reads_every_argument() {
-        let all = parse("--seconds 5 --mark --cloak --only-pid 42 --no-147 --no-interop");
+        let all = parse("--seconds 5 --mark --cloak --only-pid 42 --no-147 --no-interop --plain");
         let expected = Args {
             seconds: Some(Duration::from_secs(5)),
             mark: true,
@@ -54,6 +57,7 @@ mod tests {
             only_pid: Some(42),
             no_147: true,
             no_interop: true,
+            plain: true,
         };
         assert_eq!(all, Ok(expected));
         assert_eq!(parse(""), Ok(Args::default()));
