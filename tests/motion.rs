@@ -4,7 +4,7 @@ mod support;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use support::ideal::*;
 use support::*;
 use windows::Win32::Foundation::{RECT, TRUE};
@@ -548,6 +548,44 @@ fn translucent(seen: &Picture, (x, y): (i32, i32)) -> Option<(f32, Place)> {
     let h = (top..bottom).take_while(|&y| same(x, y)).count() as i32;
     // Without the border.
     (middle > 5).then_some((middle as f32 / 255.0, (left - 1, top - 1, w + 2, h + 2)))
+}
+
+/// The stage looks at the desktop at the beginning of each frame, and that takes a while.
+#[test]
+fn a_window_opens_even_if_it_is_shown_while_the_stage_looks() {
+    let _alone = alone();
+    let place = |i: i32| (60 + i % 10 * 180, 60 + i / 10 * 150, 140, 100);
+    let window = |i| {
+        let window = bare_window(RED, place(i), FRAMED, NO_STYLE);
+        set_look(&window, false, true);
+        window
+    };
+    // The more there are, the longer it takes.
+    let _old: Vec<_> = (0..12).map(window).collect();
+    let new: Vec<_> = (12..52).map(|i| (i, window(i))).collect();
+    let program = Program::with_motion(ALL[0]);
+    let mut camera = Camera::on(&program);
+    program.expect_shown(true);
+    for (_, window) in &new {
+        window.show(SW_HIDE);
+    }
+    camera.film(Duration::from_millis(500));
+    for (i, window) in &new {
+        let late = Duration::from_micros(25 * (*i as u64 - 12));
+        unsafe { DCompositionWaitForCompositorClock(None, 100) };
+        let start = Instant::now();
+        while start.elapsed() < late {
+            std::hint::spin_loop();
+        }
+        window.show(SW_SHOWNOACTIVATE);
+        let (x, y, w, h) = place(*i);
+        let first = wait_for(|| {
+            let seen = camera.look().ok_or("no picture arrived")?;
+            let alpha = seen.pixels[(y + h / 2) as usize * seen.width + (x + w / 2) as usize][3];
+            (alpha > 0).then_some(alpha).ok_or("not seen".into())
+        });
+        assert!(first < 255, "there at once, {late:?} after the frame began");
+    }
 }
 
 #[test]

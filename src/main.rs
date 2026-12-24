@@ -358,6 +358,9 @@ impl App {
         if self.settings.refresh(&self.args) {
             painter.renew_looks(&self.settings);
         }
+        // Before they are looked at: one that comes in between still counts as new the next time.
+        let there = list.iter().copied().filter(|&h| desktop::is_there(h));
+        let there: Vec<HWND> = there.collect();
         let look = |hwnd| self.settings.look(hwnd);
         let mut windows = desktop::to_draw(below, progman, only_pid, look);
         let places = windows.iter().map(|w| (w.hwnd, (w.rect, w.frame)));
@@ -378,8 +381,7 @@ impl App {
             painter.add_kept(&mut windows, |h| self.motion.kept(h, now));
             // A new one that waits opens when it is seen.
             let waits = |h| waiting.contains(&h) && !self.motion.was_there(h);
-            let is_there = |h| desktop::is_there(h) && !waits(h);
-            let there = list.iter().filter(|&&h| is_there(h));
+            let there = there.into_iter().filter(|&h| !waits(h));
             let there = there.map(|h| h.0 as isize).collect();
             if self.motion.step(&mut windows, there, now, dragged) {
                 CHANGED.set(); // Comes round with every frame.
