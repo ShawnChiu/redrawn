@@ -136,6 +136,9 @@ fn shape_border_and_shadow_go_by_the_file() {
     }
 }
 
+/// What comes out of the shader here.
+const BLUE_OUT: Rgb = (0, 0, 255);
+
 fn own_name() -> String {
     let own = std::env::current_exe().unwrap();
     own.file_name().unwrap().to_str().unwrap().to_string()
@@ -324,6 +327,27 @@ fn glass_goes_by_the_file() {
         );
     }
     drop((black, white));
+}
+
+/// Its name is taken from the folder of the settings on.
+#[test]
+fn a_shader_goes_by_the_file() {
+    let _alone = alone();
+    let blue = ShaderFile::beside_config("blue", "return float4(0, 0, 1, 1);");
+    let window = bare_window(RED, AT, FRAMED, NO_STYLE);
+    set_look(&window, false, true);
+    let all = format!("[look]\nshader = '{}'", blue.name());
+    let own = format!("[[app]]\nexe = '{}'\nshader = ", own_name());
+    for (text, color) in [
+        (all.clone(), BLUE_OUT),
+        (format!("{all}\n{own}''"), RED),
+        (format!("{own}'{}'", blue.name()), BLUE_OUT),
+    ] {
+        let config = Config::new(&text);
+        let program = Program::with_looks(&["--config", config.path()]);
+        let ideal = Ideal::new(color, SIZE, (false, true));
+        expect_look(&mut Camera::on(&program), &ideal, AT, WAYS[0].1);
+    }
 }
 
 /// The one in front lets only the wallpaper through, the other one all that lies behind it.

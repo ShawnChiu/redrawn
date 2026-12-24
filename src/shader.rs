@@ -5,7 +5,7 @@ use crate::events::{CHANGED, Signal};
 use crate::overlay::size;
 use crate::{complain, wait_for_frame};
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::SeqCst};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant, SystemTime};
@@ -95,36 +95,49 @@ pub struct Output {
 
 /// All files, and the windows on the desktop that go through one.
 pub struct Shaders {
-    /// With the program that each is for, or None for all others.
-    all: Vec<(Option<String>, Shader)>,
+    all: Vec<(&'static Path, Shader)>,
     /// There as long as every window has to go through a shader.
     plain: Option<Shader>,
     /// Goes through that one.
     wallpaper: Option<Arc<Shaded>>,
-    /// None for a window without one.
-    windows: HashMap<(isize, u32), Option<Shown>>,
+    windows: HashMap<(isize, u32), Shown>,
 }
 
 struct Shown {
     window: Arc<Shaded>,
+    /// What it is to go through instead, as soon as something has come out of that.
+    next: Option<Arc<Shaded>>,
     /// What was chosen for the present look of the desktop. There may be a newer one by now.
     output: Option<Output>,
     /// The real frame, and whether its right and its lower side stayed where they were when it last got another size.
     frame: RECT,
     rests: (bool, bool),
-    plain: bool,
 }
 
 impl Shaders {
-    pub fn new(files: &[(Option<String>, PathBuf)]) -> Self {
-        let new = |(program, file): &(_, PathBuf)| {
-            (Option::clone(program), Shader::new(Some(file.clone())))
-        };
-        Self {
-            all: files.iter().map(new).collect(),
+    pub fn new(files: impl Iterator<Item = &'static Path>) -> Self {
+        let mut new = Self {
+            all: vec![],
             plain: None,
             wallpaper: None,
             windows: HashMap::new(),
+        };
+        new.load(files);
+        new
+    }
+
+    /// Loads those of `files` that are new, and lets go of all others.
+    pub fn load(&mut self, files: impl Iterator<Item = &'static Path>) {
+        let mut before = std::mem::take(&mut self.all);
+        for file in files {
+            if self.all.iter().any(|(f, _)| *f == file) {
+                continue;
+            }
+            let known = before.iter().position(|(f, _)| *f == file);
+            self.all.push(match known {
+                Some(at) => before.swap_remove(at),
+                None => (file, Shader::new(Some(file.into()))),
+            });
         }
     }
 
@@ -139,30 +152,29 @@ impl Shaders {
         need_not_wait: impl Fn(&Window) -> bool,
     ) -> Vec<HWND> {
         let mut waiting = vec![];
-        if every && self.plain.is_none() {
+        if !every {
+            (self.plain, self.wallpaper) = (None, None);
+        } else if self.plain.is_none() {
             self.plain = Some(Shader::new(None));
-            self.windows.retain(|_, shown| shown.is_some());
-        } else if !every && self.plain.take().is_some() {
-            let has_file = |shown: &Option<Shown>| shown.as_ref().is_some_and(|s| !s.plain);
-            self.windows.retain(|_, shown| has_file(shown));
-            self.wallpaper = None;
         }
         if self.all.is_empty() && !every {
+            self.windows.clear();
             return waiting;
         }
         let id = |w: &Window| (w.hwnd.0 as isize, w.thread);
         // One that is only out of sight is there at once when it comes back.
         self.windows.retain(|known, shown| {
             let now = windows.iter().find(|w| id(w) == *known);
-            if let Some(shown) = shown {
-                shown.window.see(now.is_some_and(|w| w.is_on(monitor)));
-            }
+            shown.window.see(now.is_some_and(|w| w.is_on(monitor)));
             now.is_some() || desktop::is_the_same(HWND(known.0 as _), known.1)
         });
         windows.retain_mut(|window| {
-            if window.state.is_none() && !every {
+            let file = window.state.and_then(|s| s.look.shader.as_deref());
+            let own = self.all.iter().find(|(f, _)| Some(*f) == file);
+            let Some(shader) = own.map(|(_, s)| s).or(self.plain.as_ref()) else {
+                self.windows.remove(&id(window));
                 return true;
-            }
+            };
             // The capture of a window with such a frame is cut off on its left.
             let is_cut = window.state.is_none() && desktop::draws_its_own_frame(window.hwnd);
             if is_cut || desktop::is_secret(window.hwnd) {
@@ -174,24 +186,24 @@ impl Shaders {
                 active: window.state.is_some_and(|s| s.active),
                 dark: window.state.is_some_and(|s| s.dark),
             };
-            let shown = self.windows.entry(id(window)).or_insert_with(|| {
-                let program = desktop::program(window.hwnd);
-                let is_for = |of: Option<&str>| self.all.iter().rfind(|(p, _)| p.as_deref() == of);
-                let own = program.as_deref().and_then(|p| is_for(Some(p)));
-                let own = own.or_else(|| is_for(None)).map(|(_, shader)| shader);
-                let own = own.filter(|_| window.state.is_some());
-                let shader = own.or(self.plain.as_ref())?;
-                Some(Shown {
-                    window: shader.window(window.hwnd, values),
-                    output: None,
-                    frame: window.frame,
-                    rests: (false, false),
-                    plain: own.is_none(),
-                })
+            let shown = self.windows.entry(id(window)).or_insert_with(|| Shown {
+                window: shader.window(window.hwnd, values),
+                next: None,
+                output: None,
+                frame: window.frame,
+                rests: (false, false),
             });
-            let Some(shown) = shown else {
-                return true;
-            };
+            let is_its = |shaded: &Arc<Shaded>| Arc::ptr_eq(&shaded.shader, &shader.0);
+            let next = shown.next.take().filter(is_its);
+            if !is_its(&shown.window) {
+                let next = next.unwrap_or_else(|| shader.window(window.hwnd, values));
+                if next.output().is_none() && next.is_coming() {
+                    next.tell(values);
+                    shown.next = Some(next);
+                } else {
+                    shown.window = next;
+                }
+            }
             shown.window.tell(values);
             let (old, new) = (shown.frame, window.frame);
             let (before, now) = (size(&old), size(&new));
@@ -239,8 +251,7 @@ impl Shaders {
     }
 
     fn shown(&self, window: &Window) -> Option<&Shown> {
-        let known = self.windows.get(&(window.hwnd.0 as isize, window.thread));
-        known?.as_ref()
+        self.windows.get(&(window.hwnd.0 as isize, window.thread))
     }
 
     /// Nothing more is drawn of a window. What came out last stays as long as somebody has it.

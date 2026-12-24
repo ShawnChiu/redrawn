@@ -23,8 +23,8 @@ pub struct Args {
     pub no_motion: bool,
     /// Draw every window as DWM does, without a look of our own.
     pub plain: bool,
-    /// HLSL files that the pictures of program windows go through, each with the program that it is for, in small
-    /// letters, or for all others.
+    /// HLSL files that the pictures of program windows go through, unless the settings say otherwise, each with the
+    /// program that it is for, in small letters, or for all others.
     pub shaders: Vec<(Option<String>, PathBuf)>,
 }
 

@@ -2,6 +2,7 @@
 
 use crate::fade::eased;
 use std::hash::{Hash, Hasher};
+use std::path::PathBuf;
 
 /// Lengths are in DIPs.
 #[derive(Clone, Debug, PartialEq)]
@@ -42,6 +43,8 @@ pub struct Look {
     pub blur: f32,
     /// How strong its colours are. 1 leaves them as they are.
     pub blur_saturation: f32,
+    /// An HLSL file that the picture of the window goes through.
+    pub shader: Option<PathBuf>,
 }
 
 /// No number is ever NaN.
@@ -111,6 +114,7 @@ pub static LOOK: Look = Look {
     xray: false,
     blur: 20.0,
     blur_saturation: 1.8,
+    shader: None,
 };
 
 /// What a program window is like right now, as far as its look depends on it.

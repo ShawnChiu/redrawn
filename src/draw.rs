@@ -260,7 +260,7 @@ impl Painter {
                 glass: glass.map(Glass::new),
                 see_through: settings.see_through(),
                 closing: !args.no_motion,
-                shaders: Shaders::new(&args.shaders),
+                shaders: Shaders::new(settings.shaders()),
                 wallpaper: None,
                 no_wallpaper: false,
                 shadows,
@@ -414,10 +414,11 @@ impl Painter {
             self.create_visual = Some(create);
         }
         let without = self.create_visual.is_none();
-        // Those that are public thumbnails already stay so until then.
-        let public = self.drawn.iter().filter(|d| d.way() == Way::Public);
-        let public: Vec<Window> = public.map(|d| d.window).collect();
-        let need_not_wait = |window: &Window| public.iter().any(|p| same(p, window));
+        // Those that are DWM's pictures already stay so until then.
+        let there = self.drawn.iter();
+        let there = there.filter(|d| d.way() != Way::Shader && !d.window.kept);
+        let there: Vec<Window> = there.map(|d| d.window).collect();
+        let need_not_wait = |window: &Window| there.iter().any(|t| same(t, window));
         let mut waiting = self
             .shaders
             .choose(windows, monitor, without, need_not_wait);

@@ -38,10 +38,7 @@ type Wrong = (usize, String);
 impl Settings {
     /// Without a file, or with one that is no good, all is as built in.
     pub fn new(args: &Args) -> Self {
-        let mut looks = Looks {
-            all: start(args),
-            apps: vec![],
-        };
+        let mut looks = start(args);
         let file = args.config.clone().or_else(|| own_file(args));
         if let Some(file) = file.filter(|_| !args.plain) {
             match read(&file, args) {
@@ -84,11 +81,20 @@ impl Settings {
         (!look.plain).then_some(look)
     }
 
+    /// But for those that are none.
+    fn all(&self) -> impl Iterator<Item = &'static Look> {
+        let apps = self.looks.apps.iter().map(|(_, look)| look);
+        apps.chain([&self.looks.all]).filter(|look| !look.plain)
+    }
+
     /// Does any window let through what lies behind it?
     pub fn see_through(&self) -> bool {
-        let apps = self.looks.apps.iter().map(|(_, look)| look);
-        let mut all = apps.chain([&self.looks.all]);
-        all.any(|look| !look.plain && look.dark_opacity.min(look.light_opacity) < 1.0)
+        self.all()
+            .any(|look| look.dark_opacity.min(look.light_opacity) < 1.0)
+    }
+
+    pub fn shaders(&self) -> impl Iterator<Item = &'static Path> {
+        self.all().filter_map(|look| look.shader.as_deref())
     }
 }
 
@@ -99,11 +105,35 @@ fn own_file(args: &Args) -> Option<PathBuf> {
 }
 
 /// What a file begins with.
-fn start(args: &Args) -> Look {
-    Look {
+fn start(args: &Args) -> Looks {
+    let shader = |of: Option<&str>| {
+        let mut all = args.shaders.iter().rev();
+        let found = all.find(|(program, _)| program.as_deref() == of);
+        found.map(|(_, file)| file.clone())
+    };
+    let all = Look {
         plain: args.plain,
         xray: args.xray,
+        shader: shader(None),
         ..LOOK.clone()
+    };
+    let programs = args
+        .shaders
+        .iter()
+        .filter_map(|(program, _)| program.clone());
+    let apps = programs.map(|program| {
+        let shader = shader(Some(&program));
+        (
+            program,
+            Look {
+                shader,
+                ..all.clone()
+            },
+        )
+    });
+    Looks {
+        apps: apps.collect(),
+        all,
     }
 }
 
@@ -115,7 +145,8 @@ fn read(file: &Path, args: &Args) -> Result<Option<Looks>, String> {
         Err(e) if e.kind() == NotFound => return Ok(None),
         Err(e) => return Err(format!("{name}: {e}")),
     };
-    parse(&text, args)
+    let folder = file.parent().unwrap_or(Path::new(""));
+    parse(&text, folder, args)
         .map(Some)
         .map_err(|wrong| format!("{name}, {}", tell(&text, wrong)))
 }
@@ -126,18 +157,25 @@ fn tell(text: &str, (at, what): Wrong) -> String {
     format!("line {}: {what}\n    {}", number + 1, line.trim())
 }
 
-fn parse(text: &str, args: &Args) -> Result<Looks, Wrong> {
+/// A shader is looked for from `folder` on.
+fn parse(text: &str, folder: &Path, args: &Args) -> Result<Looks, Wrong> {
     let file = DeTable::parse(text).map_err(|e| {
         let at = e.span().map_or(0, |span| span.start);
-        (at, e.message().to_string())
+        let what = match e.message() {
+            what if what.contains("escape") || what.contains("unicode") => {
+                r"write / instead of \ in the name of a file"
+            }
+            what => what,
+        };
+        (at, what.to_string())
     })?;
-    let mut all = start(args);
+    let Looks { mut all, mut apps } = start(args);
     let mut entries = [].iter();
     for (key, value) in in_order(file.get_ref()) {
         let what = match (key.get_ref().as_ref(), value.get_ref()) {
             ("look", DeValue::Table(table)) => {
                 for (key, value) in in_order(table) {
-                    set(&mut all, key, value)?;
+                    set(&mut all, folder, key, value)?;
                 }
                 continue;
             }
@@ -153,7 +191,12 @@ fn parse(text: &str, args: &Args) -> Result<Looks, Wrong> {
         return Err((key.span().start, what));
     }
     // What they do not mention is as for all, wherever in the file that is.
-    let mut apps: Vec<(String, Look)> = vec![];
+    for (_, look) in &mut apps {
+        *look = Look {
+            shader: look.shader.take(),
+            ..all.clone()
+        };
+    }
     for entry in entries {
         let wrong = |what: &str| (entry.span().start, what.to_string());
         let table = entry.get_ref().as_table();
@@ -174,7 +217,7 @@ fn parse(text: &str, args: &Args) -> Result<Looks, Wrong> {
         });
         for (key, value) in in_order(table) {
             if key.get_ref() != "exe" {
-                set(&mut apps[at].1, key, value)?;
+                set(&mut apps[at].1, folder, key, value)?;
             }
         }
     }
@@ -189,7 +232,7 @@ fn in_order<'t, 'a>(table: &'t DeTable<'a>) -> Vec<(&'t Key<'a>, &'t Value<'a>)>
 }
 
 /// The limits are far beyond what looks good. They keep one number from bringing everything to a stop.
-fn set(look: &mut Look, key: &Key, value: &Value) -> Result<(), Wrong> {
+fn set(look: &mut Look, folder: &Path, key: &Key, value: &Value) -> Result<(), Wrong> {
     let name = key.get_ref().as_ref();
     let done = match name {
         "plain" => switch(value).map(|v| look.plain = v),
@@ -214,6 +257,7 @@ fn set(look: &mut Look, key: &Key, value: &Value) -> Result<(), Wrong> {
         "animation" => number(value, 0.0, 10.0).map(|v| look.animation = v),
         "opening" => number(value, 0.0, 1.0).map(|v| look.opening = v),
         "curve" => curve(value).map(|v| look.curve = v),
+        "shader" => file(value).map(|v| look.shader = v.map(|v| folder.join(v))),
         "exe" => return Err((key.span().start, "exe has to be below [[app]]".into())),
         _ => return Err((key.span().start, format!("there is no setting {name}"))),
     };
@@ -236,6 +280,13 @@ fn number(value: &Value, from: f32, to: f32) -> Result<f32, String> {
 fn switch(value: &Value) -> Result<bool, String> {
     let on = value.get_ref().as_bool();
     on.ok_or("true or false".into())
+}
+
+/// None for "", to have none where all others have one.
+fn file(value: &Value) -> Result<Option<String>, String> {
+    let name = value.get_ref().as_str();
+    let name = name.ok_or(r#"a file, such as "warm.hlsl", or "" for none"#)?;
+    Ok(Some(name.to_string()).filter(|name| !name.is_empty()))
 }
 
 fn curve(value: &Value) -> Result<[f32; 4], String> {
@@ -270,7 +321,7 @@ mod tests {
     use super::*;
 
     fn parse(text: &str) -> Result<Looks, Wrong> {
-        super::parse(text, &Args::default())
+        super::parse(text, Path::new("c:/of"), &Args::default())
     }
 
     /// Without looks of single programs.
@@ -304,6 +355,7 @@ mod tests {
             animation = 0
             opening = 0.5
             curve = [0, 0.25, 0.5, 1]
+            shader = "some/a.hlsl"
         "##;
         let (active, inactive) = ([[1, 2, 3, 255], [4, 5, 6, 7]], [[255; 4], [0; 4]]);
         let border = crate::look::Border { active, inactive };
@@ -327,8 +379,28 @@ mod tests {
             animation: 0.0,
             opening: 0.5,
             curve: [0.0, 0.25, 0.5, 1.0],
+            shader: Some("c:/of/some/a.hlsl".into()),
         };
         assert_eq!(for_all(text), wanted);
+    }
+
+    #[test]
+    fn the_file_wins_over_the_arguments() {
+        let shaders = vec![(None, "1".into()), (Some("a.exe".into()), "2".into())];
+        let args = Args {
+            shaders,
+            xray: true,
+            ..Args::default()
+        };
+        let text = "[look]\nradius = 1\nshader = 'd:/3'\n[[app]]\nexe = 'b.exe'\nshader = ''";
+        for (text, wanted) in [("", ["1", "2"]), (text, ["d:/3", "2"])] {
+            let looks = super::parse(text, Path::new(""), &args).unwrap();
+            let own = &looks.apps[0].1;
+            let shaders = [&looks.all, own].map(|l| l.shader.clone().unwrap());
+            assert_eq!(shaders, wanted.map(PathBuf::from));
+            assert_eq!((own.radius, own.xray), (looks.all.radius, true));
+            assert!(looks.apps.get(1).is_none_or(|(_, b)| b.shader.is_none()));
+        }
     }
 
     #[test]
@@ -440,6 +512,18 @@ mod tests {
             (
                 "[[app]]\nexe = \"a.exe\"\nblurr = 1",
                 "3: there is no setting blurr",
+            ),
+            (
+                "[look]\nshader = true",
+                "2: shader has to be a file, such as \"warm.hlsl\", or \"\" for none",
+            ),
+            (
+                r#"shader = "c:\shaders\warm.hlsl""#,
+                r"1: write / instead of \ in the name of a file",
+            ),
+            (
+                r#"shader = "c:\users\me\warm.hlsl""#,
+                r"1: write / instead of \ in the name of a file",
             ),
             // The first of several.
             (

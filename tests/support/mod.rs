@@ -328,10 +328,23 @@ pub const SAME: &str = "return Picture.Sample(Smooth, uv);";
 
 impl ShaderFile {
     pub fn new(name: &str, body: &str) -> Self {
+        Self::within(&std::env::temp_dir(), name, body)
+    }
+
+    /// In the folder of `Config`.
+    pub fn beside_config(name: &str, body: &str) -> Self {
+        Self::within(Path::new(env!("CARGO_TARGET_TMPDIR")), name, body)
+    }
+
+    fn within(folder: &Path, name: &str, body: &str) -> Self {
         let name = format!("desktop-stage-{}-{name}.hlsl", std::process::id());
-        let new = Self(std::env::temp_dir().join(name));
+        let new = Self(folder.join(name));
         new.write(body);
         new
+    }
+
+    pub fn name(&self) -> &str {
+        self.0.file_name().unwrap().to_str().unwrap()
     }
 
     pub fn write(&self, body: &str) {
