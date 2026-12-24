@@ -644,11 +644,10 @@ fn captures_the_last_picture_of_a_window() {
             tell.fetch_add(1, Relaxed);
         },
     );
-    // The size of the newest picture, and the colour in its last corner.
+    // The size of the newest picture, and the colour in its last corner. A window that has just grown is not all painted.
     let seen = || {
-        let picture = capture.newest()?;
+        let picture = capture.newest().filter(|picture| picture.opaque)?;
         let (w, h) = picture.size;
-        assert!(picture.opaque);
         Some((w, h, pixel(&picture.texture().unwrap(), w - 2, h - 2)))
     };
     let expect = |wanted: (i32, i32, [u8; 4])| {
