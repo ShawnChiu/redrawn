@@ -1,7 +1,12 @@
 //! Checks the look of program windows against its description, on cloaked windows.
 mod support;
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::time::{Duration, Instant};
 use support::*;
+use windows::Win32::Foundation::COLORREF;
+use windows::Win32::Graphics::Dwm::*;
 use windows::Win32::UI::HiDpi::GetDpiForSystem;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -9,11 +14,28 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 const RADIUS: f32 = 13.0;
 const EXPONENT: f32 = 2.618;
 
+/// The border's colour and its opacity at the top and at the bottom.
+fn border((dark, active): State) -> (f32, f32, f32) {
+    match (dark, active) {
+        (true, true) => (255.0, 37.0, 14.0),
+        (true, false) => (255.0, 23.0, 5.0),
+        (false, true) => (0.0, 51.0, 26.0),
+        (false, false) => (0.0, 20.0, 8.0),
+    }
+}
+
+/// Dark, and active.
+type State = (bool, bool);
+const LIGHT: State = (false, false);
+const STATES: [State; 4] = [LIGHT, (false, true), (true, true), (true, false)];
+
+const AT: Place = (300, 200, 400, 300);
 const NO_STYLE: WINDOW_EX_STYLE = WINDOW_EX_STYLE(0);
 
 /// The usual way and the fallback for corners, with how far a pixel on their edge may be off. In the
 /// fallback three soft edges lie on top of each other, which makes it a little too soft.
-const WAYS: [(&[&str], f32); 2] = [(&[], 0.09), (&["--no-interop"], 0.25)];
+/// The other way loses a little of the border where both of its edges go through one pixel.
+const WAYS: [(&[&str], f32); 2] = [(&[], 0.11), (&["--no-interop"], 0.25)];
 
 fn scale() -> f32 {
     unsafe { GetDpiForSystem() as f32 / 96.0 }
@@ -39,33 +61,54 @@ fn covered((w, h): (i32, i32), radius: f32, (x, y): (i32, i32)) -> f32 {
     hits.count() as f32 / (FINE * FINE) as f32
 }
 
-/// What the stage has to show of a window that fills its frame: BGRA, premultiplied.
-fn ideal(window: &TestWindow, (left, top, w, h): Place, (x, y): (i32, i32)) -> [f32; 4] {
+/// What the stage has to show of a window of one colour, and whether a smooth edge goes through
+/// that pixel. BGRA, premultiplied.
+fn ideal(color: Rgb, at: Place, state: State, (x, y): (i32, i32)) -> ([f32; 4], bool) {
+    let (left, top, w, h) = at;
     let (x, y) = (x - left, y - top);
-    let outline = x == 0 || y == 0 || x == w - 1 || y == h - 1;
-    let color = if outline {
-        dark(window.color)
-    } else {
-        window.color
-    };
-    let shape = covered((w, h), RADIUS * scale(), (x, y));
-    [color.2, color.1, color.0, 255].map(|c| c as f32 * shape)
+    let wide = scale().round().max(1.0) as i32;
+    let radius = RADIUS * scale();
+    let shape = covered((w, h), radius, (x, y));
+    let inner = (w - 2 * wide, h - 2 * wide);
+    let picture = covered(inner, radius - wide as f32, (x - wide, y - wide));
+    let (line, from, to) = border(state);
+    let line_alpha = (from + (to - from) * (y as f32 + 0.5) / h as f32) / 255.0;
+    let mix =
+        |color: f32, line: f32| shape * (picture * color + (1.0 - picture) * line_alpha * line);
+    let [b, g, r] = [color.2, color.1, color.0].map(|c| mix(c as f32, line));
+    let smooth = |part: f32| part > 0.0 && part < 1.0;
+    (
+        [b, g, r, mix(255.0, 255.0)],
+        smooth(shape) || smooth(picture),
+    )
 }
 
-/// Waits until the stage shows this one window with its look, and nothing around it.
-fn expect_look(camera: &mut Camera, window: &TestWindow, at: Place, soft: f32) {
-    let mut wanted: Vec<[f32; 4]> = vec![];
+/// Waits until the stage shows this one window with its look. `alone` when nothing may be around
+/// it, not even a shadow.
+fn expect_look(
+    camera: &mut Camera,
+    window: &TestWindow,
+    at: Place,
+    state: State,
+    soft: f32,
+    alone: bool,
+) {
+    let mut wanted = vec![];
     wait_for(|| {
         let seen = camera.look().ok_or("no picture arrived")?;
         let place = |i: usize| ((i % seen.width) as i32, (i / seen.width) as i32);
         if wanted.is_empty() {
             let pixels = 0..seen.pixels.len();
-            wanted = pixels.map(|i| ideal(window, at, place(i))).collect();
+            wanted = pixels
+                .map(|i| ideal(window.color, at, state, place(i)))
+                .collect();
         }
-        for (i, (seen, wanted)) in seen.pixels.iter().zip(&wanted).enumerate() {
+        for (i, (seen, (wanted, edge))) in seen.pixels.iter().zip(&wanted).enumerate() {
+            if wanted[3] == 0.0 && !alone {
+                continue;
+            }
             // Smooth edges are never quite the same.
-            let edge = wanted[3] > 0.0 && wanted[3] < 255.0;
-            let allowed = if edge { soft * 255.0 } else { 2.0 };
+            let allowed = if *edge { soft * 255.0 } else { 1.5 };
             let off = |(a, b): (&u8, &f32)| (*a as f32 - b).abs() > allowed;
             if seen.iter().zip(wanted).any(off) {
                 return Err(format!("{seen:?} instead of {wanted:?} at {:?}", place(i)));
@@ -80,8 +123,7 @@ fn expect_look(camera: &mut Camera, window: &TestWindow, at: Place, soft: f32) {
 fn corners_follow_the_superellipse_at_every_size() {
     let _alone = alone();
     // One with a title bar cannot be made that small.
-    let style = WS_POPUP | WS_THICKFRAME;
-    let window = bare_window(RED, (300, 200, 400, 300), style, NO_STYLE);
+    let window = bare_window(RED, AT, WS_POPUP | WS_THICKFRAME, NO_STYLE);
     for (way, soft) in WAYS {
         println!("with {way:?}");
         let program = Program::with_looks(way);
@@ -91,7 +133,89 @@ fn corners_follow_the_superellipse_at_every_size() {
             let at = (300, 200, w, h);
             window.place(at);
             assert_eq!(place_of(window.hwnd), at);
-            expect_look(&mut camera, &window, at, soft);
+            expect_look(&mut camera, &window, at, LIGHT, soft, true);
+        }
+    }
+}
+
+#[test]
+fn the_border_goes_by_the_state_of_the_window() {
+    let _alone = alone();
+    let window = bare_window(RED, AT, FRAMED, NO_STYLE);
+    for (way, soft) in WAYS {
+        println!("with {way:?}");
+        let program = Program::with_looks(way);
+        let mut camera = Camera::on(&program);
+        for state in STATES {
+            println!("dark and active {state:?}");
+            set_look(&window, state.0, state.1);
+            expect_look(&mut camera, &window, AT, state, soft, true);
+        }
+    }
+}
+
+#[test]
+fn the_border_takes_the_place_of_dwms_line() {
+    let _alone = alone();
+    let window = with_corners(RED, AT, DWMWCP_ROUND);
+    let (_, soft) = WAYS[0];
+    for state in STATES {
+        println!("dark and active {state:?}");
+        set_look(&window, state.0, state.1);
+        // A window without such a line would prove nothing.
+        let program = Program::start(&[]);
+        let mut camera = Camera::on(&program);
+        wait_for(
+            || match camera.look().ok_or("no picture arrived")?.at(300, 350) {
+                (0, 0, 0) => Err("not drawn yet".into()),
+                color if color == dark(RED) => Err("DWM draws no line".into()),
+                _ => Ok(()),
+            },
+        );
+        drop(program);
+        let program = Program::with_looks(&[]);
+        expect_look(&mut Camera::on(&program), &window, AT, state, soft, false);
+    }
+}
+
+/// All that is inside the border, in the place where DWM has it.
+#[test]
+fn the_content_stays_where_it_is() {
+    let _alone = alone();
+    let dark = ((45, 45, 52), (true, true));
+    let light = ((235, 235, 240), (false, false));
+    for (color, state) in [dark, light] {
+        let window = TestWindow::with(color, AT, WS_OVERLAPPEDWINDOW, NO_STYLE);
+        set_look(&window, state.0, state.1);
+        let (left, top, w, h) = frame_of(&window);
+        let mut pictures = vec![];
+        for way in [&["--plain"][..], &[], &["--no-interop"]] {
+            let program = Program::with_looks(way);
+            let mut camera = Camera::on(&program);
+            pictures.push(wait_for(|| {
+                let seen = camera.look().ok_or("no picture arrived")?;
+                let drawn = seen.at(left + w / 2, top + h / 2) == color;
+                drawn.then(|| seen.clone()).ok_or("not drawn yet".into())
+            }));
+            save(&pictures[pictures.len() - 1]);
+        }
+        let around = (RADIUS * scale()).ceil() as i32;
+        for y in top + 1..top + h - 1 {
+            // Not the corners, nor the row or column next to the frame.
+            let near = y < top + around || y >= top + h - around;
+            let cut = if near { around } else { 1 };
+            for x in left + cut..left + w - cut {
+                let [plain, look, fallback] = [0, 1, 2].map(|i: usize| pictures[i].at(x, y));
+                // Blending rounds a little differently.
+                let near = |a: Rgb, b: Rgb| {
+                    let off = [a.0.abs_diff(b.0), a.1.abs_diff(b.1), a.2.abs_diff(b.2)];
+                    off.iter().all(|&off| off <= 1)
+                };
+                assert!(
+                    near(plain, look) && near(plain, fallback),
+                    "{plain:?}, {look:?}, {fallback:?} at {x},{y}"
+                );
+            }
         }
     }
 }
@@ -108,38 +232,155 @@ fn all_other_windows_stay_as_they_are() {
     Camera::on(&program).expect(&[(&maximized, c), (&ime, b), (&popup, a)]);
 }
 
-/// It has a shape of its own, which the corners of its frame would not fit.
+/// Its colour key makes the whole picture transparent, so that all below it shows: not the
+/// border either.
+#[test]
+fn nothing_lies_under_the_picture() {
+    let _alone = alone();
+    let window = bare_window(RED, AT, FRAMED, WS_EX_LAYERED);
+    window.set_alpha(255);
+    let key = COLORREF(u32::from_le_bytes([RED.0, RED.1, RED.2, 0]));
+    let wide = scale().round().max(1.0);
+    let radius = RADIUS * scale() - wide;
+    // By the pixel's outer corner. One that is only partly inside belongs to the smooth edge.
+    let out = |at: i32, length: i32| {
+        let into = at.min(length - 1 - at) as f32 - wide;
+        if into < 0.0 {
+            2.0
+        } else {
+            (1.0 - into / radius).max(0.0).powf(EXPONENT)
+        }
+    };
+    let all = (0..AT.3).flat_map(|y| (0..AT.2).map(move |x| (x, y)));
+    let inside: Vec<_> = all
+        .filter(|&(x, y)| out(x, AT.2) + out(y, AT.3) < 1.0)
+        .collect();
+    let program = Program::with_looks(&[]);
+    let mut camera = Camera::on(&program);
+    for state in STATES {
+        println!("dark and active {state:?}");
+        set_look(&window, state.0, state.1);
+        window.set_alpha(255);
+        expect_look(&mut camera, &window, AT, state, WAYS[0].1, true);
+        unsafe { SetLayeredWindowAttributes(window.hwnd, key, 0, LWA_COLORKEY).unwrap() };
+        wait_for(|| {
+            let seen = camera.look().unwrap();
+            let alpha =
+                |(x, y)| seen.pixels[(y + AT.1) as usize * seen.width + (x + AT.0) as usize][3];
+            let darkest = inside.iter().map(|&at| (alpha(at), at)).max().unwrap();
+            if darkest.0 == 0 {
+                Ok(())
+            } else {
+                Err(format!("{darkest:?} shows"))
+            }
+        });
+    }
+}
+
+/// It has a shape of its own, which a border around its frame would not fit.
 #[test]
 fn a_window_with_a_region_stays_as_it_is() {
     let _alone = alone();
-    let at = (300, 200, 400, 300);
-    let window = bare_window(RED, at, FRAMED, NO_STYLE);
+    let window = bare_window(RED, AT, FRAMED, NO_STYLE);
     let (_, soft) = WAYS[0];
     let program = Program::with_looks(&[]);
     let mut camera = Camera::on(&program);
     for _ in 0..2 {
-        expect_look(&mut camera, &window, at, soft);
+        expect_look(&mut camera, &window, AT, LIGHT, soft, true);
         window.set_region(Some((0, 0, 400, 300)));
-        camera.expect(&[(&window, at)]);
+        camera.expect(&[(&window, AT)]);
         window.set_region(None);
     }
+}
+
+/// Without ordinal 147 there is no look at all.
+#[test]
+fn public_thumbnails_stay_plain() {
+    let _alone = alone();
+    let window = bare_window(RED, AT, FRAMED, NO_STYLE);
+    let program = Program::with_looks(&["--no-147"]);
+    Camera::on(&program).expect(&[(&window, AT)]);
 }
 
 /// Its look goes when it is maximized and comes back afterwards.
 #[test]
 fn a_change_of_style_is_followed() {
     let _alone = alone();
-    let at = (300, 200, 400, 300);
-    let window = bare_window(RED, at, FRAMED, NO_STYLE);
+    let window = bare_window(RED, AT, FRAMED, NO_STYLE);
     for (way, soft) in WAYS {
         println!("with {way:?}");
         let program = Program::with_looks(way);
         let mut camera = Camera::on(&program);
         for _ in 0..2 {
-            expect_look(&mut camera, &window, at, soft);
+            expect_look(&mut camera, &window, AT, LIGHT, soft, true);
             window.set_style(FRAMED | WS_MAXIMIZE);
-            camera.expect(&[(&window, at)]);
+            camera.expect(&[(&window, AT)]);
             window.set_style(FRAMED);
         }
     }
+}
+
+/// Looks at every frame while a window goes to `place` of one number after the other, which is where
+/// its left side then is. `all` checks the picture too, not only what is ours.
+fn never_apart(place: fn(i32) -> Place, all: bool) {
+    let stop = Arc::new(AtomicBool::new(false));
+    let mover = std::thread::spawn({
+        let stop = stop.clone();
+        move || {
+            let window = bare_window(RED, place(0), FRAMED, NO_STYLE);
+            let mut left = 0;
+            while !stop.load(Relaxed) {
+                left = (left + 3) % 600;
+                window.place(place(left));
+                pump(Duration::ZERO);
+            }
+        }
+    });
+    let program = Program::with_looks(&[]);
+    let mut camera = Camera::on(&program);
+    let mut looks = 0;
+    let mut wrong = None;
+    let start = Instant::now();
+    while wrong.is_none() && start.elapsed() < Duration::from_millis(1500) {
+        if let Some(seen) = camera.look() {
+            let row = &seen.pixels[350 * seen.width..][..seen.width];
+            if let Some(left) = row.iter().position(|p| p[3] > 0) {
+                looks += 1;
+                let at = place(left as i32);
+                let differs = |&(x, y): &(i32, i32)| {
+                    let (wanted, edge) = ideal(RED, at, LIGHT, (x, y));
+                    if !all && (edge || wanted[3] > 100.0) {
+                        return false;
+                    }
+                    let allowed = if edge { 25.0 } else { 1.5 };
+                    let seen = seen.pixels[y as usize * seen.width + x as usize];
+                    let mut both = seen.iter().zip(wanted);
+                    both.any(|(a, b)| (*a as f32 - b).abs() > allowed)
+                };
+                let rows = (195..220).chain([350]).chain(480..505);
+                let mut pixels = rows.flat_map(|y| (0..seen.width as i32).map(move |x| (x, y)));
+                wrong = pixels.find(differs).map(|pixel| (at, pixel));
+            }
+        }
+        pump(Duration::from_millis(4));
+    }
+    // Before anything fails, or its window would be in the way of the other tests.
+    stop.store(true, Relaxed);
+    mover.join().unwrap();
+    assert_eq!(wrong, None, "the window's place and the first wrong pixel");
+    assert!(looks > 30, "only {looks} looks at it");
+}
+
+#[test]
+fn a_moving_window_keeps_its_look() {
+    let _alone = alone();
+    never_apart(|left| (left, 200, 400, 300), true);
+}
+
+/// Pulled by its left side. DWM's picture of it may be a frame late, but corners and border have to
+/// be those of one and the same moment.
+#[test]
+fn a_window_that_is_resized_is_never_torn() {
+    let _alone = alone();
+    never_apart(|left| (left, 200, 1000 - left, 300), false);
 }

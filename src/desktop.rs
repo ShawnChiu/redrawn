@@ -256,6 +256,7 @@ pub fn look(hwnd: HWND, front: HWND, testing: bool) -> Option<State> {
         dark: is_dark(hwnd),
         active: hwnd == front || (looks_active(&info) && (testing || goes_with(hwnd, front))),
         dpi: dpi()?,
+        line: dwm_attribute(hwnd, DWMWA_VISIBLE_FRAME_BORDER_THICKNESS).unwrap_or(0),
     })
 }
 

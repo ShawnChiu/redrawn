@@ -9,12 +9,35 @@ pub struct Look {
     /// The radii of three elliptical corners, as parts of `radius`, whose overlap is at most 0.2 %
     /// of it off that superellipse: for want of the InteropCompositor. Fitted to the exponent.
     pub ellipses: [(f32, f32); 3],
+    /// How wide the border is. Rounded to whole pixels, and at least one.
+    pub border: f32,
+    /// The border's colour for dark and for light windows.
+    pub dark: Border,
+    pub light: Border,
+}
+
+/// The opacities are those at the top and at the bottom, with an even change in between.
+pub struct Border {
+    pub color: [u8; 3],
+    pub active: [u8; 2],
+    pub inactive: [u8; 2],
 }
 
 pub const LOOK: Look = Look {
     radius: 13.0,
     exponent: 2.618,
     ellipses: [(0.6469, 0.8984), (0.8984, 0.6469), (0.7984, 0.7984)],
+    border: 1.0,
+    dark: Border {
+        color: [255; 3],
+        active: [0x25, 0x0e],
+        inactive: [0x17, 0x05],
+    },
+    light: Border {
+        color: [0; 3],
+        active: [0x33, 0x1a],
+        inactive: [0x14, 0x08],
+    },
 };
 
 /// What a program window is like right now, as far as its look depends on it.
@@ -23,12 +46,20 @@ pub struct State {
     pub dark: bool,
     pub active: bool,
     pub dpi: u32,
+    /// How many pixels just inside the frame DWM takes for a line of its own.
+    pub line: u32,
 }
 
 impl State {
     /// From DIPs to pixels.
     pub fn scale(&self) -> f32 {
         self.dpi as f32 / 96.0
+    }
+
+    /// In pixels. Never less than DWM's line, whose place it takes.
+    pub fn border(&self) -> f32 {
+        let wide = (LOOK.border * self.scale()).round().max(1.0);
+        wide.max(self.line as f32)
     }
 }
 
@@ -57,6 +88,26 @@ mod tests {
                 (found - wanted).abs() < 0.003,
                 "{degrees}: {found} instead of {wanted}"
             );
+        }
+    }
+
+    #[test]
+    fn the_border_is_whole_pixels_and_covers_dwms_line() {
+        for (dpi, line, wide) in [
+            (96, 0, 1.0),
+            (96, 1, 1.0),
+            (96, 3, 3.0),
+            (120, 1, 1.0),
+            (192, 1, 2.0),
+            (192, 4, 4.0),
+        ] {
+            let state = State {
+                dark: false,
+                active: false,
+                dpi,
+                line,
+            };
+            assert_eq!(state.border(), wide, "{dpi} dpi, a line of {line}");
         }
     }
 }

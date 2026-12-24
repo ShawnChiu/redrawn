@@ -10,24 +10,6 @@ use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dwm::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-fn with_corners(color: Rgb, at: Place, corners: DWM_WINDOW_CORNER_PREFERENCE) -> TestWindow {
-    let window = bare_window(color, at, FRAMED, WINDOW_EX_STYLE(0));
-    prefer_corners(&window, corners);
-    window
-}
-
-fn prefer_corners(window: &TestWindow, corners: DWM_WINDOW_CORNER_PREFERENCE) {
-    let which = DWMWA_WINDOW_CORNER_PREFERENCE;
-    unsafe { DwmSetWindowAttribute(window.hwnd, which, &raw const corners as _, 4).unwrap() };
-}
-
-fn frame_of(window: &TestWindow) -> Place {
-    let mut r = RECT::default();
-    let which = DWMWA_EXTENDED_FRAME_BOUNDS;
-    unsafe { DwmGetWindowAttribute(window.hwnd, which, &raw mut r as _, 16).unwrap() };
-    (r.left, r.top, r.right - r.left, r.bottom - r.top)
-}
-
 fn screen() -> (i32, i32) {
     unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) }
 }

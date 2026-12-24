@@ -183,7 +183,7 @@ impl Shadows {
             self.dcomp
                 .CreateSurface(width, height, format, DXGI_ALPHA_MODE_PREMULTIPLIED)?
         };
-        upload(&surface, &picture)?;
+        upload(&surface, picture.size, &picture.bgra)?;
         Ok(Look {
             surface,
             size: [width as f32, height as f32],
@@ -386,8 +386,8 @@ fn phi(z: f32) -> f32 {
     }
 }
 
-fn upload(surface: &IDCompositionSurface, picture: &Picture) -> Result<()> {
-    let [width, height] = picture.size.map(|v| v as u32);
+pub fn upload(surface: &IDCompositionSurface, size: [usize; 2], bgra: &[u8]) -> Result<()> {
+    let [width, height] = size.map(|v| v as u32);
     unsafe {
         let mut at = POINT::default(); // the surface is a part of a larger atlas
         let dc: ID2D1DeviceContext = surface.BeginDraw(None, &mut at)?;
@@ -402,7 +402,7 @@ fn upload(surface: &IDCompositionSurface, picture: &Picture) -> Result<()> {
                 dpiY: 96.0,
                 ..Default::default()
             };
-            let pixels = Some(picture.bgra.as_ptr().cast());
+            let pixels = Some(bgra.as_ptr().cast());
             let size = D2D_SIZE_U { width, height };
             let bitmap = dc.CreateBitmap(size, pixels, width * 4, &properties)?;
             let (x, y) = (at.x as f32, at.y as f32);

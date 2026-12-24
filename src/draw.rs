@@ -394,7 +394,7 @@ impl Painter {
 
     /// Gives a program window its look, or takes it away again.
     fn dress(&mut self, drawn: &mut Drawn) -> Result<()> {
-        let (Some(dresser), Some(content)) = (&self.dresser, &drawn.content) else {
+        let (Some(dresser), Some(content)) = (&mut self.dresser, &drawn.content) else {
             return Ok(());
         };
         let Some(state) = drawn.window.look else {
@@ -407,7 +407,7 @@ impl Painter {
                 unsafe {
                     drawn.visual.AddVisual(new.shape.outer(), true, content)?;
                     drawn.visual.RemoveVisual(content)?;
-                    new.shape.inner().AddVisual(content, true, None)?;
+                    new.picture.inner().AddVisual(content, true, None)?;
                 }
                 new
             }
@@ -507,9 +507,9 @@ fn inside(Window { rect, frame, .. }: &Window) -> RECT {
 /// Puts DWM's picture back in the place of the look.
 fn undress(drawn: &mut Drawn) -> Result<()> {
     if let (Some(dress), Some(content)) = (drawn.dress.take(), &drawn.content) {
-        let (outer, inner) = (dress.shape.outer(), dress.shape.inner());
+        let outer = dress.shape.outer();
         unsafe {
-            let _ = inner.RemoveVisual(content);
+            let _ = dress.picture.inner().RemoveVisual(content);
             drawn.visual.AddVisual(content, true, outer)?;
             drawn.visual.RemoveVisual(outer)?;
             content.SetOffsetX2(0.0)?;
