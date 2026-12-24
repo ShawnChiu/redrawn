@@ -1,5 +1,6 @@
-//! What a program window lets through: all that lies below it on the stage, blurred and with its
-//! colours made stronger.
+//! What a program window lets through: all that lies below it on the stage, or only the wallpaper,
+//! blurred and with its colours made stronger.
+use crate::draw::Behind;
 use crate::dress::Dresser;
 use crate::look::{LOOK, State};
 use crate::overlay::size;
@@ -23,10 +24,13 @@ pub struct Glass {
     effect: Option<(u32, CompositionEffectFactory)>,
 }
 
-/// The glass of one window. Its brush sees what was drawn before it: neither the window itself
-/// nor its shadow, as long as it is the lowest in its box.
+/// The glass of one window.
 pub struct Pane {
-    sprite: SpriteVisual,
+    /// A sprite whose brush sees what was drawn before it: neither the window itself nor its
+    /// shadow, as long as it is the lowest in its box. Or a layer that blurs what is in it.
+    visual: Visual,
+    /// What is in the layer: a picture of the wallpaper for this window alone.
+    pub wallpaper: Option<Behind>,
     dpi: u32,
     /// The frame, the part of it on the screen, and the state that it was made for.
     fitted: Option<(RECT, RECT, State)>,
@@ -40,15 +44,23 @@ impl Glass {
         }
     }
 
-    pub fn pane(&self, outer: &Outer) -> Result<Pane> {
+    pub fn pane(&self, outer: &Outer, wallpaper: Option<Behind>) -> Result<Pane> {
         let Outer::Box(outer) = outer else {
             return Err(E_NOTIMPL.into());
         };
-        let sprite = self.compositor.CreateSpriteVisual()?;
-        sprite.SetBorderMode(CompositionBorderMode::Soft)?;
-        outer.Children()?.InsertAtBottom(&sprite)?;
+        let visual: Visual = if let Some(wallpaper) = &wallpaper {
+            let layer = self.compositor.CreateLayerVisual()?;
+            let inside = wallpaper.visual.cast::<Visual>()?;
+            layer.Children()?.InsertAtTop(&inside)?;
+            layer.cast()?
+        } else {
+            self.compositor.CreateSpriteVisual()?.cast()?
+        };
+        visual.SetBorderMode(CompositionBorderMode::Soft)?;
+        outer.Children()?.InsertAtBottom(&visual)?;
         Ok(Pane {
-            sprite,
+            visual,
+            wallpaper,
             dpi: 0,
             fitted: None,
         })
@@ -68,7 +80,15 @@ impl Glass {
             return Ok(());
         }
         if pane.dpi != state.dpi {
-            pane.sprite.SetBrush(&self.brush(state)?)?;
+            let brush = self.brush(state)?;
+            if pane.wallpaper.is_some() {
+                // It gives the brush what is in it.
+                pane.visual.cast::<LayerVisual>()?.SetEffect(&brush)?;
+            } else {
+                let behind = self.compositor.CreateBackdropBrush()?;
+                brush.SetSourceParameter(&BEHIND.into(), &behind)?;
+                pane.visual.cast::<SpriteVisual>()?.SetBrush(&brush)?;
+            }
             pane.dpi = state.dpi;
         }
         // Beyond the screen there is nothing to be seen, which would show in the blur. And it
@@ -77,15 +97,15 @@ impl Glass {
         let (left, top) = (seen.left as f32, seen.top as f32);
         let (w, h) = size(&seen);
         let seen_size = Vector2::new(w.max(0) as f32, h.max(0) as f32);
-        pane.sprite.SetOffset(Vector3::new(left, top, 0.0))?;
-        pane.sprite.SetSize(seen_size)?;
+        pane.visual.SetOffset(Vector3::new(left, top, 0.0))?;
+        pane.visual.SetSize(seen_size)?;
         let (w, h) = size(&frame);
         let clip = dresser.clip(w as f32, h as f32, LOOK.radius * state.scale())?;
         clip.SetOffset(Vector2::new(
             frame.left as f32 - left,
             frame.top as f32 - top,
         ))?;
-        pane.sprite.SetClip(&clip)?;
+        pane.visual.SetClip(&clip)?;
         pane.fitted = Some((frame, seen, state));
         Ok(())
     }
@@ -99,17 +119,14 @@ impl Glass {
                 &self.effect.insert((state.dpi, factory)).1
             }
         };
-        let brush = factory.CreateBrush()?;
-        let behind = self.compositor.CreateBackdropBrush()?;
-        brush.SetSourceParameter(&BEHIND.into(), &behind)?;
-        Ok(brush)
+        factory.CreateBrush()
     }
 }
 
 impl Pane {
     pub fn remove(self, outer: &Outer) -> Result<()> {
         match outer {
-            Outer::Box(outer) => outer.Children()?.Remove(&self.sprite),
+            Outer::Box(outer) => outer.Children()?.Remove(&self.visual),
             Outer::Plain(_) => Ok(()),
         }
     }

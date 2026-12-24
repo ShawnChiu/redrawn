@@ -15,6 +15,8 @@ pub struct Args {
     pub no_interop: bool,
     /// Leave out the blur behind windows and the wallpaper it takes on the stage.
     pub no_glass: bool,
+    /// Let only the wallpaper through, as if there were no windows in between.
+    pub xray: bool,
     /// Show windows where they are at once instead of gliding there.
     pub no_motion: bool,
     /// Draw every window as DWM does, without a look of our own.
@@ -51,6 +53,7 @@ impl Args {
                 "--no-147" => args.no_147 = true,
                 "--no-interop" => args.no_interop = true,
                 "--no-glass" => args.no_glass = true,
+                "--xray" => args.xray = true,
                 "--no-motion" => args.no_motion = true,
                 "--plain" => args.plain = true,
                 _ => return Err(format!("unknown argument {word}")),
@@ -71,7 +74,7 @@ mod tests {
     #[test]
     fn reads_every_argument() {
         let all = parse(
-            "--seconds 5 --mark --cloak --only-pid 42 --no-147 --no-interop --no-glass --no-motion --plain \
+            "--seconds 5 --mark --cloak --only-pid 42 --no-147 --no-interop --no-glass --xray --no-motion --plain \
              --shader a=b.hlsl --shader Some.exe=c:/d.hlsl",
         );
         let expected = Args {
@@ -82,6 +85,7 @@ mod tests {
             no_147: true,
             no_interop: true,
             no_glass: true,
+            xray: true,
             no_motion: true,
             plain: true,
             shaders: vec![

@@ -75,6 +75,8 @@ pub struct Painter {
     pub dresser: Dresser,
     /// None when windows are to be opaque. Takes the InteropCompositor.
     glass: Option<Glass>,
+    /// Whether only the wallpaper shows through, without the windows in between.
+    xray: bool,
     /// Whether windows are seen closing, for which a picture of each has to be at hand.
     closing: bool,
     /// Without ordinal 147, all windows go through one.
@@ -144,13 +146,18 @@ struct Old {
 pub struct Behind {
     progman: HWND,
     place: RECT,
-    visual: IDCompositionVisual,
-    /// None if it has been captured, and which picture that is, or else 0.
+    pub visual: IDCompositionVisual,
+    /// None if it has been captured.
     _picture: Option<Thumbnail>,
-    output: u32,
+    captured: Option<Output>,
 }
 
 impl Behind {
+    /// Which captured picture it is, or else 0.
+    fn number(&self) -> u32 {
+        self.captured.as_ref().map_or(0, |o| o.number)
+    }
+
     /// Puts it where it belongs, for a parent that is at this point of the stage.
     pub fn seen_from(&self, x: i32, y: i32) -> Result<()> {
         unsafe {
@@ -236,6 +243,7 @@ impl Painter {
                 refused: None,
                 mark,
                 glass: glass.map(Glass::new),
+                xray: args.xray,
                 closing: !args.no_motion,
                 shaders: Shaders::new(&args.shaders),
                 wallpaper: None,
@@ -295,7 +303,7 @@ impl Painter {
             output = self.shaders.wallpaper(progman).and_then(Shaded::output);
         }
         let number = output.as_ref().map_or(0, |o| o.number);
-        let is_live = |w: &Behind| w.output == number || w.output == 0;
+        let is_live = |w: &Behind| w.number() == number || w.number() == 0;
         let fits = |w: &Behind| w.progman == progman && w.place == place && is_live(w);
         if self.wallpaper.as_ref().is_some_and(fits) {
             return Ok(());
@@ -329,7 +337,7 @@ impl Painter {
         unsafe { self.tree.floor.AddVisual(&new.visual, false, None)? };
         // Kept until the new one is there, so that nothing flashes.
         let old = self.wallpaper.replace(new);
-        if old.is_none() {
+        if old.is_none() || self.xray {
             self.forget_looks();
         }
         unsafe {
@@ -353,7 +361,7 @@ impl Painter {
             place,
             visual,
             _picture: picture,
-            output: captured.map_or(0, |o| o.number),
+            captured,
         })
     }
 
@@ -944,16 +952,28 @@ impl Painter {
 
     /// Lets what lies behind a program window through, blurred.
     fn glaze(&mut self, drawn: &mut Drawn, monitor: &RECT) -> Result<()> {
-        let (Some(glass), dresser, Some(_)) = (&mut self.glass, &self.dresser, &self.wallpaper)
+        let (Some(_), Some(state), Some(wallpaper)) =
+            (&drawn.dress, drawn.window.look, &self.wallpaper)
         else {
             return unglaze(drawn);
         };
-        let (Some(dress), Some(state)) = (&drawn.dress, drawn.window.look) else {
-            return unglaze(drawn);
+        let kind = |w: &Behind| (w.progman, w.place, w.number());
+        let own = drawn.pane.as_ref().and_then(|p| p.wallpaper.as_ref());
+        if own.is_some_and(|own| kind(own) != kind(wallpaper)) {
+            unglaze(drawn)?; // For one with the new wallpaper.
+        }
+        let mut own = None;
+        if self.xray && drawn.pane.is_none() {
+            let captured = wallpaper.captured.clone();
+            own = Some(self.behind(wallpaper.progman, wallpaper.place, captured)?);
+        }
+        let (Some(glass), dresser, Some(dress)) = (&mut self.glass, &self.dresser, &drawn.dress)
+        else {
+            return Ok(()); // There is no wallpaper without them.
         };
         let pane = match &mut drawn.pane {
             Some(pane) => pane,
-            none => none.insert(glass.pane(&drawn.outer)?),
+            none => none.insert(glass.pane(&drawn.outer, own)?),
         };
         let Window { rect, frame, .. } = drawn.window;
         let seen = RECT {
@@ -963,6 +983,10 @@ impl Painter {
             bottom: frame.bottom.min(monitor.bottom) - rect.top,
         };
         glass.fit(pane, dresser, inside(&drawn.window), seen, state)?;
+        if let Some(wallpaper) = &pane.wallpaper {
+            let (x, y) = (rect.left - monitor.left, rect.top - monitor.top);
+            wallpaper.seen_from(x + seen.left, y + seen.top)?;
+        }
         dress.picture.set_opacity(state.opacity())
     }
 

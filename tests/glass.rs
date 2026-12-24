@@ -4,9 +4,11 @@ mod support;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::time::{Duration, Instant};
+use support::ideal::covered;
 use support::*;
-use windows::Win32::Foundation::COLORREF;
+use windows::Win32::Foundation::{COLORREF, RECT};
 use windows::Win32::Graphics::Dwm::DWMWCP_ROUND;
+use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::UI::HiDpi::GetDpiForSystem;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -187,6 +189,62 @@ fn patches() -> Vec<TestWindow> {
 fn placed(patches: &[TestWindow]) -> Vec<(&TestWindow, Place)> {
     let places = PATCHES.map(|(_, at)| at);
     patches.iter().zip(places).rev().collect()
+}
+
+/// Adds to what the wallpaper shows.
+fn paint(desk: &TestWindow, color: Rgb, (left, top, w, h): Place) {
+    let (right, bottom) = (left + w, top + h);
+    let area = RECT {
+        left,
+        top,
+        right,
+        bottom,
+    };
+    unsafe {
+        let dc = GetDC(Some(desk.hwnd));
+        let color = u32::from_le_bytes([color.0, color.1, color.2, 0]);
+        let brush = CreateSolidBrush(COLORREF(color));
+        FillRect(dc, &area, brush);
+        let _ = DeleteObject(brush.into());
+        ReleaseDC(Some(desk.hwnd), dc);
+    }
+}
+
+fn expect_pixel(camera: &mut Camera, (x, y): (i32, i32), color: Rgb) {
+    wait_for(|| match camera.look().map(|p| p.at(x, y)) {
+        Some(seen) if seen == color => Ok(()),
+        other => Err(format!("{other:?} instead of {color:?} at {x},{y}")),
+    });
+    pump(Duration::from_millis(100));
+}
+
+/// No other colour here is near it.
+const PINK: Rgb = (230, 60, 200);
+
+/// Yellow stripes, and a picture of them. They are windows, or with xray on the wallpaper; a window
+/// lies over some rows of them then, with which the second picture is.
+fn stripes(
+    camera: &mut Camera,
+    program: &Program,
+    xray: bool,
+) -> (Vec<TestWindow>, Picture, Picture) {
+    let mut windows = vec![];
+    for i in 0..5 {
+        let at = (150 + 240 * i, 0, 90, 900);
+        if xray {
+            paint(&program.desk, YELLOW, at);
+        } else {
+            windows.push(TestWindow::new(YELLOW, at));
+        }
+    }
+    expect_pixel(camera, (1120, 850), YELLOW);
+    let behind = camera.look().unwrap().clone();
+    if xray {
+        windows.push(TestWindow::new(PINK, (0, 320, screen().0, 230)));
+        expect_pixel(camera, (200, 400), PINK);
+    }
+    let all = camera.look().unwrap().clone();
+    (windows, behind, all)
 }
 
 /// The wallpaper and all windows below it. Its own border and shadow must not get into it.
@@ -391,22 +449,19 @@ fn glass_follows_the_order_of_windows() {
     expect_glass(&mut camera, &behind, upper);
 }
 
+fn way(xray: bool) -> &'static [&'static str] {
+    if xray { &["--xray"] } else { &[] }
+}
+
 /// Where the left side of the moving window begins, so that its shadow is on the screen.
 const LEFTMOST: i32 = 30;
 
 /// Looks at every frame while a hollow window goes over stripes: glass and border have to be in the
 /// same place, and the stripes in the glass where the stripes are.
-fn never_apart(place: fn(i32) -> Place) {
-    let stripe = |i: i32| TestWindow::new(YELLOW, (150 + 240 * i, 0, 90, 900));
-    let _stripes: Vec<_> = (0..5).map(stripe).collect();
-    let program = Program::with_glass(&[]);
+fn never_apart(xray: bool, place: fn(i32) -> Place) {
+    let program = Program::with_glass(way(xray));
     let mut camera = Camera::on(&program);
-    wait_for(|| match camera.look().map(|p| p.at(200, 850)) {
-        Some(YELLOW) => Ok(()),
-        other => Err(format!("{other:?}")),
-    });
-    pump(Duration::from_millis(100));
-    let behind = camera.look().unwrap().clone();
+    let (_stripes, behind, around) = stripes(&mut camera, &program, xray);
     let (go, stop) = (
         Arc::new(AtomicBool::new(false)),
         Arc::new(AtomicBool::new(false)),
@@ -454,7 +509,7 @@ fn never_apart(place: fn(i32) -> Place) {
     while wrong.is_none() && start.elapsed() < Duration::from_secs(3) {
         if let Some(seen) = camera.look() {
             // Its shadow says where the window's own things are: it begins just outside the border.
-            let dark = |x: i32| (seen.at(x, 350).0 as f32) < 0.85 * behind.at(x, 350).0 as f32;
+            let dark = |x: i32| (seen.at(x, 350).0 as f32) < 0.85 * around.at(x, 350).0 as f32;
             // A stripe that has just come in at an edge makes for the largest differences.
             let fits = all.iter().find(|(at, line, glass)| {
                 let same = |glass: [f32; 3], _, _| glass;
@@ -482,30 +537,33 @@ fn never_apart(place: fn(i32) -> Place) {
 #[test]
 fn glass_moves_with_its_window() {
     let _alone = alone();
-    never_apart(|left| (left, 200, 400, 300));
+    for xray in [false, true] {
+        never_apart(xray, |left| (left, 200, 400, 300));
+    }
 }
 
 #[test]
 fn glass_is_resized_with_its_window() {
     let _alone = alone();
     // Just beside a stripe, which may not get into the glass.
-    never_apart(|left| (left, 200, 1080 - left, 300));
+    for xray in [false, true] {
+        never_apart(xray, |left| (left, 200, 1080 - left, 300));
+    }
 }
 
 /// Another window that glides beside it in the same way says where it is.
 #[test]
 fn glass_glides_with_its_window() {
     let _alone = alone();
-    let stripe = |i: i32| TestWindow::new(YELLOW, (150 + 240 * i, 0, 90, 900));
-    let _stripes: Vec<_> = (0..5).map(stripe).collect();
-    let program = Program::with_motion(&[]);
+    for xray in [false, true] {
+        never_apart_gliding(xray);
+    }
+}
+
+fn never_apart_gliding(xray: bool) {
+    let program = Program::with_motion(way(xray));
     let mut camera = Camera::on(&program);
-    wait_for(|| match camera.look().map(|p| p.at(200, 850)) {
-        Some(YELLOW) => Ok(()),
-        other => Err(format!("{other:?}")),
-    });
-    pump(Duration::from_millis(100));
-    let behind = camera.look().unwrap().clone();
+    let (_stripes, behind, around) = stripes(&mut camera, &program, xray);
     let place = |x, y, w| (x, y, w, 200);
     let guide = bare_window(RED, place(60, 100, 400), FRAMED, NO_STYLE);
     set_look(&guide, false, true);
@@ -532,7 +590,7 @@ fn glass_glides_with_its_window() {
             }
             // It ends with the window: beside its shadow the stripes are sharp.
             for x in [x - 60, x + w + 60] {
-                if (0..behind.width as i32).contains(&x) && picture.at(x, 500) != behind.at(x, 500)
+                if (0..behind.width as i32).contains(&x) && picture.at(x, 500) != around.at(x, 500)
                 {
                     wrong.push((at, format!("{:?} beside it", picture.at(x, 500))));
                 }
@@ -593,5 +651,176 @@ fn without_glass_all_is_sharp_and_opaque() {
             }
             Ok(())
         });
+    }
+}
+
+#[test]
+fn xray_shows_only_the_wallpaper() {
+    let _alone = alone();
+    shows_only_the_wallpaper(&["--xray"]);
+}
+
+/// Then the picture of the wallpaper is a captured one.
+#[test]
+fn xray_shows_only_the_wallpaper_without_ordinal_147() {
+    let _alone = alone();
+    shows_only_the_wallpaper(&["--xray", "--no-147"]);
+}
+
+/// As if there were no windows in between, whether they stand still or move.
+fn shows_only_the_wallpaper(way: &[&str]) {
+    let mut program = Program::with_glass(way);
+    let mut camera = Camera::on(&program);
+    for (color, at) in PATCHES {
+        paint(&program.desk, color, at);
+    }
+    expect_pixel(&mut camera, (1000, 500), GREEN);
+    let behind = camera.look().unwrap().clone();
+    let between = TestWindow::new(RED, (250, 150, 300, 300));
+    let window = hollow(AT);
+    expect_glass(&mut camera, &behind, AT);
+    let line = (AT.0, 380, AT.2, 1);
+    let glass = through(&behind, AT);
+    let glass = &glass[((line.1 - AT.1) * AT.2) as usize..][..AT.2 as usize];
+    let mut seen = 0;
+    for step in 0..60 {
+        between.place((250 + 7 * step, 150, 300, 300));
+        pump(Duration::from_millis(16));
+        while let Some(picture) = camera.next() {
+            difference_inside(picture, AT, glass, line, CLOSE, |glass, _, _| glass).unwrap();
+            seen += 1;
+        }
+    }
+    // DWM draws only five frames a second while the display is off.
+    assert!(seen > 4, "seen only {seen} times");
+    for at in [(420, 260, 500, 200), (-150, 300, 400, 300)] {
+        window.place(at);
+        expect_glass(&mut camera, &behind, at);
+    }
+    window.place(AT);
+    // The desktop reaches over another monitor to the left.
+    let (w, h) = screen();
+    program.desk.place((-200, 0, w + 200, h));
+    for (color, (x, y, w, h)) in PATCHES {
+        paint(&program.desk, color, (x + 200, y, w, h));
+    }
+    expect_glass(&mut camera, &behind, AT);
+    // Explorer starts again.
+    program.desk = Program::new_desk(GREEN);
+    let mut plain = behind.clone();
+    plain.pixels.fill([GREEN.2, GREEN.1, GREEN.0, 255]);
+    expect_glass(&mut camera, &plain, AT);
+    // And leaves a while in which there is no wallpaper.
+    program.desk.show(SW_HIDE);
+    program.expect_shown(false);
+    program.desk = Program::new_desk(GRAY);
+    program.expect_shown(true);
+    plain.pixels.fill([GRAY.2, GRAY.1, GRAY.0, 255]);
+    expect_glass(&mut camera, &plain, AT);
+}
+
+/// The picture of the wallpaper and its blur are cut only once: cut one by one, they would cover
+/// more of the pixels on the edge than the window does.
+#[test]
+fn xray_has_no_rim() {
+    let _alone = alone();
+    let program = Program::with_glass(&["--xray"]);
+    let mut camera = Camera::on(&program);
+    let window = hollow(AT);
+    set_look(&window, false, false);
+    expect_pixel(&mut camera, (800, 600), GRAY);
+    let mut look_over = |color: Rgb| {
+        let between = TestWindow::new(color, (200, 100, 700, 600));
+        between.put_below(window.hwnd);
+        expect_pixel(&mut camera, (800, 600), color);
+        pump(Duration::from_millis(200));
+        save(camera.look().unwrap());
+        (between, camera.look().unwrap().clone())
+    };
+    let (_black, over_black) = look_over((0, 0, 0));
+    let (_gray, over_gray) = look_over(GRAY);
+    for y in -3..AT.3 + 3 {
+        for x in -3..AT.2 + 3 {
+            // All that is seen over black is glass, with the same line on it as over gray.
+            let at = |p: &Picture| p.at(AT.0 + x, AT.1 + y).0 as f32;
+            let seen = at(&over_black) / at(&over_gray);
+            let wanted = covered((AT.2, AT.3), 13.0 * scale(), (x, y));
+            let off = (seen - wanted).abs();
+            assert!(off < 0.12, "{seen} instead of {wanted} at {x},{y}");
+        }
+    }
+}
+
+/// The wallpaper in it stands still meanwhile, and nothing of the window in between gets in.
+#[test]
+fn xray_holds_while_a_window_opens_and_closes() {
+    let _alone = alone();
+    let whole = (200, 340, 1000, 200);
+    let window = hollow(whole);
+    window.show(SW_HIDE);
+    let program = Program::with_motion(&["--xray"]);
+    let mut camera = Camera::on(&program);
+    let (_stripes, behind, around) = stripes(&mut camera, &program, true);
+    window.put_below(HWND_TOP);
+    // Far from its sides, for there the blur depends on them.
+    let line = (400, 440, 600, 1);
+    let glass = through(&behind, (0, line.1, behind.width as i32, 1));
+    for how in [SW_SHOWNOACTIVATE, SW_HIDE].repeat(2) {
+        window.show(how);
+        let film = camera.film(Duration::from_millis(500));
+        let mut between = 0;
+        for (time, picture) in &film {
+            // How much there is of the glass is what fits best; then all of it has to fit.
+            let each = (line.0..line.0 + line.2).flat_map(|x| {
+                let ground = floats(around.at(x, line.1));
+                let (seen, glass) = (floats(picture.at(x, line.1)), glass[x as usize]);
+                (0..3).map(move |c| (seen[c] - ground[c], glass[c] - ground[c]))
+            });
+            let square: f32 = each.clone().map(|(_, glass)| glass * glass).sum();
+            let there = each.clone().map(|(seen, glass)| seen * glass).sum::<f32>() / square;
+            let off = each.map(|(seen, glass)| (seen - glass * there).abs());
+            let off = off.fold(0.0, f32::max);
+            if off > 8.0 {
+                save(picture);
+            }
+            assert!(
+                off < 8.0,
+                "{off} off at {time} s with {how:?}, {there} there"
+            );
+            between += (0.05..0.95).contains(&there) as u32;
+        }
+        // Long enough for the stage to have a picture of it that it can keep.
+        pump(Duration::from_millis(400));
+        assert!(
+            between > 2,
+            "seen only {between} times on its way with {how:?}"
+        );
+    }
+}
+
+/// Glass and wallpaper change in the same frame.
+#[test]
+fn glass_is_never_behind_the_wallpaper() {
+    let _alone = alone();
+    for xray in [false, true] {
+        let program = Program::with_glass(way(xray));
+        let mut camera = Camera::on(&program);
+        let _between = xray.then(|| TestWindow::new(RED, (250, 150, 300, 400)));
+        let _window = hollow(AT);
+        // The same as the wallpaper beside it: gray stays gray.
+        expect_pixel(&mut camera, (400, 350), GRAY);
+        let (w, h) = screen();
+        let mut shades = std::collections::BTreeSet::new();
+        for step in 0..60 {
+            let shade = 40 + step * 3;
+            paint(&program.desk, (shade, shade, shade), (0, 0, w, h));
+            pump(Duration::from_millis(16));
+            while let Some(picture) = camera.next() {
+                let (free, glass) = (picture.at(1000, 800).0, picture.at(400, 350).0);
+                assert!(free.abs_diff(glass) <= 2, "{glass} on {free}, xray: {xray}");
+                shades.insert(free);
+            }
+        }
+        assert!(shades.len() > 4, "seen only {shades:?}");
     }
 }
