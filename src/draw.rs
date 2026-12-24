@@ -51,6 +51,8 @@ pub struct Painter {
     dcomp: IDCompositionDesktopDevice,
     pub create_visual: Option<CreateVisual>,
     root: IDCompositionVisual2,
+    /// The window that 147 could not draw, and 147 itself, for when that window is gone.
+    refused: Option<(Window, CreateVisual)>,
     /// Empty and below all others, so that every window has a neighbour to be put above.
     floor: IDCompositionVisual2,
     mark: Option<IDCompositionSurface>,
@@ -146,6 +148,7 @@ impl Painter {
                 dcomp,
                 create_visual,
                 root,
+                refused: None,
                 floor,
                 mark,
                 shadows,
@@ -170,6 +173,20 @@ impl Painter {
     pub fn draw(&mut self, windows: &[Window], monitor: &RECT) -> Result<bool> {
         if self.drawn.iter().map(|d| &d.window).eq(windows) {
             return Ok(true);
+        }
+        if let Some((refused, create)) = self.refused
+            && !windows.iter().any(|w| same(w, &refused))
+        {
+            self.refused = None;
+            self.create_visual = Some(create);
+            // The public ones stay until the new pictures are on the screen.
+            let old = std::mem::take(&mut self.drawn);
+            for drawn in &old {
+                unsafe { self.root.RemoveVisual(&drawn.visual)? };
+            }
+            let complete = self.draw(windows, monitor)?;
+            unsafe { self.dcomp.WaitForCommitCompletion()? };
+            return Ok(complete);
         }
         let before: Vec<Window> = self.drawn.iter().map(|d| d.window).collect();
         self.failed
@@ -201,15 +218,21 @@ impl Painter {
                 unsafe { self.root.RemoveVisual(&now[at].visual)? };
                 now.remove(at);
             }
-            match self.create(window, monitor) {
+            let mut new = self.create(window, monitor);
+            let public = new.is_err() && self.create_visual.is_some() && self.has_public(window);
+            if public {
+                // It may have been too new.
+                new = self.create(window, monitor);
+            }
+            match new {
                 Ok(new) => {
                     self.insert(&new, now.get(at))?;
                     now.insert(at, new);
                     at += 1;
                 }
-                Err(e) if self.create_visual.is_some() && self.has_public(window) => {
+                Err(e) if public => {
                     eprintln!("dwmapi ordinal 147 fails, using public thumbnails: {e}");
-                    self.create_visual = None;
+                    self.refused = self.create_visual.take().map(|create| (*window, create));
                     for drawn in &now {
                         unsafe { self.root.RemoveVisual(&drawn.visual)? };
                     }

@@ -69,6 +69,56 @@ unsafe extern "system" fn failing_147(
     E_INVALIDARG
 }
 
+/// Fails so many times for one window.
+static REFUSE: Mutex<(isize, u32)> = Mutex::new((0, 0));
+static REAL_147: Mutex<Option<draw::CreateVisual>> = Mutex::new(None);
+
+unsafe extern "system" fn refusing_147(
+    stage: HWND,
+    source: HWND,
+    flags: u32,
+    properties: *const DWM_THUMBNAIL_PROPERTIES,
+    device: *mut c_void,
+    visual: *mut *mut c_void,
+    id: *mut isize,
+) -> HRESULT {
+    let mut refuse = REFUSE.lock().unwrap();
+    if refuse.0 == source.0 as isize && refuse.1 > 0 {
+        refuse.1 -= 1;
+        return E_INVALIDARG;
+    }
+    let real = REAL_147.lock().unwrap().unwrap();
+    unsafe { real(stage, source, flags, properties, device, visual, id) }
+}
+
+#[test]
+fn goes_back_to_147_when_the_window_that_it_refused_is_gone() {
+    let _alone = alone();
+    let mut app = app();
+    let _first = Test::window(WINDOW_EX_STYLE(0));
+    assert!(is_shown(&mut app));
+    let painter = app.painter.as_mut().unwrap();
+    *REAL_147.lock().unwrap() = painter.create_visual.replace(refusing_147);
+    let has_147 = |app: &App| app.painter.as_ref().unwrap().create_visual.is_some();
+    let second = Test::window(WINDOW_EX_STYLE(0));
+    for (times, kept) in [(1, true), (2, false)] {
+        let refused = Test::window(WINDOW_EX_STYLE(0));
+        *REFUSE.lock().unwrap() = (refused.0.0 as isize, times);
+        assert!(is_shown(&mut app));
+        assert_eq!((drawn(&app), has_147(&app)), (3, kept));
+        // Any other window makes no difference.
+        let other = Test::window(WINDOW_EX_STYLE(0));
+        assert!(is_shown(&mut app));
+        drop(other);
+        assert!(is_shown(&mut app));
+        assert_eq!((drawn(&app), has_147(&app)), (3, kept));
+        drop(refused);
+        assert!(is_shown(&mut app));
+        assert_eq!((drawn(&app), has_147(&app)), (2, true));
+    }
+    drop(second);
+}
+
 #[test]
 fn the_hotkey_can_be_taken_only_once() {
     // The first one may fail too, when a stage is running right now.
