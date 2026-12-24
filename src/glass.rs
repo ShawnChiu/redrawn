@@ -100,10 +100,13 @@ impl Glass {
         pane.visual.SetOffset(Vector3::new(left, top, 0.0))?;
         pane.visual.SetSize(seen_size)?;
         let (w, h) = size(&frame);
-        let clip = dresser.clip(w as f32, h as f32, LOOK.radius * state.scale())?;
+        // Only below the picture: the border lies on what is really behind the window.
+        let edge = state.border();
+        let radius = LOOK.radius * state.scale() - edge;
+        let clip = dresser.clip(w as f32 - 2.0 * edge, h as f32 - 2.0 * edge, radius)?;
         clip.SetOffset(Vector2::new(
-            frame.left as f32 - left,
-            frame.top as f32 - top,
+            frame.left as f32 + edge - left,
+            frame.top as f32 + edge - top,
         ))?;
         pane.visual.SetClip(&clip)?;
         pane.fitted = Some((frame, seen, state));

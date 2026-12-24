@@ -719,6 +719,35 @@ fn shows_only_the_wallpaper(way: &[&str]) {
     expect_glass(&mut camera, &plain, AT);
 }
 
+/// Below the border there is what is really behind the window, and sharp.
+#[test]
+fn glass_ends_at_the_border() {
+    let _alone = alone();
+    for xray in [false, true] {
+        let program = Program::with_glass(way(xray));
+        let mut camera = Camera::on(&program);
+        expect_pixel(&mut camera, (400, 350), GRAY);
+        // Its right side is below the middle of the other one.
+        let _black = TestWindow::new((0, 0, 0), (200, 100, 300, 600));
+        expect_pixel(&mut camera, (400, 350), (0, 0, 0));
+        let window = hollow(AT);
+        set_look(&window, false, false);
+        let glass = if xray { 90.0 } else { 45.0 };
+        wait_for(|| {
+            let seen = camera.look().ok_or("no picture arrived")?;
+            let there = (seen.at(499, 350).0 as f32 - glass).abs() < 8.0;
+            there
+                .then_some(())
+                .ok_or(format!("{:?}", seen.at(499, 350)))
+        });
+        let seen = camera.look().unwrap();
+        for y in [AT.1, AT.1 + AT.3 - 1] {
+            let (dark, light) = (seen.at(494, y).0, seen.at(505, y).0);
+            assert!(dark < 3 && light > 40, "{dark} and {light}, xray: {xray}");
+        }
+    }
+}
+
 /// The picture of the wallpaper and its blur are cut only once: cut one by one, they would cover
 /// more of the pixels on the edge than the window does.
 #[test]
@@ -739,12 +768,15 @@ fn xray_has_no_rim() {
     };
     let (_black, over_black) = look_over((0, 0, 0));
     let (_gray, over_gray) = look_over(GRAY);
+    // The border has no glass.
+    let line = scale().round().max(1.0) as i32;
     for y in -3..AT.3 + 3 {
         for x in -3..AT.2 + 3 {
             // All that is seen over black is glass, with the same line on it as over gray.
             let at = |p: &Picture| p.at(AT.0 + x, AT.1 + y).0 as f32;
             let seen = at(&over_black) / at(&over_gray);
-            let wanted = covered((AT.2, AT.3), 13.0 * scale(), (x, y));
+            let inside = (AT.2 - 2 * line, AT.3 - 2 * line);
+            let wanted = covered(inside, 13.0 * scale() - line as f32, (x - line, y - line));
             let off = (seen - wanted).abs();
             assert!(off < 0.12, "{seen} instead of {wanted} at {x},{y}");
         }
