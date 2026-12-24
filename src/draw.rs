@@ -579,7 +579,7 @@ impl Painter {
             none => {
                 let new = none.insert(dresser.dress()?);
                 unsafe {
-                    drawn.visual.AddVisual(new.shape.outer(), true, content)?;
+                    drawn.visual.AddVisual(&new.all, true, content)?;
                     drawn.visual.RemoveVisual(content)?;
                     new.picture.inner().AddVisual(content, true, None)?;
                 }
@@ -630,7 +630,7 @@ impl Painter {
             Some(shadow) => shadow,
             none => {
                 let new = shadows.shadow(kind)?;
-                let picture = drawn.dress.as_ref().map_or(content, |d| d.shape.outer());
+                let picture = drawn.dress.as_ref().map_or(content, |d| &d.all);
                 unsafe { drawn.visual.AddVisual(&new.visual, false, picture)? };
                 none.insert(new)
             }
@@ -759,7 +759,7 @@ fn unglaze(drawn: &mut Drawn) -> Result<()> {
 /// Puts DWM's picture back in the place of the look.
 fn undress(drawn: &mut Drawn) -> Result<()> {
     if let (Some(dress), Some(content)) = (drawn.dress.take(), &drawn.content) {
-        let outer = dress.shape.outer();
+        let outer = &dress.all;
         unsafe {
             let _ = dress.picture.inner().RemoveVisual(content);
             drawn.visual.AddVisual(content, true, outer)?;

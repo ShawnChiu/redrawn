@@ -369,7 +369,8 @@ fn render(shadow: &Shadow, scale: f32) -> Picture {
     }
     let mut bgra = vec![0; clear.len() * 4];
     for (i, pixel) in bgra.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-        let covered = covered(into_x[i % us.len()], into_y[i / us.len()], shadow);
+        let into = (into_x[i % us.len()], into_y[i / us.len()]);
+        let covered = covered(into, shadow.hole[1], shadow.exponent);
         if covered < 1.0 {
             // As much as shows beside the picture, although the picture lies over all of the pixel.
             let part = (1.0 - covered) / (1.0 - covered * shadow.cover);
@@ -386,13 +387,12 @@ fn render(shadow: &Shadow, scale: f32) -> Picture {
     }
 }
 
-/// How much of a pixel lies in the hole, given how far inside the hole's sides its outer edges are. All of it only when
-/// that is exactly so.
-fn covered(x: f32, y: f32, shadow: &Shadow) -> f32 {
+/// How much of a pixel lies in a shape with superellipses as corners, given how far inside the shape's sides its outer
+/// edges are. All of it only when that is exactly so.
+pub fn covered((x, y): (f32, f32), radius: f32, exponent: f32) -> f32 {
     const FINE: usize = 16;
-    let radius = shadow.hole[1];
     let is_inside = |x: f32, y: f32| {
-        let out = |into: f32| ((radius - into).max(0.0) / radius.max(0.01)).powf(shadow.exponent);
+        let out = |into: f32| ((radius - into).max(0.0) / radius.max(0.01)).powf(exponent);
         x >= 0.0 && y >= 0.0 && out(x) + out(y) <= 1.0
     };
     if is_inside(x, y) {

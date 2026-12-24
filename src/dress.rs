@@ -1,9 +1,9 @@
 //! What the look puts around DWM's picture of a window: corners cut along a superellipse, a
 //! border along the same curve, and less colour while it is not active.
 use crate::fade::Fade;
-use crate::look::{LOOK, State};
+use crate::look::{Border, LOOK, State};
 use crate::overlay::size;
-use crate::shadow::upload;
+use crate::shadow::{covered, upload};
 use std::collections::HashMap;
 use windows::Graphics::{IGeometrySource2D, IGeometrySource2D_Impl};
 use windows::UI::Composition::{CompositionGeometricClip, CompositionPath, Compositor, Visual};
@@ -26,6 +26,8 @@ pub struct Dresser {
     pub paths: Option<(Compositor, ID2D1Factory1)>,
     /// For dark or light windows, active or not: one column from top to bottom, to be stretched.
     borders: HashMap<(bool, bool), IDCompositionSurface>,
+    /// The border's four corners, side by side as in a tiny window.
+    corners: HashMap<Corners, IDCompositionSurface>,
     /// Off once that has failed. Windows then keep their colour.
     pub fades: bool,
 }
@@ -37,28 +39,30 @@ impl Dresser {
             dcomp,
             paths,
             borders: HashMap::new(),
+            corners: HashMap::new(),
             fades: true,
         }
     }
 
     pub fn dress(&self) -> Result<Dress> {
-        let (shape, picture) = (self.cut()?, self.cut()?);
+        let picture = self.cut()?;
         unsafe {
-            let border = self.dcomp.CreateVisual()?;
-            border.SetBitmapInterpolationMode(
-                DCOMPOSITION_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR,
-            )?;
-            // Soft edges of something stretched this much would reach far into it.
-            border.SetBorderMode(DCOMPOSITION_BORDER_MODE_HARD)?;
-            let ring = self.dcomp.CreateVisual()?;
-            ring.SetBorderMode(DCOMPOSITION_BORDER_MODE_SOFT)?;
-            ring.AddVisual(&border, true, None)?;
-            shape.inner().AddVisual(&ring, true, None)?;
-            shape.inner().AddVisual(picture.outer(), true, &ring)?;
+            let all: IDCompositionVisual = self.dcomp.CreateVisual()?.cast()?;
+            all.AddVisual(picture.outer(), true, None)?;
+            let piece = || {
+                let piece = self.dcomp.CreateVisual()?;
+                piece.SetBitmapInterpolationMode(
+                    DCOMPOSITION_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR,
+                )?;
+                // Soft edges of something stretched this much would reach far into it.
+                piece.SetBorderMode(DCOMPOSITION_BORDER_MODE_HARD)?;
+                all.AddVisual(&piece, false, picture.outer())?;
+                piece.cast()
+            };
             Ok(Dress {
-                shape,
-                ring: ring.cast()?,
-                border,
+                sides: [piece()?, piece()?, piece()?, piece()?],
+                corners: [piece()?, piece()?, piece()?, piece()?],
+                all,
                 picture,
                 fade: None,
                 fitted: None,
@@ -66,7 +70,7 @@ impl Dresser {
         }
     }
 
-    /// `frame` is where the window's frame is, in the coordinates of the parent of `shape`.
+    /// `frame` is where the window's frame is, in the coordinates of the parent of `all`.
     pub fn fit(&mut self, dress: &mut Dress, frame: RECT, state: State) -> Result<()> {
         if dress.fitted == Some((frame, state)) {
             return Ok(());
@@ -75,23 +79,11 @@ impl Dresser {
         let (w, h) = (w as f32, h as f32);
         let (radius, wide) = (LOOK.radius * state.scale(), state.border());
         let (left, top) = (frame.left as f32, frame.top as f32);
-        place(dress.shape.outer(), left, top)?;
-        self.shape(&dress.shape, w, h, radius)?;
+        place(&dress.all, left, top)?;
         place(dress.picture.outer(), wide, wide)?;
         let (inner_w, inner_h) = (w - 2.0 * wide, h - 2.0 * wide);
         self.shape(&dress.picture, inner_w, inner_h, radius - wide)?;
-        if let Some((compositor, d2d)) = &self.paths {
-            let hole = superellipse(d2d, inner_w, inner_h, radius - wide)?;
-            place(&dress.ring, wide, wide)?;
-            place(&dress.border, -wide, -wide)?;
-            let clip = clip(compositor, around(d2d, hole, w, h, wide)?)?;
-            dress.ring.cast::<Visual>()?.SetClip(&clip)?;
-        }
-        unsafe {
-            dress.border.SetContent(self.border(state)?)?;
-            let stretch = Matrix3x2::scale(w, h / SHADES as f32);
-            dress.border.SetTransform2(&stretch)?;
-        }
+        self.surround(dress, (w, h), radius, state)?;
         if self.fades
             && let Err(e) = self.fade(dress, state.active)
         {
@@ -112,6 +104,114 @@ impl Dresser {
         Ok(())
     }
 
+    /// Draws the border from pieces, because a clip as large as the window costs DWM more than all
+    /// the rest of the look when it has to draw the window in every frame.
+    fn surround(
+        &mut self,
+        dress: &Dress,
+        (w, h): (f32, f32),
+        radius: f32,
+        state: State,
+    ) -> Result<()> {
+        let wide = state.border();
+        let (w, h, radius) = fitting(w.max(1.0), h.max(1.0), radius);
+        // Whole pixels. In a window too small for four whole corners each gets half of it.
+        let corner = radius.ceil();
+        let (x, y) = (corner.min((w / 2.0).floor()), corner.min((h / 2.0).floor()));
+        let shades = self.border(state)?;
+        let step = h / SHADES as f32;
+        let strips = [
+            (x, 0.0, w - x, wide),
+            (x, h - wide, w - x, h),
+            (0.0, y, wide, h - y),
+            (w - wide, y, w, h - y),
+        ];
+        for (side, (left, top, right, bottom)) in dress.sides.iter().zip(strips) {
+            let part = D2D_RECT_F {
+                left: left / w,
+                top: top / step,
+                right: right / w,
+                bottom: bottom / step,
+            };
+            unsafe {
+                side.SetContent(shades)?;
+                side.SetTransform2(&Matrix3x2::scale(w, step))?;
+                side.SetClip2(&part)?;
+            }
+        }
+        let kind = Corners {
+            dark: state.dark,
+            wide: wide as u32,
+            radius: radius.to_bits(),
+            shades: [y / 2.0, h - y / 2.0].map(|at| shade(state, at / h).round() as u8),
+        };
+        let surface = self.corner(kind)?;
+        let all = 2.0 * corner;
+        for (piece, (is_right, is_lower)) in
+            dress
+                .corners
+                .iter()
+                .zip([(false, false), (true, false), (false, true), (true, true)])
+        {
+            let along = |is_far: bool, window: f32, part: f32| {
+                if is_far {
+                    (all - part, all, window - all)
+                } else {
+                    (0.0, part, 0.0)
+                }
+            };
+            let (left, right, to_x) = along(is_right, w, x);
+            let (top, bottom, to_y) = along(is_lower, h, y);
+            let part = D2D_RECT_F {
+                left,
+                top,
+                right,
+                bottom,
+            };
+            place(piece, to_x, to_y)?;
+            unsafe {
+                piece.SetContent(surface)?;
+                piece.SetClip2(&part)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn corner(&mut self, kind: Corners) -> Result<&IDCompositionSurface> {
+        if !self.corners.contains_key(&kind) {
+            let (radius, wide) = (f32::from_bits(kind.radius), kind.wide as f32);
+            let across = 2 * radius.ceil() as usize;
+            let color = border_of(kind.dark).color;
+            let pixel = |i: usize| {
+                let into = |at: usize| at.min(across - 1 - at) as f32;
+                let (x, y) = (into(i % across), into(i / across));
+                let shape = covered((x, y), radius, LOOK.exponent);
+                let picture = covered((x - wide, y - wide), radius - wide, LOOK.exponent);
+                if picture == 1.0 {
+                    return [0; 4];
+                }
+                // As much as shows beside the picture, although that lies over all of the pixel.
+                let part = ((shape - picture) / (1.0 - picture)).max(0.0);
+                let alpha = part * kind.shades[i / across * 2 / across] as f32;
+                let [r, g, b] = color.map(|c| (c as f32 / 255.0 * alpha).round() as u8);
+                [b, g, r, alpha.round() as u8]
+            };
+            let pixels: Vec<u8> = (0..across * across).flat_map(pixel).collect();
+            let surface = self.surface([across, across], &pixels)?;
+            self.corners.insert(kind, surface);
+        }
+        Ok(&self.corners[&kind])
+    }
+
+    fn surface(&self, size: [usize; 2], bgra: &[u8]) -> Result<IDCompositionSurface> {
+        let [w, h] = size.map(|v| v as u32);
+        let format = DXGI_FORMAT_B8G8R8A8_UNORM;
+        let alpha = DXGI_ALPHA_MODE_PREMULTIPLIED;
+        let surface = unsafe { self.dcomp.CreateSurface(w, h, format, alpha)? };
+        upload(&surface, size, bgra)?;
+        Ok(surface)
+    }
+
     fn fade(&self, dress: &mut Dress, active: bool) -> Result<()> {
         let picture = dress.picture.outer();
         match &mut dress.fade {
@@ -124,25 +224,14 @@ impl Dresser {
     fn border(&mut self, state: State) -> Result<&IDCompositionSurface> {
         let kind = (state.dark, state.active);
         if !self.borders.contains_key(&kind) {
-            let border = if state.dark { &LOOK.dark } else { &LOOK.light };
-            let [top, bottom] = if state.active {
-                border.active
-            } else {
-                border.inactive
-            };
-            let shade = |row: usize| {
-                let down = (row as f32 + 0.5) / SHADES as f32;
-                let alpha = top as f32 + (bottom as f32 - top as f32) * down;
-                let [r, g, b] = border
-                    .color
-                    .map(|c| (c as f32 / 255.0 * alpha).round() as u8);
+            let color = border_of(state.dark).color;
+            let pixel = |row: usize| {
+                let alpha = shade(state, (row as f32 + 0.5) / SHADES as f32);
+                let [r, g, b] = color.map(|c| (c as f32 / 255.0 * alpha).round() as u8);
                 [b, g, r, alpha.round() as u8]
             };
-            let column: Vec<u8> = (0..SHADES).flat_map(shade).collect();
-            let format = DXGI_FORMAT_B8G8R8A8_UNORM;
-            let alpha = DXGI_ALPHA_MODE_PREMULTIPLIED;
-            let surface = unsafe { self.dcomp.CreateSurface(1, SHADES as u32, format, alpha)? };
-            upload(&surface, [1, SHADES], &column)?;
+            let column: Vec<u8> = (0..SHADES).flat_map(pixel).collect();
+            let surface = self.surface([1, SHADES], &column)?;
             self.borders.insert(kind, surface);
         }
         Ok(&self.borders[&kind])
@@ -206,12 +295,11 @@ impl Dresser {
 
 /// What one window wears.
 pub struct Dress {
-    /// Cut to the window's shape. All the rest is in here.
-    pub shape: Cut,
-    /// Cuts the border to what is around the picture, which may let through what is below it. The
-    /// fallback cannot do that: there the border fills the whole shape.
-    ring: IDCompositionVisual,
-    border: IDCompositionVisual2,
+    /// All the rest is in here.
+    pub all: IDCompositionVisual,
+    /// The border, which leaves out what is below the picture: that may let something through.
+    sides: [IDCompositionVisual; 4],
+    corners: [IDCompositionVisual; 4],
     /// For DWM's picture of the window, cut to what is inside the border, which also cuts off the
     /// line that DWM draws there.
     pub picture: Cut,
@@ -230,6 +318,17 @@ impl Dress {
     }
 }
 
+/// What the corners of a border depend on.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct Corners {
+    dark: bool,
+    wide: u32,
+    /// Its bits. Smaller than usual only in tiny windows.
+    radius: u32,
+    /// One for the upper two and one for the lower two. In all but low windows the same.
+    shades: [u8; 2],
+}
+
 /// Visuals one in the other that together cut what is in the innermost.
 pub struct Cut(Vec<IDCompositionVisual>);
 
@@ -246,6 +345,22 @@ impl Cut {
         let outer: IDCompositionVisual3 = self.outer().cast()?;
         unsafe { outer.SetOpacity2(opacity) }
     }
+}
+
+fn border_of(dark: bool) -> &'static Border {
+    if dark { &LOOK.dark } else { &LOOK.light }
+}
+
+/// The border's opacity, from 0 to 255, this part of the way down.
+fn shade(state: State, down: f32) -> f32 {
+    let border = border_of(state.dark);
+    let shades = if state.active {
+        border.active
+    } else {
+        border.inactive
+    };
+    let [top, bottom] = shades.map(f32::from);
+    top + (bottom - top) * down
 }
 
 /// With sides that are not negative, and a radius that fits into them.
@@ -314,26 +429,5 @@ fn superellipse(d2d: &ID2D1Factory1, w: f32, h: f32, radius: f32) -> Result<ID2D
         sink.EndFigure(D2D1_FIGURE_END_CLOSED);
         sink.Close()?;
         path.cast()
-    }
-}
-
-/// A rectangle of w by h that begins this far left of and above the origin, without the hole.
-fn around(
-    d2d: &ID2D1Factory1,
-    hole: ID2D1Geometry,
-    w: f32,
-    h: f32,
-    before: f32,
-) -> Result<ID2D1Geometry> {
-    let all = D2D_RECT_F {
-        left: -before,
-        top: -before,
-        right: w - before,
-        bottom: h - before,
-    };
-    unsafe {
-        let all = d2d.CreateRectangleGeometry(&all)?.cast()?;
-        d2d.CreateGeometryGroup(D2D1_FILL_MODE_ALTERNATE, &[Some(all), Some(hole)])?
-            .cast()
     }
 }
