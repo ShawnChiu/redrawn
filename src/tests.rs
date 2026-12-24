@@ -155,6 +155,23 @@ fn steps_aside_when_a_window_cannot_be_drawn() {
 }
 
 #[test]
+fn a_window_that_closed_meanwhile_is_no_failure() {
+    let _alone = alone();
+    let mut app = app();
+    let monitor = desktop::monitor().unwrap();
+    let window = Test::window(WINDOW_EX_STYLE(0));
+    let list = [window.0];
+    let seen = desktop::to_draw(&list, HWND::default(), monitor, app.args.only_pid);
+    assert_eq!(seen.len(), 1);
+    drop(window);
+    let before = FAILURES.load(Relaxed);
+    let painter = app.painter.as_mut().unwrap();
+    assert!(painter.draw(&seen, &monitor).unwrap());
+    assert!(painter.create_visual.is_some());
+    assert_eq!(FAILURES.load(Relaxed), before);
+}
+
+#[test]
 fn steps_aside_and_starts_afresh_after_a_failure() {
     let _alone = alone();
     let mut app = app();
@@ -172,12 +189,49 @@ fn steps_aside_and_starts_afresh_after_a_failure() {
 }
 
 #[test]
+fn replaces_everything_after_a_failure() {
+    let _alone = alone();
+    let mut app = app();
+    let _window = Test::window(WINDOW_EX_STYLE(0));
+    assert!(is_shown(&mut app));
+    let wallpaper = app.wallpaper.as_mut().unwrap();
+    unsafe { DwmUnregisterThumbnail(wallpaper.picture.0).unwrap() };
+    wallpaper.source = RECT::default(); // So that it has to be set again.
+    assert!(!is_shown(&mut app));
+    assert!(app.wallpaper.is_none() && app.painter.is_none());
+    app.retry = None;
+    assert!(is_shown(&mut app));
+    assert_eq!(drawn(&app), 1);
+}
+
+#[test]
 fn shows_nothing_before_it_has_drawn() {
     let _alone = alone();
     let mut app = app();
-    // It cannot find its place.
-    let _ = unsafe { DestroyWindow(app.overlay.stage) };
+    let parent = Test::window(WINDOW_EX_STYLE(0));
+    let inside = unsafe {
+        let (class, style) = (w!("STATIC"), WS_CHILD);
+        CreateWindowExW(
+            WINDOW_EX_STYLE(0),
+            class,
+            None,
+            style,
+            0,
+            0,
+            9,
+            9,
+            Some(parent.0),
+            None,
+            None,
+            None,
+        )
+    };
+    // It is nowhere among the top-level windows, and moving it does not help.
+    let stage = std::mem::replace(&mut app.overlay.stage, inside.unwrap());
     assert!(!is_shown(&mut app));
+    assert!(app.trouble.is_empty(), "{}", app.trouble);
+    app.overlay.stage = stage;
+    assert!(is_shown(&mut app));
 }
 
 #[test]

@@ -67,7 +67,7 @@ struct Drawn {
 }
 
 /// Unregisters itself.
-struct Thumbnail(isize);
+pub struct Thumbnail(pub isize);
 
 impl Drop for Thumbnail {
     fn drop(&mut self) {
@@ -419,8 +419,8 @@ fn set_public(picture: &Thumbnail, source: RECT, destination: RECT, alpha: u8) -
 /// in their window.
 pub struct Wallpaper {
     pub progman: HWND,
-    picture: Thumbnail,
-    source: RECT,
+    pub picture: Thumbnail,
+    pub source: RECT,
 }
 
 impl Wallpaper {
