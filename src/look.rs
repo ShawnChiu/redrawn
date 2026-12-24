@@ -48,12 +48,14 @@ impl Hash for Look {
     fn hash<H: Hasher>(&self, _: &mut H) {}
 }
 
-/// The opacities are those at the top and at the bottom, with an even change in between.
+/// Red, green, blue and opacity.
+pub type Color = [u8; 4];
+
+/// The colours at the top and at the bottom, with an even change in between.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Border {
-    pub color: [u8; 3],
-    pub active: [u8; 2],
-    pub inactive: [u8; 2],
+    pub active: [Color; 2],
+    pub inactive: [Color; 2],
 }
 
 pub static LOOK: Look = Look {
@@ -62,14 +64,12 @@ pub static LOOK: Look = Look {
     ellipses: [(0.6469, 0.8984), (0.8984, 0.6469), (0.7984, 0.7984)],
     border: 1.0,
     dark: Border {
-        color: [255; 3],
-        active: [0x25, 0x0e],
-        inactive: [0x17, 0x05],
+        active: [[255, 255, 255, 0x25], [255, 255, 255, 0x0e]],
+        inactive: [[255, 255, 255, 0x17], [255, 255, 255, 0x05]],
     },
     light: Border {
-        color: [0; 3],
-        active: [0x33, 0x1a],
-        inactive: [0x14, 0x08],
+        active: [[0, 0, 0, 0x33], [0, 0, 0, 0x1a]],
+        inactive: [[0, 0, 0, 0x14], [0, 0, 0, 0x08]],
     },
     shadow_active: Layer {
         opacity: 0.62,
@@ -115,6 +115,17 @@ impl State {
             self.look.dark_opacity
         } else {
             self.look.light_opacity
+        }
+    }
+
+    /// Those of its border at the top and at the bottom.
+    pub fn colors(&self) -> [Color; 2] {
+        let look = self.look;
+        let border = if self.dark { &look.dark } else { &look.light };
+        if self.active {
+            border.active
+        } else {
+            border.inactive
         }
     }
 

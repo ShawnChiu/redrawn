@@ -1,7 +1,7 @@
 //! What the look puts around DWM's picture of a window: corners cut along a superellipse, a
 //! border along the same curve, and less colour while it is not active.
 use crate::fade::Fade;
-use crate::look::{Border, LOOK, Look, State};
+use crate::look::{Color, LOOK, Look, State};
 use crate::overlay::size;
 use crate::shadow::{covered, upload};
 use std::collections::HashMap;
@@ -24,8 +24,8 @@ pub struct Dresser {
     dcomp: IDCompositionDesktopDevice,
     /// What it takes to cut along a path. None without the InteropCompositor.
     pub paths: Option<(Compositor, ID2D1Factory1)>,
-    /// For dark or light windows, active or not: one column from top to bottom, to be stretched.
-    borders: HashMap<(&'static Look, bool, bool), IDCompositionSurface>,
+    /// By their colours: one column from top to bottom, to be stretched.
+    borders: HashMap<[Color; 2], IDCompositionSurface>,
     /// The border's four corners, side by side as in a tiny window.
     corners: HashMap<Corners, IDCompositionSurface>,
     /// Off once that has failed. Windows then keep their colour.
@@ -118,7 +118,8 @@ impl Dresser {
         // Whole pixels. In a window too small for four whole corners each gets half of it.
         let corner = radius.ceil();
         let (x, y) = (corner.min((w / 2.0).floor()), corner.min((h / 2.0).floor()));
-        let shades = self.border(state)?;
+        let colors = state.colors();
+        let shades = self.border(colors)?;
         let step = h / SHADES as f32;
         let strips = [
             (x, 0.0, w - x, wide),
@@ -140,11 +141,10 @@ impl Dresser {
             }
         }
         let kind = Corners {
-            look: state.look,
-            dark: state.dark,
             wide: wide as u32,
             radius: radius.to_bits(),
-            shades: [y / 2.0, h - y / 2.0].map(|at| shade(state, at / h).round() as u8),
+            exponent: state.look.exponent.to_bits(),
+            shades: [y / 2.0, h - y / 2.0].map(|at| shade(colors, at / h).map(|v| v.round() as u8)),
         };
         let surface = self.corner(kind)?;
         let all = 2.0 * corner;
@@ -180,22 +180,22 @@ impl Dresser {
 
     fn corner(&mut self, kind: Corners) -> Result<&IDCompositionSurface> {
         if !self.corners.contains_key(&kind) {
-            let (radius, wide) = (f32::from_bits(kind.radius), kind.wide as f32);
+            let [radius, exponent] = [kind.radius, kind.exponent].map(f32::from_bits);
+            let wide = kind.wide as f32;
             let across = 2 * radius.ceil() as usize;
-            let color = border_of(kind.look, kind.dark).color;
             let pixel = |i: usize| {
                 let into = |at: usize| at.min(across - 1 - at) as f32;
                 let (x, y) = (into(i % across), into(i / across));
-                let shape = covered((x, y), radius, kind.look.exponent);
-                let picture = covered((x - wide, y - wide), radius - wide, kind.look.exponent);
+                let shape = covered((x, y), radius, exponent);
+                let picture = covered((x - wide, y - wide), radius - wide, exponent);
                 if picture == 1.0 {
                     return [0; 4];
                 }
                 // As much as shows beside the picture, although that lies over all of the pixel.
                 let part = ((shape - picture) / (1.0 - picture)).max(0.0);
-                let alpha = part * kind.shades[i / across * 2 / across] as f32;
-                let [r, g, b] = color.map(|c| (c as f32 / 255.0 * alpha).round() as u8);
-                [b, g, r, alpha.round() as u8]
+                let shade = kind.shades[i / across * 2 / across];
+                let [r, g, b, a] = shade.map(|v| (part * v as f32).round() as u8);
+                [b, g, r, a]
             };
             let pixels: Vec<u8> = (0..across * across).flat_map(pixel).collect();
             let surface = self.surface([across, across], &pixels)?;
@@ -222,20 +222,18 @@ impl Dresser {
         Ok(())
     }
 
-    fn border(&mut self, state: State) -> Result<&IDCompositionSurface> {
-        let kind = (state.look, state.dark, state.active);
-        if !self.borders.contains_key(&kind) {
-            let color = border_of(state.look, state.dark).color;
+    fn border(&mut self, colors: [Color; 2]) -> Result<&IDCompositionSurface> {
+        if !self.borders.contains_key(&colors) {
             let pixel = |row: usize| {
-                let alpha = shade(state, (row as f32 + 0.5) / SHADES as f32);
-                let [r, g, b] = color.map(|c| (c as f32 / 255.0 * alpha).round() as u8);
-                [b, g, r, alpha.round() as u8]
+                let shade = shade(colors, (row as f32 + 0.5) / SHADES as f32);
+                let [r, g, b, a] = shade.map(|v| v.round() as u8);
+                [b, g, r, a]
             };
             let column: Vec<u8> = (0..SHADES).flat_map(pixel).collect();
             let surface = self.surface([1, SHADES], &column)?;
-            self.borders.insert(kind, surface);
+            self.borders.insert(colors, surface);
         }
-        Ok(&self.borders[&kind])
+        Ok(&self.borders[&colors])
     }
 
     fn cut(&self) -> Result<Cut> {
@@ -328,13 +326,13 @@ impl Dress {
 /// What the corners of a border depend on.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 struct Corners {
-    look: &'static Look,
-    dark: bool,
     wide: u32,
     /// Its bits. Smaller than usual only in tiny windows.
     radius: u32,
+    /// Its bits, too.
+    exponent: u32,
     /// One for the upper two and one for the lower two. In all but low windows the same.
-    shades: [u8; 2],
+    shades: [Color; 2],
 }
 
 /// Visuals one in the other that together cut what is in the innermost.
@@ -355,20 +353,13 @@ impl Cut {
     }
 }
 
-fn border_of(look: &Look, dark: bool) -> &Border {
-    if dark { &look.dark } else { &look.light }
-}
-
-/// The border's opacity, from 0 to 255, this part of the way down.
-fn shade(state: State, down: f32) -> f32 {
-    let border = border_of(state.look, state.dark);
-    let shades = if state.active {
-        border.active
-    } else {
-        border.inactive
-    };
-    let [top, bottom] = shades.map(f32::from);
-    top + (bottom - top) * down
+/// The border's colour this part of the way down, from 0 to 255 and premultiplied.
+fn shade(colors: [Color; 2], down: f32) -> [f32; 4] {
+    let [top, bottom] = colors.map(|color| {
+        let [r, g, b, a] = color.map(f32::from);
+        [r, g, b, 255.0].map(|v| v / 255.0 * a)
+    });
+    std::array::from_fn(|i| top[i] + (bottom[i] - top[i]) * down)
 }
 
 /// With sides that are not negative, and a radius that fits into them.
