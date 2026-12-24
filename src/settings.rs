@@ -526,6 +526,17 @@ mod tests {
         assert_eq!(parse(text), Ok(Looks { all, apps }));
     }
 
+    #[test]
+    fn a_test_never_reads_the_users_own_file() {
+        let args = Args {
+            only_pid: Some(1),
+            ..Args::default()
+        };
+        assert_eq!(own_file(&args), None);
+        let own = own_file(&Args::default()).unwrap();
+        assert!(own.ends_with("desktop-stage/config.toml"));
+    }
+
     /// The line of the mistake, and what is said about it.
     fn wrong(text: &str) -> String {
         let error = tell(text, parse(text).unwrap_err());

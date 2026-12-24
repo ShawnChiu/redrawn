@@ -192,6 +192,16 @@ mod tests {
     }
 
     #[test]
+    fn a_circle_is_one_ellipse() {
+        let circle = Look {
+            exponent: 2.0,
+            ..LOOK.clone()
+        };
+        assert_eq!(circle.ellipses()[0], (1.0, 1.0));
+        assert_eq!(LOOK.ellipses(), ELLIPSES);
+    }
+
+    #[test]
     fn the_border_is_whole_pixels_and_covers_dwms_line() {
         for (dpi, line, wide) in [
             (96, 0, 1.0),
@@ -209,6 +219,15 @@ mod tests {
                 line,
             };
             assert_eq!(state.border(), wide, "{dpi} dpi, a line of {line}");
+            let none = Look {
+                border: 0.0,
+                ..LOOK.clone()
+            };
+            let without = State {
+                look: Box::leak(none.into()),
+                ..state
+            };
+            assert_eq!(without.border(), line as f32);
         }
     }
 }

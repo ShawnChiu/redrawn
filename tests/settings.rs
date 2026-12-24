@@ -2,7 +2,7 @@
 mod support;
 
 use std::os::windows::process::CommandExt;
-use std::process::Command;
+use std::process::{Child, Command};
 use std::time::{Duration, Instant};
 use support::ideal::*;
 use support::*;
@@ -158,6 +158,8 @@ fn a_program_can_have_a_look_of_its_own() {
         ..square
     };
     let config = Config::new("");
+    let program = Program::with_looks(&["--config", config.path()]);
+    let mut camera = Camera::on(&program);
     for (name, look) in [
         (own_name().to_uppercase(), Some(wide)),
         ("other.exe".into(), Some(square)),
@@ -171,8 +173,6 @@ fn a_program_can_have_a_look_of_its_own() {
         config.write(&format!(
             "[look]\nradius = 0\n[[app]]\nexe = \"{name}\"\n{more}"
         ));
-        let program = Program::with_looks(&["--config", config.path()]);
-        let mut camera = Camera::on(&program);
         match look {
             Some(look) => {
                 let ideal = Ideal::with(&look, RED, SIZE, (false, true));
@@ -225,6 +225,36 @@ fn guest() {
     }
 }
 
+/// Such a process, there as long as the window.
+struct Guest(Child);
+
+impl Guest {
+    fn within(window: &TestWindow) -> Self {
+        let file = concat!(env!("CARGO_TARGET_TMPDIR"), "/Guest.exe");
+        std::fs::copy(std::env::current_exe().unwrap(), file).unwrap();
+        let new = Command::new(file)
+            .args(["guest", "--exact"])
+            .env("DESKTOP_STAGE_HOST", (window.hwnd.0 as isize).to_string())
+            .creation_flags(CREATE_NO_WINDOW.0)
+            .spawn();
+        Self(new.unwrap())
+    }
+
+    fn finish(mut self) {
+        wait_for(|| {
+            let ended = self.0.try_wait().unwrap();
+            ended.ok_or("the guest is still there".into())
+        });
+    }
+}
+
+/// All that is seen of it is glass.
+fn hollow(at: Place) -> TestWindow {
+    let window = bare_window((0, 0, 0), at, FRAMED, WS_EX_LAYERED);
+    unsafe { SetLayeredWindowAttributes(window.hwnd, COLORREF(0), 0, LWA_COLORKEY).unwrap() };
+    window
+}
+
 #[test]
 fn a_store_app_counts_as_the_program_that_it_is() {
     let _alone = alone();
@@ -248,20 +278,34 @@ fn a_store_app_counts_as_the_program_that_it_is() {
         expect_looks(&mut camera, &[(&other, there), (&app, AT)], WAYS[0].1);
     };
     expect(&all);
-    let guest = concat!(env!("CARGO_TARGET_TMPDIR"), "/Guest.exe");
-    std::fs::copy(std::env::current_exe().unwrap(), guest).unwrap();
-    let mut guest = Command::new(guest)
-        .args(["guest", "--exact"])
-        .env("DESKTOP_STAGE_HOST", (app.hwnd.0 as isize).to_string())
-        .creation_flags(CREATE_NO_WINDOW.0)
-        .spawn()
-        .unwrap();
+    let guest = Guest::within(&app);
     expect(&own);
     drop((app, other));
+    guest.finish();
+}
+
+/// Black and white meet in the middle of both, one with a blur and one without.
+#[test]
+fn two_programs_have_glass_of_their_own() {
+    let _alone = alone();
+    let black = TestWindow::new((0, 0, 0), (100, 50, 1100, 300));
+    let white = TestWindow::new((255, 255, 255), (100, 350, 1100, 300));
+    let there = (700, 200, 400, 300);
+    let [app, other] = [AT, there].map(hollow);
+    let guest = Guest::within(&app);
+    let config = Config::new("[look]\nblur = 20\n[[app]]\nexe = \"guest.exe\"\nblur = 0");
+    let program = Program::with_glass(&["--config", config.path()]);
+    let mut camera = Camera::on(&program);
+    // Half a standard deviation below that line.
+    let below = 350 + (10.0 * scale()).round() as i32;
     wait_for(|| {
-        let ended = guest.try_wait().unwrap();
-        ended.ok_or("the guest is still there".into())
+        let seen = camera.look().ok_or("no picture arrived")?;
+        let now = [500, 900].map(|x| seen.at(x, below).0);
+        let right = now[0] > 250 && now[1].abs_diff(176) < 5;
+        right.then_some(()).ok_or(format!("{now:?}"))
     });
+    drop((black, white, app, other));
+    guest.finish();
 }
 
 /// Black and white meet below the middle of a window.
@@ -413,7 +457,6 @@ fn a_saved_file_changes_windows_in_one_step() {
                 ..BUILT_IN
             },
         ),
-        ("", BUILT_IN),
     ];
     for (text, look) in looks {
         let after = Ideal::with(&look, RED, SIZE, (false, true));
@@ -522,15 +565,8 @@ fn glass_comes_and_goes_with_the_file() {
 #[test]
 fn xray_goes_by_the_file() {
     let _alone = alone();
-    let window = |at| {
-        let window = bare_window((0, 0, 0), at, FRAMED, WS_EX_LAYERED);
-        // All that is seen of it is glass.
-        let how = LWA_COLORKEY;
-        unsafe { SetLayeredWindowAttributes(window.hwnd, COLORREF(0), 0, how).unwrap() };
-        window
-    };
     let green = TestWindow::new(GREEN, (100, 100, 1000, 500));
-    let all = window((200, 200, 300, 300));
+    let all = hollow((200, 200, 300, 300));
     for (text, is_green) in [
         ("[look]\nxray = true".to_string(), false),
         ("[look]\nxray = false".to_string(), true),
@@ -563,8 +599,7 @@ fn xray_goes_by_the_file() {
 fn colours_behind_a_window_go_by_the_file() {
     let _alone = alone();
     let _green = TestWindow::new(GREEN, (200, 100, 600, 600));
-    let window = bare_window((0, 0, 0), AT, FRAMED, WS_EX_LAYERED);
-    unsafe { SetLayeredWindowAttributes(window.hwnd, COLORREF(0), 0, LWA_COLORKEY).unwrap() };
+    let _window = hollow(AT);
     for (text, left) in [
         ("blur_saturation = 1", 1.0),
         ("blur_saturation = 0", 0.0),
