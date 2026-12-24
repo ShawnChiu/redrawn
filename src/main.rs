@@ -10,6 +10,7 @@ mod tests;
 use args::Args;
 use draw::{Painter, Wallpaper};
 use overlay::Overlay;
+use std::cell::RefCell;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::*;
@@ -33,6 +34,11 @@ static CHANGED: AtomicBool = AtomicBool::new(true);
 /// Watchdog ticks since the main loop last came round.
 static SILENT: AtomicU32 = AtomicU32::new(0);
 static FAILURES: AtomicU32 = AtomicU32::new(0);
+
+thread_local! {
+    /// The windows on the stage, for the event hooks.
+    static DRAWN: RefCell<Vec<HWND>> = const { RefCell::new(vec![]) };
+}
 
 /// Reports something that failed but does not end the program.
 fn complain(text: &str) {
@@ -259,6 +265,7 @@ impl App {
             return Ok(false);
         };
         let windows = desktop::to_draw(below, progman, monitor, only_pid);
+        DRAWN.set(windows.iter().map(|w| w.hwnd).chain([progman]).collect());
 
         let painter = match &mut self.painter {
             Some(painter) => painter,
@@ -295,10 +302,9 @@ fn new_painter(overlay: &Overlay, args: &Args) -> Result<Painter> {
     Painter::new(overlay.stage, args.mark, args.no_147, args.no_interop)
 }
 
-/// The events that can change what has to be drawn.
-const EVENTS: [(u32, u32); 5] = [
+/// The events that can change what has to be drawn. Minimizing and restoring are moves too.
+const EVENTS: [(u32, u32); 4] = [
     (EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND),
-    (EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND),
     (EVENT_OBJECT_DESTROY, EVENT_OBJECT_REORDER),
     (EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE),
     (EVENT_OBJECT_CLOAKED, EVENT_OBJECT_UNCLOAKED),
@@ -333,9 +339,13 @@ extern "system" fn on_event(
     let relevant = if event == EVENT_OBJECT_REORDER {
         hwnd == desktop
     } else {
-        let parent = unsafe { GetAncestor(hwnd, GA_PARENT) };
-        // A window that is gone has no parent any more.
-        object == OBJID_WINDOW.0 && child == 0 && (parent == desktop || parent.is_invalid())
+        // Most events are about the cursor, about controls inside a window, or about hidden
+        // windows, which programs close all the time. Those cannot change the picture.
+        let visible = || unsafe { IsWindowVisible(hwnd).as_bool() };
+        let top_level = || unsafe { GetAncestor(hwnd, GA_PARENT) } == desktop;
+        object == OBJID_WINDOW.0
+            && child == 0
+            && (DRAWN.with_borrow(|d| d.contains(&hwnd)) || (visible() && top_level()))
     };
     if relevant {
         CHANGED.store(true, Relaxed);
