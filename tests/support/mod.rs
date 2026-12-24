@@ -7,6 +7,7 @@ use std::os::windows::process::CommandExt;
 use std::process::{Child, Command, Stdio};
 use std::sync::{Mutex, MutexGuard, Once};
 use std::time::{Duration, Instant};
+use windows::Foundation::TimeSpan;
 use windows::Graphics::Capture::*;
 use windows::Graphics::DirectX::Direct3D11::IDirect3DDevice;
 use windows::Graphics::DirectX::DirectXPixelFormat;
@@ -588,6 +589,8 @@ impl Camera {
         let session = pool.CreateCaptureSession(&item)?;
         session.SetIsCursorCaptureEnabled(false)?;
         session.SetIsBorderRequired(false)?;
+        // In units of 100 ns. The 16 ms that Windows starts with leave out every other frame at 60 Hz.
+        session.SetMinUpdateInterval(TimeSpan { Duration: 10_000 })?;
         session.StartCapture()?;
         Ok(Self {
             device,
