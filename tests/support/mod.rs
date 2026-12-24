@@ -324,6 +324,7 @@ impl Program {
 
 impl Drop for Program {
     fn drop(&mut self) {
+        let ended = self.child.try_wait().unwrap_or(None);
         let _ = self.child.kill();
         let _ = self.child.wait();
         if std::thread::panicking()
@@ -331,6 +332,10 @@ impl Drop for Program {
         {
             let mut text = String::new();
             let _ = complaints.read_to_string(&mut text);
+            match ended {
+                Some(status) => println!("the program had ended by itself: {status}"),
+                None => println!("the program was still running"),
+            }
             println!("the program said: {text}");
         }
     }
