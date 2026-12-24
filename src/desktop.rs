@@ -270,6 +270,13 @@ pub fn is_secret(hwnd: HWND) -> bool {
     known.is_ok() && affinity != WDA_NONE.0
 }
 
+/// The window that has the contents of this one. Store apps are in a frame that belongs to Windows; the window in it is
+/// the app's own.
+pub fn contents(hwnd: HWND) -> HWND {
+    let class = w!("Windows.UI.Core.CoreWindow");
+    unsafe { FindWindowExW(Some(hwnd), None, class, None) }.unwrap_or(hwnd)
+}
+
 /// The file name of the program that a window is of, in small letters.
 pub fn program(hwnd: HWND) -> Option<String> {
     let mut path = [0; 1024];

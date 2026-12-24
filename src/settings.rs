@@ -14,8 +14,13 @@ use windows::Win32::Foundation::HWND;
 
 pub struct Settings {
     looks: &'static Looks,
-    /// Of windows that have been asked for, by handle and thread, as finding out the program takes some time.
-    known: RefCell<HashMap<(isize, u32), &'static Look>>,
+    /// Windows that have been asked for, by handle and thread, as finding out the program takes some time.
+    known: RefCell<HashMap<(isize, u32), Known>>,
+}
+
+struct Known {
+    contents: HWND,
+    look: &'static Look,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -63,11 +68,19 @@ impl Settings {
                 known.clear(); // Most of them are long gone.
             }
             let id = (hwnd.0 as isize, desktop::thread(hwnd));
-            look = known.entry(id).or_insert_with(|| {
-                let program = desktop::program(hwnd);
-                let own = looks.apps.iter().find(|(p, _)| Some(p) == program.as_ref());
-                own.map_or(&looks.all, |(_, look)| look)
-            });
+            let contents = desktop::contents(hwnd);
+            // An app that sleeps takes its window out of the frame.
+            let is_same = |k: &&Known| k.contents == contents || contents == hwnd;
+            look = match known.get(&id).filter(is_same) {
+                Some(known) => known.look,
+                None => {
+                    let program = desktop::program(contents);
+                    let own = looks.apps.iter().find(|(p, _)| Some(p) == program.as_ref());
+                    let look = own.map_or(&looks.all, |(_, look)| look);
+                    known.insert(id, Known { contents, look });
+                    look
+                }
+            };
         }
         (!look.plain).then_some(look)
     }

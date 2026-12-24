@@ -1,11 +1,15 @@
 //! Checks that windows look as a file of settings says, on cloaked windows.
 mod support;
 
-use std::time::Duration;
+use std::os::windows::process::CommandExt;
+use std::process::Command;
+use std::time::{Duration, Instant};
 use support::ideal::*;
 use support::*;
-use windows::Win32::Foundation::COLORREF;
+use windows::Win32::Foundation::*;
+use windows::Win32::System::Threading::CREATE_NO_WINDOW;
 use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::core::w;
 
 #[test]
 fn shape_border_and_shadow_go_by_the_file() {
@@ -174,6 +178,87 @@ fn a_program_can_have_a_look_of_its_own() {
             None => camera.expect(&[(&window, AT)]),
         }
     }
+}
+
+/// With DESKTOP_STAGE_HOST set to a window of another process, this one is a store app, whose contents are in there.
+#[test]
+fn guest() {
+    let Ok(host) = std::env::var("DESKTOP_STAGE_HOST") else {
+        return;
+    };
+    let host = HWND(host.parse::<isize>().unwrap() as _);
+    unsafe extern "system" fn answer(hwnd: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+        unsafe { DefWindowProcW(hwnd, m, w, l) }
+    }
+    let class = WNDCLASSW {
+        lpfnWndProc: Some(answer),
+        lpszClassName: w!("Windows.UI.Core.CoreWindow"),
+        ..Default::default()
+    };
+    unsafe {
+        RegisterClassW(&class);
+        let (name, ex) = (w!("desktop-stage test"), WS_EX_NOACTIVATE);
+        let class = class.lpszClassName;
+        // Never visible.
+        CreateWindowExW(
+            ex,
+            class,
+            name,
+            WS_CHILD,
+            0,
+            0,
+            0,
+            0,
+            Some(host),
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+    }
+    let end = Instant::now() + Duration::from_secs(60);
+    while unsafe { IsWindow(Some(host)) }.as_bool() && Instant::now() < end {
+        pump(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn a_store_app_counts_as_the_program_that_it_is() {
+    let _alone = alone();
+    let config = Config::new(
+        "[look]\nborder = 3\n[[app]]\nexe = \"guest.exe\"\nradius = 0\n[[app]]\nexe = \"other.exe\"\nradius = 40",
+    );
+    let there = (800, 200, 400, 300);
+    let app = bare_window(RED, AT, FRAMED, NO_STYLE);
+    let other = bare_window(GREEN, there, FRAMED, NO_STYLE);
+    set_look(&app, false, true);
+    let program = Program::with_looks(&["--config", config.path()]);
+    let mut camera = Camera::on(&program);
+    let all = Numbers {
+        border: 3.0,
+        ..BUILT_IN
+    };
+    let own = Numbers { radius: 0.0, ..all };
+    let mut expect = |look: &Numbers| {
+        let app = Ideal::with(look, RED, SIZE, (false, true));
+        let other = Ideal::with(&all, GREEN, SIZE, LIGHT);
+        expect_looks(&mut camera, &[(&other, there), (&app, AT)], WAYS[0].1);
+    };
+    expect(&all);
+    let guest = concat!(env!("CARGO_TARGET_TMPDIR"), "/Guest.exe");
+    std::fs::copy(std::env::current_exe().unwrap(), guest).unwrap();
+    let mut guest = Command::new(guest)
+        .args(["guest", "--exact"])
+        .env("DESKTOP_STAGE_HOST", (app.hwnd.0 as isize).to_string())
+        .creation_flags(CREATE_NO_WINDOW.0)
+        .spawn()
+        .unwrap();
+    expect(&own);
+    drop((app, other));
+    wait_for(|| {
+        let ended = guest.try_wait().unwrap();
+        ended.ok_or("the guest is still there".into())
+    });
 }
 
 /// Black and white meet below the middle of a window.
