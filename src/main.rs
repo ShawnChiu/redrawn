@@ -103,7 +103,7 @@ fn run(args: Args) -> Result<()> {
             // DWM shows a moved window one frame later than it applies our commit. Only when both
             // reading and committing happen at the start of a frame do they stay together. It
             // also keeps us from working more than once a frame.
-            unsafe { DCompositionWaitForCompositorClock(None, 100) };
+            wait_for_frame();
             if !app.take_messages() {
                 break;
             }
@@ -112,6 +112,15 @@ fn run(args: Args) -> Result<()> {
     }
     app.print_summary();
     Ok(())
+}
+
+/// Returns at the start of a frame, or after 100 ms without one.
+fn wait_for_frame() {
+    let woken = unsafe { DCompositionWaitForCompositorClock(None, 100) };
+    // Fails at once while the display is off. Then nobody sees when we draw, only how often.
+    if woken != WAIT_OBJECT_0.0 && woken != WAIT_TIMEOUT.0 {
+        std::thread::sleep(Duration::from_millis(16));
+    }
 }
 
 /// Ctrl+Alt+Backspace. Fails when another program or another stage has it.
