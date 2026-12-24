@@ -209,7 +209,12 @@ impl App {
     }
 
     fn pause(&self) -> Duration {
-        if self.on { POLL } else { IDLE }
+        let since = self.last.map_or(POLL, |t| t.elapsed());
+        if self.on {
+            POLL.saturating_sub(since) + Duration::from_millis(1)
+        } else {
+            IDLE
+        }
     }
 
     /// Looks at the desktop and shows it, or steps aside when that is not possible right now:
