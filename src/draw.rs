@@ -2,7 +2,7 @@
 use crate::desktop::{Window, overlap};
 use crate::dress::{Dress, Dresser};
 use crate::overlay::size;
-use crate::shadow::{Shadows, WindowShadow};
+use crate::shadow::{Kind, Shadows, WindowShadow};
 use std::cell::RefCell;
 use std::collections::HashSet;
 use std::ffi::c_void;
@@ -57,8 +57,10 @@ pub struct Painter {
     /// Empty and below all others, so that every window has a neighbour to be put above.
     floor: IDCompositionVisual2,
     mark: Option<IDCompositionSurface>,
-    /// None without the InteropCompositor or ordinal 147: windows then stay as DWM pictures them.
+    /// None without ordinal 147.
     shadows: Option<Shadows>,
+    /// Without the InteropCompositor, windows that have no look stay as DWM pictures them.
+    interop: bool,
     /// None without ordinal 147.
     pub dresser: Option<Dresser>,
     /// Top to bottom.
@@ -138,8 +140,8 @@ impl Painter {
             }
 
             // Only the InteropCompositor's device is a `Compositor` as well.
-            let shadows = (create_visual.is_some() && dcomp.cast::<Compositor>().is_ok())
-                .then(|| Shadows::new(dcomp.clone()));
+            let interop = dcomp.cast::<Compositor>().is_ok();
+            let shadows = create_visual.map(|_| Shadows::new(dcomp.clone()));
             let dresser = create_visual.map(|_| Dresser::new(dcomp.clone(), d2d));
 
             let target = dcomp.CreateTargetForHwnd(stage, true)?;
@@ -158,6 +160,7 @@ impl Painter {
                 floor,
                 mark,
                 shadows,
+                interop,
                 dresser,
                 drawn: vec![],
                 failed: HashSet::new(),
@@ -421,7 +424,8 @@ impl Painter {
         let (Some(shadows), Some(content)) = (&mut self.shadows, &drawn.content) else {
             return Ok(());
         };
-        let Some(kind) = drawn.window.shadow else {
+        let wanted = |kind: &Kind| self.interop || matches!(kind, Kind::Look(_));
+        let Some(kind) = drawn.window.shadow.filter(wanted) else {
             return unshade(drawn);
         };
         let shadow = match &mut drawn.shadow {
@@ -436,6 +440,10 @@ impl Painter {
         shadows.dress(shadow, kind)?;
         let inside = inside(&drawn.window);
         shadow.place(inside)?;
+        if drawn.dress.is_some() {
+            // Cut already.
+            return unsafe { content.SetClip(None::<&IDCompositionClip>) };
+        }
         let clip = D2D_RECT_F {
             left: inside.left as f32,
             top: inside.top as f32,

@@ -1,6 +1,8 @@
-//! DWM's window shadow, drawn by us. It lies only outside the window's frame and goes under the window's picture,
-//! which is cut to the frame: what is between a rounded corner and the frame is in the picture. Each look is drawn
+//! Window shadows, drawn by us: DWM's, or that of the look. They go under the window's picture and leave out what that
+//! covers. DWM's picture has what is between a rounded corner and the frame, so its shadow leaves out the whole frame;
+//! that of the look leaves out only what is inside the border. Each kind is drawn
 //! once into a surface of which every window shows eight pieces, so that a resize changes only properties.
+use crate::look::{LOOK, State};
 use std::collections::HashMap;
 use windows::Win32::Foundation::{POINT, RECT};
 use windows::Win32::Graphics::Direct2D::Common::*;
@@ -24,17 +26,53 @@ pub struct Layer {
 pub struct Shadow {
     pub color: [u8; 3],
     pub radius: f32,
+    /// Of the superellipses that the corners are. 2 is a circle.
+    pub exponent: f32,
     pub layers: [Layer; 2], // opacity 0 leaves one out
     /// DWM blurs a window of this size and stretches the middle of the result to bigger and smaller ones.
     pub model: [f32; 2],
     /// How far inside the frame the stretched part begins.
     pub inset: f32,
+    /// Nothing is drawn this far inside the frame, and the radius of that hole's corners. In physical pixels.
+    pub hole: [f32; 2],
 }
 
 impl Shadow {
+    fn of(kind: Kind) -> Self {
+        match kind {
+            Kind::Dwm(shadow) => Self::dwm(shadow),
+            Kind::Look(state) => Self::look(state),
+        }
+    }
+
+    fn look(state: State) -> Self {
+        let layer = if state.active {
+            LOOK.shadow_active
+        } else {
+            LOOK.shadow_inactive
+        };
+        // From here on inwards, a side no longer feels the corner.
+        let inset = LOOK.radius + 3.0 * layer.sigma + layer.y;
+        Shadow {
+            color: [0; 3],
+            radius: LOOK.radius,
+            exponent: LOOK.exponent,
+            layers: [
+                layer,
+                Layer {
+                    opacity: 0.0,
+                    ..layer
+                },
+            ],
+            model: [2.0 * inset + 1.0; 2],
+            inset,
+            hole: [state.border(), LOOK.radius * state.scale() - state.border()],
+        }
+    }
+
     /// What DWM draws, fitted to build 26300 at 125 %; other scales are assumed to scale linearly. The active ones
     /// were measured on a window that only looked active (WM_NCACTIVATE).
-    fn dwm(kind: Kind) -> Self {
+    fn dwm(kind: DwmShadow) -> Self {
         let layer = |opacity, sigma, y| Layer {
             opacity,
             sigma,
@@ -45,9 +83,11 @@ impl Shadow {
             return Shadow {
                 color: [0; 3],
                 radius: 4.0,
+                exponent: 2.0,
                 layers: [layer(0.14, 16.0 / 3.0, 8.0), layer(0.0, 0.0, 0.0)],
                 model: [16.0, 16.0],
                 inset: 6.4,
+                hole: [0.0; 2],
             };
         }
         let (near, far) = match (kind.dark, kind.active) {
@@ -60,9 +100,11 @@ impl Shadow {
         Shadow {
             color: [0; 3],
             radius: 8.0,
+            exponent: 2.0,
             layers: [near, layer(far, 21.0, 32.0)],
             model: [63.0, 65.0],
             inset: 9.6,
+            hole: [0.0; 2],
         }
     }
 
@@ -83,9 +125,15 @@ impl Shadow {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Kind {
+    Dwm(DwmShadow),
+    Look(State),
+}
+
 /// Which of DWM's shadows a window has.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct Kind {
+pub struct DwmShadow {
     pub dark: bool,
     pub active: bool,
     /// Of windows with small corners. DWM draws it the same whether dark, light, active or not.
@@ -96,7 +144,7 @@ pub struct Kind {
 impl Kind {
     /// `frame` grown by as far as the shadow reaches.
     pub fn reach(self, frame: RECT) -> RECT {
-        let [left, top, right, bottom] = Shadow::dwm(self).margin(self.scale()).map(|m| m as i32);
+        let [left, top, right, bottom] = Shadow::of(self).margin(self.scale()).map(|m| m as i32);
         RECT {
             left: frame.left - left,
             top: frame.top - top,
@@ -106,7 +154,10 @@ impl Kind {
     }
 
     fn scale(self) -> f32 {
-        self.dpi as f32 / 96.0
+        match self {
+            Kind::Dwm(shadow) => shadow.dpi as f32 / 96.0,
+            Kind::Look(state) => state.scale(),
+        }
     }
 }
 
@@ -163,7 +214,7 @@ impl Shadows {
             return Ok(());
         }
         if !self.looks.contains_key(&kind) {
-            let look = self.draw(&Shadow::dwm(kind), kind.scale())?;
+            let look = self.draw(&Shadow::of(kind), kind.scale())?;
             self.looks.insert(kind, look);
         }
         let look = &self.looks[&kind];
@@ -278,8 +329,10 @@ fn render(shadow: &Shadow, scale: f32) -> Picture {
         .min(model[0] / 2.0)
         .min(model[1] / 2.0);
 
-    // Per axis: where each column or row of the surface is in the model window, and whether that is in the frame.
-    let axis = |model: f32, before: f32, after: f32| -> (Vec<f32>, Vec<bool>) {
+    // Per axis: where each column or row of the surface is in the model window, and how much of the way from the hole
+    // to its corner that leaves. A pixel is in the hole when both together are at most 1.
+    let [hole, hole_radius] = shadow.hole;
+    let axis = |model: f32, before: f32, after: f32| -> (Vec<f32>, Vec<f32>) {
         let middle = (model - 2.0 * cut).round().max(1.0);
         let inner = 2.0 * cut + middle;
         (0..(before + inner + after) as usize)
@@ -292,16 +345,25 @@ fn render(shadow: &Shadow, scale: f32) -> Picture {
                 } else {
                     model - (inner - p)
                 };
-                (at, p > 0.0 && p < inner)
+                // Of the pixel's outer side: one that is only partly in the hole is not.
+                let into = p.min(inner - p) - 0.5 - hole;
+                let out = if into < 0.0 {
+                    2.0
+                } else if into >= hole_radius {
+                    0.0
+                } else {
+                    (1.0 - into / hole_radius).powf(shadow.exponent)
+                };
+                (at, out)
             })
             .unzip()
     };
-    let (us, in_x) = axis(model[0], margin[0], margin[2]);
-    let (vs, in_y) = axis(model[1], margin[1], margin[3]);
+    let (us, out_x) = axis(model[0], margin[0], margin[2]);
+    let (vs, out_y) = axis(model[1], margin[1], margin[3]);
 
     let mut clear = vec![1.0f32; us.len() * vs.len()]; // what each layer lets through
     for layer in &layers {
-        let coverage = blurred(model, radius, layer, &us, &vs);
+        let coverage = blurred(model, radius, shadow.exponent, layer, &us, &vs);
         clear
             .iter_mut()
             .zip(coverage)
@@ -309,7 +371,7 @@ fn render(shadow: &Shadow, scale: f32) -> Picture {
     }
     let mut bgra = vec![0; clear.len() * 4];
     for (i, pixel) in bgra.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-        if !(in_x[i % us.len()] && in_y[i / us.len()]) {
+        if out_x[i % us.len()] + out_y[i / us.len()] > 1.0 {
             let a = 1.0 - clear[i];
             let [r, g, b] = shadow.color.map(|c| (c as f32 * a).round() as u8);
             *pixel = [b, g, r, (a * 255.0).round() as u8];
@@ -325,7 +387,14 @@ fn render(shadow: &Shadow, scale: f32) -> Picture {
 
 /// How much of the Gaussian around each point (us[i], vs[j]) falls into the layer's rounded rectangle, row by row.
 /// The rectangle is taken as horizontal slices: thin ones where the corners are, one for the straight middle.
-fn blurred(size: [f32; 2], radius: f32, layer: &Layer, us: &[f32], vs: &[f32]) -> Vec<f32> {
+fn blurred(
+    size: [f32; 2],
+    radius: f32,
+    exponent: f32,
+    layer: &Layer,
+    us: &[f32],
+    vs: &[f32],
+) -> Vec<f32> {
     let [width, height] = size;
     let n = (2.0 * radius).ceil().max(1.0) as usize;
     let top = (0..=n).map(|i| radius * i as f32 / n as f32);
@@ -340,7 +409,8 @@ fn blurred(size: [f32; 2], radius: f32, layer: &Layer, us: &[f32], vs: &[f32]) -
             let middle = (e[0] + e[1]) / 2.0;
             let into = radius - middle.min(height - middle);
             if into > 0.0 {
-                radius - (radius * radius - into * into).max(0.0).sqrt()
+                let out = 1.0 - (into / radius).min(1.0).powf(exponent);
+                radius - radius * out.powf(1.0 / exponent)
             } else {
                 0.0
             }

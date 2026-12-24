@@ -30,12 +30,15 @@ const LIGHT: State = (false, false);
 const STATES: [State; 4] = [LIGHT, (false, true), (true, true), (true, false)];
 
 const AT: Place = (300, 200, 400, 300);
+const SIZE: (i32, i32) = (400, 300);
 const NO_STYLE: WINDOW_EX_STYLE = WINDOW_EX_STYLE(0);
 
 /// The usual way and the fallback for corners, with how far a pixel on their edge may be off. In the
 /// fallback three soft edges lie on top of each other, which makes it a little too soft.
-/// The other way loses a little of the border where both of its edges go through one pixel.
-const WAYS: [(&[&str], f32); 2] = [(&[], 0.11), (&["--no-interop"], 0.25)];
+const WAYS: [(&[&str], Soft); 2] = [(&[], (0.09, 1.5)), (&["--no-interop"], (0.25, 3.8))];
+
+/// How far off a pixel on a smooth edge may be, and how far all of a corner together.
+type Soft = (f32, f32);
 
 fn scale() -> f32 {
     unsafe { GetDpiForSystem() as f32 / 96.0 }
@@ -61,62 +64,150 @@ fn covered((w, h): (i32, i32), radius: f32, (x, y): (i32, i32)) -> f32 {
     hits.count() as f32 / (FINE * FINE) as f32
 }
 
-/// What the stage has to show of a window of one colour, and whether a smooth edge goes through
-/// that pixel. BGRA, premultiplied.
-fn ideal(color: Rgb, at: Place, state: State, (x, y): (i32, i32)) -> ([f32; 4], bool) {
-    let (left, top, w, h) = at;
-    let (x, y) = (x - left, y - top);
-    let wide = scale().round().max(1.0) as i32;
-    let radius = RADIUS * scale();
-    let shape = covered((w, h), radius, (x, y));
-    let inner = (w - 2 * wide, h - 2 * wide);
-    let picture = covered(inner, radius - wide as f32, (x - wide, y - wide));
-    let (line, from, to) = border(state);
-    let line_alpha = (from + (to - from) * (y as f32 + 0.5) / h as f32) / 255.0;
-    let mix =
-        |color: f32, line: f32| shape * (picture * color + (1.0 - picture) * line_alpha * line);
-    let [b, g, r] = [color.2, color.1, color.0].map(|c| mix(c as f32, line));
-    let smooth = |part: f32| part > 0.0 && part < 1.0;
-    (
-        [b, g, r, mix(255.0, 255.0)],
-        smooth(shape) || smooth(picture),
-    )
+/// What the stage has to show of a window of one colour, seen from the frame's top left corner.
+struct Ideal {
+    size: (i32, i32),
+    /// BGRA, premultiplied, and whether a smooth edge goes through that pixel.
+    pixels: Vec<([f32; 4], bool)>,
 }
 
-/// Waits until the stage shows this one window with its look. `alone` when nothing may be around
-/// it, not even a shadow.
-fn expect_look(
-    camera: &mut Camera,
-    window: &TestWindow,
-    at: Place,
-    state: State,
-    soft: f32,
-    alone: bool,
-) {
-    let mut wanted = vec![];
+/// How much of what surrounds a window belongs to its picture. The shadow ends before.
+const AROUND: i32 = 64;
+
+impl Ideal {
+    fn new(color: Rgb, size: (i32, i32), state: State) -> Self {
+        let (w, h) = size;
+        let wide = scale().round().max(1.0) as i32;
+        let radius = RADIUS * scale();
+        let inner = (w - 2 * wide, h - 2 * wide);
+        let (line, from, to) = border(state);
+        let across = w + 2 * AROUND;
+        let places =
+            (0..across * (h + 2 * AROUND)).map(|i| (i % across - AROUND, i / across - AROUND));
+        let shapes: Vec<f32> = places.clone().map(|at| covered(size, radius, at)).collect();
+        let shadow = blurred(&shapes, across as usize, state.1);
+        let pixel = |((x, y), (shape, shadow)): ((i32, i32), (f32, f32))| {
+            let picture = covered(inner, radius - wide as f32, (x - wide, y - wide));
+            let line_alpha = (from + (to - from) * (y as f32 + 0.5) / h as f32) / 255.0;
+            let mix = |color: f32, line: f32| {
+                shape * (picture * color + (1.0 - picture) * line_alpha * line)
+            };
+            let [b, g, r] = [color.2, color.1, color.0].map(|c| mix(c as f32, line));
+            let own = mix(255.0, 255.0);
+            // Not where the picture is, even if that lets something through.
+            let below = if picture < 1.0 {
+                0.62 * 255.0 * shadow
+            } else {
+                0.0
+            };
+            let smooth = |part: f32| part > 0.0 && part < 1.0;
+            let edge = smooth(shape) || smooth(picture);
+            ([b, g, r, own + (1.0 - own / 255.0) * below], edge)
+        };
+        let pixels = places
+            .zip(shapes.iter().copied().zip(shadow))
+            .map(pixel)
+            .collect();
+        Self { size, pixels }
+    }
+
+    fn at(&self, x: i32, y: i32) -> ([f32; 4], bool) {
+        let (w, h) = self.size;
+        let near = |v: i32, length: i32| (-AROUND..length + AROUND).contains(&v);
+        if !near(x, w) || !near(y, h) {
+            return ([0.0; 4], false);
+        }
+        self.pixels[((y + AROUND) * (w + 2 * AROUND) + x + AROUND) as usize]
+    }
+
+    fn with_opacity(mut self, opacity: f32) -> Self {
+        let all = self.pixels.iter_mut().flat_map(|(pixel, _)| pixel);
+        all.for_each(|v| *v *= opacity);
+        self
+    }
+}
+
+/// The shadow of a shape, given in rows, by the plain definition of a Gaussian blur.
+fn blurred(shape: &[f32], width: usize, active: bool) -> Vec<f32> {
+    let (sigma, down) = if active { (11.3, 3.3) } else { (5.7, 1.7) };
+    let (sigma, down) = (sigma * scale(), down * scale());
+    let reach = (3.5 * sigma) as i32;
+    // One way and then the other: turns rows into columns each time.
+    let blur = |from: &[f32], width: usize, shift: f32| {
+        let weight = |d: i32| (-(d as f32 - shift).powi(2) / (2.0 * sigma * sigma)).exp();
+        let weights: Vec<f32> = (-reach..=reach).map(weight).collect();
+        let all: f32 = weights.iter().sum();
+        let height = from.len() / width;
+        let mut to = vec![0.0; from.len()];
+        for (y, row) in from.chunks(width).enumerate() {
+            for x in 0..width {
+                let near = weights.iter().zip(-reach..=reach);
+                let sum: f32 = near
+                    .filter_map(|(w, d)| Some(w * row.get(usize::try_from(x as i32 - d).ok()?)?))
+                    .sum();
+                to[x * height + y] = sum / all;
+            }
+        }
+        to
+    };
+    let turned = blur(shape, width, 0.0);
+    blur(&turned, shape.len() / width, down)
+}
+
+/// Waits until the stage shows this and nothing else.
+fn expect_look(camera: &mut Camera, ideal: &Ideal, at: Place, soft: Soft) {
+    expect_looks(camera, &[(ideal, at)], soft);
+}
+
+/// The same for several, given top to bottom.
+fn expect_looks(camera: &mut Camera, scene: &[(&Ideal, Place)], (soft, corner): Soft) {
+    // The corners of a tiny window's shadow are those of a larger one, and so a little too dark.
+    // The ellipses of the fallback cut a little further into it.
+    let tiny = scene.iter().any(|(i, _)| i.size.0.min(i.size.1) < 80);
+    // Each one is rounded.
+    let flat = if tiny { 20.0 } else { 1.5 * scene.len() as f32 };
+    let wanted = |x, y| {
+        let mut all = ([0.0; 4], false);
+        for (ideal, at) in scene {
+            let (pixel, edge) = ideal.at(x - at.0, y - at.1);
+            let through = 1.0 - all.0[3] / 255.0;
+            all.1 |= edge && through > 0.0;
+            all.0 = std::array::from_fn(|i| all.0[i] + through * pixel[i]);
+        }
+        all
+    };
     wait_for(|| {
         let seen = camera.look().ok_or("no picture arrived")?;
-        let place = |i: usize| ((i % seen.width) as i32, (i / seen.width) as i32);
-        if wanted.is_empty() {
-            let pixels = 0..seen.pixels.len();
-            wanted = pixels
-                .map(|i| ideal(window.color, at, state, place(i)))
-                .collect();
-        }
-        for (i, (seen, (wanted, edge))) in seen.pixels.iter().zip(&wanted).enumerate() {
-            if wanted[3] == 0.0 && !alone {
-                continue;
+        for (i, seen_) in seen.pixels.iter().enumerate() {
+            let (x, y) = ((i % seen.width) as i32, (i / seen.width) as i32);
+            let (wanted, edge) = wanted(x, y);
+            if !close(seen_, wanted, if edge { soft * 255.0 } else { flat }) {
+                return Err(format!("{seen_:?} instead of {wanted:?} at {x},{y}"));
             }
-            // Smooth edges are never quite the same.
-            let allowed = if *edge { soft * 255.0 } else { 1.5 };
-            let off = |(a, b): (&u8, &f32)| (*a as f32 - b).abs() > allowed;
-            if seen.iter().zip(wanted).any(off) {
-                return Err(format!("{seen:?} instead of {wanted:?} at {:?}", place(i)));
+        }
+        let r = (RADIUS * scale()).ceil() as i32;
+        for (left, top, w, h) in scene.iter().map(|s| s.1).filter(|_| !tiny) {
+            for (x, y) in [(0, 0), (w - r, 0), (0, h - r), (w - r, h - r)] {
+                let all = (0..r * r).map(|i| (left + x + i % r, top + y + i / r));
+                let off = all.map(|(x, y)| {
+                    let seen = seen.pixels[y as usize * seen.width + x as usize];
+                    let both = seen.iter().zip(wanted(x, y).0);
+                    both.map(|(a, b)| (*a as f32 - b).abs()).fold(0.0, f32::max) / 255.0
+                });
+                let off: f32 = off.sum();
+                if off > corner {
+                    return Err(format!("the corner at {x},{y} is off by {off} pixels"));
+                }
             }
         }
         Ok(())
     });
     save(camera.look().unwrap());
+}
+
+fn close(seen: &[u8; 4], wanted: [f32; 4], allowed: f32) -> bool {
+    let mut both = seen.iter().zip(wanted);
+    both.all(|(a, b)| (*a as f32 - b).abs() <= allowed)
 }
 
 #[test]
@@ -131,15 +222,35 @@ fn corners_follow_the_superellipse_at_every_size() {
         // The last two are too small for whole corners.
         for (w, h) in [(400, 300), (701, 90), (1201, 803), (60, 24), (25, 25)] {
             let at = (300, 200, w, h);
+            println!("{w} by {h}");
             window.place(at);
             assert_eq!(place_of(window.hwnd), at);
-            expect_look(&mut camera, &window, at, LIGHT, soft, true);
+            expect_look(&mut camera, &Ideal::new(RED, (w, h), LIGHT), at, soft);
         }
     }
 }
 
 #[test]
-fn the_border_goes_by_the_state_of_the_window() {
+fn a_window_lies_on_the_look_of_another() {
+    let _alone = alone();
+    let (above, below) = ((300, 200, 400, 300), (200, 100, 400, 300));
+    let lower = bare_window(BLUE, below, FRAMED, NO_STYLE);
+    let upper = bare_window(RED, above, FRAMED, NO_STYLE);
+    set_look(&lower, true, false);
+    set_look(&upper, false, true);
+    let looks = [
+        (&Ideal::new(RED, SIZE, (false, true)), above),
+        (&Ideal::new(BLUE, SIZE, (true, false)), below),
+    ];
+    for (way, soft) in WAYS {
+        println!("with {way:?}");
+        let program = Program::with_looks(way);
+        expect_looks(&mut Camera::on(&program), &looks, soft);
+    }
+}
+
+#[test]
+fn border_and_shadow_go_by_the_state_of_the_window() {
     let _alone = alone();
     let window = bare_window(RED, AT, FRAMED, NO_STYLE);
     for (way, soft) in WAYS {
@@ -149,7 +260,7 @@ fn the_border_goes_by_the_state_of_the_window() {
         for state in STATES {
             println!("dark and active {state:?}");
             set_look(&window, state.0, state.1);
-            expect_look(&mut camera, &window, AT, state, soft, true);
+            expect_look(&mut camera, &Ideal::new(RED, SIZE, state), AT, soft);
         }
     }
 }
@@ -174,7 +285,12 @@ fn the_border_takes_the_place_of_dwms_line() {
         );
         drop(program);
         let program = Program::with_looks(&[]);
-        expect_look(&mut Camera::on(&program), &window, AT, state, soft, false);
+        expect_look(
+            &mut Camera::on(&program),
+            &Ideal::new(RED, SIZE, state),
+            AT,
+            soft,
+        );
     }
 }
 
@@ -232,8 +348,8 @@ fn all_other_windows_stay_as_they_are() {
     Camera::on(&program).expect(&[(&maximized, c), (&ime, b), (&popup, a)]);
 }
 
-/// Its colour key makes the whole picture transparent, so that all below it shows: not the
-/// border either.
+/// Its colour key makes the whole picture transparent, so that all below it shows: neither shadow
+/// nor border.
 #[test]
 fn nothing_lies_under_the_picture() {
     let _alone = alone();
@@ -251,9 +367,9 @@ fn nothing_lies_under_the_picture() {
             (1.0 - into / radius).max(0.0).powf(EXPONENT)
         }
     };
-    let all = (0..AT.3).flat_map(|y| (0..AT.2).map(move |x| (x, y)));
+    let all = (0..SIZE.1).flat_map(|y| (0..SIZE.0).map(move |x| (x, y)));
     let inside: Vec<_> = all
-        .filter(|&(x, y)| out(x, AT.2) + out(y, AT.3) < 1.0)
+        .filter(|&(x, y)| out(x, SIZE.0) + out(y, SIZE.1) < 1.0)
         .collect();
     let program = Program::with_looks(&[]);
     let mut camera = Camera::on(&program);
@@ -261,7 +377,7 @@ fn nothing_lies_under_the_picture() {
         println!("dark and active {state:?}");
         set_look(&window, state.0, state.1);
         window.set_alpha(255);
-        expect_look(&mut camera, &window, AT, state, WAYS[0].1, true);
+        expect_look(&mut camera, &Ideal::new(RED, SIZE, state), AT, WAYS[0].1);
         unsafe { SetLayeredWindowAttributes(window.hwnd, key, 0, LWA_COLORKEY).unwrap() };
         wait_for(|| {
             let seen = camera.look().unwrap();
@@ -277,16 +393,30 @@ fn nothing_lies_under_the_picture() {
     }
 }
 
+#[test]
+fn a_windows_own_opacity_is_that_of_its_whole_look() {
+    let _alone = alone();
+    let window = bare_window(RED, AT, FRAMED, WS_EX_LAYERED);
+    window.set_alpha(128);
+    let ideal = Ideal::new(RED, SIZE, LIGHT).with_opacity(128.0 / 255.0);
+    for (way, soft) in WAYS {
+        println!("with {way:?}");
+        let program = Program::with_looks(way);
+        expect_look(&mut Camera::on(&program), &ideal, AT, soft);
+    }
+}
+
 /// It has a shape of its own, which a border around its frame would not fit.
 #[test]
 fn a_window_with_a_region_stays_as_it_is() {
     let _alone = alone();
     let window = bare_window(RED, AT, FRAMED, NO_STYLE);
+    let ideal = Ideal::new(RED, SIZE, LIGHT);
     let (_, soft) = WAYS[0];
     let program = Program::with_looks(&[]);
     let mut camera = Camera::on(&program);
     for _ in 0..2 {
-        expect_look(&mut camera, &window, AT, LIGHT, soft, true);
+        expect_look(&mut camera, &ideal, AT, soft);
         window.set_region(Some((0, 0, 400, 300)));
         camera.expect(&[(&window, AT)]);
         window.set_region(None);
@@ -307,12 +437,13 @@ fn public_thumbnails_stay_plain() {
 fn a_change_of_style_is_followed() {
     let _alone = alone();
     let window = bare_window(RED, AT, FRAMED, NO_STYLE);
+    let ideal = Ideal::new(RED, SIZE, LIGHT);
     for (way, soft) in WAYS {
         println!("with {way:?}");
         let program = Program::with_looks(way);
         let mut camera = Camera::on(&program);
         for _ in 0..2 {
-            expect_look(&mut camera, &window, AT, LIGHT, soft, true);
+            expect_look(&mut camera, &ideal, AT, soft);
             window.set_style(FRAMED | WS_MAXIMIZE);
             camera.expect(&[(&window, AT)]);
             window.set_style(FRAMED);
@@ -338,26 +469,42 @@ fn never_apart(place: fn(i32) -> Place, all: bool) {
     });
     let program = Program::with_looks(&[]);
     let mut camera = Camera::on(&program);
+    let (_, _, w, h) = place(0);
+    let ideal = Ideal::new(RED, (w, h), LIGHT);
+    // The shadow gets there four pixels left of the frame.
+    let four_left = (ideal.at(-5, 150).0[3] + ideal.at(-4, 150).0[3]) / 2.0;
     let mut looks = 0;
     let mut wrong = None;
     let start = Instant::now();
-    while wrong.is_none() && start.elapsed() < Duration::from_millis(1500) {
+    // Longer where it gets to see only a few frames.
+    while wrong.is_none()
+        && start.elapsed() < Duration::from_millis(if looks > 30 { 1500 } else { 8000 })
+    {
         if let Some(seen) = camera.look() {
             let row = &seen.pixels[350 * seen.width..][..seen.width];
-            if let Some(left) = row.iter().position(|p| p[3] > 0) {
+            let left = row.iter().position(|p| p[3] as f32 > four_left);
+            // At 0 the shadow may begin outside the screen, and then the place is not known.
+            if let Some(left) = left.filter(|&left| left > 0) {
+                let left = left + 4;
                 looks += 1;
                 let at = place(left as i32);
                 let differs = |&(x, y): &(i32, i32)| {
-                    let (wanted, edge) = ideal(RED, at, LIGHT, (x, y));
-                    if !all && (edge || wanted[3] > 100.0) {
+                    // Seen from its left or right side, a wide window looks the same as any other.
+                    let from_left = x - at.0;
+                    let right = from_left > at.2 / 2;
+                    let same = if right {
+                        from_left - at.2 + w
+                    } else {
+                        from_left
+                    };
+                    let (wanted, edge) = ideal.at(same, y - at.1);
+                    if !all && (edge || wanted[3] > 250.0) {
                         return false;
                     }
-                    let allowed = if edge { 25.0 } else { 1.5 };
-                    let seen = seen.pixels[y as usize * seen.width + x as usize];
-                    let mut both = seen.iter().zip(wanted);
-                    both.any(|(a, b)| (*a as f32 - b).abs() > allowed)
+                    let seen = &seen.pixels[y as usize * seen.width + x as usize];
+                    !close(seen, wanted, if edge { 25.0 } else { 1.5 })
                 };
-                let rows = (195..220).chain([350]).chain(480..505);
+                let rows = (150..220).chain([350]).chain(480..560);
                 let mut pixels = rows.flat_map(|y| (0..seen.width as i32).map(move |x| (x, y)));
                 wrong = pixels.find(differs).map(|pixel| (at, pixel));
             }

@@ -1,6 +1,6 @@
 //! What is on the desktop right now. Only reads, never changes anything.
 use crate::look::State;
-use crate::shadow::Kind;
+use crate::shadow::{DwmShadow, Kind};
 use std::collections::HashSet;
 use std::ffi::c_void;
 use windows::Win32::Foundation::*;
@@ -210,7 +210,10 @@ fn visible(
     } else {
         look(hwnd, front, only_pid.is_some())
     };
-    let shadow = shadow(hwnd);
+    let shadow = match look {
+        Some(state) => Some(Kind::Look(state)),
+        None => shadow(hwnd).map(Kind::Dwm),
+    };
     // A window just off the screen can throw its shadow into it.
     if !overlap(&shadow.map_or(frame, |kind| kind.reach(frame)), &monitor) {
         return None;
@@ -270,7 +273,7 @@ fn goes_with(hwnd: HWND, front: HWND) -> bool {
 
 /// Which shadow DWM gives a window. None when it has none, and also when it is not certain that it
 /// has one: a shadow that is not on the real screen must never be added.
-fn shadow(hwnd: HWND) -> Option<Kind> {
+fn shadow(hwnd: HWND) -> Option<DwmShadow> {
     // Windows 10 does not know this attribute, and its shadows are other ones.
     let corner: i32 = dwm_attribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE)?;
     // Maximized windows have none. Snapped ones are taken to be the same.
@@ -294,7 +297,7 @@ fn shadow(hwnd: HWND) -> Option<Kind> {
             && ex_style(hwnd).contains(WS_EX_TOOLWINDOW)
             && style.contains(WS_CAPTION | WS_SYSMENU);
     }
-    Some(Kind {
+    Some(DwmShadow {
         dark: !small && is_dark(hwnd),
         active: !small && looks_active(&info),
         small,

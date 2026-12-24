@@ -1,5 +1,7 @@
 //! The look that program windows are drawn with. All of its numbers are here and nowhere else.
 
+use crate::shadow::Layer;
+
 /// Lengths are in DIPs.
 pub struct Look {
     /// How far from a corner its curve begins.
@@ -14,6 +16,9 @@ pub struct Look {
     /// The border's colour for dark and for light windows.
     pub dark: Border,
     pub light: Border,
+    /// A blurred copy of the window's shape in black, lying below all but the picture.
+    pub shadow_active: Layer,
+    pub shadow_inactive: Layer,
 }
 
 /// The opacities are those at the top and at the bottom, with an even change in between.
@@ -37,6 +42,18 @@ pub const LOOK: Look = Look {
         color: [0; 3],
         active: [0x33, 0x1a],
         inactive: [0x14, 0x08],
+    },
+    shadow_active: Layer {
+        opacity: 0.62,
+        sigma: 11.3,
+        x: 0.0,
+        y: 3.3,
+    },
+    shadow_inactive: Layer {
+        opacity: 0.62,
+        sigma: 5.7,
+        x: 0.0,
+        y: 1.7,
     },
 };
 
