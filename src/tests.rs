@@ -2,7 +2,7 @@
 use super::*;
 use capture::Capture;
 use std::ffi::c_void;
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard};
 use windows::Win32::Graphics::Direct3D::*;
 use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::Dwm::*;
@@ -641,7 +641,11 @@ fn captures_the_last_picture_of_a_window() {
         ReleaseDC(Some(window.0), dc);
     };
     let device = device();
-    let capture = Capture::new(&device, window.0, Duration::from_millis(250));
+    let told = Arc::new(AtomicU32::new(0));
+    let tell = told.clone();
+    let capture = Capture::new(&device, window.0, Duration::from_millis(250), move || {
+        tell.fetch_add(1, Relaxed);
+    });
     // The size of the newest picture, and the colour in its last corner.
     let seen = || {
         let picture = capture.newest()?;
@@ -661,6 +665,7 @@ fn captures_the_last_picture_of_a_window() {
     };
     fill(0x0000ff);
     expect((300, 200, [0, 0, 255, 255]));
+    assert!(told.load(Relaxed) > 0);
     // Two changes in less time than there is between two pictures.
     fill(0x00ff00);
     std::thread::sleep(Duration::from_millis(50));
@@ -685,7 +690,7 @@ fn a_capture_leaves_nothing_behind() {
     let after = |times: i32| {
         for _ in 0..times {
             let window = Test::window(WINDOW_EX_STYLE(0));
-            let capture = Capture::new(&device, window.0, Duration::from_millis(250));
+            let capture = Capture::new(&device, window.0, Duration::from_millis(250), || ());
             while capture.newest().is_none() {
                 std::thread::sleep(Duration::from_millis(1));
             }

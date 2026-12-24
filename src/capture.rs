@@ -16,10 +16,11 @@ use windows::core::*;
 /// Ends soon after it is dropped.
 pub struct Capture(Arc<Mutex<State>>);
 
-#[derive(Default)]
 struct State {
     running: Option<Running>,
     newest: Option<Picture>,
+    /// Called after each new picture, on a thread of Windows.
+    tell: Arc<dyn Fn() + Send + Sync>,
 }
 
 struct Running {
@@ -38,8 +39,17 @@ pub struct Picture {
 impl Capture {
     /// With at most one picture in the time `every`. It takes 10 ms to begin, so that is done by another thread. If it
     /// fails, there never is a picture.
-    pub fn new(device: &ID3D11Device, hwnd: HWND, every: Duration) -> Self {
-        let new = Self(Arc::default());
+    pub fn new(
+        device: &ID3D11Device,
+        hwnd: HWND,
+        every: Duration,
+        tell: impl Fn() + Send + Sync + 'static,
+    ) -> Self {
+        let new = Self(Arc::new(Mutex::new(State {
+            running: None,
+            newest: None,
+            tell: Arc::new(tell),
+        })));
         let (state, device, hwnd) = (Arc::downgrade(&new.0), device.clone(), hwnd.0 as isize);
         std::thread::spawn(move || {
             let begin = || {
@@ -73,7 +83,7 @@ impl Drop for Capture {
     /// Closing a session never returns while the window is just being destroyed. That is a reason to drop it, so it is
     /// done later, and by a thread that nobody waits for.
     fn drop(&mut self) {
-        let old = std::mem::take(&mut self.0);
+        let old = self.0.clone();
         std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(500));
             drop(old);
@@ -130,7 +140,11 @@ fn start(
                 frame,
                 size: (size.Width.min(room.Width), size.Height.min(room.Height)),
             };
-            state.lock().unwrap().newest = Some(picture);
+            let mut now = state.lock().unwrap();
+            now.newest = Some(picture);
+            let tell = now.tell.clone();
+            drop(now);
+            tell();
             if self::room(size) != room {
                 // The picture may be only a part of the window. If that stays as it is, there would be no
                 // other one, not even after `Recreate`.

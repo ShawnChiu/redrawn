@@ -676,7 +676,7 @@ impl Painter {
                 shadow: None,
                 edges,
                 capture: (self.closing && window.moves)
-                    .then(|| Capture::new(&self.device, window.hwnd, PICTURES)),
+                    .then(|| Capture::new(&self.device, window.hwnd, PICTURES, || ())),
                 kept: None,
                 old: None,
             };
