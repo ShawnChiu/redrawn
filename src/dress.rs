@@ -6,7 +6,9 @@ use crate::overlay::size;
 use crate::shadow::{covered, upload};
 use std::collections::HashMap;
 use windows::Graphics::{IGeometrySource2D, IGeometrySource2D_Impl};
-use windows::UI::Composition::{CompositionGeometricClip, CompositionPath, Compositor, Visual};
+use windows::UI::Composition::{
+    CompositionClip, CompositionGeometricClip, CompositionPath, Compositor, Visual,
+};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Direct2D::Common::*;
 use windows::Win32::Graphics::Direct2D::*;
@@ -298,11 +300,18 @@ impl Dresser {
 
     /// Cuts all that is in `cut` to a rectangle whose corners are superellipses.
     fn shape(&self, cut: &Cut, w: f32, h: f32, radius: f32, look: &Look) -> Result<()> {
-        if self.paths.is_some() {
-            let clip = self.clip(w, h, radius, look)?;
+        let (w, h, radius) = fitting(w, h, radius);
+        if let Some((compositor, _)) = &self.paths {
+            let clip: CompositionClip = if radius == 0.0 {
+                // This costs DWM much less than a path.
+                compositor
+                    .CreateRectangleClipWithSides(0.0, 0.0, w, h)?
+                    .cast()?
+            } else {
+                self.clip(w, h, radius, look)?.cast()?
+            };
             return cut.outer().cast::<Visual>()?.SetClip(&clip);
         }
-        let (w, h, radius) = fitting(w, h, radius);
         for (visual, (x, y)) in cut.0.iter().zip(look.ellipses()) {
             let (x, y) = (x * radius, y * radius);
             unsafe {
