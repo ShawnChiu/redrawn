@@ -354,16 +354,12 @@ impl App {
         windows.retain(|w| desktop::is_there(w.hwnd));
         let is_gone = |h| !windows.iter().any(|w| w.hwnd == h) && !desktop::is_there(h);
         painter.take_off(is_gone)?;
-        let mut waiting = vec![];
-        if painter.create_visual.is_some() {
-            waiting = painter.shaders.choose(&mut windows, &monitor);
-        }
+        let waiting = painter.choose(&mut windows, &monitor);
         if !waiting.is_empty() && self.overlay.is_off() {
             return Ok(false); // Rather a little later than without them.
         }
         let (now, dragged) = (painter.next_frame(), events::dragged());
-        // Public thumbnails cannot be fitted to a size.
-        if self.args.no_motion || painter.create_visual.is_none() {
+        if self.args.no_motion {
             self.motion = Motion::default();
         } else {
             painter.cover_all(&windows, |h| self.motion.jumps(h, now, dragged))?;

@@ -356,13 +356,13 @@ fn a_maximized_window_gets_no_shadow() {
     });
 }
 
-/// Without ordinal 147 or the InteropCompositor, windows look as DWM's public picture has them:
-/// its shadow to the right, inside the invisible borders, and none of ours further out.
+/// Without the InteropCompositor, windows look as DWM's own picture has them: its shadow to the right, inside the
+/// invisible borders, and none of ours further out.
 #[test]
-fn the_fallbacks_add_no_shadow() {
+fn directcomposition_adds_no_shadow() {
     let _alone = alone();
     let _window = TestWindow::with(RED, (300, 200, 400, 300), FRAMED, WINDOW_EX_STYLE(0));
-    for way in [&[][..], &["--no-147"], &["--no-interop"]] {
+    for way in [&[][..], &["--no-interop"]] {
         let program = Program::start(way);
         let mut camera = Camera::on(&program);
         drawn(&mut camera, 500, 350);

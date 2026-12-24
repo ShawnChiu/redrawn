@@ -230,13 +230,37 @@ fn a_window_with_a_region_stays_as_it_is() {
     }
 }
 
-/// Without ordinal 147 there is no look at all.
+/// Without ordinal 147, one that cannot be captured is a public thumbnail. Those lie above everything else that is
+/// drawn, so what is above it has to be one, too.
 #[test]
-fn public_thumbnails_stay_plain() {
+fn a_secret_window_keeps_its_place_without_147() {
     let _alone = alone();
-    let window = bare_window(RED, AT, FRAMED, NO_STYLE);
+    let below = bare_window(GREEN, (100, 100, 400, 300), FRAMED, NO_STYLE);
+    let secret = bare_window(BLUE, (300, 200, 400, 300), FRAMED, NO_STYLE);
+    let above = bare_window(RED, (600, 300, 400, 300), FRAMED, NO_STYLE);
+    let apart = bare_window(RED, (1200, 300, 400, 300), FRAMED, NO_STYLE);
+    for window in [&below, &secret, &above, &apart] {
+        set_look(window, false, true);
+    }
+    unsafe { SetWindowDisplayAffinity(secret.hwnd, WDA_MONITOR).unwrap() };
     let program = Program::with_looks(&["--no-147"]);
-    Camera::on(&program).expect(&[(&window, AT)]);
+    let mut camera = Camera::on(&program);
+    // Our own captures of it are black.
+    let black = (0, 0, 0);
+    wait_for(|| {
+        let seen = camera.look().ok_or("no picture arrived")?;
+        let now = [(200, 200), (450, 350), (550, 450), (650, 450), (900, 500)];
+        let now = now.map(|(x, y)| seen.at(x, y));
+        let right = now == [GREEN, black, black, RED, RED];
+        right.then_some(()).ok_or(format!("{now:?}"))
+    });
+    camera.film(Duration::from_millis(700));
+    let seen = camera.look().unwrap();
+    save(seen);
+    // Only the look has round corners.
+    let corners = [(101, 101), (998, 302), (1201, 301)].map(|(x, y)| seen.at(x, y));
+    println!("{corners:?}");
+    assert!(corners[0] != GREEN && corners[1] == RED && corners[2] != RED);
 }
 
 /// Its look goes when it is maximized and comes back afterwards.

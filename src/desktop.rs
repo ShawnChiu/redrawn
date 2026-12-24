@@ -433,9 +433,18 @@ fn has_known_alpha(hwnd: HWND) -> bool {
 }
 
 fn dwm_draws_frame(hwnd: HWND, style: WINDOW_STYLE) -> bool {
+    has_frame(style) && is_rendered(hwnd) && has_known_alpha(hwnd)
+}
+
+fn is_rendered(hwnd: HWND) -> bool {
     // Off as well for a window with a region of its own.
     let rendered = dwm_attribute::<BOOL>(hwnd, DWMWA_NCRENDERING_ENABLED);
-    has_frame(style) && rendered.is_some_and(|on| on.as_bool()) && has_known_alpha(hwnd)
+    rendered.is_some_and(|on| on.as_bool())
+}
+
+/// Has it a frame that looks as before there was DWM?
+pub fn draws_its_own_frame(hwnd: HWND) -> bool {
+    has_frame(style(hwnd)) && !is_rendered(hwnd)
 }
 
 /// The system setting "Show shadows under windows".

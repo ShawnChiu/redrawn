@@ -2,6 +2,7 @@
 use crate::capture::{Capture, Picture};
 use crate::desktop::{self, Window, overlap};
 use crate::dress::{Dress, Dresser};
+use crate::events::CHANGED;
 use crate::fade::eased;
 use crate::glass::{Glass, Pane};
 use crate::look::LOOK;
@@ -67,17 +68,15 @@ pub struct Painter {
     /// The window that 147 could not draw, and 147 itself, for when that window is gone.
     refused: Option<(Window, CreateVisual)>,
     mark: Option<IDCompositionSurface>,
-    /// None without ordinal 147.
-    shadows: Option<Shadows>,
+    shadows: Shadows,
     /// Without the InteropCompositor, windows that have no look stay as DWM pictures them.
     interop: bool,
-    /// None without ordinal 147.
-    pub dresser: Option<Dresser>,
-    /// None when windows are to be opaque. Takes the InteropCompositor and ordinal 147.
+    pub dresser: Dresser,
+    /// None when windows are to be opaque. Takes the InteropCompositor, and for the wallpaper ordinal 147.
     glass: Option<Glass>,
     /// Whether windows are seen closing, for which a picture of each has to be at hand.
     closing: bool,
-    /// Used only as long as there is ordinal 147.
+    /// Without ordinal 147, all windows go through one.
     pub shaders: Shaders,
     /// Windows are opaque as long as there is none.
     pub wallpaper: Option<Behind>,
@@ -91,12 +90,13 @@ pub struct Painter {
 
 pub struct Drawn {
     window: Window,
-    /// None only while a public thumbnail is still to be registered.
+    /// None with a shader, and while a public thumbnail is still to be registered.
     picture: Option<Thumbnail>,
     /// What is on the stage. Holds `visual`, in which all the rest is.
     outer: Outer,
     visual: IDCompositionVisual3,
-    /// The picture in it, when that is a visual. One of our own around DWM's, to be stretched.
+    /// The picture in it. One of our own around DWM's, to be stretched. None with a public thumbnail, which lies above
+    /// everything that is a visual.
     content: Option<IDCompositionVisual>,
     /// What is in that instead of DWM's picture, for a window with a shader.
     output: Option<IDCompositionVisual2>,
@@ -111,6 +111,26 @@ pub struct Drawn {
     kept: Option<(i32, i32)>,
     /// What it looked like before it jumped to another size, over what it looks like now.
     old: Option<Old>,
+}
+
+/// Where the picture of a window comes from.
+#[derive(Clone, Copy, PartialEq)]
+enum Way {
+    Shader,
+    /// Ordinal 147.
+    Dwm,
+    /// A public thumbnail.
+    Public,
+}
+
+impl Drawn {
+    fn way(&self) -> Way {
+        match (&self.content, &self.output) {
+            (None, _) => Way::Public,
+            (_, Some(_)) => Way::Shader,
+            _ => Way::Dwm,
+        }
+    }
 }
 
 struct Old {
@@ -188,15 +208,15 @@ impl Painter {
             };
             let create_visual = if no_147 { None } else { ordinal_147() };
             if create_visual.is_none() && !no_147 {
-                eprintln!("no dwmapi ordinal 147, using public thumbnails");
+                eprintln!("no dwmapi ordinal 147, using captured pictures");
             }
 
             // Only the InteropCompositor's device is a `Compositor` as well.
             let compositor = dcomp.cast::<Compositor>().ok();
             let interop = compositor.is_some();
-            let glass = compositor.filter(|_| glass && create_visual.is_some());
-            let shadows = create_visual.map(|_| Shadows::new(dcomp.clone()));
-            let dresser = create_visual.map(|_| Dresser::new(dcomp.clone(), d2d));
+            let glass = compositor.filter(|_| glass);
+            let shadows = Shadows::new(dcomp.clone());
+            let dresser = Dresser::new(dcomp.clone(), d2d);
 
             let target = dcomp.CreateTargetForHwnd(stage, true)?;
             let tree = Tree::new(&dcomp, target)?;
@@ -211,7 +231,7 @@ impl Painter {
                 refused: None,
                 mark,
                 glass: glass.map(Glass::new),
-                closing: closing && create_visual.is_some(),
+                closing,
                 shaders,
                 wallpaper: None,
                 no_wallpaper: false,
@@ -330,23 +350,41 @@ impl Painter {
         }
     }
 
-    /// Makes the stage show `windows`, given top to bottom. Touches only what differs. False when
-    /// one that is there to see cannot be drawn.
-    pub fn draw(&mut self, windows: &[Window], monitor: &RECT) -> Result<bool> {
+    /// Decides how each of `windows` is drawn, given top to bottom. Leaves out those that still have to wait for their
+    /// first picture, and returns them.
+    pub fn choose(&mut self, windows: &mut Vec<Window>, monitor: &RECT) -> Vec<HWND> {
         if let Some((refused, create)) = self.refused
             && !windows.iter().any(|w| same(w, &refused))
         {
             self.refused = None;
             self.create_visual = Some(create);
-            // The public ones stay until the new pictures are on the screen.
-            let old = std::mem::take(&mut self.drawn);
-            for drawn in &old {
-                self.tree.remove(&drawn.outer)?;
-            }
-            let complete = self.draw(windows, monitor)?;
-            unsafe { self.dcomp.WaitForCommitCompletion()? };
-            return Ok(complete);
         }
+        let without = self.create_visual.is_none();
+        // Those that are public thumbnails already stay so until then.
+        let public = self.drawn.iter().filter(|d| d.way() == Way::Public);
+        let public: Vec<Window> = public.map(|d| d.window).collect();
+        let need_not_wait = |window: &Window| public.iter().any(|p| same(p, window));
+        let waiting = self
+            .shaders
+            .choose(windows, monitor, without, need_not_wait);
+        if without {
+            // A public thumbnail lies above all visuals, so what is above such a window has to be one, too.
+            let mut public: Vec<RECT> = vec![];
+            for window in windows.iter_mut().rev() {
+                if window.output == 0 || public.iter().any(|below| overlap(below, &window.frame)) {
+                    // It can neither be dressed nor fitted to a size.
+                    (window.output, window.moves) = (0, false);
+                    (window.look, window.shadow, window.state) = (None, None, None);
+                    public.push(window.frame);
+                }
+            }
+        }
+        waiting
+    }
+
+    /// Makes the stage show `windows`, given top to bottom. Touches only what differs. False when
+    /// one that is there to see cannot be drawn.
+    pub fn draw(&mut self, windows: &[Window], monitor: &RECT) -> Result<bool> {
         let mut settled = false;
         for dress in self.drawn.iter_mut().filter_map(|d| d.dress.as_mut()) {
             settled |= dress.settle()?;
@@ -357,7 +395,8 @@ impl Painter {
             }
             return Ok(true);
         }
-        let before: Vec<Window> = self.drawn.iter().map(|d| d.window).collect();
+        let public = self.drawn.iter().filter(|d| d.content.is_none());
+        let before: Vec<Window> = public.map(|d| d.window).collect();
         self.failed
             .retain(|&id| windows.iter().any(|w| w.hwnd.0 as isize == id));
 
@@ -370,6 +409,8 @@ impl Painter {
         // From the top, because raising one window is the most common change of order: only
         // that one is then out of place.
         let mut complete = true;
+        // Public ones stay until the new pictures are on the screen.
+        let mut old = vec![];
         let mut at = 0;
         for window in windows {
             if let Some(further) = now[at..].iter().position(|d| same(&d.window, window)) {
@@ -380,7 +421,7 @@ impl Painter {
                     now.insert(at, moved);
                 }
                 let is_back = now[at].kept.is_some() && !window.kept;
-                let is_other = is_back || now[at].output.is_some() != self.has_output(window);
+                let is_other = is_back || !window.kept && now[at].way() != self.way(window);
                 let done = now[at].window == *window && now[at].old.is_none()
                     || (!is_other && self.follow(&mut now[at], window, monitor).is_ok());
                 if done {
@@ -390,7 +431,7 @@ impl Painter {
                 // Its thumbnail no longer works, or the window is back, or it has or had a shader. A new
                 // one may.
                 self.tree.remove(&now[at].outer)?;
-                now.remove(at);
+                old.push(now.remove(at));
             }
             if window.kept {
                 continue; // There is nothing to make a new one of.
@@ -408,7 +449,8 @@ impl Painter {
                     at += 1;
                 }
                 Err(e) if public => {
-                    eprintln!("dwmapi ordinal 147 fails, using public thumbnails: {e}");
+                    eprintln!("dwmapi ordinal 147 fails, using captured pictures: {e}");
+                    CHANGED.set(); // Until there are some, public thumbnails.
                     self.refused = self.create_visual.take().map(|create| (*window, create));
                     for drawn in &now {
                         self.tree.remove(&drawn.outer)?;
@@ -421,11 +463,12 @@ impl Painter {
                 Err(e) => complete &= !(self.report(window, &e) && overlap(&window.frame, monitor)),
             }
         }
-        if self.create_visual.is_none() {
-            complete &= self.restack(&mut now, &before, monitor);
-        }
+        complete &= self.restack(&mut now, &before, monitor);
         self.drawn = now;
         unsafe { self.dcomp.Commit()? };
+        if old.iter().any(|d| d.content.is_none()) {
+            unsafe { self.dcomp.WaitForCommitCompletion()? };
+        }
         Ok(complete)
     }
 
@@ -636,7 +679,7 @@ impl Painter {
 
     fn follow(&mut self, drawn: &mut Drawn, window: &Window, monitor: &RECT) -> Result<()> {
         let before = std::mem::replace(&mut drawn.window, *window);
-        if let (Some(_), Some(picture)) = (self.create_visual, &drawn.picture)
+        if let (Some(_), Some(picture)) = (&drawn.content, &drawn.picture)
             && reach(&before) != reach(window)
             && !window.kept
         {
@@ -686,8 +729,14 @@ impl Painter {
         }
     }
 
-    fn has_output(&self, window: &Window) -> bool {
-        window.output != 0 && self.create_visual.is_some()
+    fn way(&self, window: &Window) -> Way {
+        if window.output != 0 {
+            Way::Shader
+        } else if self.create_visual.is_some() {
+            Way::Dwm
+        } else {
+            Way::Public
+        }
     }
 
     /// False when the window has closed in the meantime, which is no failure.
@@ -708,10 +757,11 @@ impl Painter {
             let mut picture = None;
             let mut content = None;
             let mut output = None;
-            if self.create_visual.is_some() {
+            let way = self.way(window);
+            if way != Way::Public {
                 let around: IDCompositionVisual = self.dcomp.CreateVisual()?.cast()?;
                 around.SetBitmapInterpolationMode(DCOMPOSITION_BITMAP_INTERPOLATION_MODE_LINEAR)?;
-                if self.has_output(window)
+                if way == Way::Shader
                     && let Some(from) = self.shaders.output(window)
                 {
                     let made = self.through(&from.chain)?;
@@ -749,7 +799,7 @@ impl Painter {
                 pane: None,
                 shadow: None,
                 edges,
-                capture: (self.closing && window.moves && output.is_none())
+                capture: (self.closing && window.moves && way == Way::Dwm)
                     .then(|| Capture::new(&self.device, window.hwnd, PICTURES, || ())),
                 kept: None,
                 old: None,
@@ -796,7 +846,7 @@ impl Painter {
                 )?;
             }
         }
-        if self.create_visual.is_none()
+        if drawn.content.is_none()
             && let Some(picture) = &drawn.picture
         {
             self.arrange_public(picture, &drawn.window, monitor)?;
@@ -834,7 +884,7 @@ impl Painter {
 
     /// Gives a program window its look, or takes it away again.
     fn dress(&mut self, drawn: &mut Drawn) -> Result<()> {
-        let (Some(dresser), Some(content)) = (&mut self.dresser, &drawn.content) else {
+        let (dresser, Some(content)) = (&mut self.dresser, &drawn.content) else {
             return Ok(());
         };
         let Some(state) = drawn.window.look else {
@@ -857,8 +907,7 @@ impl Painter {
 
     /// Lets what lies behind a program window through, blurred.
     fn glaze(&mut self, drawn: &mut Drawn, monitor: &RECT) -> Result<()> {
-        let (Some(glass), Some(dresser), Some(_)) =
-            (&mut self.glass, &self.dresser, &self.wallpaper)
+        let (Some(glass), dresser, Some(_)) = (&mut self.glass, &self.dresser, &self.wallpaper)
         else {
             return unglaze(drawn);
         };
@@ -883,7 +932,7 @@ impl Painter {
     /// Puts our shadow under a window that is to have one and cuts its picture to the frame, or
     /// takes both away again.
     fn shade(&mut self, drawn: &mut Drawn) -> Result<()> {
-        let (Some(shadows), Some(content)) = (&mut self.shadows, &drawn.content) else {
+        let (shadows, Some(content)) = (&mut self.shadows, &drawn.content) else {
             return Ok(());
         };
         let wanted = |kind: &Kind| self.interop || matches!(kind, Kind::Look(_));
@@ -913,13 +962,15 @@ impl Painter {
     /// Public thumbnails lie in the order in which they were registered. Registers all again
     /// from the lowest one that is out of place. False when one cannot be drawn.
     fn restack(&mut self, now: &mut Vec<Drawn>, before: &[Window], monitor: &RECT) -> bool {
-        let in_place = now.iter().rev().zip(before.iter().rev());
-        let in_place = in_place.take_while(|(d, b)| same(&d.window, b)).count();
-        let out_of_place = now.len() - in_place;
+        let public = (0..now.len()).filter(|&at| now[at].content.is_none());
+        let public: Vec<usize> = public.collect();
+        let in_place = public.iter().rev().zip(before.iter().rev());
+        let in_place = in_place.take_while(|(at, b)| same(&now[**at].window, b));
+        let out_of_place = public.len() - in_place.count();
         // Unregistered only when the new ones are there, so that nothing flashes.
         let mut old = vec![];
         let mut complete = true;
-        for at in (0..out_of_place).rev() {
+        for &at in public[..out_of_place].iter().rev() {
             let window = now[at].window;
             let new = unsafe { DwmRegisterThumbnail(self.stage, window.hwnd) }.map(Thumbnail);
             let new = new.and_then(|t| self.arrange_public(&t, &window, monitor).map(|_| t));

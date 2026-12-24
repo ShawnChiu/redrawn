@@ -27,6 +27,9 @@ cbuffer Window : register(b0) { float Time; float Scale; float2 Size; float4 Bla
 #line 1
 ";
 
+/// For windows that go through a shader only to be drawn at all.
+const PLAIN: &str = "float4 main(float4 at : SV_Position) : SV_Target { return Picture[at.xy]; }";
+
 /// One triangle that covers everything.
 const CORNERS: &str = "
 void main(uint i : SV_VertexID, out float4 at : SV_Position, out float2 uv : TEXCOORD)
@@ -48,7 +51,8 @@ const FILL: Duration = Duration::from_millis(40);
 pub struct Shader(Arc<Shared>);
 
 struct Shared {
-    file: PathBuf,
+    /// None for `PLAIN`.
+    file: Option<PathBuf>,
     /// Something is new for the thread.
     wake: Signal,
     /// Those that it has not taken over yet.
@@ -93,6 +97,8 @@ pub struct Output {
 pub struct Shaders {
     /// With the program that each is for, or None for all others.
     all: Vec<(Option<String>, Shader)>,
+    /// There as long as every window has to go through a shader.
+    plain: Option<Shader>,
     /// None for a window without one.
     windows: HashMap<(isize, u32), Option<Shown>>,
 }
@@ -104,23 +110,40 @@ struct Shown {
     /// The real frame, and whether its right and its lower side stayed where they were when it last got another size.
     frame: RECT,
     rests: (bool, bool),
+    plain: bool,
 }
 
 impl Shaders {
     pub fn new(files: &[(Option<String>, PathBuf)]) -> Self {
-        let new =
-            |(program, file): &(_, PathBuf)| (Option::clone(program), Shader::new(file.clone()));
+        let new = |(program, file): &(_, PathBuf)| {
+            (Option::clone(program), Shader::new(Some(file.clone())))
+        };
         Self {
             all: files.iter().map(new).collect(),
+            plain: None,
             windows: HashMap::new(),
         }
     }
 
     /// Decides which output each of `windows` is shown with. Leaves out those that still have to wait for their first
-    /// one, and returns them.
-    pub fn choose(&mut self, windows: &mut Vec<Window>, monitor: &RECT) -> Vec<HWND> {
+    /// one, and returns them. If there is another way to draw a window meanwhile, it need not wait. With `every`, those
+    /// without a file go through a shader that changes nothing.
+    pub fn choose(
+        &mut self,
+        windows: &mut Vec<Window>,
+        monitor: &RECT,
+        every: bool,
+        need_not_wait: impl Fn(&Window) -> bool,
+    ) -> Vec<HWND> {
         let mut waiting = vec![];
-        if self.all.is_empty() {
+        if every && self.plain.is_none() {
+            self.plain = Some(Shader::new(None));
+            self.windows.retain(|_, shown| shown.is_some());
+        } else if !every && self.plain.take().is_some() {
+            let has_file = |shown: &Option<Shown>| shown.as_ref().is_some_and(|s| !s.plain);
+            self.windows.retain(|_, shown| has_file(shown));
+        }
+        if self.all.is_empty() && !every {
             return waiting;
         }
         let id = |w: &Window| (w.hwnd.0 as isize, w.thread);
@@ -133,28 +156,33 @@ impl Shaders {
             now.is_some() || desktop::is_the_same(HWND(known.0 as _), known.1)
         });
         windows.retain_mut(|window| {
-            let Some(state) = window.state else {
+            if window.state.is_none() && !every {
                 return true;
-            };
-            if desktop::is_secret(window.hwnd) {
+            }
+            // The capture of a window with such a frame is cut off on its left.
+            let is_cut = window.state.is_none() && desktop::draws_its_own_frame(window.hwnd);
+            if is_cut || desktop::is_secret(window.hwnd) {
                 self.windows.remove(&id(window));
                 return true;
             }
             let values = Values {
-                scale: state.scale(),
-                active: state.active,
-                dark: state.dark,
+                scale: window.state.map_or(1.0, |s| s.scale()),
+                active: window.state.is_some_and(|s| s.active),
+                dark: window.state.is_some_and(|s| s.dark),
             };
             let shown = self.windows.entry(id(window)).or_insert_with(|| {
                 let program = desktop::program(window.hwnd);
                 let is_for = |of: Option<&str>| self.all.iter().rfind(|(p, _)| p.as_deref() == of);
                 let own = program.as_deref().and_then(|p| is_for(Some(p)));
-                let (_, shader) = own.or_else(|| is_for(None))?;
+                let own = own.or_else(|| is_for(None)).map(|(_, shader)| shader);
+                let own = own.filter(|_| window.state.is_some());
+                let shader = own.or(self.plain.as_ref())?;
                 Some(Shown {
                     window: shader.window(window.hwnd, values),
                     output: None,
                     frame: window.frame,
                     rests: (false, false),
+                    plain: own.is_none(),
                 })
             });
             let Some(shown) = shown else {
@@ -172,7 +200,8 @@ impl Shaders {
             shown.frame = new;
             shown.output = shown.window.output();
             window.output = shown.output.as_ref().map_or(0, |o| o.number);
-            let waits = shown.output.is_none() && shown.window.is_coming();
+            let waits =
+                shown.output.is_none() && shown.window.is_coming() && !need_not_wait(window);
             if waits {
                 waiting.push(window.hwnd);
             }
@@ -208,7 +237,7 @@ impl Shaders {
 }
 
 impl Shader {
-    pub fn new(file: PathBuf) -> Self {
+    pub fn new(file: Option<PathBuf>) -> Self {
         let shared = Arc::new(Shared {
             file,
             wake: Signal::new(true),
@@ -240,6 +269,13 @@ impl Shader {
         self.0.new.lock().unwrap().push(Arc::downgrade(&new));
         self.0.wake.set();
         new
+    }
+}
+
+impl Shared {
+    fn name(&self) -> String {
+        let name = |file: &PathBuf| file.display().to_string();
+        self.file.as_ref().map_or("without a shader".into(), name)
     }
 }
 
@@ -348,7 +384,7 @@ impl Worker {
             }));
             self.jobs.retain(|job| job.window.strong_count() > 0);
             if let Err(e) = self.draw(again) {
-                self.complain(format!("{}: {e}", self.shared.file.display()));
+                self.complain(format!("{}: {e}", self.shared.name()));
                 self.gpu = None;
                 self.give_up();
             }
@@ -377,14 +413,18 @@ impl Worker {
     /// Reads the file if it has changed. If the new one is no good, the last good one stays. True when there is
     /// another one.
     fn load(&mut self) -> bool {
-        let stamp = std::fs::metadata(&self.shared.file).and_then(|m| m.modified());
-        let stamp = stamp.ok();
+        let stamp = match &self.shared.file {
+            Some(file) => std::fs::metadata(file).and_then(|m| m.modified()).ok(),
+            None => Some(SystemTime::UNIX_EPOCH),
+        };
         // One that is just being replaced may be missing for a moment.
         if self.stamp.is_some() && (stamp == self.stamp || stamp.is_none()) {
             return false;
         }
-        let name = self.shared.file.display().to_string();
-        let new = std::fs::read(&self.shared.file).map_err(|e| format!("{name}: {e}"));
+        let name = self.shared.name();
+        let source = self.shared.file.as_ref();
+        let source = source.map_or(Ok(PLAIN.into()), std::fs::read);
+        let new = source.map_err(|e| format!("{name}: {e}"));
         let new = new.and_then(|source| {
             self.stamp = stamp;
             let compiled = Compiled::new(&source, &name)?;

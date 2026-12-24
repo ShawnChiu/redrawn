@@ -474,7 +474,8 @@ fn a_maximized_window_shows_only_its_frame_on_the_way() {
     let mut camera = Camera::on(&program);
     let window = TestWindow::with(GRAY, (500, 300, 600, 400), WS_OVERLAPPEDWINDOW, NO_STYLE);
     let from = sides(frame_of(&window));
-    pump(ON_THE_WAY + REST);
+    // It may come a little later, and opens then.
+    camera.film(ON_THE_WAY * 2);
     let style = WS_OVERLAPPEDWINDOW | WS_VISIBLE | WS_MAXIMIZE;
     unsafe { SetWindowLongPtrW(window.hwnd, GWL_STYLE, style.0 as isize) };
     let (w, h) = screen();

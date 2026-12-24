@@ -543,13 +543,7 @@ fn an_active_window_is_not_left_grey_when_colours_fail() {
     let _alone = alone();
     let window = framed();
     let mut app = app_with(&window);
-    app.painter
-        .as_mut()
-        .unwrap()
-        .dresser
-        .as_mut()
-        .unwrap()
-        .fades = false;
+    app.painter.as_mut().unwrap().dresser.fades = false;
     activate(&window, true);
     assert!(is_shown(&mut app));
     assert!(!is_faded(&app));
@@ -561,14 +555,7 @@ fn a_window_is_drawn_without_a_look_that_fails() {
     let window = framed();
     let mut app = app_with(&window);
     assert!(dress(&app).is_some());
-    let paths = &mut app
-        .painter
-        .as_mut()
-        .unwrap()
-        .dresser
-        .as_mut()
-        .unwrap()
-        .paths;
+    let paths = &mut app.painter.as_mut().unwrap().dresser.paths;
     // Nothing of one compositor can be used in the tree of another.
     paths.as_mut().unwrap().0 = windows::UI::Composition::Compositor::new().unwrap();
     let before = FAILURES.load(Relaxed);
@@ -745,7 +732,7 @@ fn a_window_goes_through_a_shader() {
     };
     fill(&window, 0x0000ff);
     let before = FAILURES.load(Relaxed);
-    let shader = Shader::new(file.0.clone());
+    let shader = Shader::new(Some(file.0.clone()));
     let shaded = shader.window(window.0, values);
     // The size of what comes out, and the colour near the last corner.
     let seen = || {
