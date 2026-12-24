@@ -322,11 +322,13 @@ impl Program {
         Self::with_looks(&[more, &["--plain"]].concat())
     }
 
+    /// With looks, but without anything behind windows that let something through.
     pub fn with_looks(more: &[&str]) -> Self {
-        let class = HSTRING::from(wallpaper_class());
-        let class = PCWSTR(class.as_ptr());
-        let (w, h) = screen();
-        let desk = TestWindow::of_class(class, GRAY, (0, 0, w, h), WS_POPUP, WINDOW_EX_STYLE(0));
+        Self::with_glass(&[more, &["--no-glass"]].concat())
+    }
+
+    pub fn with_glass(more: &[&str]) -> Self {
+        let desk = Self::new_desk(GRAY);
         let child = Command::new(env!("CARGO_BIN_EXE_desktop-stage"))
             .args(["--cloak", "--only-pid", &std::process::id().to_string()])
             // Should this process die, the program ends by itself.
@@ -367,6 +369,14 @@ impl Program {
             let main = GetWindowThreadProcessId(self.stage, None);
             PostThreadMessageW(main, WM_QUIT, WPARAM(0), LPARAM(0)).unwrap();
         }
+    }
+
+    /// Another window that the program takes for the desktop, as after a restart of Explorer.
+    pub fn new_desk(color: Rgb) -> TestWindow {
+        let class = HSTRING::from(wallpaper_class());
+        let class = PCWSTR(class.as_ptr());
+        let (w, h) = screen();
+        TestWindow::of_class(class, color, (0, 0, w, h), WS_POPUP, WINDOW_EX_STYLE(0))
     }
 
     /// Presses the hotkey, but only for this program.

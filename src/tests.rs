@@ -138,6 +138,28 @@ fn goes_back_to_147_when_the_window_that_it_refused_is_gone() {
     drop(second);
 }
 
+/// Explorer's window may be too new at first, and then it must not be given up for good.
+#[test]
+fn tries_again_when_the_wallpaper_cannot_be_drawn() {
+    let _alone = alone();
+    let window = framed();
+    let mut app = app_with(&window);
+    let progman = desktop::progman(app.args.only_pid).unwrap();
+    let painter = app.painter.as_mut().unwrap();
+    assert!(painter.wallpaper.is_some());
+    *REAL_147.lock().unwrap() = painter.create_visual.replace(refusing_147);
+    painter.clear_wallpaper().unwrap();
+    *REFUSE.lock().unwrap() = (progman.0 as isize, 2);
+    let before = FAILURES.load(Relaxed);
+    for there in [false, false, true] {
+        app.update();
+        assert!(!app.overlay.is_off());
+        assert_eq!(drawn(&app), 1);
+        assert_eq!(app.painter.as_ref().unwrap().wallpaper.is_some(), there);
+        assert_eq!(FAILURES.load(Relaxed), before + 1, "said once");
+    }
+}
+
 #[test]
 fn the_hotkey_can_be_taken_only_once() {
     // The first one may fail too, when a stage is running right now.
@@ -407,6 +429,7 @@ fn only_what_goes_with_the_window_in_front_is_active() {
 fn app_with(window: &Test) -> App {
     let mut app = app();
     app.args.plain = false;
+    app.painter = None; // It was made without.
     activate(window, false);
     assert!(is_shown(&mut app));
     app

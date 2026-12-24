@@ -62,6 +62,11 @@ pub struct Painter {
     interop: bool,
     /// None without ordinal 147.
     pub dresser: Option<Dresser>,
+    /// Is there to be a wallpaper on the stage? Takes the InteropCompositor and ordinal 147.
+    glass: bool,
+    pub wallpaper: Option<Behind>,
+    /// The last try to draw it failed, which is said only once.
+    no_wallpaper: bool,
     /// Top to bottom.
     pub drawn: Vec<Drawn>,
     /// Those that cannot be drawn, to say so only once.
@@ -81,6 +86,14 @@ pub struct Drawn {
     pub dress: Option<Dress>,
     shadow: Option<WindowShadow>,
     edges: Vec<IDCompositionVisual2>,
+}
+
+/// The wallpaper, below all windows, for what is blurred behind them.
+pub struct Behind {
+    progman: HWND,
+    place: RECT,
+    visual: IDCompositionVisual,
+    _picture: Thumbnail,
 }
 
 /// Unregisters itself.
@@ -105,7 +118,13 @@ impl Drop for Thumbnail {
 }
 
 impl Painter {
-    pub fn new(stage: HWND, mark: bool, no_147: bool, no_interop: bool) -> Result<Self> {
+    pub fn new(
+        stage: HWND,
+        mark: bool,
+        no_147: bool,
+        no_interop: bool,
+        glass: bool,
+    ) -> Result<Self> {
         unsafe {
             let mut device = None;
             D3D11CreateDevice(
@@ -156,6 +175,9 @@ impl Painter {
                 tree,
                 refused: None,
                 mark,
+                glass: glass && interop && create_visual.is_some(),
+                wallpaper: None,
+                no_wallpaper: false,
                 shadows,
                 interop,
                 dresser,
@@ -172,6 +194,72 @@ impl Painter {
     /// Fails when the graphics device is gone.
     pub fn check_device(&self) -> Result<()> {
         unsafe { self.device.GetDeviceRemovedReason() }
+    }
+
+    /// Puts the wallpaper on the stage, if there is to be one. `desktop` is the place of its
+    /// window, which covers all monitors.
+    pub fn draw_wallpaper(&mut self, progman: HWND, desktop: &RECT, monitor: &RECT) -> Result<()> {
+        if !self.glass {
+            return Ok(());
+        }
+        let place = RECT {
+            left: desktop.left - monitor.left,
+            top: desktop.top - monitor.top,
+            right: desktop.right - monitor.left,
+            bottom: desktop.bottom - monitor.top,
+        };
+        let fits = |w: &Behind| w.progman == progman && w.place == place;
+        if self.wallpaper.as_ref().is_some_and(fits) {
+            return Ok(());
+        }
+        if self.create_visual.is_none() {
+            return self.clear_wallpaper(); // Until 147 is back.
+        }
+        match self.lay_wallpaper(progman, place) {
+            Ok(()) => self.no_wallpaper = false,
+            Err(e) => {
+                // Explorer's new window may be too new for 147, so every update tries again.
+                self.clear_wallpaper()?;
+                if !std::mem::replace(&mut self.no_wallpaper, true) {
+                    crate::complain(&format!("cannot draw the wallpaper on the stage: {e}"));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn lay_wallpaper(&mut self, progman: HWND, place: RECT) -> Result<()> {
+        // A new picture for a new size too: it is rare, and the area may have to grow.
+        let (picture, visual) = self.picture(progman, area(&place))?;
+        unsafe {
+            visual.SetOffsetX2(place.left as f32)?;
+            visual.SetOffsetY2(place.top as f32)?;
+            self.tree.floor.AddVisual(&visual, false, None)?;
+        }
+        let new = Behind {
+            progman,
+            place,
+            visual,
+            _picture: picture,
+        };
+        // Kept until the new one is there, so that nothing flashes.
+        let old = self.wallpaper.replace(new);
+        unsafe {
+            if let Some(old) = &old {
+                self.tree.floor.RemoveVisual(&old.visual)?;
+            }
+            self.dcomp.Commit()
+        }
+    }
+
+    pub fn clear_wallpaper(&mut self) -> Result<()> {
+        let Some(old) = self.wallpaper.take() else {
+            return Ok(());
+        };
+        unsafe {
+            self.tree.floor.RemoveVisual(&old.visual)?;
+            self.dcomp.Commit()
+        }
     }
 
     /// Makes the stage show `windows`, given top to bottom. Touches only what differs. False when
@@ -302,23 +390,10 @@ impl Painter {
             let visual: IDCompositionVisual3 = self.dcomp.CreateVisual()?.cast()?;
             let mut picture = None;
             let mut content = None;
-            if let Some(create) = self.create_visual {
-                let (mut raw, mut id) = (std::ptr::null_mut(), 0);
-                let properties = picture_properties(reach(window));
-                let device = self.dcomp.as_raw();
-                create(
-                    self.stage,
-                    window.hwnd,
-                    2,
-                    &properties,
-                    device,
-                    &mut raw,
-                    &mut id,
-                )
-                .ok()?;
-                picture = Some(Thumbnail(id));
-                let made: IDCompositionVisual = IUnknown::from_raw(raw).cast()?;
+            if self.create_visual.is_some() {
+                let (thumbnail, made) = self.picture(window.hwnd, reach(window))?;
                 visual.AddVisual(&made, true, None)?;
+                picture = Some(thumbnail);
                 content = Some(made);
             }
             let mut edges = vec![];
@@ -347,6 +422,19 @@ impl Painter {
             };
             self.arrange(&mut drawn, monitor)?;
             Ok(drawn)
+        }
+    }
+
+    /// DWM's live picture of a window as a visual, from ordinal 147.
+    fn picture(&self, of: HWND, area: RECT) -> Result<(Thumbnail, IDCompositionVisual)> {
+        let create = self.create_visual.ok_or(Error::from(E_NOTIMPL))?;
+        let (mut raw, mut id) = (std::ptr::null_mut(), 0);
+        let properties = picture_properties(area);
+        let device = self.dcomp.as_raw();
+        unsafe {
+            create(self.stage, of, 2, &properties, device, &mut raw, &mut id).ok()?;
+            let thumbnail = Thumbnail(id);
+            Ok((thumbnail, IUnknown::from_raw(raw).cast()?))
         }
     }
 
@@ -543,7 +631,11 @@ fn unshade(drawn: &mut Drawn) -> Result<()> {
 /// whatever the size, but the shadow needs room as well. The same for most windows, so that a
 /// resize rarely needs an update.
 fn reach(window: &Window) -> RECT {
-    let (w, h) = size(&window.rect);
+    area(&window.rect)
+}
+
+fn area(place: &RECT) -> RECT {
+    let (w, h) = size(place);
     RECT {
         left: 0,
         top: 0,

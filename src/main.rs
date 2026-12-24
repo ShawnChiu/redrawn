@@ -290,6 +290,9 @@ impl App {
         let only_pid = self.args.only_pid;
         let Some(progman) = desktop::progman(only_pid) else {
             self.wallpaper = None;
+            if let Some(painter) = &mut self.painter {
+                painter.clear_wallpaper()?;
+            }
             return Ok(false);
         };
         let monitor = desktop::monitor()?;
@@ -316,13 +319,17 @@ impl App {
             none => none.insert(new_painter(&self.overlay, &self.args)?),
         };
         painter.check_device()?;
+        let desktop = desktop::rect(progman);
+        if let Some(place) = desktop {
+            painter.draw_wallpaper(progman, &place, &monitor)?;
+        }
         let complete = painter.draw(&windows, &monitor)?;
         self.most = self.most.max(painter.count());
 
         if self.wallpaper.as_ref().is_none_or(|w| w.progman != progman) {
             self.wallpaper = Some(Wallpaper::new(self.overlay.wallpaper, progman)?);
         }
-        if let (Some(wallpaper), Some(place)) = (&mut self.wallpaper, desktop::rect(progman)) {
+        if let (Some(wallpaper), Some(place)) = (&mut self.wallpaper, desktop) {
             wallpaper.draw(&place, &monitor)?;
         }
         Ok(complete)
@@ -343,7 +350,14 @@ impl App {
 }
 
 fn new_painter(overlay: &Overlay, args: &Args) -> Result<Painter> {
-    Painter::new(overlay.stage, args.mark, args.no_147, args.no_interop)
+    let glass = !args.plain && !args.no_glass;
+    Painter::new(
+        overlay.stage,
+        args.mark,
+        args.no_147,
+        args.no_interop,
+        glass,
+    )
 }
 
 /// The events that can change what has to be drawn. Minimizing and restoring are moves too.
