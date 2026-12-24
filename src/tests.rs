@@ -690,6 +690,7 @@ fn a_capture_leaves_nothing_behind() {
                 std::thread::sleep(Duration::from_millis(1));
             }
         }
+        std::thread::sleep(Duration::from_millis(1000));
         // Direct3D puts off destroying the buffers until it has something else to do.
         unsafe { device.GetImmediateContext().unwrap().Flush() };
         std::thread::sleep(Duration::from_millis(500));

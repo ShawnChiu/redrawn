@@ -13,7 +13,7 @@ use windows::Win32::System::WinRT::Direct3D11::*;
 use windows::Win32::System::WinRT::Graphics::Capture::IGraphicsCaptureItemInterop;
 use windows::core::*;
 
-/// Ends when it is dropped.
+/// Ends soon after it is dropped.
 pub struct Capture(Arc<Mutex<State>>);
 
 #[derive(Default)]
@@ -66,6 +66,18 @@ impl Capture {
     /// None as long as there is none yet.
     pub fn newest(&self) -> Option<Picture> {
         self.0.lock().unwrap().newest.clone()
+    }
+}
+
+impl Drop for Capture {
+    /// Closing a session never returns while the window is just being destroyed. That is a reason to drop it, so it is
+    /// done later, and by a thread that nobody waits for.
+    fn drop(&mut self) {
+        let old = std::mem::take(&mut self.0);
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(500));
+            drop(old);
+        });
     }
 }
 
