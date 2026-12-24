@@ -6,6 +6,7 @@ use crate::fade::eased;
 use crate::glass::{Glass, Pane};
 use crate::look::LOOK;
 use crate::overlay::size;
+use crate::shader::Shaders;
 use crate::shadow::{Kind, Shadows, WindowShadow};
 use crate::tree::{Outer, Tree};
 use std::cell::RefCell;
@@ -76,6 +77,8 @@ pub struct Painter {
     glass: Option<Glass>,
     /// Whether windows are seen closing, for which a picture of each has to be at hand.
     closing: bool,
+    /// Used only as long as there is ordinal 147.
+    pub shaders: Shaders,
     /// Windows are opaque as long as there is none.
     pub wallpaper: Option<Behind>,
     /// The last try to draw it failed, which is said only once.
@@ -95,6 +98,8 @@ pub struct Drawn {
     visual: IDCompositionVisual3,
     /// The picture in it, when that is a visual. One of our own around DWM's, to be stretched.
     content: Option<IDCompositionVisual>,
+    /// What is in that instead of DWM's picture, for a window with a shader.
+    output: Option<IDCompositionVisual2>,
     /// The look of a program window. Holds the picture then.
     pub dress: Option<Dress>,
     pane: Option<Pane>,
@@ -151,6 +156,7 @@ impl Painter {
         no_interop: bool,
         glass: bool,
         closing: bool,
+        shaders: Shaders,
     ) -> Result<Self> {
         unsafe {
             let mut device = None;
@@ -206,6 +212,7 @@ impl Painter {
                 mark,
                 glass: glass.map(Glass::new),
                 closing: closing && create_visual.is_some(),
+                shaders,
                 wallpaper: None,
                 no_wallpaper: false,
                 shadows,
@@ -373,13 +380,15 @@ impl Painter {
                     now.insert(at, moved);
                 }
                 let is_back = now[at].kept.is_some() && !window.kept;
+                let is_other = is_back || now[at].output.is_some() != self.has_output(window);
                 let done = now[at].window == *window && now[at].old.is_none()
-                    || (!is_back && self.follow(&mut now[at], window, monitor).is_ok());
+                    || (!is_other && self.follow(&mut now[at], window, monitor).is_ok());
                 if done {
                     at += 1;
                     continue;
                 }
-                // Its thumbnail no longer works, or the window is back. A new one may.
+                // Its thumbnail no longer works, or the window is back, or it has or had a shader. A new
+                // one may.
                 self.tree.remove(&now[at].outer)?;
                 now.remove(at);
             }
@@ -429,8 +438,15 @@ impl Painter {
             if drawn.window.kept || !is_gone(drawn.window.hwnd) {
                 return true;
             }
-            let picture = drawn.capture.as_ref().and_then(Capture::newest);
-            let kept = picture.is_some_and(|p| self.keep(drawn, &p).is_ok());
+            let kept = if drawn.output.is_some() {
+                self.shaders.end(&drawn.window);
+                drawn.window.kept = true;
+                drawn.kept = Some(drawn.window.size);
+                self.closing
+            } else {
+                let picture = drawn.capture.as_ref().and_then(Capture::newest);
+                picture.is_some_and(|p| self.keep(drawn, &p).is_ok())
+            };
             if !kept && let Err(e) = self.tree.remove(&drawn.outer) {
                 done = Err(e);
             }
@@ -582,7 +598,7 @@ impl Painter {
         let mut changed = false;
         let done = all
             .iter_mut()
-            .filter(|d| !d.window.kept)
+            .filter(|d| !d.window.kept && d.output.is_none())
             .try_for_each(|drawn| {
                 let mut window = drawn.window;
                 let Some(place) = desktop::rect_and_frame(window.hwnd) else {
@@ -622,7 +638,17 @@ impl Painter {
             let properties = picture_properties(reach(window));
             unsafe { DwmUpdateThumbnailProperties(picture.0, &properties)? };
         }
+        if let (Some(visual), Some(output)) = (&drawn.output, self.shaders.output(window))
+            && before.output != window.output
+            && !window.kept
+        {
+            unsafe { visual.SetContent(&output.chain)? };
+        }
         self.arrange(drawn, monitor)
+    }
+
+    fn has_output(&self, window: &Window) -> bool {
+        window.output != 0 && self.create_visual.is_some()
     }
 
     /// False when the window has closed in the meantime, which is no failure.
@@ -642,13 +668,26 @@ impl Painter {
             let visual: IDCompositionVisual3 = self.dcomp.CreateVisual()?.cast()?;
             let mut picture = None;
             let mut content = None;
+            let mut output = None;
             if self.create_visual.is_some() {
-                let (thumbnail, made) = self.picture(window.hwnd, reach(window))?;
                 let around: IDCompositionVisual = self.dcomp.CreateVisual()?.cast()?;
                 around.SetBitmapInterpolationMode(DCOMPOSITION_BITMAP_INTERPOLATION_MODE_LINEAR)?;
-                around.AddVisual(&made, true, None)?;
+                if self.has_output(window)
+                    && let Some(from) = self.shaders.output(window)
+                {
+                    let made = self.dcomp.CreateVisual()?;
+                    made.SetContent(&from.chain)?;
+                    // After a glide the InteropCompositor has it off by a few millionths. With soft edges, that can
+                    // cost the last row.
+                    made.SetBorderMode(DCOMPOSITION_BORDER_MODE_HARD)?;
+                    around.AddVisual(&made, true, None)?;
+                    output = Some(made);
+                } else {
+                    let (thumbnail, made) = self.picture(window.hwnd, reach(window))?;
+                    around.AddVisual(&made, true, None)?;
+                    picture = Some(thumbnail);
+                }
                 visual.AddVisual(&around, true, None)?;
-                picture = Some(thumbnail);
                 content = Some(around);
             }
             let mut edges = vec![];
@@ -675,10 +714,11 @@ impl Painter {
                 pane: None,
                 shadow: None,
                 edges,
-                capture: (self.closing && window.moves)
+                capture: (self.closing && window.moves && output.is_none())
                     .then(|| Capture::new(&self.device, window.hwnd, PICTURES, || ())),
                 kept: None,
                 old: None,
+                output,
             };
             self.arrange(&mut drawn, monitor)?;
             Ok(drawn)
@@ -725,6 +765,13 @@ impl Painter {
             && let Some(picture) = &drawn.picture
         {
             self.arrange_public(picture, &drawn.window, monitor)?;
+        }
+        if let Some(output) = &drawn.output {
+            // It begins with the frame.
+            unsafe {
+                output.SetOffsetX2(left as f32)?;
+                output.SetOffsetY2(top as f32)?;
+            }
         }
         // A window is better drawn without a part of its look than not at all.
         if let Err(e) = self.dress(drawn) {

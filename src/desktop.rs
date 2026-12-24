@@ -7,6 +7,7 @@ use std::ffi::c_void;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dwm::*;
 use windows::Win32::Graphics::Gdi::*;
+use windows::Win32::System::Threading::*;
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::*;
@@ -30,6 +31,10 @@ pub struct Window {
     pub look: Option<State>,
     /// Has a look, or would have one if it were not maximized, and so glides from place to place.
     pub moves: bool,
+    /// Of all those.
+    pub state: Option<State>,
+    /// The number of what came out of its shader, which is shown instead of DWM's picture. 0 if there is nothing.
+    pub output: u32,
     /// Gone from the desktop. Only a picture that was kept of it is still to be seen, closing.
     pub kept: bool,
 }
@@ -183,6 +188,11 @@ pub fn is_there(hwnd: HWND) -> bool {
     unsafe { IsWindowVisible(hwnd).as_bool() && !IsIconic(hwnd).as_bool() }
 }
 
+/// Has it still a place, and is it not another one that has got its handle?
+pub fn is_the_same(hwnd: HWND, thread: u32) -> bool {
+    is_there(hwnd) && unsafe { GetWindowThreadProcessId(hwnd, None) } == thread
+}
+
 /// Is it there for the user to see? With `only_pid`, that process's cloaked windows count too.
 pub fn is_showing(hwnd: HWND, only_pid: Option<u32>) -> bool {
     if !is_there(hwnd) {
@@ -236,8 +246,24 @@ fn visible(hwnd: HWND, only_pid: Option<u32>, plain: bool, front: HWND) -> Optio
         shadow,
         look,
         moves: state.is_some(),
+        state,
+        output: 0,
         kept: false,
     })
+}
+
+/// The file name of the program that a window is of, in small letters.
+pub fn program(hwnd: HWND) -> Option<String> {
+    let mut path = [0; 1024];
+    let mut length = path.len() as u32;
+    unsafe {
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, process(hwnd)).ok()?;
+        let process = Owned::new(process);
+        let path = PWSTR(path.as_mut_ptr());
+        QueryFullProcessImageNameW(*process, PROCESS_NAME_WIN32, path, &mut length).ok()?;
+    }
+    let path = String::from_utf16_lossy(&path[..length as usize]);
+    Some(path.rsplit('\\').next()?.to_lowercase())
 }
 
 impl Window {
@@ -255,6 +281,29 @@ impl Window {
             (self.frame.top, self.frame.bottom) = (frame.top, frame.bottom);
         }
         now != self.size
+    }
+
+    /// Shows a picture of another size, from before or after a change of the window. If it is not gliding, its frame
+    /// is as large as that. `rests` tells whether the right and the lower side stay where they are then, and not those
+    /// across from them.
+    pub fn fit(&mut self, picture: (i32, i32), glides: bool, rests: (bool, bool)) {
+        self.size = picture;
+        if glides {
+            return;
+        }
+        let (w, h) = size(&self.frame);
+        let (x, y) = (picture.0 - w, picture.1 - h);
+        let (rect, frame) = (&mut self.rect, &mut self.frame);
+        if rests.0 {
+            (rect.left, frame.left) = (rect.left - x, frame.left - x);
+        } else {
+            (rect.right, frame.right) = (rect.right + x, frame.right + x);
+        }
+        if rests.1 {
+            (rect.top, frame.top) = (rect.top - y, frame.top - y);
+        } else {
+            (rect.bottom, frame.bottom) = (rect.bottom + y, frame.bottom + y);
+        }
     }
 
     /// One just off the screen can throw its shadow into it.

@@ -1,3 +1,4 @@
+use std::path::PathBuf;
 use std::time::Duration;
 
 #[derive(Debug, Default, PartialEq)]
@@ -18,6 +19,9 @@ pub struct Args {
     pub no_motion: bool,
     /// Draw every window as DWM does, without a look of our own.
     pub plain: bool,
+    /// HLSL files that the pictures of program windows go through, each with the program that it is for, in small
+    /// letters, or for all others.
+    pub shaders: Vec<(Option<String>, PathBuf)>,
 }
 
 impl Args {
@@ -29,6 +33,17 @@ impl Args {
                 value.ok_or(format!("{word} needs a whole number"))
             };
             match word.as_str() {
+                "--shader" => {
+                    let value = words.next().ok_or(format!("{word} needs a file"))?;
+                    let own = value.split_once('=').filter(|(program, _)| {
+                        let program = program.to_lowercase();
+                        program.ends_with(".exe") && !program.contains(['\\', '/'])
+                    });
+                    args.shaders.push(match own {
+                        Some((program, file)) => (Some(program.to_lowercase()), file.into()),
+                        None => (None, value.into()),
+                    });
+                }
                 "--seconds" => args.seconds = Some(Duration::from_secs(number()?.into())),
                 "--only-pid" => args.only_pid = Some(number()?),
                 "--mark" => args.mark = true,
@@ -56,7 +71,8 @@ mod tests {
     #[test]
     fn reads_every_argument() {
         let all = parse(
-            "--seconds 5 --mark --cloak --only-pid 42 --no-147 --no-interop --no-glass --no-motion --plain",
+            "--seconds 5 --mark --cloak --only-pid 42 --no-147 --no-interop --no-glass --no-motion --plain \
+             --shader a=b.hlsl --shader Some.exe=c:/d.hlsl",
         );
         let expected = Args {
             seconds: Some(Duration::from_secs(5)),
@@ -68,6 +84,10 @@ mod tests {
             no_glass: true,
             no_motion: true,
             plain: true,
+            shaders: vec![
+                (None, "a=b.hlsl".into()),
+                (Some("some.exe".into()), "c:/d.hlsl".into()),
+            ],
         };
         assert_eq!(all, Ok(expected));
         assert_eq!(parse(""), Ok(Args::default()));
@@ -75,7 +95,13 @@ mod tests {
 
     #[test]
     fn refuses_what_it_does_not_know() {
-        for line in ["--what", "--seconds", "--seconds soon", "--only-pid -1"] {
+        for line in [
+            "--what",
+            "--shader",
+            "--seconds",
+            "--seconds soon",
+            "--only-pid -1",
+        ] {
             assert!(parse(line).is_err(), "{line}");
         }
     }

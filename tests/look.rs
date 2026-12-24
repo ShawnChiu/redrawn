@@ -260,7 +260,7 @@ fn a_change_of_style_is_followed() {
 
 /// Looks at every frame while a window goes to `place` of one number after the other, which is where
 /// its left side then is. `all` checks the picture too, not only what is ours.
-fn never_apart(place: fn(i32) -> Place, all: bool) {
+fn never_apart(way: &[&str], place: fn(i32) -> Place, all: bool) {
     let stop = Arc::new(AtomicBool::new(false));
     let mover = std::thread::spawn({
         let stop = stop.clone();
@@ -274,7 +274,7 @@ fn never_apart(place: fn(i32) -> Place, all: bool) {
             }
         }
     });
-    let program = Program::with_looks(&[]);
+    let program = Program::with_looks(way);
     let mut camera = Camera::on(&program);
     let (_, _, w, h) = place(0);
     let ideal = Ideal::new(RED, (w, h), LIGHT);
@@ -328,7 +328,7 @@ fn never_apart(place: fn(i32) -> Place, all: bool) {
 #[test]
 fn a_moving_window_keeps_its_look() {
     let _alone = alone();
-    never_apart(|left| (left, 200, 400, 300), true);
+    never_apart(&[], |left| (left, 200, 400, 300), true);
 }
 
 /// Pulled by its left side. DWM's picture of it may be a frame late, but corners and border have to
@@ -336,7 +336,11 @@ fn a_moving_window_keeps_its_look() {
 #[test]
 fn a_window_that_is_resized_is_never_torn() {
     let _alone = alone();
-    never_apart(|left| (left, 200, 1000 - left, 300), false);
+    let shader = ShaderFile::new("same", SAME);
+    for way in [&[][..], &["--shader", shader.path()]] {
+        println!("with {way:?}");
+        never_apart(way, |left| (left, 200, 1000 - left, 300), false);
+    }
 }
 
 /// DWM's picture of a window gets larger later than the window, and smaller sooner than what we draw.
@@ -345,12 +349,21 @@ fn a_window_that_is_resized_is_never_torn() {
 fn picture_and_frame_change_size_in_one_frame() {
     let _alone = alone();
     let window = bare_window(RED, AT, FRAMED, NO_STYLE);
-    let program = Program::with_looks(&[]);
-    let mut camera = Camera::on(&program);
+    let shader = ShaderFile::new("same", SAME);
     let ideal = Ideal::new(RED, SIZE, LIGHT);
-    expect_look(&mut camera, &ideal, AT, WAYS[0].1);
     let beside = ideal.at(SIZE.0, 150).0[3];
-    for grows in [true, false] {
+    for (way, grows) in [
+        (&[][..], true),
+        (&[], false),
+        (&["--shader", shader.path()], true),
+        (&["--shader", shader.path()], false),
+    ] {
+        let begin = (AT.0, AT.1, AT.2 + if grows { 0 } else { 500 }, AT.3);
+        window.place(begin);
+        let program = Program::with_looks(way);
+        let mut camera = Camera::on(&program);
+        let whole = Ideal::new(RED, (begin.2, begin.3), LIGHT);
+        expect_look(&mut camera, &whole, begin, WAYS[0].1);
         let (mut frames, mut wrong) = (0, 0);
         for step in 1..=100 {
             let more = if grows { step } else { 100 - step } * 5;
@@ -371,8 +384,10 @@ fn picture_and_frame_change_size_in_one_frame() {
                 wrong += ((next as f32 - beside).abs() > 15.0) as u32;
             }
         }
-        println!("larger {grows}: {wrong} of {frames} frames have a gap");
-        assert!(frames > 20 && wrong * 8 < frames);
+        println!("with {way:?}, larger {grows}: {wrong} of {frames} frames have a gap");
+        // It is known how large what comes out of a shader is, but only guessed of DWM's picture.
+        let allowed = if way.is_empty() { frames / 8 } else { 0 };
+        assert!(frames > 20 && wrong <= allowed);
     }
 }
 

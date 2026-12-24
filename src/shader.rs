@@ -1,7 +1,10 @@
 //! An HLSL file of the user's, through which the picture of a window goes before it is shown.
 use crate::capture::{Capture, Picture};
+use crate::desktop::{self, Window};
 use crate::events::{CHANGED, Signal};
+use crate::overlay::size;
 use crate::{complain, wait_for_frame};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::SeqCst};
 use std::sync::{Arc, Mutex, Weak};
@@ -60,6 +63,8 @@ pub struct Shaded {
     hwnd: isize,
     since: Instant,
     shader: Arc<Shared>,
+    /// Nothing is drawn of one that is out of sight.
+    seen: AtomicBool,
     values: Mutex<Values>,
     output: Mutex<Option<Output>>,
 }
@@ -80,6 +85,120 @@ pub struct Output {
     pub size: (i32, i32),
     /// Never the same for two of them, and never 0.
     pub number: u32,
+}
+
+/// All files, and the windows on the desktop that go through one.
+pub struct Shaders {
+    /// With the program that each is for, or None for all others.
+    all: Vec<(Option<String>, Shader)>,
+    /// None for a window without one.
+    windows: HashMap<(isize, u32), Option<Shown>>,
+}
+
+struct Shown {
+    window: Arc<Shaded>,
+    /// What was chosen for the present look of the desktop. There may be a newer one by now.
+    output: Option<Output>,
+    /// The real frame, and whether its right and its lower side stayed where they were when it last got another size.
+    frame: RECT,
+    rests: (bool, bool),
+}
+
+impl Shaders {
+    pub fn new(files: &[(Option<String>, PathBuf)]) -> Self {
+        let new =
+            |(program, file): &(_, PathBuf)| (Option::clone(program), Shader::new(file.clone()));
+        Self {
+            all: files.iter().map(new).collect(),
+            windows: HashMap::new(),
+        }
+    }
+
+    /// Decides which output each of `windows` is shown with. Leaves out those that still have to wait for their first
+    /// one, and returns them.
+    pub fn choose(&mut self, windows: &mut Vec<Window>, monitor: &RECT) -> Vec<HWND> {
+        let mut waiting = vec![];
+        if self.all.is_empty() {
+            return waiting;
+        }
+        let id = |w: &Window| (w.hwnd.0 as isize, w.thread);
+        // One that is only out of sight is there at once when it comes back.
+        self.windows.retain(|known, shown| {
+            let now = windows.iter().find(|w| id(w) == *known);
+            if let Some(shown) = shown {
+                shown.window.see(now.is_some_and(|w| w.is_on(monitor)));
+            }
+            now.is_some() || desktop::is_the_same(HWND(known.0 as _), known.1)
+        });
+        windows.retain_mut(|window| {
+            let Some(state) = window.state else {
+                return true;
+            };
+            let values = Values {
+                scale: state.scale(),
+                active: state.active,
+                dark: state.dark,
+            };
+            let shown = self.windows.entry(id(window)).or_insert_with(|| {
+                let program = desktop::program(window.hwnd);
+                let is_for = |of: Option<&str>| self.all.iter().rfind(|(p, _)| p.as_deref() == of);
+                let own = program.as_deref().and_then(|p| is_for(Some(p)));
+                let (_, shader) = own.or_else(|| is_for(None))?;
+                Some(Shown {
+                    window: shader.window(window.hwnd, values),
+                    output: None,
+                    frame: window.frame,
+                    rests: (false, false),
+                })
+            });
+            let Some(shown) = shown else {
+                return true;
+            };
+            shown.window.tell(values);
+            let (old, new) = (shown.frame, window.frame);
+            let (before, now) = (size(&old), size(&new));
+            if before.0 != now.0 {
+                shown.rests.0 = old.right == new.right;
+            }
+            if before.1 != now.1 {
+                shown.rests.1 = old.bottom == new.bottom;
+            }
+            shown.frame = new;
+            shown.output = shown.window.output();
+            window.output = shown.output.as_ref().map_or(0, |o| o.number);
+            let waits = shown.output.is_none() && shown.window.is_coming();
+            if waits {
+                waiting.push(window.hwnd);
+            }
+            !waits
+        });
+        waiting
+    }
+
+    /// The one that was chosen.
+    pub fn output(&self, window: &Window) -> Option<&Output> {
+        self.shown(window)?.output.as_ref()
+    }
+
+    /// See `Window::fit`.
+    pub fn rests(&self, window: &Window) -> (bool, bool) {
+        self.shown(window).map_or((false, false), |s| s.rests)
+    }
+
+    fn shown(&self, window: &Window) -> Option<&Shown> {
+        let known = self.windows.get(&(window.hwnd.0 as isize, window.thread));
+        known?.as_ref()
+    }
+
+    /// Nothing more is drawn of a window. What came out last stays as long as somebody has it.
+    pub fn end(&mut self, window: &Window) {
+        self.windows
+            .remove(&(window.hwnd.0 as isize, window.thread));
+    }
+
+    pub fn end_all(&mut self) {
+        self.windows.clear();
+    }
 }
 
 impl Shader {
@@ -107,6 +226,7 @@ impl Shader {
             hwnd: hwnd.0 as isize,
             since: Instant::now(),
             shader: self.0.clone(),
+            seen: AtomicBool::new(true),
             values: Mutex::new(values),
             output: Mutex::default(),
         });
@@ -131,6 +251,12 @@ impl Shaded {
     /// Is it worth waiting for the first output?
     pub fn is_coming(&self) -> bool {
         !self.shader.broken.load(SeqCst) && self.since.elapsed() < PATIENCE
+    }
+
+    pub fn see(&self, seen: bool) {
+        if self.seen.swap(seen, SeqCst) != seen {
+            self.shader.wake.set();
+        }
     }
 
     pub fn tell(&self, values: Values) {
@@ -310,7 +436,8 @@ impl Job {
             picture.size
         };
         let now = (picture, *window.values.lock().unwrap(), size);
-        if !again && self.drawn.as_ref() == Some(&now) {
+        let is_out = !window.seen.load(SeqCst) && self.drawn.is_some();
+        if is_out || !again && self.drawn.as_ref() == Some(&now) {
             return Ok(());
         }
         let is_same_size = |c: &Canvas| c.output.size == size;

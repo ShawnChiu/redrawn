@@ -11,7 +11,6 @@ mod glass;
 mod look;
 mod motion;
 mod overlay;
-#[allow(dead_code)] // Only the tests use it so far.
 mod shader;
 mod shadow;
 #[cfg(test)]
@@ -24,6 +23,7 @@ use draw::{Painter, Wallpaper};
 use events::{CHANGED, Ears, Signal, URGENT};
 use motion::Motion;
 use overlay::Overlay;
+use shader::Shaders;
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::*;
@@ -221,7 +221,15 @@ impl App {
     fn toggle(&mut self) {
         self.on = !self.on;
         self.ears = self.on.then(|| Ears::new(self.args.only_pid));
+        self.rest();
         CHANGED.set();
+    }
+
+    /// Lets the shaders do nothing while nobody sees it.
+    fn rest(&mut self) {
+        if let Some(painter) = &mut self.painter {
+            painter.shaders.end_all();
+        }
     }
 
     fn is_due(&self) -> bool {
@@ -321,6 +329,7 @@ impl App {
         let ours = [self.overlay.stage, self.overlay.wallpaper];
         let mut list = desktop::top_level(&ours);
         if desktop::full_screen(&list, progman, &monitor, only_pid) {
+            self.rest();
             return Ok(false);
         }
 
@@ -345,6 +354,13 @@ impl App {
         windows.retain(|w| desktop::is_there(w.hwnd));
         let is_gone = |h| !windows.iter().any(|w| w.hwnd == h) && !desktop::is_there(h);
         painter.take_off(is_gone)?;
+        let mut waiting = vec![];
+        if painter.create_visual.is_some() {
+            waiting = painter.shaders.choose(&mut windows, &monitor);
+        }
+        if !waiting.is_empty() && self.overlay.is_off() {
+            return Ok(false); // Rather a little later than without them.
+        }
         let (now, dragged) = (painter.next_frame(), events::dragged());
         // Public thumbnails cannot be fitted to a size.
         if self.args.no_motion || painter.create_visual.is_none() {
@@ -352,16 +368,25 @@ impl App {
         } else {
             painter.cover_all(&windows, |h| self.motion.jumps(h, now, dragged))?;
             painter.add_kept(&mut windows, |h| self.motion.kept(h, now));
-            let there = list.iter().filter(|&&h| desktop::is_there(h));
+            // A new one that waits opens when it is seen.
+            let waits = |h| waiting.contains(&h) && !self.motion.was_there(h);
+            let is_there = |h| desktop::is_there(h) && !waits(h);
+            let there = list.iter().filter(|&&h| is_there(h));
             let there = there.map(|h| h.0 as isize).collect();
             if self.motion.step(&mut windows, there, now, dragged) {
                 CHANGED.set(); // Comes round with every frame.
             }
         }
         for window in windows.iter_mut().filter(|w| !w.kept) {
+            let glides = self.motion.glides(window.hwnd, now, dragged);
+            if window.output != 0
+                && let Some(output) = painter.shaders.output(window)
+            {
+                window.fit(output.size, glides, painter.shaders.rests(window));
+                continue;
+            }
             // DWM's picture has the size from before the frame began. If ours were larger than that,
             // there would be nothing in the rest of it.
-            let glides = self.motion.glides(window.hwnd, now, dragged);
             let known = before.iter().find(|(id, _)| *id == window.hwnd.0 as isize);
             if known.is_some_and(|(_, place)| window.limit(*place, glides)) {
                 CHANGED.set(); // The rest in the next frame.
@@ -411,5 +436,6 @@ fn new_painter(overlay: &Overlay, args: &Args) -> Result<Painter> {
         args.no_interop,
         glass,
         !args.no_motion,
+        Shaders::new(&args.shaders),
     )
 }

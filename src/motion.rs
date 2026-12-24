@@ -116,6 +116,12 @@ impl Motion {
         on_the_way
     }
 
+    /// Was it on the desktop in the last step, or before the first one?
+    pub fn was_there(&self, hwnd: HWND) -> bool {
+        let there = self.there.as_ref();
+        there.is_none_or(|t| t.contains(&(hwnd.0 as isize)))
+    }
+
     /// What is to be drawn of a window that has gone, until it has closed.
     pub fn kept(&self, hwnd: HWND, now: f64) -> Option<Window> {
         let track = self.windows.get(&(hwnd.0 as isize))?;
@@ -221,6 +227,8 @@ mod tests {
             shadow: None,
             look: None,
             moves: true,
+            state: None,
+            output: 0,
             kept: false,
         }
     }

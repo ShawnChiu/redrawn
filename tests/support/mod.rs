@@ -6,6 +6,7 @@ pub mod ideal;
 use std::ffi::c_void;
 use std::io::Read;
 use std::os::windows::process::CommandExt;
+use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::{Mutex, MutexGuard, Once};
 use std::time::{Duration, Instant};
@@ -310,6 +311,36 @@ extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -
     }
 }
 
+/// A shader that is gone in the end.
+pub struct ShaderFile(PathBuf);
+
+/// One that changes nothing.
+pub const SAME: &str = "return Picture.Sample(Smooth, uv);";
+
+impl ShaderFile {
+    pub fn new(name: &str, body: &str) -> Self {
+        let name = format!("desktop-stage-{}-{name}.hlsl", std::process::id());
+        let new = Self(std::env::temp_dir().join(name));
+        new.write(body);
+        new
+    }
+
+    pub fn write(&self, body: &str) {
+        let head = "float4 main(float4 at : SV_Position, float2 uv : TEXCOORD) : SV_Target";
+        std::fs::write(&self.0, format!("{head}\n{{\n{body}\n}}\n")).unwrap();
+    }
+
+    pub fn path(&self) -> &str {
+        self.0.to_str().unwrap()
+    }
+}
+
+impl Drop for ShaderFile {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
 /// The built program, cloaked and drawing only this process's windows.
 pub struct Program {
     pub child: Child,
@@ -342,6 +373,12 @@ impl Program {
             // Should this process die, the program ends by itself.
             .args(["--seconds", "60"])
             .args(more)
+            // For a run of all tests with something that they do not know of.
+            .args(
+                std::env::var("DESKTOP_STAGE_ARGS")
+                    .iter()
+                    .flat_map(|a| a.split(' ')),
+            )
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
