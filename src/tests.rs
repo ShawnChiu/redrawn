@@ -1,8 +1,12 @@
 //! The parts that a whole program cannot be brought to do from outside. All windows are cloaked.
 use super::*;
+use capture::Capture;
 use std::ffi::c_void;
 use std::sync::{Mutex, MutexGuard};
+use windows::Win32::Graphics::Direct3D::*;
+use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::Dwm::*;
+use windows::Win32::Graphics::Gdi::*;
 
 /// Windows and the program's counters belong to the whole process.
 fn alone() -> MutexGuard<'static, ()> {
@@ -572,4 +576,128 @@ fn a_window_is_drawn_without_a_look_that_fails() {
     assert_eq!(drawn(&app), 1);
     assert!(dress(&app).is_none());
     assert_eq!(FAILURES.load(Relaxed), before + 1);
+}
+
+fn device() -> ID3D11Device {
+    let mut device = None;
+    let (kind, flags) = (D3D_DRIVER_TYPE_HARDWARE, D3D11_CREATE_DEVICE_BGRA_SUPPORT);
+    let (none, version) = (HMODULE::default(), D3D11_SDK_VERSION);
+    let made = Some(&raw mut device);
+    unsafe { D3D11CreateDevice(None, kind, none, flags, None, version, made, None, None) }.unwrap();
+    device.unwrap()
+}
+
+/// The colour of a pixel in a captured picture.
+fn pixel(device: &ID3D11Device, picture: &capture::Picture, x: i32, y: i32) -> [u8; 4] {
+    unsafe {
+        let texture = picture.texture().unwrap();
+        let mut desc = D3D11_TEXTURE2D_DESC::default();
+        texture.GetDesc(&mut desc);
+        let desc = D3D11_TEXTURE2D_DESC {
+            Width: 1,
+            Height: 1,
+            Usage: D3D11_USAGE_STAGING,
+            BindFlags: 0,
+            MiscFlags: 0,
+            CPUAccessFlags: D3D11_CPU_ACCESS_READ.0 as u32,
+            ..desc
+        };
+        let mut copy = None;
+        device
+            .CreateTexture2D(&desc, None, Some(&mut copy))
+            .unwrap();
+        let (copy, context) = (copy.unwrap(), device.GetImmediateContext().unwrap());
+        let (left, top) = (x as u32, y as u32);
+        let part = D3D11_BOX {
+            left,
+            top,
+            front: 0,
+            right: left + 1,
+            bottom: top + 1,
+            back: 1,
+        };
+        context.CopySubresourceRegion(&copy, 0, 0, 0, 0, &texture, 0, Some(&part));
+        let mut map = D3D11_MAPPED_SUBRESOURCE::default();
+        context
+            .Map(&copy, 0, D3D11_MAP_READ, 0, Some(&mut map))
+            .unwrap();
+        let pixel = *(map.pData as *const [u8; 4]);
+        context.Unmap(&copy, 0);
+        pixel
+    }
+}
+
+#[test]
+fn captures_the_last_picture_of_a_window() {
+    let _alone = alone();
+    let window = Test::window(WINDOW_EX_STYLE(0));
+    let fill = |color: u32| unsafe {
+        let dc = GetDC(Some(window.0));
+        let brush = CreateSolidBrush(COLORREF(color));
+        let mut all = RECT::default();
+        GetClientRect(window.0, &mut all).unwrap();
+        FillRect(dc, &all, brush);
+        let _ = DeleteObject(brush.into());
+        ReleaseDC(Some(window.0), dc);
+    };
+    let device = device();
+    let capture = Capture::new(&device, window.0, Duration::from_millis(250));
+    // The size of the newest picture, and the colour in its last corner.
+    let seen = || {
+        let picture = capture.newest()?;
+        let (w, h) = picture.size;
+        Some((w, h, pixel(&device, &picture, w - 2, h - 2)))
+    };
+    let expect = |wanted: (i32, i32, [u8; 4])| {
+        let start = Instant::now();
+        while seen() != Some(wanted) {
+            assert!(
+                start.elapsed().as_secs() < 3,
+                "{:?}, not {wanted:?}",
+                seen()
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    fill(0x0000ff);
+    expect((300, 200, [0, 0, 255, 255]));
+    // Two changes in less time than there is between two pictures.
+    fill(0x00ff00);
+    std::thread::sleep(Duration::from_millis(50));
+    fill(0xff0000);
+    expect((300, 200, [255, 0, 0, 255]));
+    for (i, (w, h)) in [(800, 600), (310, 610), (290, 100)].into_iter().enumerate() {
+        let flags = SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE;
+        unsafe { SetWindowPos(window.0, None, 0, 0, w, h, flags).unwrap() };
+        fill(0x102030 + i as u32);
+        expect((w, h, [0x10, 0x20, 0x30 + i as u8, 255]));
+    }
+    let last = seen();
+    drop(window);
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(seen(), last);
+}
+
+#[test]
+fn a_capture_leaves_nothing_behind() {
+    let _alone = alone();
+    let device = device();
+    let after = |times: i32| {
+        for _ in 0..times {
+            let window = Test::window(WINDOW_EX_STYLE(0));
+            let capture = Capture::new(&device, window.0, Duration::from_millis(250));
+            while capture.newest().is_none() {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
+        // Direct3D puts off destroying the buffers until it has something else to do.
+        unsafe { device.GetImmediateContext().unwrap().Flush() };
+        std::thread::sleep(Duration::from_millis(500));
+        let mut handles = 0;
+        unsafe { GetProcessHandleCount(GetCurrentProcess(), &mut handles).unwrap() };
+        handles
+    };
+    let (before, now) = (after(10), after(30));
+    // Windows itself never gives back one for each window.
+    assert!(now < before + 30 + 15, "{before} handles, and then {now}");
 }

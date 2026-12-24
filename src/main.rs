@@ -1,6 +1,8 @@
 //! Covers the desktop with the wallpaper and draws every window on top of it. The real windows
 //! stay where they are, right below, and take all input.
 mod args;
+#[allow(dead_code)] // Only the tests use it so far.
+mod capture;
 mod desktop;
 mod draw;
 mod dress;
