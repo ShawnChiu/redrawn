@@ -35,17 +35,20 @@ pub struct Shadow {
     pub inset: f32,
     /// Nothing is drawn this far inside the frame, and the radius of that hole's corners. In physical pixels.
     pub hole: [f32; 2],
+    /// How opaque the picture is that covers the hole.
+    pub cover: f32,
 }
 
 impl Shadow {
     fn of(kind: Kind) -> Self {
         match kind {
             Kind::Dwm(shadow) => Self::dwm(shadow),
-            Kind::Look(state) => Self::look(state),
+            Kind::Look(state) => Self::look(state, 1.0),
+            Kind::Glass(state) => Self::look(state, state.opacity()),
         }
     }
 
-    fn look(state: State) -> Self {
+    fn look(state: State, cover: f32) -> Self {
         let layer = if state.active {
             LOOK.shadow_active
         } else {
@@ -67,6 +70,7 @@ impl Shadow {
             model: [2.0 * inset + 1.0; 2],
             inset,
             hole: [state.border(), LOOK.radius * state.scale() - state.border()],
+            cover,
         }
     }
 
@@ -88,6 +92,7 @@ impl Shadow {
                 model: [16.0, 16.0],
                 inset: 6.4,
                 hole: [0.0; 2],
+                cover: 1.0,
             };
         }
         let (near, far) = match (kind.dark, kind.active) {
@@ -105,6 +110,7 @@ impl Shadow {
             model: [63.0, 65.0],
             inset: 9.6,
             hole: [0.0; 2],
+            cover: 1.0,
         }
     }
 
@@ -129,6 +135,8 @@ impl Shadow {
 pub enum Kind {
     Dwm(DwmShadow),
     Look(State),
+    /// The same under a picture that lets something through.
+    Glass(State),
 }
 
 /// Which of DWM's shadows a window has.
@@ -156,7 +164,7 @@ impl Kind {
     fn scale(self) -> f32 {
         match self {
             Kind::Dwm(shadow) => shadow.dpi as f32 / 96.0,
-            Kind::Look(state) => state.scale(),
+            Kind::Look(state) | Kind::Glass(state) => state.scale(),
         }
     }
 }
@@ -329,9 +337,8 @@ fn render(shadow: &Shadow, scale: f32) -> Picture {
         .min(model[0] / 2.0)
         .min(model[1] / 2.0);
 
-    // Per axis: where each column or row of the surface is in the model window, and how much of the way from the hole
-    // to its corner that leaves. A pixel is in the hole when both together are at most 1.
-    let [hole, hole_radius] = shadow.hole;
+    // Per axis: where each column or row of the surface is in the model window, and how far inside the hole's side its
+    // outer edge is.
     let axis = |model: f32, before: f32, after: f32| -> (Vec<f32>, Vec<f32>) {
         let middle = (model - 2.0 * cut).round().max(1.0);
         let inner = 2.0 * cut + middle;
@@ -345,21 +352,12 @@ fn render(shadow: &Shadow, scale: f32) -> Picture {
                 } else {
                     model - (inner - p)
                 };
-                // Of the pixel's outer side: one that is only partly in the hole is not.
-                let into = p.min(inner - p) - 0.5 - hole;
-                let out = if into < 0.0 {
-                    2.0
-                } else if into >= hole_radius {
-                    0.0
-                } else {
-                    (1.0 - into / hole_radius).powf(shadow.exponent)
-                };
-                (at, out)
+                (at, p.min(inner - p) - 0.5 - shadow.hole[0])
             })
             .unzip()
     };
-    let (us, out_x) = axis(model[0], margin[0], margin[2]);
-    let (vs, out_y) = axis(model[1], margin[1], margin[3]);
+    let (us, into_x) = axis(model[0], margin[0], margin[2]);
+    let (vs, into_y) = axis(model[1], margin[1], margin[3]);
 
     let mut clear = vec![1.0f32; us.len() * vs.len()]; // what each layer lets through
     for layer in &layers {
@@ -371,8 +369,11 @@ fn render(shadow: &Shadow, scale: f32) -> Picture {
     }
     let mut bgra = vec![0; clear.len() * 4];
     for (i, pixel) in bgra.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-        if out_x[i % us.len()] + out_y[i / us.len()] > 1.0 {
-            let a = 1.0 - clear[i];
+        let covered = covered(into_x[i % us.len()], into_y[i / us.len()], shadow);
+        if covered < 1.0 {
+            // As much as shows beside the picture, although the picture lies over all of the pixel.
+            let part = (1.0 - covered) / (1.0 - covered * shadow.cover);
+            let a = (1.0 - clear[i]) * part;
             let [r, g, b] = shadow.color.map(|c| (c as f32 * a).round() as u8);
             *pixel = [b, g, r, (a * 255.0).round() as u8];
         }
@@ -383,6 +384,26 @@ fn render(shadow: &Shadow, scale: f32) -> Picture {
         margin,
         cut,
     }
+}
+
+/// How much of a pixel lies in the hole, given how far inside the hole's sides its outer edges are. All of it only when
+/// that is exactly so.
+fn covered(x: f32, y: f32, shadow: &Shadow) -> f32 {
+    const FINE: usize = 16;
+    let radius = shadow.hole[1];
+    let is_inside = |x: f32, y: f32| {
+        let out = |into: f32| ((radius - into).max(0.0) / radius.max(0.01)).powf(shadow.exponent);
+        x >= 0.0 && y >= 0.0 && out(x) + out(y) <= 1.0
+    };
+    if is_inside(x, y) {
+        return 1.0;
+    }
+    if x <= -1.0 || y <= -1.0 {
+        return 0.0;
+    }
+    let at = |from: f32, i: usize| from + (i as f32 + 0.5) / FINE as f32;
+    let hits = (0..FINE * FINE).filter(|i| is_inside(at(x, i / FINE), at(y, i % FINE)));
+    hits.count().min(FINE * FINE - 1) as f32 / (FINE * FINE) as f32
 }
 
 /// How much of the Gaussian around each point (us[i], vs[j]) falls into the layer's rounded rectangle, row by row.
@@ -497,5 +518,60 @@ pub fn upload(surface: &IDCompositionSurface, size: [usize; 2], bgra: &[u8]) -> 
         })();
         surface.EndDraw()?;
         drawn
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Of a pixel at the edge of the picture, only the part beside the picture may show the shadow, however much the
+    /// picture lets through.
+    #[test]
+    fn does_not_shine_through_the_picture() {
+        let state = State {
+            dark: false,
+            active: true,
+            dpi: 120,
+            line: 1,
+        };
+        let opaque = render(&Shadow::of(Kind::Look(state)), state.scale());
+        for cover in [LOOK.light_opacity, 0.5, 0.0] {
+            let through = Shadow {
+                cover,
+                ..Shadow::of(Kind::Look(state))
+            };
+            let [side, radius] = through.hole;
+            let through = render(&through, state.scale());
+            let [width, _] = through.size;
+            // The picture's upper left corner, and a little of what is around it.
+            let from = |margin: f32| (margin + side) as usize;
+            let (left, top) = (from(through.margin[0]), from(through.margin[1]));
+            let mut smooth = 0;
+            for (x, y) in (0..400).map(|i| (i % 20, i / 20)) {
+                let out = |at: usize, i: usize| {
+                    let into = at as f32 - 2.0 + (i as f32 + 0.5) / 64.0;
+                    if into < 0.0 {
+                        2.0
+                    } else {
+                        (1.0 - into / radius).max(0.0).powf(LOOK.exponent)
+                    }
+                };
+                let hits = (0..4096).filter(|i| out(x, i / 64) + out(y, i % 64) <= 1.0);
+                let covered = hits.count() as f32 / 4096.0;
+                smooth += (covered > 0.0 && covered < 1.0) as u32;
+                let at = 4 * ((y + top - 2) * width + x + left - 2) + 3;
+                let [all, seen] = [&opaque, &through].map(|p| p.bgra[at] as f32);
+                let seen = seen * (1.0 - covered * cover);
+                let wanted = all * (1.0 - covered);
+                assert!(
+                    (seen - wanted).abs() < 2.0,
+                    "{seen} instead of {wanted} at {x},{y}"
+                );
+            }
+            assert!(smooth > 10);
+        }
+        let glass = Shadow::of(Kind::Glass(state));
+        assert_eq!(glass.cover, LOOK.light_opacity);
     }
 }

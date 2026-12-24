@@ -6,7 +6,7 @@ use crate::overlay::size;
 use crate::shadow::upload;
 use std::collections::HashMap;
 use windows::Graphics::{IGeometrySource2D, IGeometrySource2D_Impl};
-use windows::UI::Composition::{CompositionPath, Compositor, Visual};
+use windows::UI::Composition::{CompositionGeometricClip, CompositionPath, Compositor, Visual};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Direct2D::Common::*;
 use windows::Win32::Graphics::Direct2D::*;
@@ -91,7 +91,8 @@ impl Dresser {
             let hole = superellipse(d2d, inner_w, inner_h, radius - wide)?;
             place(&dress.ring, wide, wide)?;
             place(&dress.border, -wide, -wide)?;
-            clip(compositor, &dress.ring, around(d2d, hole, w, h, wide)?)?;
+            let clip = clip(compositor, around(d2d, hole, w, h, wide)?)?;
+            dress.ring.cast::<Visual>()?.SetClip(&clip)?;
         }
         place(content, -left - wide, -top - wide)?;
         unsafe {
@@ -175,10 +176,17 @@ impl Dresser {
         Ok(Cut(nested))
     }
 
+    /// The shape of a window as a clip, which takes the InteropCompositor.
+    pub fn clip(&self, w: f32, h: f32, radius: f32) -> Result<CompositionGeometricClip> {
+        let (compositor, d2d) = self.paths.as_ref().ok_or(Error::from(E_NOTIMPL))?;
+        clip(compositor, superellipse(d2d, w, h, radius)?)
+    }
+
     /// Cuts all that is in `cut` to a rectangle whose corners are superellipses.
     fn shape(&self, cut: &Cut, w: f32, h: f32, radius: f32) -> Result<()> {
-        if let Some((compositor, d2d)) = &self.paths {
-            return clip(compositor, cut.outer(), superellipse(d2d, w, h, radius)?);
+        if self.paths.is_some() {
+            let clip = self.clip(w, h, radius)?;
+            return cut.outer().cast::<Visual>()?.SetClip(&clip);
         }
         let (w, h, radius) = fitting(w, h, radius);
         for (visual, (x, y)) in cut.0.iter().zip(LOOK.ellipses) {
@@ -241,6 +249,11 @@ impl Cut {
     pub fn inner(&self) -> &IDCompositionVisual {
         &self.0[self.0.len() - 1]
     }
+
+    pub fn set_opacity(&self, opacity: f32) -> Result<()> {
+        let outer: IDCompositionVisual3 = self.outer().cast()?;
+        unsafe { outer.SetOpacity2(opacity) }
+    }
 }
 
 /// With sides that are not negative, and a radius that fits into them.
@@ -249,12 +262,11 @@ fn fitting(w: f32, h: f32, radius: f32) -> (f32, f32, f32) {
     (w, h, radius.min(w / 2.0).min(h / 2.0).max(0.0))
 }
 
-fn clip(compositor: &Compositor, visual: &IDCompositionVisual, shape: ID2D1Geometry) -> Result<()> {
+fn clip(compositor: &Compositor, shape: ID2D1Geometry) -> Result<CompositionGeometricClip> {
     let source: IGeometrySource2D = Geometry(shape).into();
     let path = CompositionPath::Create(&source)?;
     let path = compositor.CreatePathGeometryWithPath(&path)?;
-    let clip = compositor.CreateGeometricClipWithGeometry(&path)?;
-    visual.cast::<Visual>()?.SetClip(&clip)
+    compositor.CreateGeometricClipWithGeometry(&path)
 }
 
 fn place(visual: &IDCompositionVisual, x: f32, y: f32) -> Result<()> {

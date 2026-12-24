@@ -1,6 +1,7 @@
 //! Draws windows into the stage with DWM's live pictures of them.
 use crate::desktop::{Window, overlap};
 use crate::dress::{Dress, Dresser};
+use crate::glass::{Glass, Pane};
 use crate::overlay::size;
 use crate::shadow::{Kind, Shadows, WindowShadow};
 use crate::tree::{Outer, Tree};
@@ -62,8 +63,9 @@ pub struct Painter {
     interop: bool,
     /// None without ordinal 147.
     pub dresser: Option<Dresser>,
-    /// Is there to be a wallpaper on the stage? Takes the InteropCompositor and ordinal 147.
-    glass: bool,
+    /// None when windows are to be opaque. Takes the InteropCompositor and ordinal 147.
+    glass: Option<Glass>,
+    /// Windows are opaque as long as there is none.
     pub wallpaper: Option<Behind>,
     /// The last try to draw it failed, which is said only once.
     no_wallpaper: bool,
@@ -84,6 +86,7 @@ pub struct Drawn {
     content: Option<IDCompositionVisual>,
     /// The look of a program window. Holds the picture then.
     pub dress: Option<Dress>,
+    pane: Option<Pane>,
     shadow: Option<WindowShadow>,
     edges: Vec<IDCompositionVisual2>,
 }
@@ -159,7 +162,9 @@ impl Painter {
             }
 
             // Only the InteropCompositor's device is a `Compositor` as well.
-            let interop = dcomp.cast::<Compositor>().is_ok();
+            let compositor = dcomp.cast::<Compositor>().ok();
+            let interop = compositor.is_some();
+            let glass = compositor.filter(|_| glass && create_visual.is_some());
             let shadows = create_visual.map(|_| Shadows::new(dcomp.clone()));
             let dresser = create_visual.map(|_| Dresser::new(dcomp.clone(), d2d));
 
@@ -175,7 +180,7 @@ impl Painter {
                 tree,
                 refused: None,
                 mark,
-                glass: glass && interop && create_visual.is_some(),
+                glass: glass.map(Glass::new),
                 wallpaper: None,
                 no_wallpaper: false,
                 shadows,
@@ -191,6 +196,12 @@ impl Painter {
         self.drawn.len()
     }
 
+    /// Windows with something blurred behind them.
+    #[cfg(test)]
+    pub fn glazed(&self) -> usize {
+        self.drawn.iter().filter(|d| d.pane.is_some()).count()
+    }
+
     /// Fails when the graphics device is gone.
     pub fn check_device(&self) -> Result<()> {
         unsafe { self.device.GetDeviceRemovedReason() }
@@ -199,7 +210,7 @@ impl Painter {
     /// Puts the wallpaper on the stage, if there is to be one. `desktop` is the place of its
     /// window, which covers all monitors.
     pub fn draw_wallpaper(&mut self, progman: HWND, desktop: &RECT, monitor: &RECT) -> Result<()> {
-        if !self.glass {
+        if self.glass.is_none() {
             return Ok(());
         }
         let place = RECT {
@@ -244,6 +255,9 @@ impl Painter {
         };
         // Kept until the new one is there, so that nothing flashes.
         let old = self.wallpaper.replace(new);
+        if old.is_none() {
+            self.forget_looks();
+        }
         unsafe {
             if let Some(old) = &old {
                 self.tree.floor.RemoveVisual(&old.visual)?;
@@ -256,9 +270,17 @@ impl Painter {
         let Some(old) = self.wallpaper.take() else {
             return Ok(());
         };
+        self.forget_looks();
         unsafe {
             self.tree.floor.RemoveVisual(&old.visual)?;
             self.dcomp.Commit()
+        }
+    }
+
+    /// Has all windows arranged again, for what does not depend on them.
+    fn forget_looks(&mut self) {
+        for drawn in &mut self.drawn {
+            drawn.window.look = None;
         }
     }
 
@@ -417,6 +439,7 @@ impl Painter {
                 visual,
                 content,
                 dress: None,
+                pane: None,
                 shadow: None,
                 edges,
             };
@@ -471,6 +494,10 @@ impl Painter {
             self.lacks(drawn, "look", &e);
             undress(drawn)?;
         }
+        if let Err(e) = self.glaze(drawn, monitor) {
+            self.lacks(drawn, "blur", &e);
+            unglaze(drawn)?;
+        }
         if let Err(e) = self.shade(drawn) {
             self.lacks(drawn, "shadow", &e);
             unshade(drawn)?;
@@ -507,6 +534,31 @@ impl Painter {
         dresser.fit(dress, content, inside(&drawn.window), state)
     }
 
+    /// Lets what lies behind a program window through, blurred.
+    fn glaze(&mut self, drawn: &mut Drawn, monitor: &RECT) -> Result<()> {
+        let (Some(glass), Some(dresser), Some(_)) =
+            (&mut self.glass, &self.dresser, &self.wallpaper)
+        else {
+            return unglaze(drawn);
+        };
+        let (Some(dress), Some(state)) = (&drawn.dress, drawn.window.look) else {
+            return unglaze(drawn);
+        };
+        let pane = match &mut drawn.pane {
+            Some(pane) => pane,
+            none => none.insert(glass.pane(&drawn.outer)?),
+        };
+        let Window { rect, frame, .. } = drawn.window;
+        let seen = RECT {
+            left: frame.left.max(monitor.left) - rect.left,
+            top: frame.top.max(monitor.top) - rect.top,
+            right: frame.right.min(monitor.right) - rect.left,
+            bottom: frame.bottom.min(monitor.bottom) - rect.top,
+        };
+        glass.fit(pane, dresser, inside(&drawn.window), seen, state)?;
+        dress.picture.set_opacity(state.opacity())
+    }
+
     /// Puts our shadow under a window that is to have one and cuts its picture to the frame, or
     /// takes both away again.
     fn shade(&mut self, drawn: &mut Drawn) -> Result<()> {
@@ -514,8 +566,10 @@ impl Painter {
             return Ok(());
         };
         let wanted = |kind: &Kind| self.interop || matches!(kind, Kind::Look(_));
-        let Some(kind) = drawn.window.shadow.filter(wanted) else {
-            return unshade(drawn);
+        let kind = match drawn.window.shadow.filter(wanted) {
+            Some(Kind::Look(state)) if drawn.pane.is_some() => Kind::Glass(state),
+            Some(kind) => kind,
+            None => return unshade(drawn),
         };
         let shadow = match &mut drawn.shadow {
             Some(shadow) => shadow,
@@ -599,6 +653,17 @@ fn inside(Window { rect, frame, .. }: &Window) -> RECT {
         right: frame.right - rect.left,
         bottom: frame.bottom - rect.top,
     }
+}
+
+/// Leaves a window as opaque as it is.
+fn unglaze(drawn: &mut Drawn) -> Result<()> {
+    if let Some(pane) = drawn.pane.take() {
+        pane.remove(&drawn.outer)?;
+        if let Some(dress) = &drawn.dress {
+            dress.picture.set_opacity(1.0)?;
+        }
+    }
+    Ok(())
 }
 
 /// Puts DWM's picture back in the place of the look.

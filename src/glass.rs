@@ -1,0 +1,194 @@
+//! What a program window lets through: all that lies below it on the stage, blurred and with its
+//! colours made stronger.
+use crate::dress::Dresser;
+use crate::look::{LOOK, State};
+use crate::overlay::size;
+use crate::tree::Outer;
+use windows::Foundation::{IPropertyValue, PropertyValue};
+use windows::Graphics::Effects::*;
+use windows::UI::Composition::*;
+use windows::Win32::Foundation::*;
+use windows::Win32::Graphics::Direct2D::Common::D2D1_BORDER_MODE_HARD;
+use windows::Win32::Graphics::Direct2D::*;
+use windows::Win32::System::WinRT::Graphics::Direct2D::*;
+use windows::core::*;
+use windows_numerics::{Vector2, Vector3};
+
+/// The name under which the effect knows its input.
+const BEHIND: &str = "behind";
+
+pub struct Glass {
+    compositor: Compositor,
+    /// Made for this DPI.
+    effect: Option<(u32, CompositionEffectFactory)>,
+}
+
+/// The glass of one window. Its brush sees what was drawn before it: neither the window itself
+/// nor its shadow, as long as it is the lowest in its box.
+pub struct Pane {
+    sprite: SpriteVisual,
+    dpi: u32,
+    /// The frame, the part of it on the screen, and the state that it was made for.
+    fitted: Option<(RECT, RECT, State)>,
+}
+
+impl Glass {
+    pub fn new(compositor: Compositor) -> Self {
+        Self {
+            compositor,
+            effect: None,
+        }
+    }
+
+    pub fn pane(&self, outer: &Outer) -> Result<Pane> {
+        let Outer::Box(outer) = outer else {
+            return Err(E_NOTIMPL.into());
+        };
+        let sprite = self.compositor.CreateSpriteVisual()?;
+        sprite.SetBorderMode(CompositionBorderMode::Soft)?;
+        outer.Children()?.InsertAtBottom(&sprite)?;
+        Ok(Pane {
+            sprite,
+            dpi: 0,
+            fitted: None,
+        })
+    }
+
+    /// `frame` is where the window's frame is and `seen` the part of it on the screen, both in the
+    /// coordinates of the box.
+    pub fn fit(
+        &mut self,
+        pane: &mut Pane,
+        dresser: &Dresser,
+        frame: RECT,
+        seen: RECT,
+        state: State,
+    ) -> Result<()> {
+        if pane.fitted == Some((frame, seen, state)) {
+            return Ok(());
+        }
+        if pane.dpi != state.dpi {
+            pane.sprite.SetBrush(&self.brush(state)?)?;
+            pane.dpi = state.dpi;
+        }
+        // Beyond the screen there is nothing to be seen, which would show in the blur. And it
+        // may not be larger than the window in order to see more: DWM does not draw it again
+        // when only something beside the window changes.
+        let (left, top) = (seen.left as f32, seen.top as f32);
+        let (w, h) = size(&seen);
+        let seen_size = Vector2::new(w.max(0) as f32, h.max(0) as f32);
+        pane.sprite.SetOffset(Vector3::new(left, top, 0.0))?;
+        pane.sprite.SetSize(seen_size)?;
+        let (w, h) = size(&frame);
+        let clip = dresser.clip(w as f32, h as f32, LOOK.radius * state.scale())?;
+        clip.SetOffset(Vector2::new(
+            frame.left as f32 - left,
+            frame.top as f32 - top,
+        ))?;
+        pane.sprite.SetClip(&clip)?;
+        pane.fitted = Some((frame, seen, state));
+        Ok(())
+    }
+
+    fn brush(&mut self, state: State) -> Result<CompositionEffectBrush> {
+        let factory = match &self.effect {
+            Some((dpi, factory)) if *dpi == state.dpi => factory,
+            _ => {
+                let effect = effect(LOOK.blur * state.scale(), LOOK.saturation)?;
+                let factory = self.compositor.CreateEffectFactory(&effect)?;
+                &self.effect.insert((state.dpi, factory)).1
+            }
+        };
+        let brush = factory.CreateBrush()?;
+        let behind = self.compositor.CreateBackdropBrush()?;
+        brush.SetSourceParameter(&BEHIND.into(), &behind)?;
+        Ok(brush)
+    }
+}
+
+impl Pane {
+    pub fn remove(self, outer: &Outer) -> Result<()> {
+        match outer {
+            Outer::Box(outer) => outer.Children()?.Remove(&self.sprite),
+            Outer::Plain(_) => Ok(()),
+        }
+    }
+}
+
+fn effect(blur: f32, saturation: f32) -> Result<IGraphicsEffect> {
+    let source = CompositionEffectSourceParameter::Create(&BEHIND.into())?;
+    let blurred: IGraphicsEffect = Effect {
+        name: "blur",
+        id: CLSID_D2D1GaussianBlur,
+        source: source.cast()?,
+        properties: vec![
+            PropertyValue::CreateSingle(blur)?.cast()?,
+            PropertyValue::CreateUInt32(D2D1_GAUSSIANBLUR_OPTIMIZATION_BALANCED.0 as u32)?
+                .cast()?,
+            PropertyValue::CreateUInt32(D2D1_BORDER_MODE_HARD.0 as u32)?.cast()?,
+        ],
+    }
+    .into();
+    let saturated = Effect {
+        name: "saturation",
+        id: CLSID_D2D1Saturation,
+        source: blurred.cast()?,
+        properties: vec![PropertyValue::CreateSingle(saturation)?.cast()?],
+    };
+    Ok(saturated.into())
+}
+
+/// How Windows.UI.Composition takes an effect of Direct2D.
+#[implement(IGraphicsEffect, IGraphicsEffectSource, IGraphicsEffectD2D1Interop)]
+struct Effect {
+    /// Two in one chain may not have the same.
+    name: &'static str,
+    id: GUID,
+    source: IGraphicsEffectSource,
+    /// In the order of Direct2D's indices.
+    properties: Vec<IPropertyValue>,
+}
+
+impl IGraphicsEffectSource_Impl for Effect_Impl {}
+
+impl IGraphicsEffect_Impl for Effect_Impl {
+    fn Name(&self) -> Result<HSTRING> {
+        Ok(self.name.into())
+    }
+
+    fn SetName(&self, _: &HSTRING) -> Result<()> {
+        Err(E_NOTIMPL.into())
+    }
+}
+
+impl IGraphicsEffectD2D1Interop_Impl for Effect_Impl {
+    fn GetEffectId(&self) -> Result<GUID> {
+        Ok(self.id)
+    }
+
+    fn GetNamedPropertyMapping(
+        &self,
+        _: &PCWSTR,
+        _: *mut u32,
+        _: *mut GRAPHICS_EFFECT_PROPERTY_MAPPING,
+    ) -> Result<()> {
+        Err(E_INVALIDARG.into())
+    }
+
+    fn GetPropertyCount(&self) -> Result<u32> {
+        Ok(self.properties.len() as u32)
+    }
+
+    fn GetProperty(&self, index: u32) -> Result<IPropertyValue> {
+        let property = self.properties.get(index as usize);
+        property.cloned().ok_or(E_BOUNDS.into())
+    }
+
+    fn GetSource(&self, _: u32) -> Result<IGraphicsEffectSource> {
+        Ok(self.source.clone())
+    }
+
+    fn GetSourceCount(&self) -> Result<u32> {
+        Ok(1)
+    }
+}

@@ -25,6 +25,14 @@ pub struct Look {
     /// the Bezier curve that this follows.
     pub fade: f32,
     pub fade_curve: [f32; 4],
+    /// How opaque DWM's picture of a dark and of a light window is drawn, so that what lies behind
+    /// it shows through.
+    pub dark_opacity: f32,
+    pub light_opacity: f32,
+    /// The standard deviation of the blur of what lies behind.
+    pub blur: f32,
+    /// How strong its colours are. 1 leaves them as they are.
+    pub saturation: f32,
 }
 
 /// The opacities are those at the top and at the bottom, with an even change in between.
@@ -64,6 +72,10 @@ pub const LOOK: Look = Look {
     inactive_colour: 0.5,
     fade: 0.25,
     fade_curve: [0.17, 0.0, 0.11, 1.0],
+    dark_opacity: 0.92,
+    light_opacity: 0.95,
+    blur: 20.0,
+    saturation: 1.8,
 };
 
 /// What a program window is like right now, as far as its look depends on it.
@@ -80,6 +92,14 @@ impl State {
     /// From DIPs to pixels.
     pub fn scale(&self) -> f32 {
         self.dpi as f32 / 96.0
+    }
+
+    pub fn opacity(&self) -> f32 {
+        if self.dark {
+            LOOK.dark_opacity
+        } else {
+            LOOK.light_opacity
+        }
     }
 
     /// In pixels. Never less than DWM's line, whose place it takes.

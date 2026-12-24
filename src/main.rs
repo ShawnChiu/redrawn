@@ -5,6 +5,7 @@ mod desktop;
 mod draw;
 mod dress;
 mod fade;
+mod glass;
 mod look;
 mod overlay;
 mod shadow;

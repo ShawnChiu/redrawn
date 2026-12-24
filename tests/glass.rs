@@ -1,7 +1,13 @@
 //! Checks what program windows let through, on cloaked windows.
 mod support;
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::time::{Duration, Instant};
 use support::*;
+use windows::Win32::Foundation::COLORREF;
+use windows::Win32::Graphics::Dwm::DWMWCP_ROUND;
+use windows::Win32::UI::HiDpi::GetDpiForSystem;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 /// It lies on the stage as well, where windows can blur it.
@@ -27,4 +33,509 @@ fn the_wallpaper_lies_below_all_windows() {
     // Or so fast that nobody sees it gone.
     program.desk = Program::new_desk(BLUE);
     camera.expect(&[(&red, at), (&program.desk, (0, 0, w, h))]);
+}
+
+/// The description, written down a second time.
+const DARK: f32 = 0.92;
+const LIGHT: f32 = 0.95;
+const BLUR: f32 = 20.0;
+const SATURATION: f32 = 1.8;
+
+const NO_STYLE: WINDOW_EX_STYLE = WINDOW_EX_STYLE(0);
+/// How much of its colour a window keeps that is not active.
+const INACTIVE_COLOUR: f32 = 0.5;
+
+const AT: Place = (300, 200, 400, 300);
+
+fn scale() -> f32 {
+    unsafe { GetDpiForSystem() as f32 / 96.0 }
+}
+
+/// How far DWM's blur may be from the calculated one. It is further off next to an edge of the
+/// glass when a hard change of colour lies about 15 pixels from it.
+const CLOSE: f32 = 6.0;
+
+fn floats((r, g, b): Rgb) -> [f32; 3] {
+    [r, g, b].map(|c| c as f32)
+}
+
+/// With this much of its colour left, by Direct2D's definition.
+fn with_colour([r, g, b]: [f32; 3], left: f32) -> [f32; 3] {
+    let gray = 0.213 * r + 0.715 * g + 0.072 * b;
+    [r, g, b].map(|c| gray + (c - gray) * left)
+}
+
+/// What a rectangle of `behind` looks like through the glass, row by row in RGB. Beyond its edges
+/// it is taken to go on mirrored.
+fn through(behind: &Picture, (left, top, w, h): Place) -> Vec<[f32; 3]> {
+    let sigma = BLUR * scale();
+    let reach = (4.0 * sigma) as i32;
+    let weight = |d: i32| (-(d * d) as f32 / (2.0 * sigma * sigma)).exp();
+    let weights: Vec<f32> = (-reach..=reach).map(weight).collect();
+    let sum: f32 = weights.iter().sum();
+    let mirrored = |at: i32, size: i32| {
+        let at = at.rem_euclid(2 * size);
+        at.min(2 * size - 1 - at)
+    };
+    let mut now = Vec::with_capacity((w * h) as usize);
+    for y in top..top + h {
+        for x in left..left + w {
+            let (r, g, b) = behind.at(x, y);
+            now.push([r as f32, g as f32, b as f32]);
+        }
+    }
+    for across in [true, false] {
+        let from = now.clone();
+        for (i, to) in now.iter_mut().enumerate() {
+            let (x, y) = (i as i32 % w, i as i32 / w);
+            *to = [0.0; 3];
+            for (weight, d) in weights.iter().zip(-reach..) {
+                let (x, y) = if across {
+                    (mirrored(x + d, w), y)
+                } else {
+                    (x, mirrored(y + d, h))
+                };
+                let pixel = from[(y * w + x) as usize];
+                for (to, from) in to.iter_mut().zip(pixel) {
+                    *to += from * weight / sum;
+                }
+            }
+        }
+    }
+    for pixel in &mut now {
+        *pixel = with_colour(*pixel, SATURATION).map(|c| c.clamp(0.0, 255.0));
+    }
+    now
+}
+
+/// How much `seen` differs inside a window from what `wanted` makes of the glass at a pixel. Leaves
+/// out the border and the corners, which are not the glass's.
+fn difference_inside(
+    seen: &Picture,
+    window: Place,
+    glass: &[[f32; 3]],
+    glass_at: Place,
+    allowed: f32,
+    wanted: impl Fn([f32; 3], i32, i32) -> [f32; 3],
+) -> Result<(), String> {
+    let (left, top, w, h) = window;
+    let corner = (13.0 * scale()).ceil() as i32;
+    // Where DWM gives a window its line, a hollow one has a shade next to it as well.
+    let line = scale().round().max(1.0) as i32 + 2;
+    for y in top.max(glass_at.1)..(top + h).min(glass_at.1 + glass_at.3) {
+        for x in left.max(glass_at.0)..(left + w).min(glass_at.0 + glass_at.2) {
+            let across = (x - left).min(left + w - 1 - x);
+            let down = (y - top).min(top + h - 1 - y);
+            if across.min(down) < line || across.max(down) < corner {
+                continue;
+            }
+            let through = glass[((y - glass_at.1) * glass_at.2 + x - glass_at.0) as usize];
+            let wanted = wanted(through, x, y);
+            let (r, g, b) = seen.at(x, y);
+            let off = [r, g, b].into_iter().zip(wanted).map(|(a, b)| a as f32 - b);
+            if off.map(f32::abs).fold(0.0, f32::max) > allowed {
+                return Err(format!("{:?} instead of {wanted:?} at {x},{y}", (r, g, b)));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// A program window that is nothing but a hole, so that all that shows inside its border is glass.
+fn hollow(at: Place) -> TestWindow {
+    // Black, for then its outline has the same colour.
+    let window = bare_window((0, 0, 0), at, FRAMED, WS_EX_LAYERED);
+    unsafe { SetLayeredWindowAttributes(window.hwnd, COLORREF(0), 0, LWA_COLORKEY).unwrap() };
+    window
+}
+
+/// Waits until the stage shows these windows over the wallpaper.
+fn picture_of(camera: &mut Camera, program: &Program, scene: &[(&TestWindow, Place)]) -> Picture {
+    let (w, h) = screen();
+    let desk = [(&program.desk, (0, 0, w, h))];
+    camera.expect(&[scene, &desk].concat());
+    camera.look().unwrap().clone()
+}
+
+/// Waits until a hollow window shows `behind` through its glass.
+fn expect_glass(camera: &mut Camera, behind: &Picture, at: Place) {
+    let (left, top) = (at.0.max(0), at.1.max(0));
+    let right = (at.0 + at.2).min(behind.width as i32);
+    let bottom = (at.1 + at.3).min(behind.height as i32);
+    let on_screen = (left, top, right - left, bottom - top);
+    let glass = through(behind, on_screen);
+    wait_for(|| {
+        let seen = camera.look().ok_or("no picture arrived")?;
+        difference_inside(seen, at, &glass, on_screen, CLOSE, |glass, _, _| glass)
+    });
+    save(camera.look().unwrap());
+}
+
+/// Windows that lie partly under `AT` and beside it.
+const PATCHES: [(Rgb, Place); 3] = [
+    (BLUE, (550, 300, 300, 150)),
+    (YELLOW, (360, 100, 100, 220)),
+    (GREEN, (200, 440, 1000, 200)),
+];
+
+fn patches() -> Vec<TestWindow> {
+    let make = |(color, at): (Rgb, Place)| TestWindow::new(color, at);
+    PATCHES.into_iter().map(make).collect()
+}
+
+/// As they are to be given to `picture_of`: the last one is the uppermost.
+fn placed(patches: &[TestWindow]) -> Vec<(&TestWindow, Place)> {
+    let places = PATCHES.map(|(_, at)| at);
+    patches.iter().zip(places).rev().collect()
+}
+
+/// The wallpaper and all windows below it. Its own border and shadow must not get into it.
+#[test]
+fn glass_shows_blurred_what_lies_below() {
+    let _alone = alone();
+    let patches = patches();
+    let mut program = Program::with_glass(&[]);
+    let mut camera = Camera::on(&program);
+    let mut behind = picture_of(&mut camera, &program, &placed(&patches));
+    let window = hollow(AT);
+    prefer_corners(&window, DWMWCP_ROUND);
+    for (dark, active) in [(false, false), (true, true)] {
+        set_look(&window, dark, active);
+        expect_glass(&mut camera, &behind, AT);
+        // Beside its round corner there is no glass, which would have no blue here.
+        let (_, _, blue) = camera.look().unwrap().at(AT.0, AT.1 + AT.3 - 1);
+        assert!(blue > 20, "{blue}");
+    }
+    // Another size, and then another wallpaper.
+    let small = (400, 250, 200, 130);
+    window.place(small);
+    expect_glass(&mut camera, &behind, small);
+    window.place(AT);
+    program.desk = Program::new_desk(YELLOW);
+    for pixel in &mut behind.pixels {
+        if *pixel == [GRAY.2, GRAY.1, GRAY.0, 255] {
+            *pixel = [YELLOW.2, YELLOW.1, YELLOW.0, 255];
+        }
+    }
+    expect_glass(&mut camera, &behind, AT);
+}
+
+/// Its own picture lies over the glass and lets a part of it through; its opacity counts for both.
+#[test]
+fn a_program_window_lets_a_little_through() {
+    let _alone = alone();
+    let patches = patches();
+    let program = Program::with_glass(&[]);
+    let mut camera = Camera::on(&program);
+    let behind = picture_of(&mut camera, &program, &placed(&patches));
+    let glass = through(&behind, AT);
+    let window = bare_window(RED, AT, FRAMED, WS_EX_LAYERED);
+    // One that is not active has lost some of its colour.
+    for (dark, active, opacity) in [
+        (false, false, LIGHT),
+        (true, true, DARK),
+        (true, false, DARK),
+    ] {
+        set_look(&window, dark, active);
+        let picture = with_colour(floats(RED), if active { 1.0 } else { INACTIVE_COLOUR });
+        for alpha in [255, 128] {
+            window.set_alpha(alpha);
+            let alpha = alpha as f32 / 255.0;
+            let wanted = |glass: [f32; 3], x, y| {
+                let (r, g, b) = behind.at(x, y);
+                std::array::from_fn(|c| {
+                    let own = picture[c] * opacity + glass[c] * (1.0 - opacity);
+                    own * alpha + [r, g, b][c] as f32 * (1.0 - alpha)
+                })
+            };
+            wait_for(|| {
+                let seen = camera.look().ok_or("no picture arrived")?;
+                difference_inside(seen, AT, &glass, AT, 1.8, wanted)
+            });
+            save(camera.look().unwrap());
+        }
+    }
+}
+
+/// While the colour goes and comes back, the picture lets as much through as before and after.
+#[test]
+fn a_change_of_colour_leaves_the_opacity() {
+    let _alone = alone();
+    let program = Program::with_glass(&[]);
+    let mut camera = Camera::on(&program);
+    let window = bare_window(RED, AT, FRAMED, NO_STYLE);
+    set_look(&window, true, true);
+    let at = |colour: f32| {
+        let glass = GRAY.0 as f32; // Gray stays gray.
+        with_colour(floats(RED), colour).map(|c| c * DARK + glass * (1.0 - DARK))
+    };
+    let (grey, full) = (at(0.0)[0], at(1.0)[0]);
+    let colour = |camera: &mut Camera| {
+        let (r, g, b) = camera.look().ok_or("no picture arrived")?.at(500, 350);
+        let colour = (r as f32 - grey) / (full - grey);
+        let near = |(seen, wanted): (u8, f32)| (seen as f32 - wanted).abs() < 2.0;
+        let right = [r, g, b].into_iter().zip(at(colour)).all(near);
+        right.then_some(colour).ok_or(format!("{:?}", (r, g, b)))
+    };
+    let expect = |camera: &mut Camera, wanted: f32| {
+        wait_for(|| {
+            let seen = colour(camera)?;
+            let there = (seen - wanted).abs() < 0.02;
+            there.then_some(()).ok_or(format!("{seen}"))
+        });
+    };
+    expect(&mut camera, 1.0);
+    let mut between = 0;
+    // DWM draws only five frames a second while the display is off, and may miss it all.
+    for turn in 0..12 {
+        let active = turn % 2 == 1;
+        set_look(&window, true, active);
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_millis(800) {
+            let seen = colour(&mut camera).unwrap();
+            between += (seen > INACTIVE_COLOUR + 0.03 && seen < 0.97) as u32;
+            pump(Duration::from_millis(2));
+        }
+        expect(&mut camera, if active { 1.0 } else { INACTIVE_COLOUR });
+        if active && between > 0 {
+            return;
+        }
+    }
+    panic!("never seen on its way");
+}
+
+/// DWM draws glass anew only when something changes under the glass itself.
+#[test]
+fn glass_is_right_after_changes_beside_it() {
+    let _alone = alone();
+    let beside = AT.0 + AT.2;
+    let mover = TestWindow::new(YELLOW, (beside + 60, 0, 300, 700));
+    let program = Program::with_glass(&[]);
+    let mut camera = Camera::on(&program);
+    let window = hollow(AT);
+    for round in 0..8 {
+        let x = beside + [2, 40, 11, 63, 5, 29, 71, 3][round];
+        mover.place((x, 0, 300, 700));
+        wait_for(
+            || match camera.look().map(|p| (p.at(x, 100), p.at(x - 1, 100))) {
+                Some((line, GRAY)) if line == dark(YELLOW) => Ok(()),
+                other => Err(format!("{other:?} at {x}")),
+            },
+        );
+        pump(Duration::from_millis(100));
+        let seen = camera.look().unwrap().clone();
+        // Nothing but the gray wallpaper is under it, and gray stays gray.
+        for x in AT.0 + 20..beside - 2 {
+            let (r, g, b) = seen.at(x, 350);
+            let near = |c: u8| c.abs_diff(GRAY.0) <= 1;
+            assert!(near(r) && near(g) && near(b), "{:?} at {x}", (r, g, b));
+        }
+    }
+    // And something that is there to see.
+    drop(window);
+    let at = (beside - 60, 0, 300, 700);
+    mover.place(at);
+    let behind = picture_of(&mut camera, &program, &[(&mover, at)]);
+    let _window = hollow(AT);
+    expect_glass(&mut camera, &behind, AT);
+}
+
+/// Beyond the screen there is nothing, which must not get into the blur.
+#[test]
+fn glass_ends_with_the_screen() {
+    let _alone = alone();
+    let patches = patches();
+    let (w, h) = screen();
+    let corners = [(-150, -120), (w - 220, h - 170), (0, 0), (w - 390, 100)];
+    let program = Program::with_glass(&[]);
+    let mut camera = Camera::on(&program);
+    let behind = picture_of(&mut camera, &program, &placed(&patches));
+    let window = hollow(AT);
+    for (x, y) in corners {
+        let at = (x, y, 400, 300);
+        window.place(at);
+        expect_glass(&mut camera, &behind, at);
+    }
+}
+
+#[test]
+fn glass_follows_the_order_of_windows() {
+    let _alone = alone();
+    let at = (550, 300, 400, 100);
+    let program = Program::with_glass(&[]);
+    let mut camera = Camera::on(&program);
+    let empty = picture_of(&mut camera, &program, &[]);
+    let blue = TestWindow::new(BLUE, at);
+    let behind = picture_of(&mut camera, &program, &[(&blue, at)]);
+    let window = hollow(AT);
+    for _ in 0..2 {
+        expect_glass(&mut camera, &behind, AT);
+        window.put_below(blue.hwnd);
+        let glass = through(&empty, AT);
+        wait_for(|| {
+            let seen = camera.look().ok_or("no picture arrived")?;
+            difference_inside(seen, AT, &glass, AT, CLOSE, |glass, x, y| {
+                let (r, g, b) = behind.at(x, y);
+                let covered = (r, g, b) != GRAY;
+                let blue = [r, g, b].map(|c| c as f32);
+                if covered { blue } else { glass }
+            })
+        });
+        window.put_below(HWND_TOP);
+    }
+    // Glass over glass, and over the border and the shadow around that.
+    expect_glass(&mut camera, &behind, AT);
+    let behind = camera.look().unwrap().clone();
+    let upper = (500, 220, 400, 240);
+    let _upper = hollow(upper);
+    expect_glass(&mut camera, &behind, upper);
+}
+
+/// Where the left side of the moving window begins, so that its shadow is on the screen.
+const LEFTMOST: i32 = 30;
+
+/// Looks at every frame while a hollow window goes over stripes: glass and border have to be in the
+/// same place, and the stripes in the glass where the stripes are.
+fn never_apart(place: fn(i32) -> Place) {
+    let stripe = |i: i32| TestWindow::new(YELLOW, (150 + 240 * i, 0, 90, 900));
+    let _stripes: Vec<_> = (0..5).map(stripe).collect();
+    let program = Program::with_glass(&[]);
+    let mut camera = Camera::on(&program);
+    wait_for(|| match camera.look().map(|p| p.at(200, 850)) {
+        Some(YELLOW) => Ok(()),
+        other => Err(format!("{other:?}")),
+    });
+    pump(Duration::from_millis(100));
+    let behind = camera.look().unwrap().clone();
+    let (go, stop) = (
+        Arc::new(AtomicBool::new(false)),
+        Arc::new(AtomicBool::new(false)),
+    );
+    let mover = std::thread::spawn({
+        let (go, stop) = (go.clone(), stop.clone());
+        move || {
+            let mut left = LEFTMOST;
+            let window = hollow(place(left));
+            while !stop.load(Relaxed) {
+                if go.load(Relaxed) {
+                    left = LEFTMOST + (left - LEFTMOST + 3) % 570;
+                }
+                window.place(place(left));
+                pump(Duration::ZERO);
+            }
+        }
+    });
+    // A new window has painted nothing yet, which is not what is looked at here.
+    let at = place(LEFTMOST);
+    let line = (at.0, 350, at.2, 1);
+    let glass = through(&behind, line);
+    let right =
+        |seen: &Picture| difference_inside(seen, at, &glass, line, CLOSE, |glass, _, _| glass);
+    let start = Instant::now();
+    while !camera.look().is_some_and(|seen| right(seen).is_ok()) {
+        if start.elapsed() > Duration::from_secs(5) {
+            break; // What follows says what is wrong, and stops the other thread.
+        }
+        pump(Duration::from_millis(4));
+    }
+    go.store(true, Relaxed);
+    // All rows are alike, so one of them is enough.
+    let all: Vec<_> = (LEFTMOST..LEFTMOST + 570)
+        .step_by(3)
+        .map(|left| {
+            let at = place(left);
+            let line = (at.0, 350, at.2, 1);
+            (at, line, through(&behind, line))
+        })
+        .collect();
+    let mut places = std::collections::BTreeSet::new();
+    let mut wrong = None;
+    let start = Instant::now();
+    while wrong.is_none() && start.elapsed() < Duration::from_secs(3) {
+        if let Some(seen) = camera.look() {
+            // Its shadow says where the window's own things are: it begins just outside the border.
+            let dark = |x: i32| (seen.at(x, 350).0 as f32) < 0.85 * behind.at(x, 350).0 as f32;
+            // A stripe that has just come in at an edge makes for the largest differences.
+            let fits = all.iter().find(|(at, line, glass)| {
+                let same = |glass: [f32; 3], _, _| glass;
+                dark(at.0 - 1)
+                    && dark(at.0 + at.2)
+                    && difference_inside(seen, *at, glass, *line, 16.0, same).is_ok()
+            });
+            match fits {
+                Some((at, ..)) => _ = places.insert(at.0),
+                None => wrong = Some(seen.clone()),
+            }
+        }
+        pump(Duration::from_millis(4));
+    }
+    // Before anything fails, or its window would be in the way of the other tests.
+    stop.store(true, Relaxed);
+    mover.join().unwrap();
+    if let Some(wrong) = wrong {
+        save(&wrong);
+        panic!("in no place do glass, border and shadow fit together");
+    }
+    assert!(places.len() > 5, "seen in only {} places", places.len());
+}
+
+#[test]
+fn glass_moves_with_its_window() {
+    let _alone = alone();
+    never_apart(|left| (left, 200, 400, 300));
+}
+
+#[test]
+fn glass_is_resized_with_its_window() {
+    let _alone = alone();
+    // Just beside a stripe, which may not get into the glass.
+    never_apart(|left| (left, 200, 1080 - left, 300));
+}
+
+/// Then a program window is opaque, and what it leaves free is just free.
+#[test]
+fn without_glass_all_is_sharp_and_opaque() {
+    let _alone = alone();
+    let _patches = patches();
+    let all: [&[&str]; 5] = [
+        &["--plain"],
+        &["--no-glass"],
+        &["--no-interop"],
+        &["--no-147"],
+        &[],
+    ];
+    for way in all {
+        println!("with {way:?}");
+        let hole = hollow(AT);
+        let opaque = bare_window(RED, (800, 250, 300, 250), FRAMED, NO_STYLE);
+        set_look(&opaque, false, true); // Or it would lose colour.
+        // With glass, there is none for windows that have no look.
+        let mut free = Some((GRAY, 255));
+        if way.is_empty() {
+            hole.set_style(WS_POPUP);
+            opaque.set_style(WS_POPUP);
+        } else if way == ["--no-interop"] {
+            free = None; // The border lies under all of the picture then.
+        } else {
+            free = Some(((0, 0, 0), 0)); // The wallpaper is not on the stage.
+        }
+        let program = Program::with_glass(way);
+        let mut camera = Camera::on(&program);
+        wait_for(|| {
+            let seen = camera.look().ok_or("no picture arrived")?;
+            let mut wanted = vec![(950, 380, (RED, 255))];
+            if let Some(free) = free {
+                wanted.extend([(320, 400, free), (549, 350, free), (358, 280, free)]);
+                wanted.extend([(552, 350, (BLUE, 255)), (362, 280, (YELLOW, 255))]);
+            }
+            for (x, y, wanted) in wanted {
+                let alpha = seen.pixels[y as usize * seen.width + x as usize][3];
+                let seen = (seen.at(x, y), alpha);
+                if seen != wanted {
+                    return Err(format!("{seen:?} instead of {wanted:?} at {x},{y}"));
+                }
+            }
+            Ok(())
+        });
+    }
 }

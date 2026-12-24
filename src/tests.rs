@@ -155,9 +155,30 @@ fn tries_again_when_the_wallpaper_cannot_be_drawn() {
         app.update();
         assert!(!app.overlay.is_off());
         assert_eq!(drawn(&app), 1);
-        assert_eq!(app.painter.as_ref().unwrap().wallpaper.is_some(), there);
+        let painter = app.painter.as_ref().unwrap();
+        assert_eq!(painter.wallpaper.is_some(), there);
+        // Without it there is nothing to be seen through a window.
+        assert_eq!(painter.glazed(), there as usize);
         assert_eq!(FAILURES.load(Relaxed), before + 1, "said once");
     }
+}
+
+#[test]
+fn glass_comes_back_with_147() {
+    let _alone = alone();
+    let window = framed();
+    let mut app = app_with(&window);
+    let glazed = |app: &App| app.painter.as_ref().unwrap().glazed();
+    assert_eq!(glazed(&app), 1);
+    let painter = app.painter.as_mut().unwrap();
+    *REAL_147.lock().unwrap() = painter.create_visual.replace(refusing_147);
+    let refused = Test::window(WINDOW_EX_STYLE(0));
+    *REFUSE.lock().unwrap() = (refused.0.0 as isize, 2);
+    assert!(is_shown(&mut app));
+    assert_eq!((drawn(&app), glazed(&app)), (2, 0));
+    drop(refused);
+    assert!(is_shown(&mut app));
+    assert_eq!((drawn(&app), glazed(&app)), (1, 1));
 }
 
 #[test]
