@@ -1,0 +1,45 @@
+# How desktop-stage draws windows. Copy this file to %APPDATA%\desktop-stage\config.toml, or name another one with
+# --config. Windows change as soon as it is saved. What is not mentioned is as here: these are the built-in values.
+
+# For all windows.
+[look]
+radius = 13                         # of the corners; 0 for none
+exponent = 2.618                    # the shape of the corners: 2 is a circle, more is squarer
+
+border = 1                          # how wide; 0 for none
+# Colours at the top and at the bottom, the last two digits for the opacity. Without them they are these for dark
+# windows and others for light ones; with them they are for both.
+# border_active = ["#ffffff25", "#ffffff0e"]
+# border_inactive = ["#ffffff17", "#ffffff05"]
+
+shadow = true                       # false for none
+shadow_size = 11.3                  # of the active window; others have about half of it
+shadow_y = 3.3                      # how far down it is
+shadow_opacity = 0.62               # how dark it is, from 0 to 1
+
+# How opaque windows are; 1 lets nothing through. Without it 0.92 for dark and 0.95 for light windows.
+# opacity = 0.92
+blur = 20                           # of what shows through; 0 for none
+blur_saturation = 1.8               # how strong its colours are; 1 leaves them as they are
+xray = false                        # true lets only the wallpaper through, not the windows in between
+
+inactive_saturation = 0.5           # how much colour a window keeps that is not active; 1 for all of it
+
+animation = 0.25                    # how long windows take to glide, open and close, in seconds; 0 for no time
+opening = 0.944272                  # the size with which a window begins to open; 1 for its whole size
+curve = [0.17, 0.0, 0.11, 1.0]      # of all that moves, as in cubic-bezier() on web pages
+
+shader = ""                         # an HLSL file that windows go through, such as "warm.hlsl" beside this file
+plain = false                       # true for windows as Windows draws them, with nothing of all this
+
+# For single programs, by the name of their file. Each can have all of the settings above; what it does not mention is
+# as for all windows.
+
+# [[app]]
+# exe = "WindowsTerminal.exe"
+# opacity = 0.8
+
+# [[app]]
+# exe = "Photoshop.exe"
+# opacity = 1
+# inactive_saturation = 1

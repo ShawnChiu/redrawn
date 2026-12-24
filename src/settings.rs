@@ -358,6 +358,30 @@ mod tests {
         super::parse(text, Path::new("c:/of"), &Args::default())
     }
 
+    /// Every setting there is.
+    const ALL: &str = r##"
+        [look]
+        plain = true
+        radius = 20
+        exponent = 2
+        border = 2.5
+        border_active = ["#010203", "#04050607"]
+        border_inactive = ["#ffffffff", "#00000000"]
+        shadow = false
+        shadow_size = 1
+        shadow_y = 2
+        shadow_opacity = 0.3
+        opacity = 1
+        xray = true
+        blur = 0
+        blur_saturation = 1.5
+        inactive_saturation = 1.0
+        animation = 0
+        opening = 0.5
+        curve = [0, 0.25, 0.5, 1]
+        shader = "some/a.hlsl"
+    "##;
+
     /// Without looks of single programs.
     fn for_all(text: &str) -> Look {
         let looks = parse(text).unwrap();
@@ -369,28 +393,6 @@ mod tests {
     fn a_file_changes_what_it_names() {
         assert_eq!(for_all(""), LOOK);
         assert_eq!(for_all("\u{feff}# Nothing.\r\n[look]\r\n"), LOOK);
-        let text = r##"
-            [look]
-            plain = true
-            radius = 20
-            exponent = 2
-            border = 2.5
-            border_active = ["#010203", "#04050607"]
-            border_inactive = ["#ffffffff", "#00000000"]
-            shadow = false
-            shadow_size = 1
-            shadow_y = 2
-            shadow_opacity = 0.3
-            opacity = 1
-            xray = true
-            blur = 0
-            blur_saturation = 1.5
-            inactive_saturation = 1.0
-            animation = 0
-            opening = 0.5
-            curve = [0, 0.25, 0.5, 1]
-            shader = "some/a.hlsl"
-        "##;
         let (active, inactive) = ([[1, 2, 3, 255], [4, 5, 6, 7]], [[255; 4], [0; 4]]);
         let border = crate::look::Border { active, inactive };
         let wanted = Look {
@@ -415,7 +417,36 @@ mod tests {
             curve: [0.0, 0.25, 0.5, 1.0],
             shader: Some("c:/of/some/a.hlsl".into()),
         };
-        assert_eq!(for_all(text), wanted);
+        assert_eq!(for_all(ALL), wanted);
+    }
+
+    /// It has every setting with its built-in value, but for those that differ for dark and light windows, which are
+    /// commented out, as are the programs.
+    #[test]
+    fn the_example_says_what_is_built_in() {
+        let text = include_str!("../config.example.toml");
+        assert_eq!(for_all(text), LOOK);
+        let is_setting = |line: &str| line.starts_with("[[") || line.contains(" = ");
+        let all = text.lines().map(|line| match line.strip_prefix("# ") {
+            Some(rest) if is_setting(rest) => rest,
+            _ => line,
+        });
+        let all = all.collect::<Vec<_>>().join("\n");
+        let Looks { all: look, apps } = parse(&all).unwrap();
+        let wanted = Look {
+            light: LOOK.dark.clone(),
+            light_opacity: LOOK.dark_opacity,
+            ..LOOK.clone()
+        };
+        assert_eq!(look, wanted);
+        assert_eq!(apps.len(), 2);
+        let settings = |text: &str| {
+            let file = DeTable::parse(text).unwrap();
+            let look = file.get_ref()["look"].get_ref().as_table().unwrap().keys();
+            let names: Vec<_> = look.map(|key| key.get_ref().to_string()).collect();
+            names
+        };
+        assert_eq!(settings(&all), settings(ALL));
     }
 
     #[test]
