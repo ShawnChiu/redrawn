@@ -262,3 +262,19 @@ fn shows_and_hides_one_window_at_a_time() {
     assert_eq!(steps(&mut app, true), [false, false, true]);
     assert_eq!(steps(&mut app, false), [false, false, true]);
 }
+
+#[test]
+fn a_dropped_thumbnail_is_unregistered() {
+    let _alone = alone();
+    let app = app();
+    let window = Test::window(WINDOW_EX_STYLE(0));
+    let id = unsafe { DwmRegisterThumbnail(app.overlay.stage, window.0) }.unwrap();
+    let works = || unsafe { DwmQueryThumbnailSourceSize(id) }.is_ok();
+    assert!(works());
+    drop(draw::Thumbnail(id));
+    let start = Instant::now();
+    while works() {
+        assert!(start.elapsed() < Duration::from_secs(5));
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}

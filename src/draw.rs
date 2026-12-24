@@ -5,6 +5,8 @@ use crate::shadow::{Shadows, WindowShadow};
 use std::cell::RefCell;
 use std::collections::HashSet;
 use std::ffi::c_void;
+use std::sync::LazyLock;
+use std::sync::mpsc::{Sender, channel};
 use windows::System::DispatcherQueueController;
 use windows::UI::Composition::Compositor;
 use windows::Win32::Foundation::*;
@@ -76,8 +78,20 @@ struct Drawn {
 pub struct Thumbnail(pub isize);
 
 impl Drop for Thumbnail {
+    /// On a thread of its own: DWM can take a second for one when it is busy, and with a few of
+    /// them the watchdog would end the program.
     fn drop(&mut self) {
-        let _ = unsafe { DwmUnregisterThumbnail(self.0) };
+        static OLD: LazyLock<Sender<isize>> = LazyLock::new(|| {
+            let (sender, old) = channel();
+            std::thread::spawn(move || {
+                for id in old {
+                    // Fails when the window has closed: DWM has given it up by itself then.
+                    let _ = unsafe { DwmUnregisterThumbnail(id) };
+                }
+            });
+            sender
+        });
+        let _ = OLD.send(self.0);
     }
 }
 
