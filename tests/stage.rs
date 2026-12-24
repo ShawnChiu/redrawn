@@ -216,6 +216,30 @@ fn wait_for_color(camera: &mut Camera, x: i32, y: i32, color: Rgb) {
 }
 
 #[test]
+fn works_at_most_once_a_frame() {
+    let _alone = alone();
+    let red = TestWindow::new(RED, (0, 100, 400, 300));
+    let start = Instant::now();
+    let program = Program::start(&["--seconds", "2"]);
+    let mut moves = 0;
+    while start.elapsed() < Duration::from_millis(1800) {
+        moves += 1;
+        red.place((moves % 1000, 100, 400, 300));
+        pump(Duration::ZERO);
+    }
+    let (_, text) = program.finish();
+    let updates = text
+        .split("updates ")
+        .nth(1)
+        .and_then(|t| t.split(',').next());
+    let updates: i32 = updates.and_then(|n| n.parse().ok()).expect(&text);
+    println!("{moves} moves, {updates} updates");
+    let hertz = refresh_rate();
+    assert!(moves > 6 * hertz, "too few moves to tell: {moves}");
+    assert!(updates < 5 * hertz / 2, "{updates} updates in 2 s");
+}
+
+#[test]
 fn draws_input_method_windows_in_their_real_place() {
     let _alone = alone();
     let (a, b) = ((100, 100, 400, 300), (300, 250, 500, 300));

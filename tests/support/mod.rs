@@ -346,6 +346,15 @@ pub fn is_seen(hwnd: HWND) -> bool {
         && (!is_cloaked(hwnd) || pid_of(hwnd) == std::process::id())
 }
 
+pub fn refresh_rate() -> i32 {
+    unsafe {
+        let screen = GetDC(None);
+        let hertz = GetDeviceCaps(Some(screen), VREFRESH);
+        ReleaseDC(None, screen);
+        hertz
+    }
+}
+
 pub fn pid_of(hwnd: HWND) -> u32 {
     let mut pid = 0;
     unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };

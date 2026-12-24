@@ -14,6 +14,7 @@ use std::cell::RefCell;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::*;
+use windows::Win32::Graphics::DirectComposition::DCompositionWaitForCompositorClock;
 use windows::Win32::System::Threading::*;
 use windows::Win32::UI::Accessibility::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
@@ -94,6 +95,13 @@ fn run(args: Args) -> Result<()> {
             break;
         }
         if app.is_due() {
+            // DWM shows a moved window one frame later than it applies our commit. Only when both
+            // reading and committing happen at the start of a frame do they stay together. It
+            // also keeps us from working more than once a frame.
+            unsafe { DCompositionWaitForCompositorClock(None, 100) };
+            if !app.take_messages() {
+                break;
+            }
             app.update();
         }
     }
