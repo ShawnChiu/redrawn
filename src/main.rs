@@ -4,6 +4,7 @@ mod args;
 mod desktop;
 mod draw;
 mod dress;
+mod events;
 mod fade;
 mod glass;
 mod look;
@@ -16,14 +17,13 @@ mod tree;
 use args::Args;
 use desktop::Dwm;
 use draw::{Painter, Wallpaper};
+use events::{CHANGED, Ears, GONE};
 use overlay::Overlay;
-use std::cell::RefCell;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
+use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::DirectComposition::DCompositionWaitForCompositorClock;
 use windows::Win32::System::Threading::*;
-use windows::Win32::UI::Accessibility::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::*;
@@ -37,18 +37,9 @@ const IDLE: Duration = Duration::from_secs(1);
 const WATCHDOG_TICK: Duration = Duration::from_millis(500);
 const WATCHDOG_TICKS: u32 = 6;
 
-/// Set by the event hooks: the desktop is not as it was last drawn.
-static CHANGED: AtomicBool = AtomicBool::new(true);
-/// Set by the same events, when a window that we draw was hidden or closed.
-static GONE: AtomicBool = AtomicBool::new(false);
 /// Watchdog ticks since the main loop last came round.
 static SILENT: AtomicU32 = AtomicU32::new(0);
 static FAILURES: AtomicU32 = AtomicU32::new(0);
-
-thread_local! {
-    /// The windows on the stage, for the event hooks.
-    static DRAWN: RefCell<Vec<HWND>> = const { RefCell::new(vec![]) };
-}
 
 /// Reports something that failed but does not end the program.
 fn complain(text: &str) {
@@ -94,7 +85,7 @@ fn run(args: Args) -> Result<()> {
         }
         unsafe {
             MsgWaitForMultipleObjectsEx(
-                None,
+                Some(&[GONE.event(), CHANGED.event()]),
                 wait.as_millis() as u32,
                 QS_ALLINPUT,
                 MWMO_INPUTAVAILABLE,
@@ -106,17 +97,16 @@ fn run(args: Args) -> Result<()> {
         if app.dwm.as_mut().is_some_and(|dwm| dwm.restarted()) {
             return Err(Error::new(E_ABORT, "Windows has restarted its compositor"));
         }
+        app.take_off_gone();
         if app.is_due() {
             // DWM shows a moved window one frame later than it applies our commit. Only when both
             // reading and committing happen at the start of a frame do they stay together. It
             // also keeps us from working more than once a frame.
-            // But a window that is gone has to go at once: DWM already shows something else in the
-            // place of its picture, a grey card if it was hidden.
-            if !GONE.load(Relaxed) {
-                wait_for_frame();
-                if !app.take_messages() {
-                    break;
-                }
+            while !wait_for_frame() {
+                app.take_off_gone();
+            }
+            if !app.take_messages() {
+                break;
             }
             app.update();
         }
@@ -125,13 +115,14 @@ fn run(args: Args) -> Result<()> {
     Ok(())
 }
 
-/// Returns at the start of a frame, or after 100 ms without one.
-fn wait_for_frame() {
-    let woken = unsafe { DCompositionWaitForCompositorClock(None, 100) };
+/// True at the start of a frame, or after 100 ms without one. False as soon as a drawn window is gone.
+fn wait_for_frame() -> bool {
+    let woken = unsafe { DCompositionWaitForCompositorClock(Some(&[GONE.event()]), 100) };
     // Fails at once while the display is off. Then nobody sees when we draw, only how often.
-    if woken != WAIT_OBJECT_0.0 && woken != WAIT_TIMEOUT.0 {
+    if woken > WAIT_OBJECT_0.0 + 1 && woken != WAIT_TIMEOUT.0 {
         std::thread::sleep(Duration::from_millis(16));
     }
+    woken != WAIT_OBJECT_0.0
 }
 
 /// Ctrl+Alt+Backspace. Fails when another program or another stage has it.
@@ -162,7 +153,7 @@ fn watchdog() {
 struct App {
     args: Args,
     on: bool,
-    hooks: Vec<HWINEVENTHOOK>,
+    ears: Option<Ears>,
     dwm: Option<Dwm>,
     // Dropped in this order.
     wallpaper: Option<Wallpaper>,
@@ -184,7 +175,7 @@ impl App {
         let painter = new_painter(&overlay, &args)?;
         Ok(Self {
             on: true,
-            hooks: hook(&EVENTS, args.only_pid),
+            ears: Some(Ears::new(args.only_pid)),
             dwm: Dwm::find(),
             wallpaper: None,
             painter: Some(painter),
@@ -218,19 +209,13 @@ impl App {
 
     fn toggle(&mut self) {
         self.on = !self.on;
-        if self.on {
-            self.hooks = hook(&EVENTS, self.args.only_pid);
-        } else {
-            for hook in self.hooks.drain(..) {
-                let _ = unsafe { UnhookWinEvent(hook) };
-            }
-        }
-        CHANGED.store(true, Relaxed);
+        self.ears = self.on.then(|| Ears::new(self.args.only_pid));
+        CHANGED.set();
     }
 
     fn is_due(&self) -> bool {
         let poll = self.last.is_none_or(|t| t.elapsed() >= POLL);
-        CHANGED.load(Relaxed) || (poll && (self.on || !self.overlay.is_off()))
+        CHANGED.is_set() || (poll && (self.on || !self.overlay.is_off()))
     }
 
     fn pause(&self) -> Duration {
@@ -242,11 +227,26 @@ impl App {
         }
     }
 
+    /// A window that is gone has to go at once: DWM already shows something else in the place of its
+    /// picture, a grey card if it was hidden. Nothing else is touched, or it would be ahead of DWM.
+    fn take_off_gone(&mut self) {
+        if !GONE.clear() {
+            return;
+        }
+        let is_gone = |h| !unsafe { IsWindowVisible(h) }.as_bool();
+        if self.wallpaper.as_ref().is_some_and(|w| is_gone(w.progman)) {
+            self.update(); // Steps aside.
+        } else if let Some(painter) = &mut self.painter
+            && let Err(e) = painter.take_off(is_gone)
+        {
+            self.report(e);
+        }
+    }
+
     /// Looks at the desktop and shows it, or steps aside when that is not possible right now:
     /// better the real windows than a wrong picture of them.
     fn update(&mut self) {
-        CHANGED.store(false, Relaxed);
-        GONE.store(false, Relaxed);
+        CHANGED.clear();
         let start = Instant::now();
         self.last = Some(start);
         let waiting = self.retry.is_some_and(|t| t > start);
@@ -269,7 +269,7 @@ impl App {
         }
         match self.overlay.step(ready) {
             Ok(true) => {}
-            Ok(false) => CHANGED.store(true, Relaxed), // The rest in the next frame.
+            Ok(false) => CHANGED.set(), // The rest in the next frame.
             Err(e) => self.report(e),
         }
         if ready {
@@ -312,8 +312,10 @@ impl App {
         let Some(below) = self.overlay.below(&list, only_pid) else {
             return Ok(false);
         };
-        let windows = desktop::to_draw(below, progman, monitor, only_pid, self.args.plain);
-        DRAWN.set(windows.iter().map(|w| w.hwnd).chain([progman]).collect());
+        let mut windows = desktop::to_draw(below, progman, monitor, only_pid, self.args.plain);
+        events::set_drawn(windows.iter().map(|w| w.hwnd).chain([progman]));
+        // Nobody has heard of one that was new and went before that.
+        windows.retain(|w| unsafe { IsWindowVisible(w.hwnd) }.as_bool());
 
         let painter = match &mut self.painter {
             Some(painter) => painter,
@@ -359,55 +361,4 @@ fn new_painter(overlay: &Overlay, args: &Args) -> Result<Painter> {
         args.no_interop,
         glass,
     )
-}
-
-/// The events that can change what has to be drawn. Minimizing and restoring are moves too.
-const EVENTS: [(u32, u32); 4] = [
-    (EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND),
-    (EVENT_OBJECT_DESTROY, EVENT_OBJECT_REORDER),
-    (EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE),
-    (EVENT_OBJECT_CLOAKED, EVENT_OBJECT_UNCLOAKED),
-];
-
-fn hook(ranges: &[(u32, u32)], only_pid: Option<u32>) -> Vec<HWINEVENTHOOK> {
-    let flags = WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS;
-    let pid = only_pid.unwrap_or(0);
-    let mut hooks = vec![];
-    for &(from, to) in ranges {
-        let hook = unsafe { SetWinEventHook(from, to, None, Some(on_event), pid, 0, flags) };
-        if !hook.is_invalid() {
-            hooks.push(hook);
-        }
-    }
-    if hooks.len() < ranges.len() {
-        complain("some events cannot be heard, so the stage follows only four times a second");
-    }
-    hooks
-}
-
-extern "system" fn on_event(
-    _: HWINEVENTHOOK,
-    event: u32,
-    hwnd: HWND,
-    object: i32,
-    child: i32,
-    _: u32,
-    _: u32,
-) {
-    let desktop = unsafe { GetDesktopWindow() };
-    let drawn = DRAWN.with_borrow(|d| d.contains(&hwnd));
-    let relevant = if event == EVENT_OBJECT_REORDER {
-        hwnd == desktop
-    } else {
-        // Most events are about the cursor, about controls inside a window, or about hidden
-        // windows, which programs close all the time. Those cannot change the picture.
-        let visible = || unsafe { IsWindowVisible(hwnd).as_bool() };
-        let top_level = || unsafe { GetAncestor(hwnd, GA_PARENT) } == desktop;
-        object == OBJID_WINDOW.0 && child == 0 && (drawn || (visible() && top_level()))
-    };
-    if relevant {
-        let gone = drawn && matches!(event, EVENT_OBJECT_HIDE | EVENT_OBJECT_DESTROY);
-        GONE.fetch_or(gone, Relaxed);
-        CHANGED.store(true, Relaxed);
-    }
 }

@@ -204,7 +204,9 @@ fn listens_to_everything_that_changes_the_picture() {
         EVENT_OBJECT_CLOAKED,
         EVENT_OBJECT_UNCLOAKED,
     ] {
-        let heard = EVENTS.iter().any(|(a, b)| (*a..=*b).contains(&event));
+        let heard = events::EVENTS
+            .iter()
+            .any(|(a, b)| (*a..=*b).contains(&event));
         assert!(heard, "{event:#x}");
     }
 }
@@ -213,9 +215,9 @@ fn listens_to_everything_that_changes_the_picture() {
 fn says_when_events_cannot_be_heard() {
     let _alone = alone();
     let before = FAILURES.load(Relaxed);
-    assert_eq!(hook(&EVENTS, None).len(), EVENTS.len());
+    assert_eq!(events::hook(&events::EVENTS, None), events::EVENTS.len());
     assert_eq!(FAILURES.load(Relaxed), before);
-    assert_eq!(hook(&[(5, 3)], None).len(), 0);
+    assert_eq!(events::hook(&[(5, 3)], None), 0);
     assert_eq!(FAILURES.load(Relaxed), before + 1);
 }
 

@@ -1,0 +1,144 @@
+//! Hears what happens to windows, on a thread of its own: the main one is deaf while it waits for a frame.
+use crate::complain;
+use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+use std::sync::mpsc::channel;
+use std::sync::{Mutex, OnceLock};
+use std::thread::JoinHandle;
+use windows::Win32::Foundation::*;
+use windows::Win32::System::Threading::*;
+use windows::Win32::UI::Accessibility::*;
+use windows::Win32::UI::WindowsAndMessaging::*;
+
+/// The desktop is not as it was last drawn.
+pub static CHANGED: Signal = Signal::new(true);
+/// A window that we draw was hidden or closed.
+pub static GONE: Signal = Signal::new(false);
+/// The windows on the stage, and the desktop's own.
+static DRAWN: Mutex<Vec<isize>> = Mutex::new(vec![]);
+
+pub fn set_drawn(windows: impl Iterator<Item = HWND>) {
+    *DRAWN.lock().unwrap() = windows.map(|h| h.0 as isize).collect();
+}
+
+/// Can be waited for.
+pub struct Signal {
+    on: AtomicBool,
+    event: OnceLock<usize>,
+}
+
+impl Signal {
+    const fn new(on: bool) -> Self {
+        Self {
+            on: AtomicBool::new(on),
+            event: OnceLock::new(),
+        }
+    }
+
+    pub fn set(&self) {
+        if !self.on.swap(true, SeqCst) {
+            let _ = unsafe { SetEvent(self.event()) };
+        }
+    }
+
+    /// True when it was set.
+    pub fn clear(&self) -> bool {
+        self.on.swap(false, SeqCst)
+    }
+
+    pub fn is_set(&self) -> bool {
+        self.on.load(SeqCst)
+    }
+
+    /// Ends one wait each time the signal is set. May be left over from a signal that was cleared.
+    pub fn event(&self) -> HANDLE {
+        let new = || unsafe { CreateEventW(None, false, false, None) }.expect("an event");
+        HANDLE(*self.event.get_or_init(|| new().0 as usize) as _)
+    }
+}
+
+/// Sets both signals as long as it lives.
+pub struct Ears {
+    id: u32,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Ears {
+    pub fn new(only_pid: Option<u32>) -> Self {
+        let (ready, id) = channel();
+        let thread = std::thread::spawn(move || {
+            let mut message = MSG::default();
+            unsafe {
+                // Nothing can be posted to a thread before it has asked for messages.
+                let _ = PeekMessageW(&mut message, None, 0, 0, PM_NOREMOVE);
+                hook(&EVENTS, only_pid);
+                let _ = ready.send(GetCurrentThreadId());
+                while GetMessageW(&mut message, None, 0, 0).as_bool() {
+                    DispatchMessageW(&message);
+                }
+            }
+            // The hooks end with their thread.
+        });
+        Self {
+            id: id.recv().unwrap_or(0),
+            thread: Some(thread),
+        }
+    }
+}
+
+impl Drop for Ears {
+    fn drop(&mut self) {
+        let _ = unsafe { PostThreadMessageW(self.id, WM_QUIT, WPARAM(0), LPARAM(0)) };
+        let _ = self.thread.take().map(JoinHandle::join);
+    }
+}
+
+/// The events that can change what has to be drawn. Minimizing and restoring are moves too.
+pub const EVENTS: [(u32, u32); 4] = [
+    (EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND),
+    (EVENT_OBJECT_DESTROY, EVENT_OBJECT_REORDER),
+    (EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE),
+    (EVENT_OBJECT_CLOAKED, EVENT_OBJECT_UNCLOAKED),
+];
+
+/// Returns how many of them can be heard.
+pub fn hook(ranges: &[(u32, u32)], only_pid: Option<u32>) -> usize {
+    let flags = WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS;
+    let pid = only_pid.unwrap_or(0);
+    let hook = |&&(from, to): &&(u32, u32)| {
+        let hook = unsafe { SetWinEventHook(from, to, None, Some(on_event), pid, 0, flags) };
+        !hook.is_invalid()
+    };
+    let heard = ranges.iter().filter(hook).count();
+    if heard < ranges.len() {
+        complain("some events cannot be heard, so the stage follows only four times a second");
+    }
+    heard
+}
+
+extern "system" fn on_event(
+    _: HWINEVENTHOOK,
+    event: u32,
+    hwnd: HWND,
+    object: i32,
+    child: i32,
+    _: u32,
+    _: u32,
+) {
+    let desktop = unsafe { GetDesktopWindow() };
+    let drawn = DRAWN.lock().unwrap().contains(&(hwnd.0 as isize));
+    let relevant = if event == EVENT_OBJECT_REORDER {
+        hwnd == desktop
+    } else {
+        // Most events are about the cursor, about controls inside a window, or about hidden
+        // windows, which programs close all the time. Those cannot change the picture.
+        let visible = || unsafe { IsWindowVisible(hwnd).as_bool() };
+        let top_level = || unsafe { GetAncestor(hwnd, GA_PARENT) } == desktop;
+        object == OBJID_WINDOW.0 && child == 0 && (drawn || (visible() && top_level()))
+    };
+    if relevant {
+        CHANGED.set();
+        if drawn && matches!(event, EVENT_OBJECT_HIDE | EVENT_OBJECT_DESTROY) {
+            GONE.set();
+        }
+    }
+}

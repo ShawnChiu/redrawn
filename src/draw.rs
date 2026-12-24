@@ -375,6 +375,21 @@ impl Painter {
         Ok(complete)
     }
 
+    /// Takes windows off the stage and leaves all others as they are.
+    pub fn take_off(&mut self, is_gone: impl Fn(HWND) -> bool) -> Result<()> {
+        let (gone, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.drawn)
+            .into_iter()
+            .partition(|d| is_gone(d.window.hwnd));
+        self.drawn = rest;
+        for drawn in &gone {
+            self.tree.remove(&drawn.outer)?;
+        }
+        if !gone.is_empty() {
+            unsafe { self.dcomp.Commit()? };
+        }
+        Ok(())
+    }
+
     fn has_public(&self, window: &Window) -> bool {
         let picture = unsafe { DwmRegisterThumbnail(self.stage, window.hwnd) };
         picture.map(Thumbnail).is_ok()
