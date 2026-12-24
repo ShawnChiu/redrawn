@@ -62,6 +62,18 @@ impl Settings {
         new
     }
 
+    #[cfg(test)]
+    pub fn of(text: &str) -> Self {
+        let args = Args::default();
+        Self {
+            file: None,
+            stamp: None,
+            looked: None,
+            looks: Box::leak(Box::new(parse(text, Path::new(""), &args).unwrap())),
+            known: RefCell::default(),
+        }
+    }
+
     /// Reads the file if it has changed. If the new one is no good, the last good one stays, and also while there is
     /// none. True when windows are to look different.
     pub fn refresh(&mut self, args: &Args) -> bool {

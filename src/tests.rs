@@ -522,6 +522,24 @@ fn app_with(window: &Test) -> App {
     app
 }
 
+#[test]
+fn pictures_are_taken_only_for_animations() {
+    let _alone = alone();
+    let window = framed();
+    let mut app = app_with(&window);
+    let captured = |app: &App| app.painter.as_ref().unwrap().captured();
+    assert_eq!(captured(&app), 1);
+    for (text, wanted) in [
+        ("[look]\nanimation = 0", 0),
+        ("", 1),
+        ("[look]\nplain = true", 0),
+    ] {
+        app.settings = Settings::of(text);
+        assert!(is_shown(&mut app));
+        assert_eq!(captured(&app), wanted, "{text}");
+    }
+}
+
 fn dress(app: &App) -> Option<&dress::Dress> {
     app.painter.as_ref().unwrap().drawn[0].dress.as_ref()
 }

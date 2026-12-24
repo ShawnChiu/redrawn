@@ -293,6 +293,12 @@ impl Painter {
         self.drawn.iter().filter(|d| d.pane.is_some()).count()
     }
 
+    /// Windows of which pictures are taken for the moment when they go.
+    #[cfg(test)]
+    pub fn captured(&self) -> usize {
+        self.drawn.iter().filter(|d| d.capture.is_some()).count()
+    }
+
     /// Fails when the graphics device is gone.
     pub fn check_device(&self) -> Result<()> {
         unsafe { self.device.GetDeviceRemovedReason() }
