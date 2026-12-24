@@ -30,6 +30,8 @@ pub struct Window {
     pub look: Option<State>,
     /// Has a look, or would have one if it were not maximized, and so glides from place to place.
     pub moves: bool,
+    /// Gone from the desktop. Only a picture that was kept of it is still to be seen, closing.
+    pub kept: bool,
 }
 
 /// The primary monitor.
@@ -234,6 +236,7 @@ fn visible(hwnd: HWND, only_pid: Option<u32>, plain: bool, front: HWND) -> Optio
         shadow,
         look,
         moves: state.is_some(),
+        kept: false,
     })
 }
 

@@ -8,7 +8,7 @@ use std::time::Duration;
 use support::ideal::*;
 use support::*;
 use windows::Win32::Graphics::DirectComposition::DCompositionWaitForCompositorClock;
-use windows::Win32::Graphics::Gdi::UpdateWindow;
+use windows::Win32::Graphics::Gdi::{InvalidateRect, UpdateWindow};
 use windows::Win32::UI::Accessibility::NotifyWinEvent;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -564,6 +564,10 @@ fn a_window_opens_along_the_curve_in_one_frame_after_the_other() {
         camera.expect(&[(&small, (0, 0, 50, 50))]);
         for how in ["new", "restored", "shown"] {
             println!("{way:?} {how}");
+            if how == "restored" {
+                // The new one has to close first.
+                camera.expect(&[(&small, (0, 0, 50, 50))]);
+            }
             let window = match how {
                 "new" => &bare_window(RED, at, FRAMED, NO_STYLE),
                 _ => &old,
@@ -610,7 +614,254 @@ fn a_window_opens_along_the_curve_in_one_frame_after_the_other() {
     }
 }
 
-/// How many updates a program makes in two seconds, while a window jumps so many times.
+/// How visible a closing window is in each frame, if its size and its colour belong to that.
+fn closing(film: &[(f32, Picture)], at: Place) -> Vec<f32> {
+    let middle = (at.0 + at.2 / 2, at.1 + at.3 / 2);
+    let mut all = vec![];
+    for (time, seen) in film {
+        let Some((opacity, place)) = translucent(seen, middle) else {
+            all.push(0.0);
+            continue;
+        };
+        let part = 1.0 - (1.0 - OPENING) * (1.0 - opacity);
+        let inwards = |length: i32| length as f32 * (1.0 - part) / 2.0;
+        let (x, y) = (inwards(at.2), inwards(at.3));
+        let mut wanted = sides(at);
+        for (side, by) in wanted.iter_mut().zip([x, y, -x, -y]) {
+            *side += by;
+        }
+        let far = sides(place).into_iter().zip(wanted);
+        let far = far.map(|(a, b)| (a - b).abs()).fold(0.0, f32::max);
+        let own = [RED.2, RED.1, RED.0].map(|c| c as f32 * opacity);
+        for (x, y) in [(0, 0), (-at.2 / 3, -at.3 / 3), (at.2 / 3, at.3 / 3)] {
+            let (x, y) = (middle.0 + x, middle.1 + y);
+            let pixel = seen.pixels[y as usize * seen.width + x as usize];
+            let mut both = pixel.iter().zip(own);
+            let right = both.all(|(a, b)| (*a as f32 - b).abs() <= 2.0);
+            assert!(right, "{time}: {pixel:?} at {x},{y} instead of {own:?}");
+        }
+        // The edge cannot be found exactly while it is hardly there.
+        assert!(opacity < 0.05 || far <= 2.0, "{time}: {opacity}, {place:?}");
+        all.push(opacity);
+    }
+    all
+}
+
+#[test]
+fn a_window_closes_along_the_curve_in_one_frame_after_the_other() {
+    let _alone = alone();
+    let at = (300, 200, 1000, 600);
+    for (way, busy) in [(ALL[0], false), (ALL[0], true), (ALL[1], false)] {
+        let program = Program::with_motion(way);
+        let mut camera = Camera::on(&program);
+        let _other = busy.then(Restless::start);
+        for how in ["closed", "hidden", "minimized"].repeat(2) {
+            let window = settled(&mut camera, at);
+            // Longer than there is between two pictures of it.
+            pump(ON_THE_WAY);
+            camera.look();
+            match how {
+                "closed" => drop(window),
+                "hidden" => window.show(SW_HIDE),
+                _ => window.show(SW_SHOWMINNOACTIVE),
+            }
+            let seen = closing(&camera.film(ON_THE_WAY), at);
+            println!("{way:?} busy {busy} {how}: {seen:.2?}");
+            assert!(seen.is_sorted_by(|a, b| a >= b));
+            assert_eq!(seen.last(), Some(&0.0));
+            let between = seen.iter().filter(|o| (0.02..0.98).contains(*o));
+            assert!((8..=14).contains(&between.count()));
+            pump(ON_THE_WAY);
+        }
+    }
+}
+
+#[test]
+fn a_window_that_comes_back_opens_from_where_it_is_seen_in_one_frame() {
+    let _alone = alone();
+    let at = (300, 200, 1000, 600);
+    let program = Program::with_motion(ALL[0]);
+    let mut camera = Camera::on(&program);
+    let window = settled(&mut camera, at);
+    for (away, back) in [
+        (SW_HIDE, SW_SHOWNOACTIVATE),
+        (SW_SHOWMINNOACTIVE, SW_SHOWNOACTIVATE),
+    ] {
+        pump(ON_THE_WAY);
+        camera.look();
+        window.show(away);
+        let mut film = camera.film(Duration::from_millis(70));
+        window.show(back);
+        let _ = unsafe { UpdateWindow(window.hwnd) };
+        film.extend(camera.film(ON_THE_WAY));
+        let seen = closing(&film, at);
+        println!("{seen:.2?}");
+        let least = seen.iter().copied().fold(1.0, f32::min);
+        assert!((0.05..0.9).contains(&least), "{least}");
+        // At most what the curve does in two frames.
+        assert!(seen.windows(2).all(|p| (p[0] - p[1]).abs() < 0.4));
+        assert_eq!(seen.last(), Some(&1.0));
+        // It is alive again.
+        for (r, g, b) in [GREEN, RED] {
+            let color = u32::from_le_bytes([r, g, b, 0]) as isize;
+            unsafe { SetWindowLongPtrW(window.hwnd, GWLP_USERDATA, color) };
+            let _ = unsafe { InvalidateRect(Some(window.hwnd), None, false) };
+            wait_for(|| {
+                let now = camera.look().ok_or("no picture arrived")?.at(800, 500);
+                (now == (r, g, b)).then_some(()).ok_or(format!("{now:?}"))
+            });
+        }
+    }
+}
+
+#[test]
+fn a_window_closes_from_where_it_glides() {
+    let _alone = alone();
+    let program = Program::with_motion(ALL[0]);
+    let mut camera = Camera::on(&program);
+    let (a, b) = ((100, 100, 400, 300), (1300, 100, 400, 300));
+    let window = settled(&mut camera, a);
+    pump(ON_THE_WAY);
+    jump(&window, b);
+    let mut film = camera.film(Duration::from_millis(60));
+    window.show(SW_HIDE);
+    film.extend(camera.film(ON_THE_WAY));
+    let middle = |seen: &Picture| {
+        let row = &seen.pixels[250 * seen.width..][..seen.width];
+        let red = |p: &[u8; 4]| p[2] > 20 && p[2] > p[1].saturating_mul(2);
+        let first = row.iter().position(red)?;
+        Some((first + row.iter().rposition(red)?) as i32 / 2)
+    };
+    let seen: Vec<_> = film.iter().filter_map(|(_, p)| middle(p)).collect();
+    println!("{seen:?}");
+    let last = *seen.last().unwrap();
+    assert!((320..1400).contains(&last), "it went on to {last}");
+    let there = seen.iter().filter(|x| (*x - last).abs() <= 2).count();
+    assert!(there > 5, "it did not stay where it was seen");
+    camera.expect(&[]);
+}
+
+/// Between the same windows as before, whatever these do.
+#[test]
+fn a_closing_window_keeps_its_place_in_the_order() {
+    let _alone = alone();
+    let lower = TestWindow::new(GREEN, (300, 200, 300, 600));
+    let gone = bare_window(RED, (400, 300, 600, 400), FRAMED, NO_STYLE);
+    set_look(&gone, false, true);
+    let upper = TestWindow::new(BLUE, (700, 200, 100, 600));
+    let program = Program::with_motion(ALL[0]);
+    let mut camera = Camera::on(&program);
+    pump(ON_THE_WAY * 2);
+    gone.show(SW_HIDE);
+    let (mut over, mut film) = (0, vec![]);
+    for step in 0..20 {
+        upper.place((700, 200 + step, 100, 600));
+        film.extend(camera.film(Duration::from_millis(16)));
+    }
+    for (_, seen) in film {
+        assert_eq!(seen.at(750, 500), BLUE);
+        // The red one lies over the green one, less and less.
+        let (r, g, _) = seen.at(500, 500);
+        over += (r > GREEN.0 + 10 && g > RED.1 + 10) as u32;
+    }
+    assert!(over > 1, "seen over the lower one in {over} frames");
+    camera.expect(&[
+        (&upper, (700, 219, 100, 600)),
+        (&lower, (300, 200, 300, 600)),
+    ]);
+}
+
+#[test]
+fn the_newest_picture_is_seen_closing() {
+    let _alone = alone();
+    let program = Program::with_motion(ALL[0]);
+    let mut camera = Camera::on(&program);
+    let window = settled(&mut camera, (300, 200, 300, 200));
+    // Twice in less time than there is between two pictures, the second time to another size.
+    let at = (300, 200, 1000, 600);
+    window.place((300, 200, 600, 400));
+    pump(Duration::from_millis(40));
+    window.place(at);
+    settle(&mut camera, at);
+    pump(ON_THE_WAY);
+    window.show(SW_HIDE);
+    let seen = closing(&camera.film(ON_THE_WAY), at);
+    assert!(seen.len() > 8 && seen.last() == Some(&0.0), "{seen:?}");
+}
+
+/// DWM's picture of such a window has the invisible borders that one drags, the kept one has not.
+#[test]
+fn the_kept_picture_lies_where_the_live_one_was() {
+    let _alone = alone();
+    let at = (300, 200, 1000, 600);
+    let window = TestWindow::with(RED, at, WS_OVERLAPPEDWINDOW, NO_STYLE);
+    set_look(&window, false, true);
+    let program = Program::with_motion(ALL[0]);
+    let mut camera = Camera::on(&program);
+    pump(ON_THE_WAY * 2);
+    // The sides of the red in the middle row, and those in the middle column.
+    let red = |seen: &Picture| {
+        let is_red = |x: usize, y: usize| {
+            let [b, g, r, a] = seen.pixels[y * seen.width + x];
+            a > 20
+                && r as i32 > 3 * b as i32
+                && r as i32 > 3 * g as i32
+                && r as f32 > 0.7 * a as f32
+        };
+        let row: Vec<_> = (0..seen.width).filter(|&x| is_red(x, 500)).collect();
+        let column: Vec<_> = (0..seen.height).filter(|&y| is_red(800, y)).collect();
+        let ends = |line: &[usize]| Some([*line.first()? as i32, *line.last()? as i32]);
+        Some([ends(&row)?, ends(&column)?])
+    };
+    let before = red(camera.look().unwrap()).unwrap();
+    window.show(SW_HIDE);
+    let film = camera.film(ON_THE_WAY);
+    // One of the first frames, when it has hardly shrunk.
+    let kept = film
+        .iter()
+        .find(|(_, p)| p.pixels[500 * p.width + 800][3] < 250);
+    let kept = red(&kept.unwrap().1).unwrap();
+    println!("{before:?}, then {kept:?}");
+    let far = before.iter().flatten().zip(kept.iter().flatten());
+    assert!(far.into_iter().all(|(a, b)| (a - b).abs() <= 3));
+}
+
+/// Nothing is kept of a window that is only out of sight, or that nobody may have a picture of. One that is hardly there
+/// may have one or not.
+#[test]
+fn not_every_window_closes() {
+    let _alone = alone();
+    let at = (300, 200, 1000, 600);
+    let program = Program::with_motion(ALL[0]);
+    let mut camera = Camera::on(&program);
+    for why in ["parked", "protected", "new"] {
+        let window = bare_window(RED, at, FRAMED, NO_STYLE);
+        set_look(&window, false, true);
+        if why == "protected" {
+            unsafe { SetWindowDisplayAffinity(window.hwnd, WDA_EXCLUDEFROMCAPTURE).unwrap() };
+            pump(ON_THE_WAY * 2);
+        } else if why == "parked" {
+            settle(&mut camera, at);
+            pump(ON_THE_WAY);
+        } else {
+            pump(Duration::from_millis(30));
+        }
+        camera.look();
+        if why == "parked" {
+            window.place((-32768, -32768, 1000, 600));
+        } else {
+            drop(window);
+        }
+        let film = camera.film(ON_THE_WAY);
+        let seen = film.iter().filter_map(|(_, p)| translucent(p, (800, 500)));
+        let seen: Vec<_> = seen.map(|s| s.0).collect();
+        println!("{why}: {seen:?}");
+        assert!(why == "new" || seen.len() <= 2);
+        camera.expect(&[]);
+    }
+}
+
+/// How many updates a program makes in two seconds, while a window jumps so many times, and then goes if it did.
 fn updates(jumps: i32) -> i32 {
     let window = bare_window(RED, (100, 100, 400, 300), FRAMED, NO_STYLE);
     let program = Program::with_motion(&["--seconds", "2"]);
@@ -618,6 +869,9 @@ fn updates(jumps: i32) -> i32 {
     for i in 1..=jumps {
         window.place((100 + 300 * i, 100, 400, 300));
         pump(Duration::from_millis(300));
+    }
+    if jumps > 0 {
+        window.show(SW_HIDE);
     }
     let (_, text) = program.finish();
     let updates = text.split("updates ").nth(1);
@@ -629,10 +883,10 @@ fn updates(jumps: i32) -> i32 {
 fn the_program_rests_when_all_have_arrived() {
     let _alone = alone();
     let (none, two) = (updates(0), updates(2));
-    println!("{none} updates, and {two} with two jumps");
+    println!("{none} updates, and {two} with two jumps and a closing");
     // Four a second for the poll, and a few at the start.
     assert!(none < 25, "{none}");
-    let most = 2.0 * TIME * refresh_rate() as f32 * 1.3;
+    let most = 3.0 * TIME * refresh_rate() as f32 * 1.3;
     assert!((two - none) as f32 <= most, "{two}, but {none} without");
-    assert!(two - none > 5, "{two}, and {none} without");
+    assert!(two - none > 20, "{two}, and {none} without");
 }

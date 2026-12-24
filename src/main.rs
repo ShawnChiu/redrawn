@@ -1,7 +1,6 @@
 //! Covers the desktop with the wallpaper and draws every window on top of it. The real windows
 //! stay where they are, right below, and take all input.
 mod args;
-#[allow(dead_code)] // Only the tests use it so far.
 mod capture;
 mod desktop;
 mod draw;
@@ -340,19 +339,22 @@ impl App {
         let places = windows.iter().map(|w| (w.hwnd, (w.rect, w.frame)));
         events::set_drawn(places.chain([(progman, Default::default())]));
         // Nobody has heard of one that was new and went before that.
-        windows.retain(|w| unsafe { IsWindowVisible(w.hwnd) }.as_bool());
+        windows.retain(|w| desktop::is_there(w.hwnd));
+        let is_gone = |h| !windows.iter().any(|w| w.hwnd == h) && !desktop::is_there(h);
+        painter.take_off(is_gone)?;
         let (now, dragged) = (painter.next_frame(), events::dragged());
         // Public thumbnails cannot be fitted to a size.
         if self.args.no_motion || painter.create_visual.is_none() {
             self.motion = Motion::default();
         } else {
+            painter.add_kept(&mut windows, |h| self.motion.kept(h, now));
             let there = list.iter().filter(|&&h| desktop::is_there(h));
             let there = there.map(|h| h.0 as isize).collect();
             if self.motion.step(&mut windows, there, now, dragged) {
                 CHANGED.set(); // Comes round with every frame.
             }
         }
-        for window in &mut windows {
+        for window in windows.iter_mut().filter(|w| !w.kept) {
             // DWM's picture has the size from before the frame began. If ours were larger than that,
             // there would be nothing in the rest of it.
             let glides = self.motion.glides(window.hwnd, now, dragged);
@@ -401,5 +403,6 @@ fn new_painter(overlay: &Overlay, args: &Args) -> Result<Painter> {
         args.no_147,
         args.no_interop,
         glass,
+        !args.no_motion,
     )
 }

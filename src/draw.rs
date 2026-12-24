@@ -1,4 +1,5 @@
 //! Draws windows into the stage with DWM's live pictures of them.
+use crate::capture::{Capture, Picture};
 use crate::desktop::{self, Window, overlap};
 use crate::dress::{Dress, Dresser};
 use crate::glass::{Glass, Pane};
@@ -10,6 +11,7 @@ use std::collections::HashSet;
 use std::ffi::c_void;
 use std::sync::LazyLock;
 use std::sync::mpsc::{Sender, channel};
+use std::time::Duration;
 use windows::System::DispatcherQueueController;
 use windows::UI::Composition::Compositor;
 use windows::Win32::Foundation::*;
@@ -20,7 +22,7 @@ use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::DirectComposition::*;
 use windows::Win32::Graphics::Dwm::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
-use windows::Win32::Graphics::Dxgi::IDXGIDevice;
+use windows::Win32::Graphics::Dxgi::{IDXGIDevice, IDXGISurface};
 use windows::Win32::System::LibraryLoader::*;
 use windows::Win32::System::Performance::*;
 use windows::Win32::System::WinRT::*;
@@ -35,6 +37,8 @@ const MARK: D2D1_COLOR_F = D2D1_COLOR_F {
     a: 1.0,
 };
 const MARK_WIDTH: i32 = 3;
+/// How old the picture of a window that closes may be.
+const PICTURES: Duration = Duration::from_millis(250);
 
 /// dwmapi ordinal 147, `DwmpCreateSharedThumbnailVisual`.
 pub type CreateVisual = unsafe extern "system" fn(
@@ -66,6 +70,8 @@ pub struct Painter {
     pub dresser: Option<Dresser>,
     /// None when windows are to be opaque. Takes the InteropCompositor and ordinal 147.
     glass: Option<Glass>,
+    /// Whether windows are seen closing, for which a picture of each has to be at hand.
+    closing: bool,
     /// Windows are opaque as long as there is none.
     pub wallpaper: Option<Behind>,
     /// The last try to draw it failed, which is said only once.
@@ -90,6 +96,10 @@ pub struct Drawn {
     pane: Option<Pane>,
     shadow: Option<WindowShadow>,
     edges: Vec<IDCompositionVisual2>,
+    /// For the day when the window goes.
+    capture: Option<Capture>,
+    /// The size of the picture that is shown since then, in the place of DWM's.
+    kept: Option<(i32, i32)>,
 }
 
 /// The wallpaper, below all windows, for what is blurred behind them.
@@ -128,6 +138,7 @@ impl Painter {
         no_147: bool,
         no_interop: bool,
         glass: bool,
+        closing: bool,
     ) -> Result<Self> {
         unsafe {
             let mut device = None;
@@ -182,6 +193,7 @@ impl Painter {
                 refused: None,
                 mark,
                 glass: glass.map(Glass::new),
+                closing: closing && create_visual.is_some(),
                 wallpaper: None,
                 no_wallpaper: false,
                 shadows,
@@ -302,16 +314,6 @@ impl Painter {
     /// Makes the stage show `windows`, given top to bottom. Touches only what differs. False when
     /// one that is there to see cannot be drawn.
     pub fn draw(&mut self, windows: &[Window], monitor: &RECT) -> Result<bool> {
-        let mut settled = false;
-        for dress in self.drawn.iter_mut().filter_map(|d| d.dress.as_mut()) {
-            settled |= dress.settle()?;
-        }
-        if self.drawn.iter().map(|d| &d.window).eq(windows) {
-            if settled {
-                unsafe { self.dcomp.Commit()? };
-            }
-            return Ok(true);
-        }
         if let Some((refused, create)) = self.refused
             && !windows.iter().any(|w| same(w, &refused))
         {
@@ -325,6 +327,16 @@ impl Painter {
             let complete = self.draw(windows, monitor)?;
             unsafe { self.dcomp.WaitForCommitCompletion()? };
             return Ok(complete);
+        }
+        let mut settled = false;
+        for dress in self.drawn.iter_mut().filter_map(|d| d.dress.as_mut()) {
+            settled |= dress.settle()?;
+        }
+        if self.drawn.iter().map(|d| &d.window).eq(windows) {
+            if settled {
+                unsafe { self.dcomp.Commit()? };
+            }
+            return Ok(true);
         }
         let before: Vec<Window> = self.drawn.iter().map(|d| d.window).collect();
         self.failed
@@ -348,13 +360,19 @@ impl Painter {
                     self.insert(&moved, now.get(at))?;
                     now.insert(at, moved);
                 }
-                if now[at].window == *window || self.follow(&mut now[at], window, monitor).is_ok() {
+                let is_back = now[at].kept.is_some() && !window.kept;
+                let done = now[at].window == *window
+                    || (!is_back && self.follow(&mut now[at], window, monitor).is_ok());
+                if done {
                     at += 1;
                     continue;
                 }
-                // Its thumbnail no longer works. A new one may.
+                // Its thumbnail no longer works, or the window is back. A new one may.
                 self.tree.remove(&now[at].outer)?;
                 now.remove(at);
+            }
+            if window.kept {
+                continue; // There is nothing to make a new one of.
             }
             let mut new = self.create(window, monitor);
             let public = new.is_err() && self.create_visual.is_some() && self.has_public(window);
@@ -390,19 +408,82 @@ impl Painter {
         Ok(complete)
     }
 
-    /// Takes windows off the stage and leaves all others as they are.
+    /// Takes windows off the stage and leaves all others as they are. One that is to be seen closing stays,
+    /// as a picture.
     pub fn take_off(&mut self, is_gone: impl Fn(HWND) -> bool) -> Result<()> {
-        let (gone, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.drawn)
-            .into_iter()
-            .partition(|d| is_gone(d.window.hwnd));
-        self.drawn = rest;
-        for drawn in &gone {
-            self.tree.remove(&drawn.outer)?;
+        let mut all = std::mem::take(&mut self.drawn);
+        let mut done = Ok(());
+        all.retain_mut(|drawn| {
+            if drawn.window.kept || !is_gone(drawn.window.hwnd) {
+                return true;
+            }
+            let picture = drawn.capture.as_ref().and_then(Capture::newest);
+            let kept = picture.is_some_and(|p| self.keep(drawn, &p).is_ok());
+            if !kept && let Err(e) = self.tree.remove(&drawn.outer) {
+                done = Err(e);
+            }
+            // At once, for copying a picture for the next one takes its time.
+            if let Err(e) = unsafe { self.dcomp.Commit() } {
+                done = Err(e);
+            }
+            drawn.capture = None;
+            kept
+        });
+        self.drawn = all;
+        done
+    }
+
+    /// Puts a picture of a window in the place of DWM's.
+    fn keep(&self, drawn: &mut Drawn, picture: &Picture) -> Result<()> {
+        let Some(content) = &drawn.content else {
+            return Err(E_NOTIMPL.into());
+        };
+        let (w, h) = picture.size;
+        let (right, bottom) = (w as u32, h as u32);
+        let part = D3D11_BOX {
+            right,
+            bottom,
+            back: 1,
+            ..Default::default()
+        };
+        unsafe {
+            let (format, alpha) = (DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_ALPHA_MODE_PREMULTIPLIED);
+            let surface = self.dcomp.CreateSurface(right, bottom, format, alpha)?;
+            let mut at = POINT::default();
+            let to: IDXGISurface = surface.BeginDraw(None, &mut at)?;
+            let (to, from): (ID3D11Texture2D, _) = (to.cast()?, picture.texture()?);
+            let (x, y) = (at.x as u32, at.y as u32);
+            let context = self.device.GetImmediateContext()?;
+            context.CopySubresourceRegion(&to, 0, x, y, 0, &from, 0, Some(&part));
+            surface.EndDraw()?;
+            let visual = self.dcomp.CreateVisual()?;
+            visual.SetContent(&surface)?;
+            // It has nothing of what is outside the frame.
+            let RECT { left, top, .. } = inside(&drawn.window);
+            visual.SetOffsetX2(left as f32)?;
+            visual.SetOffsetY2(top as f32)?;
+            content.RemoveAllVisuals()?;
+            content.AddVisual(&visual, true, None)?;
         }
-        if !gone.is_empty() {
-            unsafe { self.dcomp.Commit()? };
+        drawn.window.kept = true;
+        drawn.kept = Some(picture.size);
+        stretch(drawn)
+    }
+
+    /// Adds the windows that are closing, each above the one that was below it. `kept` says what is to
+    /// be drawn of a window, if anything.
+    pub fn add_kept(&self, windows: &mut Vec<Window>, kept: impl Fn(HWND) -> Option<Window>) {
+        for (i, drawn) in self.drawn.iter().enumerate().rev() {
+            let is_back = || windows.iter().any(|w| same(w, &drawn.window));
+            if !drawn.window.kept || is_back() {
+                continue;
+            }
+            if let Some(window) = kept(drawn.window.hwnd) {
+                let place = |below: &Drawn| windows.iter().position(|w| same(w, &below.window));
+                let at = self.drawn[i + 1..].iter().find_map(place);
+                windows.insert(at.unwrap_or(windows.len()), window);
+            }
         }
-        Ok(())
     }
 
     /// Makes the pictures of windows smaller that have become so, and leaves all others as they are. One
@@ -410,15 +491,18 @@ impl Painter {
     pub fn shrink(&mut self, monitor: &RECT, glides: impl Fn(HWND) -> bool) -> Result<()> {
         let mut all = std::mem::take(&mut self.drawn);
         let mut changed = false;
-        let done = all.iter_mut().try_for_each(|drawn| {
-            let mut window = drawn.window;
-            let place = desktop::rect_and_frame(window.hwnd);
-            if place.is_some_and(|place| window.limit(place, glides(window.hwnd))) {
-                changed = true;
-                self.follow(drawn, &window, monitor)?;
-            }
-            Ok(())
-        });
+        let done = all
+            .iter_mut()
+            .filter(|d| !d.window.kept)
+            .try_for_each(|drawn| {
+                let mut window = drawn.window;
+                let place = desktop::rect_and_frame(window.hwnd);
+                if place.is_some_and(|place| window.limit(place, glides(window.hwnd))) {
+                    changed = true;
+                    self.follow(drawn, &window, monitor)?;
+                }
+                Ok(())
+            });
         self.drawn = all;
         if changed {
             unsafe { self.dcomp.Commit()? };
@@ -439,6 +523,7 @@ impl Painter {
         let before = std::mem::replace(&mut drawn.window, *window);
         if let (Some(_), Some(picture)) = (self.create_visual, &drawn.picture)
             && reach(&before) != reach(window)
+            && !window.kept
         {
             let properties = picture_properties(reach(window));
             unsafe { DwmUpdateThumbnailProperties(picture.0, &properties)? };
@@ -496,6 +581,9 @@ impl Painter {
                 pane: None,
                 shadow: None,
                 edges,
+                capture: (self.closing && window.moves)
+                    .then(|| Capture::new(&self.device, window.hwnd, PICTURES)),
+                kept: None,
             };
             self.arrange(&mut drawn, monitor)?;
             Ok(drawn)
@@ -641,7 +729,7 @@ impl Painter {
             // Cut already.
             return unsafe { content.SetClip(None::<&IDCompositionClip>) };
         }
-        cut_to_frame(content, &drawn.window)
+        cut_to_frame(content, drawn)
     }
 
     /// Public thumbnails lie in the order in which they were registered. Registers all again
@@ -717,7 +805,8 @@ fn stretch(drawn: &Drawn) -> Result<()> {
         inside(shown) / inside(real)
     };
     let (w, h) = size(&drawn.window.frame);
-    let (across, down) = (part(w, drawn.window.size.0), part(h, drawn.window.size.1));
+    let real = drawn.kept.unwrap_or(drawn.window.size);
+    let (across, down) = (part(w, real.0), part(h, real.1));
     let RECT { left, top, .. } = inside(&drawn.window);
     let (left, top) = (left as f32 + edge, top as f32 + edge);
     // Where that begins: at the origin of what cuts it, or where it is without that.
@@ -734,13 +823,14 @@ fn stretch(drawn: &Drawn) -> Result<()> {
 }
 
 /// `content` is DWM's picture, still in the size of the real window.
-fn cut_to_frame(content: &IDCompositionVisual, window: &Window) -> Result<()> {
-    let RECT { left, top, .. } = inside(window);
+fn cut_to_frame(content: &IDCompositionVisual, drawn: &Drawn) -> Result<()> {
+    let RECT { left, top, .. } = inside(&drawn.window);
+    let (w, h) = drawn.kept.unwrap_or(drawn.window.size);
     let clip = D2D_RECT_F {
         left: left as f32,
         top: top as f32,
-        right: (left + window.size.0) as f32,
-        bottom: (top + window.size.1) as f32,
+        right: (left + w) as f32,
+        bottom: (top + h) as f32,
     };
     unsafe { content.SetClip2(&clip) }
 }
@@ -776,7 +866,7 @@ fn unshade(drawn: &mut Drawn) -> Result<()> {
     }
     match &drawn.content {
         // While it glides, what DWM has outside its frame would show.
-        Some(content) if drawn.window.moves => cut_to_frame(content, &drawn.window),
+        Some(content) if drawn.window.moves => cut_to_frame(content, drawn),
         Some(content) => unsafe { content.SetClip(None::<&IDCompositionClip>) },
         None => Ok(()),
     }
