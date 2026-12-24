@@ -647,3 +647,67 @@ fn a_new_window_starts_without_a_change_of_colour() {
     let right = |(_, colour): &(f32, f32)| (colour - INACTIVE_COLOUR).abs() < 0.02;
     assert!(seen.iter().all(right), "{seen:.3?}");
 }
+
+/// How many frames showed something else than the window or what lies behind it, while one went away
+/// so many times. DWM puts a card in the place of a hidden window's picture. While the display is off
+/// it draws so few frames that this hardly ever sees one.
+fn wrong_frames(way: &[&str], hide: bool, times: u32) -> u32 {
+    let (w, h) = screen();
+    let _behind = TestWindow::new(GREEN, (0, 0, w - 1, h));
+    let program = Program::with_looks(way);
+    let mut camera = Camera::on(&program);
+    let mut wrong = 0;
+    for i in 0..times {
+        let window = bare_window(RED, AT, FRAMED, NO_STYLE);
+        set_look(&window, false, true);
+        // In the card, in the rest of the window, and in its shadow. Neither look nor colour is
+        // still changing when it goes.
+        let points = [(450, 250), (650, 450), (500, 503)];
+        let mut before = None;
+        wait_for(|| {
+            let seen = camera.look().ok_or("no picture arrived")?;
+            let now = points.map(|(x, y)| seen.at(x, y));
+            let same = before.replace(now) == Some(now);
+            let drawn = now[..2] == [RED; 2] && now[2] != GREEN;
+            (same && drawn).then_some(()).ok_or(format!("{now:?}"))
+        });
+        // At any moment between two frames, which are 200 ms apart while the display is off.
+        let start = Instant::now() + Duration::from_micros((i as u64 * 76_700) % 200_000);
+        let mut window = Some(window);
+        let mut gone = false;
+        while !gone {
+            if start.elapsed() > Duration::from_secs(5) {
+                let seen = camera.look().unwrap();
+                panic!("the window stays, {:?}", points.map(|(x, y)| seen.at(x, y)));
+            }
+            if window.is_some() && Instant::now() > start {
+                if hide {
+                    window.as_ref().unwrap().show(SW_HIDE);
+                } else {
+                    window = None;
+                }
+            }
+            while let Some(seen) = camera.next() {
+                let now = points.map(|(x, y)| seen.at(x, y));
+                gone = now == [GREEN; 3];
+                if Some(now) != before && !gone {
+                    wrong += 1;
+                    println!("  {i}: {now:?}");
+                }
+            }
+            pump(Duration::from_millis(1));
+        }
+    }
+    wrong
+}
+
+#[test]
+fn a_window_goes_in_one_frame() {
+    let _alone = alone();
+    for (way, _) in WAYS {
+        for hide in [true, false] {
+            println!("with {way:?}, hidden {hide}");
+            assert_eq!(wrong_frames(way, hide, 20), 0);
+        }
+    }
+}

@@ -37,6 +37,8 @@ const WATCHDOG_TICKS: u32 = 6;
 
 /// Set by the event hooks: the desktop is not as it was last drawn.
 static CHANGED: AtomicBool = AtomicBool::new(true);
+/// Set by the same events, when a window that we draw was hidden or closed.
+static GONE: AtomicBool = AtomicBool::new(false);
 /// Watchdog ticks since the main loop last came round.
 static SILENT: AtomicU32 = AtomicU32::new(0);
 static FAILURES: AtomicU32 = AtomicU32::new(0);
@@ -106,9 +108,13 @@ fn run(args: Args) -> Result<()> {
             // DWM shows a moved window one frame later than it applies our commit. Only when both
             // reading and committing happen at the start of a frame do they stay together. It
             // also keeps us from working more than once a frame.
-            wait_for_frame();
-            if !app.take_messages() {
-                break;
+            // But a window that is gone has to go at once: DWM already shows something else in the
+            // place of its picture, a grey card if it was hidden.
+            if !GONE.load(Relaxed) {
+                wait_for_frame();
+                if !app.take_messages() {
+                    break;
+                }
             }
             app.update();
         }
@@ -238,6 +244,7 @@ impl App {
     /// better the real windows than a wrong picture of them.
     fn update(&mut self) {
         CHANGED.store(false, Relaxed);
+        GONE.store(false, Relaxed);
         let start = Instant::now();
         self.last = Some(start);
         let waiting = self.retry.is_some_and(|t| t > start);
@@ -372,6 +379,7 @@ extern "system" fn on_event(
     _: u32,
 ) {
     let desktop = unsafe { GetDesktopWindow() };
+    let drawn = DRAWN.with_borrow(|d| d.contains(&hwnd));
     let relevant = if event == EVENT_OBJECT_REORDER {
         hwnd == desktop
     } else {
@@ -379,11 +387,11 @@ extern "system" fn on_event(
         // windows, which programs close all the time. Those cannot change the picture.
         let visible = || unsafe { IsWindowVisible(hwnd).as_bool() };
         let top_level = || unsafe { GetAncestor(hwnd, GA_PARENT) } == desktop;
-        object == OBJID_WINDOW.0
-            && child == 0
-            && (DRAWN.with_borrow(|d| d.contains(&hwnd)) || (visible() && top_level()))
+        object == OBJID_WINDOW.0 && child == 0 && (drawn || (visible() && top_level()))
     };
     if relevant {
+        let gone = drawn && matches!(event, EVENT_OBJECT_HIDE | EVENT_OBJECT_DESTROY);
+        GONE.fetch_or(gone, Relaxed);
         CHANGED.store(true, Relaxed);
     }
 }

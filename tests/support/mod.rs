@@ -596,12 +596,23 @@ impl Camera {
             newest = Some(frame);
         }
         if let Some(frame) = newest {
-            self.last = Some(self.read(&frame).unwrap());
-            // In units of 100 ns.
-            let time = frame.SystemRelativeTime().unwrap().Duration;
-            self.time = Duration::from_nanos(time as u64 * 100);
+            self.take(&frame);
         }
         self.last.as_ref()
+    }
+
+    /// The next picture, if there is one, without leaving any out.
+    pub fn next(&mut self) -> Option<&Picture> {
+        let frame = self.pool.TryGetNextFrame().ok()?;
+        self.take(&frame);
+        self.last.as_ref()
+    }
+
+    fn take(&mut self, frame: &Direct3D11CaptureFrame) {
+        self.last = Some(self.read(frame).unwrap());
+        // In units of 100 ns.
+        let time = frame.SystemRelativeTime().unwrap().Duration;
+        self.time = Duration::from_nanos(time as u64 * 100);
     }
 
     fn read(&self, frame: &Direct3D11CaptureFrame) -> Result<Picture> {
