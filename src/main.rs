@@ -3,6 +3,7 @@
 mod args;
 mod desktop;
 mod draw;
+mod dress;
 mod look;
 mod overlay;
 mod shadow;

@@ -402,3 +402,40 @@ fn only_what_goes_with_the_window_in_front_is_active() {
     }
     assert!(active(window.0, false));
 }
+
+/// With looks, while this window is not active.
+fn app_with(window: &Test) -> App {
+    let mut app = app();
+    app.args.plain = false;
+    activate(window, false);
+    assert!(is_shown(&mut app));
+    app
+}
+
+fn dress(app: &App) -> Option<&dress::Dress> {
+    app.painter.as_ref().unwrap().drawn[0].dress.as_ref()
+}
+
+#[test]
+fn a_window_is_drawn_without_a_look_that_fails() {
+    let _alone = alone();
+    let window = framed();
+    let mut app = app_with(&window);
+    assert!(dress(&app).is_some());
+    let paths = &mut app
+        .painter
+        .as_mut()
+        .unwrap()
+        .dresser
+        .as_mut()
+        .unwrap()
+        .paths;
+    // Nothing of one compositor can be used in the tree of another.
+    paths.as_mut().unwrap().0 = windows::UI::Composition::Compositor::new().unwrap();
+    let before = FAILURES.load(Relaxed);
+    activate(&window, true);
+    assert!(is_shown(&mut app));
+    assert_eq!(drawn(&app), 1);
+    assert!(dress(&app).is_none());
+    assert_eq!(FAILURES.load(Relaxed), before + 1);
+}

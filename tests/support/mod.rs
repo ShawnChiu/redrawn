@@ -175,6 +175,16 @@ impl TestWindow {
         unsafe { SetWindowPos(self.hwnd, None, x, y, w, h, flags).unwrap() };
     }
 
+    /// Maximizing a window in the usual way would give it the focus.
+    pub fn set_style(&self, style: WINDOW_STYLE) {
+        let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED;
+        let style = style | WS_VISIBLE;
+        unsafe {
+            SetWindowLongPtrW(self.hwnd, GWL_STYLE, style.0 as isize);
+            SetWindowPos(self.hwnd, None, 0, 0, 0, 0, flags).unwrap();
+        }
+    }
+
     /// Cuts it to left, top, right and bottom, or makes it whole again.
     pub fn set_region(&self, to: Option<Place>) {
         unsafe {
@@ -206,6 +216,11 @@ const PAINTER: PCWSTR = w!("painter");
 
 unsafe extern "system" fn bare(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     if message == WM_NCCALCSIZE && w.0 != 0 {
+        return LRESULT(0);
+    }
+    if message == WM_GETMINMAXINFO {
+        // It may be as small as a test likes.
+        unsafe { (*(l.0 as *mut MINMAXINFO)).ptMinTrackSize = POINT::default() };
         return LRESULT(0);
     }
     unsafe {
@@ -246,7 +261,7 @@ pub fn restack(hwnd: HWND, below: HWND) {
     unsafe { SetWindowPos(hwnd, Some(below), 0, 0, 0, 0, flags).unwrap() };
 }
 
-fn dark(c: Rgb) -> Rgb {
+pub fn dark(c: Rgb) -> Rgb {
     (c.0 / 2, c.1 / 2, c.2 / 2)
 }
 
@@ -685,7 +700,7 @@ pub fn difference(seen: &Picture, ideal: &Picture) -> std::result::Result<(), St
 }
 
 /// With DESKTOP_STAGE_PICTURES set to a folder, every checked picture is kept there as a BMP.
-fn save(picture: &Picture) {
+pub fn save(picture: &Picture) {
     let Some(folder) = std::env::var_os("DESKTOP_STAGE_PICTURES") else {
         return;
     };

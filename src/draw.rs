@@ -1,5 +1,6 @@
 //! Draws windows into the stage with DWM's live pictures of them.
 use crate::desktop::{Window, overlap};
+use crate::dress::{Dress, Dresser};
 use crate::overlay::size;
 use crate::shadow::{Shadows, WindowShadow};
 use std::cell::RefCell;
@@ -58,20 +59,24 @@ pub struct Painter {
     mark: Option<IDCompositionSurface>,
     /// None without the InteropCompositor or ordinal 147: windows then stay as DWM pictures them.
     shadows: Option<Shadows>,
+    /// None without ordinal 147.
+    pub dresser: Option<Dresser>,
     /// Top to bottom.
-    drawn: Vec<Drawn>,
+    pub drawn: Vec<Drawn>,
     /// Those that cannot be drawn, to say so only once.
     failed: HashSet<isize>,
     _target: IDCompositionTarget,
 }
 
-struct Drawn {
+pub struct Drawn {
     window: Window,
     /// None only while a public thumbnail is still to be registered.
     picture: Option<Thumbnail>,
     visual: IDCompositionVisual3,
     /// The picture in it, when that is a visual.
     content: Option<IDCompositionVisual>,
+    /// The look of a program window. Holds the picture then.
+    pub dress: Option<Dress>,
     shadow: Option<WindowShadow>,
     edges: Vec<IDCompositionVisual2>,
 }
@@ -114,18 +119,18 @@ impl Painter {
             )?;
             let device = device.unwrap();
             let d2d: ID2D1Factory1 = D2D1CreateFactory(D2D1_FACTORY_TYPE_MULTI_THREADED, None)?;
-            let d2d = d2d.CreateDevice(&device.cast::<IDXGIDevice>()?)?;
+            let drawing = d2d.CreateDevice(&device.cast::<IDXGIDevice>()?)?;
 
             let mut interop = Err(Error::empty());
             if !no_interop {
-                interop = dispatcher_queue().and_then(|_| interop_compositor(&d2d));
+                interop = dispatcher_queue().and_then(|_| interop_compositor(&drawing));
                 if let Err(e) = &interop {
                     eprintln!("no InteropCompositor, using DirectComposition: {e}");
                 }
             }
             let dcomp = match interop {
                 Ok(device) => device,
-                Err(_) => DCompositionCreateDevice3(&d2d)?,
+                Err(_) => DCompositionCreateDevice3(&drawing)?,
             };
             let create_visual = if no_147 { None } else { ordinal_147() };
             if create_visual.is_none() && !no_147 {
@@ -135,6 +140,7 @@ impl Painter {
             // Only the InteropCompositor's device is a `Compositor` as well.
             let shadows = (create_visual.is_some() && dcomp.cast::<Compositor>().is_ok())
                 .then(|| Shadows::new(dcomp.clone()));
+            let dresser = create_visual.map(|_| Dresser::new(dcomp.clone(), d2d));
 
             let target = dcomp.CreateTargetForHwnd(stage, true)?;
             let (root, floor) = (dcomp.CreateVisual()?, dcomp.CreateVisual()?);
@@ -152,6 +158,7 @@ impl Painter {
                 floor,
                 mark,
                 shadows,
+                dresser,
                 drawn: vec![],
                 failed: HashSet::new(),
                 _target: target,
@@ -329,6 +336,7 @@ impl Painter {
                 picture,
                 visual: visual.cast()?,
                 content,
+                dress: None,
                 shadow: None,
                 edges,
             };
@@ -366,47 +374,67 @@ impl Painter {
         {
             self.arrange_public(picture, &drawn.window, monitor)?;
         }
-        // A window is better drawn without our shadow than not at all.
+        // A window is better drawn without a part of its look than not at all.
         if let Err(e) = self.dress(drawn) {
-            if self.failed.insert(drawn.window.hwnd.0 as isize) {
-                crate::complain(&format!("cannot draw a shadow: {e}"));
-            }
+            self.lacks(drawn, "look", &e);
             undress(drawn)?;
+        }
+        if let Err(e) = self.shade(drawn) {
+            self.lacks(drawn, "shadow", &e);
+            unshade(drawn)?;
         }
         Ok(())
     }
 
+    fn lacks(&mut self, drawn: &Drawn, part: &str, e: &Error) {
+        if self.failed.insert(drawn.window.hwnd.0 as isize) {
+            crate::complain(&format!("cannot draw a {part}: {e}"));
+        }
+    }
+
+    /// Gives a program window its look, or takes it away again.
+    fn dress(&mut self, drawn: &mut Drawn) -> Result<()> {
+        let (Some(dresser), Some(content)) = (&self.dresser, &drawn.content) else {
+            return Ok(());
+        };
+        let Some(state) = drawn.window.look else {
+            return undress(drawn);
+        };
+        let dress = match &mut drawn.dress {
+            Some(dress) => dress,
+            none => {
+                let new = none.insert(dresser.dress()?);
+                unsafe {
+                    drawn.visual.AddVisual(new.shape.outer(), true, content)?;
+                    drawn.visual.RemoveVisual(content)?;
+                    new.shape.inner().AddVisual(content, true, None)?;
+                }
+                new
+            }
+        };
+        dresser.fit(dress, content, inside(&drawn.window), state)
+    }
+
     /// Puts our shadow under a window that is to have one and cuts its picture to the frame, or
     /// takes both away again.
-    fn dress(&mut self, drawn: &mut Drawn) -> Result<()> {
+    fn shade(&mut self, drawn: &mut Drawn) -> Result<()> {
         let (Some(shadows), Some(content)) = (&mut self.shadows, &drawn.content) else {
             return Ok(());
         };
-        let Window {
-            rect,
-            frame,
-            shadow: kind,
-            ..
-        } = drawn.window;
-        let Some(kind) = kind else {
-            return undress(drawn);
+        let Some(kind) = drawn.window.shadow else {
+            return unshade(drawn);
         };
         let shadow = match &mut drawn.shadow {
             Some(shadow) => shadow,
             none => {
                 let new = shadows.shadow(kind)?;
-                unsafe { drawn.visual.AddVisual(&new.visual, false, content)? };
+                let picture = drawn.dress.as_ref().map_or(content, |d| d.shape.outer());
+                unsafe { drawn.visual.AddVisual(&new.visual, false, picture)? };
                 none.insert(new)
             }
         };
         shadows.dress(shadow, kind)?;
-        // The frame as seen from the window's top left corner.
-        let inside = RECT {
-            left: frame.left - rect.left,
-            top: frame.top - rect.top,
-            right: frame.right - rect.left,
-            bottom: frame.bottom - rect.top,
-        };
+        let inside = inside(&drawn.window);
         shadow.place(inside)?;
         let clip = D2D_RECT_F {
             left: inside.left as f32,
@@ -466,8 +494,33 @@ impl Painter {
     }
 }
 
-/// Leaves a window as DWM pictures it: whole, and without a shadow of ours.
+/// The frame as seen from the window's top left corner.
+fn inside(Window { rect, frame, .. }: &Window) -> RECT {
+    RECT {
+        left: frame.left - rect.left,
+        top: frame.top - rect.top,
+        right: frame.right - rect.left,
+        bottom: frame.bottom - rect.top,
+    }
+}
+
+/// Puts DWM's picture back in the place of the look.
 fn undress(drawn: &mut Drawn) -> Result<()> {
+    if let (Some(dress), Some(content)) = (drawn.dress.take(), &drawn.content) {
+        let (outer, inner) = (dress.shape.outer(), dress.shape.inner());
+        unsafe {
+            let _ = inner.RemoveVisual(content);
+            drawn.visual.AddVisual(content, true, outer)?;
+            drawn.visual.RemoveVisual(outer)?;
+            content.SetOffsetX2(0.0)?;
+            content.SetOffsetY2(0.0)?;
+        }
+    }
+    Ok(())
+}
+
+/// Leaves a window as DWM pictures it: whole, and without a shadow of ours.
+fn unshade(drawn: &mut Drawn) -> Result<()> {
     if let Some(old) = drawn.shadow.take() {
         unsafe { drawn.visual.RemoveVisual(&old.visual)? };
     }
