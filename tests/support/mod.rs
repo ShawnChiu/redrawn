@@ -1,6 +1,8 @@
 //! Cloaked windows to draw, the program to draw them, and a camera to look at the result.
 //! Nothing here is ever visible on the screen, takes focus or looks at another program's window.
 #![allow(dead_code)] // Each test binary uses a part of it.
+pub mod ideal;
+
 use std::ffi::c_void;
 use std::io::Read;
 use std::os::windows::process::CommandExt;
