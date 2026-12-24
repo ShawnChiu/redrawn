@@ -4,7 +4,6 @@ use crate::capture::{Capture, Picture};
 use crate::desktop::{self, Window, overlap};
 use crate::dress::{Dress, Dresser};
 use crate::events::CHANGED;
-use crate::fade::eased;
 use crate::glass::{Glass, Pane};
 use crate::look::Look;
 use crate::overlay::size;
@@ -546,7 +545,7 @@ impl Painter {
                 self.shaders.end(&drawn.window);
                 drawn.window.kept = true;
                 drawn.kept = Some(drawn.window.size);
-                self.closing
+                self.closing && drawn.window.moves
             } else {
                 self.keep(drawn).is_ok()
             };
@@ -626,8 +625,8 @@ impl Painter {
     }
 
     fn opacity(&self, old: &Old, look: &Look) -> f32 {
-        let time = (self.next_frame() - old.begin) as f32 / look.animation;
-        1.0 - eased(look.curve, (time - HOLD).max(0.0) / (1.0 - HOLD))
+        let time = (self.next_frame() - old.begin) as f32 - HOLD * look.animation;
+        1.0 - look.done(time.max(0.0) / (1.0 - HOLD))
     }
 
     /// Puts the last picture of a window in the place of DWM's.
@@ -792,6 +791,12 @@ impl Painter {
         if before.output != window.output && !window.kept {
             self.renew(drawn, before.size)?;
         }
+        if before.moves != window.moves {
+            self.capture(drawn);
+            if !window.moves {
+                clear_below(drawn)?;
+            }
+        }
         self.arrange(drawn, monitor)
     }
 
@@ -904,17 +909,27 @@ impl Painter {
                 pane: None,
                 shadow: None,
                 edges,
-                capture: (self.closing && window.moves && way == Way::Dwm).then(|| {
-                    let alpha = desktop::only_composes(window.hwnd);
-                    Capture::new(&self.device, window.hwnd, PICTURES, alpha, || ())
-                }),
+                capture: None,
                 below: None,
                 kept: None,
                 old: None,
                 output,
             };
+            self.capture(&mut drawn);
             self.arrange(&mut drawn, monitor)?;
             Ok(drawn)
+        }
+    }
+
+    /// Has pictures taken of a window for as long as it is to be seen closing.
+    fn capture(&self, drawn: &mut Drawn) {
+        let wanted = self.closing && drawn.window.moves && drawn.way() == Way::Dwm;
+        if !wanted {
+            drawn.capture = None;
+        } else if drawn.capture.is_none() {
+            let hwnd = drawn.window.hwnd;
+            let alpha = desktop::only_composes(hwnd);
+            drawn.capture = Some(Capture::new(&self.device, hwnd, PICTURES, alpha, || ()));
         }
     }
 
@@ -1023,6 +1038,9 @@ impl Painter {
         else {
             return unglaze(drawn);
         };
+        if state.opacity() >= 1.0 {
+            return unglaze(drawn);
+        }
         let kind = |w: &Behind| (w.progman, w.place, w.number());
         let own = drawn.pane.as_ref().and_then(|p| p.wallpaper.as_ref());
         if own.is_some_and(|own| kind(own) != kind(wallpaper)) {
@@ -1253,7 +1271,9 @@ fn unshade(drawn: &mut Drawn) -> Result<()> {
     }
     match &drawn.content {
         // While it glides, what DWM has outside its frame would show.
-        Some(content) if drawn.window.moves => cut_to_frame(content, drawn),
+        Some(content) if drawn.window.moves && drawn.dress.is_none() => {
+            cut_to_frame(content, drawn)
+        }
         Some(content) => unsafe { content.SetClip(None::<&IDCompositionClip>) },
         None => Ok(()),
     }

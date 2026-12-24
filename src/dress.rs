@@ -1,7 +1,7 @@
 //! What the look puts around DWM's picture of a window: corners cut along a superellipse, a
 //! border along the same curve, and less colour while it is not active.
 use crate::fade::Fade;
-use crate::look::{Color, LOOK, Look, State};
+use crate::look::{Color, Look, State};
 use crate::overlay::size;
 use crate::shadow::{covered, upload};
 use std::collections::HashMap;
@@ -113,10 +113,16 @@ impl Dresser {
         radius: f32,
         state: State,
     ) -> Result<()> {
+        if state.look.border == 0.0 {
+            for piece in dress.sides.iter().chain(&dress.corners) {
+                unsafe { piece.SetContent(None)? };
+            }
+            return Ok(());
+        }
         let wide = state.border();
         let (w, h, radius) = fitting(w.max(1.0), h.max(1.0), radius);
         // Whole pixels. In a window too small for four whole corners each gets half of it.
-        let corner = radius.ceil();
+        let corner = radius.ceil().max(wide);
         let (x, y) = (corner.min((w / 2.0).floor()), corner.min((h / 2.0).floor()));
         let colors = state.colors();
         let shades = self.border(colors)?;
@@ -182,7 +188,7 @@ impl Dresser {
         if !self.corners.contains_key(&kind) {
             let [radius, exponent] = [kind.radius, kind.exponent].map(f32::from_bits);
             let wide = kind.wide as f32;
-            let across = 2 * radius.ceil() as usize;
+            let across = 2 * radius.ceil().max(wide) as usize;
             let pixel = |i: usize| {
                 let into = |at: usize| at.min(across - 1 - at) as f32;
                 let (x, y) = (into(i % across), into(i / across));
@@ -237,11 +243,7 @@ impl Dresser {
     }
 
     fn cut(&self) -> Result<Cut> {
-        let count = if self.paths.is_some() {
-            1
-        } else {
-            LOOK.ellipses.len()
-        };
+        let count = if self.paths.is_some() { 1 } else { 3 };
         let mut nested: Vec<IDCompositionVisual> = vec![];
         for _ in 0..count {
             unsafe {
@@ -275,7 +277,7 @@ impl Dresser {
             return cut.outer().cast::<Visual>()?.SetClip(&clip);
         }
         let (w, h, radius) = fitting(w, h, radius);
-        for (visual, (x, y)) in cut.0.iter().zip(look.ellipses) {
+        for (visual, (x, y)) in cut.0.iter().zip(look.ellipses()) {
             let (x, y) = (x * radius, y * radius);
             unsafe {
                 let clip = self.dcomp.CreateRectangleClip()?;

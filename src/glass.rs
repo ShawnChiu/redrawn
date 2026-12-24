@@ -20,8 +20,8 @@ const BEHIND: &str = "behind";
 
 pub struct Glass {
     compositor: Compositor,
-    /// Made for this DPI.
-    effect: Option<(u32, CompositionEffectFactory)>,
+    /// With the blur, in pixels, and the saturation that each is for.
+    effects: Vec<([f32; 2], CompositionEffectFactory)>,
 }
 
 /// The glass of one window.
@@ -31,7 +31,8 @@ pub struct Pane {
     visual: Visual,
     /// What is in the layer: a picture of the wallpaper for this window alone.
     pub wallpaper: Option<Behind>,
-    dpi: u32,
+    /// Those of its effect.
+    kind: Option<[f32; 2]>,
     /// The frame, the part of it on the screen, and the state that it was made for.
     fitted: Option<(RECT, RECT, State)>,
 }
@@ -40,7 +41,7 @@ impl Glass {
     pub fn new(compositor: Compositor) -> Self {
         Self {
             compositor,
-            effect: None,
+            effects: vec![],
         }
     }
 
@@ -61,7 +62,7 @@ impl Glass {
         Ok(Pane {
             visual,
             wallpaper,
-            dpi: 0,
+            kind: None,
             fitted: None,
         })
     }
@@ -79,8 +80,11 @@ impl Glass {
         if pane.fitted == Some((frame, seen, state)) {
             return Ok(());
         }
-        if pane.dpi != state.dpi {
-            let brush = self.brush(state)?;
+        let look = state.look;
+        // Direct2D knows no wider blur.
+        let kind = [(look.blur * state.scale()).min(250.0), look.saturation];
+        if pane.kind != Some(kind) {
+            let brush = self.brush(kind)?;
             if pane.wallpaper.is_some() {
                 // It gives the brush what is in it.
                 pane.visual.cast::<LayerVisual>()?.SetEffect(&brush)?;
@@ -89,7 +93,7 @@ impl Glass {
                 brush.SetSourceParameter(&BEHIND.into(), &behind)?;
                 pane.visual.cast::<SpriteVisual>()?.SetBrush(&brush)?;
             }
-            pane.dpi = state.dpi;
+            pane.kind = Some(kind);
         }
         // Beyond the screen there is nothing to be seen, which would show in the blur. And it
         // may not be larger than the window in order to see more: DWM does not draw it again
@@ -102,13 +106,8 @@ impl Glass {
         let (w, h) = size(&frame);
         // Only below the picture: the border lies on what is really behind the window.
         let edge = state.border();
-        let radius = state.look.radius * state.scale() - edge;
-        let clip = dresser.clip(
-            w as f32 - 2.0 * edge,
-            h as f32 - 2.0 * edge,
-            radius,
-            state.look,
-        )?;
+        let radius = look.radius * state.scale() - edge;
+        let clip = dresser.clip(w as f32 - 2.0 * edge, h as f32 - 2.0 * edge, radius, look)?;
         clip.SetOffset(Vector2::new(
             frame.left as f32 + edge - left,
             frame.top as f32 + edge - top,
@@ -118,16 +117,15 @@ impl Glass {
         Ok(())
     }
 
-    fn brush(&mut self, state: State) -> Result<CompositionEffectBrush> {
-        let factory = match &self.effect {
-            Some((dpi, factory)) if *dpi == state.dpi => factory,
-            _ => {
-                let effect = effect(state.look.blur * state.scale(), state.look.saturation)?;
-                let factory = self.compositor.CreateEffectFactory(&effect)?;
-                &self.effect.insert((state.dpi, factory)).1
-            }
-        };
-        factory.CreateBrush()
+    fn brush(&mut self, kind: [f32; 2]) -> Result<CompositionEffectBrush> {
+        if let Some((_, factory)) = self.effects.iter().find(|(of, _)| *of == kind) {
+            return factory.CreateBrush();
+        }
+        let effect = effect(kind[0], kind[1])?;
+        let factory = self.compositor.CreateEffectFactory(&effect)?;
+        let brush = factory.CreateBrush();
+        self.effects.push((kind, factory));
+        brush
     }
 }
 

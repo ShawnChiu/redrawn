@@ -1,7 +1,6 @@
 //! Where windows are shown: a window that jumps to another place or size is seen gliding there, a new one opens, and
 //! one that goes closes.
 use crate::desktop::Window;
-use crate::fade::eased;
 use crate::look::Look;
 use crate::overlay::size;
 use std::collections::{HashMap, HashSet};
@@ -164,8 +163,7 @@ impl Track {
 
     /// How much is done of what began then.
     fn done(&self, begin: f64, now: f64) -> f32 {
-        let look = self.window.numbers();
-        eased(look.curve, (now - begin) as f32 / look.animation)
+        self.window.numbers().done((now - begin) as f32)
     }
 }
 

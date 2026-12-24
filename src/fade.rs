@@ -34,7 +34,7 @@ impl Fade {
             to,
             begin: 0,
         };
-        if !state.active {
+        if to < 1.0 {
             unsafe { fade.effect(dcomp, picture)?.SetSaturation2(to)? };
         }
         Ok(fade)
@@ -54,6 +54,11 @@ impl Fade {
         let now = now()?;
         let from = self.at(now);
         let (long, curve) = (state.look.animation, state.look.curve);
+        self.look = state.look;
+        (self.from, self.to, self.begin) = (from, to, now);
+        if long == 0.0 {
+            return unsafe { self.effect(dcomp, picture)?.SetSaturation2(to) };
+        }
         unsafe {
             let change = dcomp.CreateAnimation()?;
             change.SetAbsoluteBeginTime(now)?;
@@ -63,6 +68,8 @@ impl Fade {
                 // The cubic through both ends with the right slope at each.
                 let part = t1 - t0;
                 let rise = (y1 - y0) / part;
+                // Where the curve is upright, it would swing.
+                let [slope0, slope1] = [slope0, slope1].map(|slope| slope.min(3.0 * rise));
                 let square = (3.0 * rise - 2.0 * slope0 - slope1) / part;
                 let cube = (slope0 + slope1 - 2.0 * rise) / (part * part);
                 let all = to - from;
@@ -75,11 +82,8 @@ impl Fade {
                 )?;
             }
             change.End(long as f64, to)?;
-            self.effect(dcomp, picture)?.SetSaturation(&change)?;
+            self.effect(dcomp, picture)?.SetSaturation(&change)
         }
-        self.look = state.look;
-        (self.from, self.to, self.begin) = (from, to, now);
-        Ok(())
     }
 
     /// Takes the effect off once all of the colour is back. True when it did.
@@ -115,8 +119,7 @@ impl Fade {
     }
 
     fn at(&self, time: i64) -> f32 {
-        let t = seconds(self.begin, time) / self.look.animation;
-        self.from + (self.to - self.from) * eased(self.look.curve, t)
+        self.from + (self.to - self.from) * self.look.done(seconds(self.begin, time))
     }
 }
 
@@ -154,9 +157,6 @@ fn knot(points: [f32; 4], piece: usize) -> (f32, f32, f32) {
 
 /// How much of the change is done after this part of the time.
 pub fn eased(points: [f32; 4], t: f32) -> f32 {
-    if t >= 1.0 {
-        return 1.0;
-    }
     let (mut low, mut high) = (0.0, 1.0);
     for _ in 0..20 {
         let middle = (low + high) / 2.0;
@@ -198,7 +198,7 @@ mod tests {
 
     #[test]
     fn follows_the_curve() {
-        let eased = |t| eased(LOOK.curve, t);
+        let eased = |t: f32| LOOK.done(t * LOOK.animation);
         // Points of cubic-bezier(0.17, 0, 0.11, 1), calculated elsewhere.
         for (t, y) in [
             (0.1, 0.1481),

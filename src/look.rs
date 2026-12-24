@@ -1,5 +1,6 @@
 //! The look that program windows are drawn with. All of its numbers are here and nowhere else.
 
+use crate::fade::eased;
 use std::hash::{Hash, Hasher};
 
 /// Lengths are in DIPs.
@@ -9,16 +10,14 @@ pub struct Look {
     pub radius: f32,
     /// Of the superellipse that a corner is part of. 2 is a circle; more is squarer.
     pub exponent: f32,
-    /// The radii of three elliptical corners, as parts of `radius`, whose overlap is at most 0.2 %
-    /// of it off that superellipse: for want of the InteropCompositor. Fitted to the exponent.
-    pub ellipses: [(f32, f32); 3],
-    /// How wide the border is. Rounded to whole pixels, and at least one.
+    /// How wide the border is. Rounded to whole pixels, and at least one, but for 0: then nothing is drawn in its place.
     pub border: f32,
     /// The border's colour for dark and for light windows.
     pub dark: Border,
     pub light: Border,
     /// Of a blurred copy of the active window's shape in black, lying below all but the picture: the standard deviation
     /// of its blur, how far down it is, and how dark. Those of other windows are about half as large and half as far down.
+    pub shadow: bool,
     pub shadow_size: f32,
     pub shadow_y: f32,
     pub shadow_opacity: f32,
@@ -49,6 +48,25 @@ impl Hash for Look {
     fn hash<H: Hasher>(&self, _: &mut H) {}
 }
 
+impl Look {
+    /// For other corners than the built-in ones, those of a circle have to do.
+    pub fn ellipses(&self) -> [(f32, f32); 3] {
+        if self.exponent == LOOK.exponent {
+            ELLIPSES
+        } else {
+            [(1.0, 1.0), (0.0, 0.0), (0.0, 0.0)]
+        }
+    }
+
+    /// How much of a change is done after this many seconds.
+    pub fn done(&self, after: f32) -> f32 {
+        if after >= self.animation {
+            return 1.0;
+        }
+        eased(self.curve, after / self.animation)
+    }
+}
+
 /// Red, green, blue and opacity.
 pub type Color = [u8; 4];
 
@@ -59,10 +77,13 @@ pub struct Border {
     pub inactive: [Color; 2],
 }
 
+/// The radii of three elliptical corners, as parts of a corner's radius, whose overlap is at most 0.2 % of it off the
+/// superellipse of the built-in look: for want of the InteropCompositor.
+const ELLIPSES: [(f32, f32); 3] = [(0.6469, 0.8984), (0.8984, 0.6469), (0.7984, 0.7984)];
+
 pub static LOOK: Look = Look {
     radius: 13.0,
     exponent: 2.618,
-    ellipses: [(0.6469, 0.8984), (0.8984, 0.6469), (0.7984, 0.7984)],
     border: 1.0,
     dark: Border {
         active: [[255, 255, 255, 0x25], [255, 255, 255, 0x0e]],
@@ -72,6 +93,7 @@ pub static LOOK: Look = Look {
         active: [[0, 0, 0, 0x33], [0, 0, 0, 0x1a]],
         inactive: [[0, 0, 0, 0x14], [0, 0, 0, 0x08]],
     },
+    shadow: true,
     shadow_size: 11.3,
     shadow_y: 3.3,
     shadow_opacity: 0.62,
@@ -123,7 +145,10 @@ impl State {
 
     /// In pixels. Never less than DWM's line, whose place it takes.
     pub fn border(&self) -> f32 {
-        let wide = (self.look.border * self.scale()).round().max(1.0);
+        let wide = match self.look.border {
+            0.0 => 0.0,
+            border => (border * self.scale()).round().max(1.0),
+        };
         wide.max(self.line as f32)
     }
 }
@@ -141,7 +166,7 @@ mod tests {
             let wanted = (sin.powf(n) + cos.powf(n)).powf(-1.0 / n);
             let is_inside = |far: f32| {
                 let (x, y) = (1.0 - far * cos, 1.0 - far * sin);
-                let mut all = LOOK.ellipses.iter();
+                let mut all = ELLIPSES.iter();
                 let into = |at: f32, radius: f32| (1.0 - at / radius).max(0.0).powi(2);
                 x > 0.0
                     && y > 0.0

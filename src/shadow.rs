@@ -61,8 +61,9 @@ impl Shadow {
             x: 0.0,
             y: look.shadow_y * down,
         };
-        // From here on inwards, a side no longer feels the corner.
-        let inset = look.radius + 3.0 * layer.sigma + layer.y;
+        // From here on inwards, a side no longer feels the corner, nor that of the hole.
+        let corner = look.radius.max(state.border() / state.scale());
+        let inset = (corner + 3.0 * layer.sigma + layer.y).max(1.0);
         Shadow {
             color: [0; 3],
             radius: look.radius,

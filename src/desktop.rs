@@ -29,9 +29,9 @@ pub struct Window {
     pub shadow: Option<Kind>,
     /// Of a window that is to have a look of our own.
     pub look: Option<State>,
-    /// Has a look, or would have one if it were not maximized, and so glides from place to place.
+    /// Has a look, or would have one if it were not maximized, and so glides from place to place, if that is wanted.
     pub moves: bool,
-    /// Of all those.
+    /// Of every window with such a look.
     pub state: Option<State>,
     /// The number of what came out of its shader, which is shown instead of DWM's picture. 0 if there is nothing.
     pub output: u32,
@@ -229,7 +229,7 @@ fn visible(hwnd: HWND, only_pid: Option<u32>, plain: bool, front: HWND) -> Optio
     };
     let look = state.filter(|_| !unsafe { IsZoomed(hwnd) }.as_bool());
     let shadow = match look {
-        Some(state) => Some(Kind::Look(state)),
+        Some(state) => state.look.shadow.then_some(Kind::Look(state)),
         None => shadow(hwnd).map(Kind::Dwm),
     };
     let alpha = constant_alpha(hwnd);
@@ -245,7 +245,7 @@ fn visible(hwnd: HWND, only_pid: Option<u32>, plain: bool, front: HWND) -> Optio
         alpha,
         shadow,
         look,
-        moves: state.is_some(),
+        moves: state.is_some_and(|state| state.look.animation > 0.0),
         state,
         output: 0,
         kept: false,
