@@ -33,13 +33,24 @@ pub fn monitor() -> Result<RECT> {
 }
 
 /// The desktop's own window, which shows the wallpaper. Gone while Explorer restarts.
-pub fn progman() -> Option<HWND> {
-    let found = unsafe { FindWindowW(w!("Progman"), None) }.ok()?;
+pub fn progman(only_pid: Option<u32>) -> Option<HWND> {
+    // A test may bring its own, so that it never has to look at the user's.
+    let own = only_pid.and_then(|pid| find(&format!("DesktopStageTestWallpaper{pid}")));
+    let found = own.or_else(|| find("Progman"))?;
     unsafe { IsWindowVisible(found) }.as_bool().then_some(found)
 }
 
-/// All top-level windows, top to bottom, except that the hidden IME windows come last.
+fn find(class: &str) -> Option<HWND> {
+    unsafe { FindWindowW(&HSTRING::from(class), None) }.ok()
+}
+
+/// All top-level windows, top to bottom.
 pub fn top_level() -> Vec<HWND> {
+    enumerated()
+}
+
+/// Always complete, but windows that belong to an input method come last, whatever their place.
+fn enumerated() -> Vec<HWND> {
     unsafe extern "system" fn each(hwnd: HWND, list: LPARAM) -> BOOL {
         unsafe { (*(list.0 as *mut Vec<HWND>)).push(hwnd) };
         TRUE
@@ -53,7 +64,7 @@ pub fn ex_style(hwnd: HWND) -> WINDOW_EX_STYLE {
     WINDOW_EX_STYLE(unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) } as u32)
 }
 
-fn process(hwnd: HWND) -> u32 {
+pub fn process(hwnd: HWND) -> u32 {
     let mut pid = 0;
     unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
     pid
@@ -92,15 +103,29 @@ pub fn to_draw(below: &[HWND], progman: HWND, monitor: RECT, only_pid: Option<u3
     list
 }
 
-fn visible(hwnd: HWND, monitor: RECT, only_pid: Option<u32>) -> Option<Window> {
+/// Is it there for the user to see? With `only_pid`, that process's cloaked windows count too.
+pub fn is_showing(hwnd: HWND, only_pid: Option<u32>) -> bool {
     if !unsafe { IsWindowVisible(hwnd).as_bool() && !IsIconic(hwnd).as_bool() } {
-        return None;
+        return false;
     }
     if only_pid.is_some_and(|only| only != process(hwnd)) {
-        return None;
+        return false;
     }
-    let cloaked: u32 = dwm_attribute(hwnd, DWMWA_CLOAKED)?;
-    if cloaked != 0 && !(only_pid.is_some() && cloaked == DWM_CLOAKED_APP) {
+    dwm_attribute(hwnd, DWMWA_CLOAKED).is_some_and(|cloaked| counts(cloaked, only_pid))
+}
+
+/// `DWMWA_CLOAKED` says who hides a window: the program itself, the shell, or its owner.
+pub fn counts(cloaked: u32, only_pid: Option<u32>) -> bool {
+    cloaked == 0 || (cloaked == DWM_CLOAKED_APP && only_pid.is_some())
+}
+
+/// Does its place among the topmost windows matter? In a test, both the user's and its own do.
+pub fn matters(hwnd: HWND, only_pid: Option<u32>) -> bool {
+    is_showing(hwnd, None) || (only_pid.is_some() && is_showing(hwnd, only_pid))
+}
+
+fn visible(hwnd: HWND, monitor: RECT, only_pid: Option<u32>) -> Option<Window> {
+    if !is_showing(hwnd, only_pid) {
         return None;
     }
     let frame: RECT = dwm_attribute(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS)?;
@@ -139,29 +164,37 @@ fn constant_alpha(hwnd: HWND) -> u8 {
 }
 
 /// Does the window in front cover the whole monitor, as games and full-screen videos do?
-pub fn full_screen(progman: HWND, monitor: RECT) -> bool {
-    let hwnd = unsafe { GetForegroundWindow() };
-    // The desktop itself, the task view and the like cover everything as well.
-    if hwnd.is_invalid() || process(hwnd) == process(progman) {
-        return false;
-    }
-    let Some(frame) = dwm_attribute(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS) else {
+pub fn full_screen(list: &[HWND], progman: HWND, monitor: &RECT, only_pid: Option<u32>) -> bool {
+    let front = match only_pid {
+        // A test may not take the focus; its uppermost window stands for the one that has it.
+        Some(_) => list
+            .iter()
+            .copied()
+            .find(|&h| h != progman && is_showing(h, only_pid)),
+        // The desktop itself, the task view and the like cover everything as well.
+        None => Some(unsafe { GetForegroundWindow() }).filter(|&h| process(h) != process(progman)),
+    };
+    let Some(front) = front.filter(|h| !h.is_invalid()) else {
         return false;
     };
-    let style = WINDOW_STYLE(unsafe { GetWindowLongPtrW(hwnd, GWL_STYLE) } as u32);
-    is_full_screen(&frame, style, &monitor)
+    let Some(frame) = dwm_attribute(front, DWMWA_EXTENDED_FRAME_BOUNDS) else {
+        return false;
+    };
+    let style = WINDOW_STYLE(unsafe { GetWindowLongPtrW(front, GWL_STYLE) } as u32);
+    is_full_screen(&frame, style, is_topmost(front), monitor)
 }
 
 /// A maximized window may cover everything too when the taskbar hides itself, but it still has a
-/// frame to restore it to. Programs take that frame off when they go full screen.
-fn is_full_screen(frame: &RECT, style: WINDOW_STYLE, monitor: &RECT) -> bool {
+/// frame to restore it to. Programs take that frame off when they go full screen. Topmost ones
+/// are launchers and screenshot tools, and lie above the stage anyway.
+fn is_full_screen(frame: &RECT, style: WINDOW_STYLE, topmost: bool, monitor: &RECT) -> bool {
     let covers = frame.left <= monitor.left
         && frame.top <= monitor.top
         && frame.right >= monitor.right
         && frame.bottom >= monitor.bottom;
     let framed = style.contains(WS_CAPTION) || style.contains(WS_THICKFRAME);
     let usable = style.contains(WS_VISIBLE) && !style.contains(WS_MINIMIZE);
-    covers && usable && !(style.contains(WS_MAXIMIZE) && framed)
+    covers && usable && !topmost && !(style.contains(WS_MAXIMIZE) && framed)
 }
 
 #[cfg(test)]
@@ -183,7 +216,7 @@ mod tests {
             right,
             bottom,
         };
-        is_full_screen(&frame, style | WS_VISIBLE, &MONITOR)
+        is_full_screen(&frame, style | WS_VISIBLE, false, &MONITOR)
     }
 
     #[test]
@@ -218,6 +251,13 @@ mod tests {
     #[test]
     fn a_minimized_window_is_not() {
         assert!(!decide((0, 0, 1920, 1080), WS_POPUP | WS_MINIMIZE));
+    }
+
+    #[test]
+    fn a_topmost_window_is_not() {
+        let style = WS_POPUP | WS_VISIBLE;
+        assert!(is_full_screen(&MONITOR, style, false, &MONITOR));
+        assert!(!is_full_screen(&MONITOR, style, true, &MONITOR));
     }
 
     #[test]

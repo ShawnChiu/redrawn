@@ -6,7 +6,7 @@ pub struct Args {
     pub seconds: Option<Duration>,
     /// Outline every drawn window, to tell the stage from the real thing.
     pub mark: bool,
-    /// Never show the two windows and take no hotkey.
+    /// For tests: never show the two windows, only note when it would be done. Take no hotkey.
     pub cloak: bool,
     /// Draw only this process's windows, also those it cloaked itself.
     pub only_pid: Option<u32>,

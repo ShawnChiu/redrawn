@@ -1,9 +1,9 @@
 //! Draws windows into the stage with DWM's live pictures of them.
 use crate::desktop::Window;
 use crate::overlay::size;
-use std::collections::HashMap;
+use std::cell::RefCell;
+use std::collections::HashSet;
 use std::ffi::c_void;
-use std::time::{Duration, Instant};
 use windows::System::DispatcherQueueController;
 use windows::UI::Composition::Compositor;
 use windows::Win32::Foundation::*;
@@ -17,11 +17,10 @@ use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::Win32::Graphics::Dxgi::IDXGIDevice;
 use windows::Win32::System::LibraryLoader::*;
 use windows::Win32::System::WinRT::*;
-use windows::Win32::UI::WindowsAndMessaging::IsWindow;
+use windows::Win32::UI::WindowsAndMessaging::IsWindowVisible;
 use windows::core::*;
 use windows_numerics::Matrix3x2;
 
-const RETRY: Duration = Duration::from_secs(2);
 const MARK: D2D1_COLOR_F = D2D1_COLOR_F {
     r: 1.0,
     g: 0.0,
@@ -31,7 +30,7 @@ const MARK: D2D1_COLOR_F = D2D1_COLOR_F {
 const MARK_WIDTH: i32 = 3;
 
 /// dwmapi ordinal 147, `DwmpCreateSharedThumbnailVisual`.
-type CreateVisual = unsafe extern "system" fn(
+pub type CreateVisual = unsafe extern "system" fn(
     HWND,
     HWND,
     u32,
@@ -44,20 +43,19 @@ type CreateVisual = unsafe extern "system" fn(
 const DWM_TNP_ENABLE3D: u32 = 0x4000000;
 
 pub struct Painter {
-    stage: HWND,
+    pub stage: HWND,
     device: ID3D11Device,
     dcomp: IDCompositionDesktopDevice,
-    create_visual: Option<CreateVisual>,
+    pub create_visual: Option<CreateVisual>,
     root: IDCompositionVisual2,
     /// Empty and below all others, so that every window has a neighbour to be put above.
     floor: IDCompositionVisual2,
     mark: Option<IDCompositionSurface>,
     /// Top to bottom.
     drawn: Vec<Drawn>,
-    failed: HashMap<isize, Instant>,
-    pub failures: u32,
+    /// Those that cannot be drawn, to say so only once.
+    failed: HashSet<isize>,
     _target: IDCompositionTarget,
-    _queue: Option<DispatcherQueueController>,
 }
 
 struct Drawn {
@@ -96,13 +94,9 @@ impl Painter {
             let d2d: ID2D1Factory1 = D2D1CreateFactory(D2D1_FACTORY_TYPE_MULTI_THREADED, None)?;
             let d2d = d2d.CreateDevice(&device.cast::<IDXGIDevice>()?)?;
 
-            let mut queue = None;
             let mut interop = Err(Error::empty());
             if !no_interop {
-                interop = dispatcher_queue().and_then(|q| {
-                    queue = Some(q);
-                    interop_compositor(&d2d)
-                });
+                interop = dispatcher_queue().and_then(|_| interop_compositor(&d2d));
                 if let Err(e) = &interop {
                     eprintln!("no InteropCompositor, using DirectComposition: {e}");
                 }
@@ -131,10 +125,8 @@ impl Painter {
                 floor,
                 mark,
                 drawn: vec![],
-                failed: HashMap::new(),
-                failures: 0,
+                failed: HashSet::new(),
                 _target: target,
-                _queue: queue,
             })
         }
     }
@@ -148,14 +140,15 @@ impl Painter {
         unsafe { self.device.GetDeviceRemovedReason() }
     }
 
-    /// Makes the stage show `windows`, given top to bottom. Touches only what differs.
-    pub fn draw(&mut self, windows: &[Window], monitor: &RECT) -> Result<()> {
+    /// Makes the stage show `windows`, given top to bottom. Touches only what differs. False when
+    /// one that is there to see cannot be drawn.
+    pub fn draw(&mut self, windows: &[Window], monitor: &RECT) -> Result<bool> {
         if self.drawn.iter().map(|d| &d.window).eq(windows) {
-            return Ok(());
+            return Ok(true);
         }
         let before: Vec<Window> = self.drawn.iter().map(|d| d.window).collect();
         self.failed
-            .retain(|&id, _| windows.iter().any(|w| w.hwnd.0 as isize == id));
+            .retain(|&id| windows.iter().any(|w| w.hwnd.0 as isize == id));
 
         let (mut now, gone): (Vec<_>, Vec<_>) = std::mem::take(&mut self.drawn)
             .into_iter()
@@ -165,63 +158,59 @@ impl Painter {
         }
         // From the top, because raising one window is the most common change of order: only
         // that one is then out of place.
+        let mut complete = true;
         let mut at = 0;
         for window in windows {
-            match now[at..].iter().position(|d| same(&d.window, window)) {
-                Some(0) => {}
-                Some(further) => {
+            if let Some(further) = now[at..].iter().position(|d| same(&d.window, window)) {
+                if further > 0 {
                     let moved = now.remove(at + further);
                     unsafe { self.root.RemoveVisual(&moved.visual)? };
                     self.insert(&moved, now.get(at))?;
                     now.insert(at, moved);
                 }
-                None => {
-                    let Some(new) = self.try_create(window, monitor) else {
-                        continue;
-                    };
-                    self.insert(&new, now.get(at))?;
-                    now.insert(at, new);
+                if now[at].window == *window || self.follow(&mut now[at], window, monitor).is_ok() {
+                    at += 1;
+                    continue;
                 }
-            }
-            if now[at].window != *window
-                && let Err(e) = self.follow(&mut now[at], window, monitor)
-            {
-                self.report(window, &e);
+                // Its thumbnail no longer works. A new one may.
                 unsafe { self.root.RemoveVisual(&now[at].visual)? };
                 now.remove(at);
-                continue;
             }
-            at += 1;
+            match self.create(window, monitor) {
+                Ok(new) => {
+                    self.insert(&new, now.get(at))?;
+                    now.insert(at, new);
+                    at += 1;
+                }
+                Err(e) if self.create_visual.is_some() && self.has_public(window) => {
+                    eprintln!("dwmapi ordinal 147 fails, using public thumbnails: {e}");
+                    self.create_visual = None;
+                    for drawn in &now {
+                        unsafe { self.root.RemoveVisual(&drawn.visual)? };
+                    }
+                    // `now` keeps the old pictures until the new ones are there.
+                    return self.draw(windows, monitor);
+                }
+                Err(e) => complete &= !self.report(window, &e),
+            }
         }
         if self.create_visual.is_none() {
-            self.restack(&mut now, &before, monitor);
+            complete &= self.restack(&mut now, &before, monitor);
         }
         self.drawn = now;
-        unsafe { self.dcomp.Commit() }
+        unsafe { self.dcomp.Commit()? };
+        Ok(complete)
+    }
+
+    fn has_public(&self, window: &Window) -> bool {
+        let picture = unsafe { DwmRegisterThumbnail(self.stage, window.hwnd) };
+        picture.map(Thumbnail).is_ok()
     }
 
     fn insert(&self, new: &Drawn, below: Option<&Drawn>) -> Result<()> {
         let floor: &IDCompositionVisual = &self.floor;
         let below = below.map_or(floor, |b| &b.visual);
         unsafe { self.root.AddVisual(&new.visual, true, below) }
-    }
-
-    /// A window that cannot be drawn is left out and tried again later.
-    fn try_create(&mut self, window: &Window, monitor: &RECT) -> Option<Drawn> {
-        let id = window.hwnd.0 as isize;
-        if self.failed.get(&id).is_some_and(|t| t.elapsed() < RETRY) {
-            return None;
-        }
-        match self.create(window, monitor) {
-            Ok(drawn) => {
-                self.failed.remove(&id);
-                Some(drawn)
-            }
-            Err(e) => {
-                self.report(window, &e);
-                None
-            }
-        }
     }
 
     fn follow(&self, drawn: &mut Drawn, window: &Window, monitor: &RECT) -> Result<()> {
@@ -235,15 +224,16 @@ impl Painter {
         self.arrange(drawn, monitor)
     }
 
-    fn report(&mut self, window: &Window, e: &Error) {
-        if !unsafe { IsWindow(Some(window.hwnd)) }.as_bool() {
-            return; // It closed in the meantime, which is no failure.
+    /// False when the window has closed in the meantime, which is no failure.
+    fn report(&mut self, window: &Window, e: &Error) -> bool {
+        if !unsafe { IsWindowVisible(window.hwnd) }.as_bool() {
+            return false;
         }
         let id = window.hwnd.0 as isize;
-        if self.failed.insert(id, Instant::now()).is_none() {
-            self.failures += 1;
-            eprintln!("cannot draw window {id:#x}: {e}");
+        if self.failed.insert(id) {
+            crate::complain(&format!("cannot draw window {id:#x}: {e}"));
         }
+        true
     }
 
     fn create(&self, window: &Window, monitor: &RECT) -> Result<Drawn> {
@@ -327,13 +317,14 @@ impl Painter {
     }
 
     /// Public thumbnails lie in the order in which they were registered. Registers all again
-    /// from the lowest one that is out of place.
-    fn restack(&mut self, now: &mut Vec<Drawn>, before: &[Window], monitor: &RECT) {
+    /// from the lowest one that is out of place. False when one cannot be drawn.
+    fn restack(&mut self, now: &mut Vec<Drawn>, before: &[Window], monitor: &RECT) -> bool {
         let in_place = now.iter().rev().zip(before.iter().rev());
         let in_place = in_place.take_while(|(d, b)| same(&d.window, b)).count();
         let out_of_place = now.len() - in_place;
         // Unregistered only when the new ones are there, so that nothing flashes.
         let mut old = vec![];
+        let mut complete = true;
         for at in (0..out_of_place).rev() {
             let window = now[at].window;
             let new = unsafe { DwmRegisterThumbnail(self.stage, window.hwnd) }.map(Thumbnail);
@@ -341,12 +332,13 @@ impl Painter {
             match new {
                 Ok(new) => old.push(now[at].picture.replace(new)),
                 Err(e) => {
-                    self.report(&window, &e);
+                    complete &= !self.report(&window, &e);
                     let failed = now.remove(at);
                     let _ = unsafe { self.root.RemoveVisual(&failed.visual) };
                 }
             }
         }
+        complete
     }
 
     fn arrange_public(&self, picture: &Thumbnail, window: &Window, monitor: &RECT) -> Result<()> {
@@ -470,14 +462,21 @@ fn ordinal_147() -> Option<CreateVisual> {
     }
 }
 
-fn dispatcher_queue() -> Result<DispatcherQueueController> {
-    unsafe {
-        CreateDispatcherQueueController(DispatcherQueueOptions {
-            dwSize: size_of::<DispatcherQueueOptions>() as u32,
-            threadType: DQTYPE_THREAD_CURRENT,
-            apartmentType: DQTAT_COM_STA,
-        })
-    }
+/// The InteropCompositor needs one on its thread. A thread can have only one, so it outlives a
+/// painter that has to be replaced.
+fn dispatcher_queue() -> Result<()> {
+    thread_local!(static QUEUE: RefCell<Option<DispatcherQueueController>> = RefCell::default());
+    QUEUE.with_borrow_mut(|queue| {
+        if queue.is_none() {
+            let options = DispatcherQueueOptions {
+                dwSize: size_of::<DispatcherQueueOptions>() as u32,
+                threadType: DQTYPE_THREAD_CURRENT,
+                apartmentType: DQTAT_COM_STA,
+            };
+            *queue = Some(unsafe { CreateDispatcherQueueController(options)? });
+        }
+        Ok(())
+    })
 }
 
 /// A `Compositor` that is also a DirectComposition device, so that windows drawn by ordinal 147

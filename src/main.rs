@@ -4,6 +4,8 @@ mod args;
 mod desktop;
 mod draw;
 mod overlay;
+#[cfg(test)]
+mod tests;
 
 use args::Args;
 use draw::{Painter, Wallpaper};
@@ -19,6 +21,8 @@ use windows::core::*;
 
 /// Catches what has no event, such as a changed opacity.
 const POLL: Duration = Duration::from_millis(250);
+/// How long to step aside after something failed.
+const RETRY: Duration = Duration::from_secs(1);
 /// The watchdog has to hear from the main loop, also when there is nothing to do.
 const IDLE: Duration = Duration::from_secs(1);
 const WATCHDOG_TICK: Duration = Duration::from_millis(500);
@@ -28,6 +32,13 @@ const WATCHDOG_TICKS: u32 = 6;
 static CHANGED: AtomicBool = AtomicBool::new(true);
 /// Watchdog ticks since the main loop last came round.
 static SILENT: AtomicU32 = AtomicU32::new(0);
+static FAILURES: AtomicU32 = AtomicU32::new(0);
+
+/// Reports something that failed but does not end the program.
+fn complain(text: &str) {
+    FAILURES.fetch_add(1, Relaxed);
+    eprintln!("{text}");
+}
 
 fn main() {
     let args = Args::parse(std::env::args().skip(1)).unwrap_or_else(|e| {
@@ -49,10 +60,13 @@ fn run(args: Args) -> Result<()> {
     unsafe { DisableProcessWindowsGhosting() };
     let mut app = App::new(args)?;
     std::thread::spawn(watchdog);
-    let mut last = None;
     loop {
         SILENT.store(0, Relaxed);
-        let mut wait = if app.on { POLL } else { IDLE };
+        let mut wait = if app.is_due() {
+            Duration::ZERO
+        } else {
+            app.pause()
+        };
         if let Some(limit) = app.args.seconds {
             let Some(left) = limit
                 .checked_sub(started.elapsed())
@@ -70,24 +84,11 @@ fn run(args: Args) -> Result<()> {
                 MWMO_INPUTAVAILABLE,
             )
         };
-        let mut message = MSG::default();
-        let mut quit = false;
-        while unsafe { PeekMessageW(&mut message, None, 0, 0, PM_REMOVE) }.as_bool() {
-            match message.message {
-                WM_HOTKEY => app.toggle()?,
-                WM_QUIT => quit = true,
-                _ => {
-                    unsafe { DispatchMessageW(&message) };
-                }
-            }
-        }
-        if quit {
+        if !app.take_messages() {
             break;
         }
-        let due = last.is_none_or(|t: Instant| t.elapsed() >= POLL);
-        if app.on && (CHANGED.swap(false, Relaxed) || due) {
-            app.update()?;
-            last = Some(Instant::now());
+        if app.is_due() {
+            app.update();
         }
     }
     app.print_summary();
@@ -121,8 +122,12 @@ struct App {
     hooks: Vec<HWINEVENTHOOK>,
     // Dropped in this order.
     wallpaper: Option<Wallpaper>,
-    painter: Painter,
+    painter: Option<Painter>,
     overlay: Overlay,
+    /// When it last looked at the desktop, and until when it stays away after a failure.
+    last: Option<Instant>,
+    retry: Option<Instant>,
+    trouble: String,
     updates: u32,
     most: usize,
     spent: Duration,
@@ -131,83 +136,153 @@ struct App {
 
 impl App {
     fn new(args: Args) -> Result<Self> {
-        let overlay = Overlay::new(desktop::monitor()?)?;
-        let painter = Painter::new(overlay.stage, args.mark, args.no_147, args.no_interop)?;
+        let overlay = Overlay::new(desktop::monitor()?, args.cloak)?;
+        let painter = new_painter(&overlay, &args)?;
         Ok(Self {
-            args,
             on: true,
-            hooks: hook_events(),
+            hooks: hook(&EVENTS, args.only_pid),
             wallpaper: None,
-            painter,
+            painter: Some(painter),
             overlay,
+            last: None,
+            retry: None,
+            trouble: String::new(),
             updates: 0,
             most: 0,
             spent: Duration::ZERO,
             worst: Duration::ZERO,
+            args,
         })
     }
 
-    fn toggle(&mut self) -> Result<()> {
-        self.on = !self.on;
-        if self.on {
-            self.hooks = hook_events();
-            CHANGED.store(true, Relaxed);
-        } else {
-            unhook(&mut self.hooks);
-            self.overlay.hide()?;
+    /// False when the program was asked to end.
+    fn take_messages(&mut self) -> bool {
+        let mut message = MSG::default();
+        let mut go_on = true;
+        while unsafe { PeekMessageW(&mut message, None, 0, 0, PM_REMOVE) }.as_bool() {
+            match message.message {
+                WM_HOTKEY => self.toggle(),
+                WM_QUIT => go_on = false,
+                _ => {
+                    unsafe { DispatchMessageW(&message) };
+                }
+            }
         }
-        Ok(())
+        go_on
     }
 
-    /// Brings both windows up to date with the desktop, and shows or hides them.
-    fn update(&mut self) -> Result<()> {
+    fn toggle(&mut self) {
+        self.on = !self.on;
+        if self.on {
+            self.hooks = hook(&EVENTS, self.args.only_pid);
+        } else {
+            for hook in self.hooks.drain(..) {
+                let _ = unsafe { UnhookWinEvent(hook) };
+            }
+        }
+        CHANGED.store(true, Relaxed);
+    }
+
+    fn is_due(&self) -> bool {
+        let poll = self.last.is_none_or(|t| t.elapsed() >= POLL);
+        CHANGED.load(Relaxed) || (poll && (self.on || !self.overlay.is_off()))
+    }
+
+    fn pause(&self) -> Duration {
+        if self.on { POLL } else { IDLE }
+    }
+
+    /// Looks at the desktop and shows it, or steps aside when that is not possible right now:
+    /// better the real windows than a wrong picture of them.
+    fn update(&mut self) {
+        CHANGED.store(false, Relaxed);
         let start = Instant::now();
-        self.painter.check_device()?;
-        let monitor = desktop::monitor()?;
-        let Some(progman) = desktop::progman() else {
+        self.last = Some(start);
+        let waiting = self.retry.is_some_and(|t| t > start);
+        let mut ready = false;
+        if self.on && !waiting {
+            match self.draw() {
+                Ok(complete) => ready = complete,
+                Err(e) => {
+                    self.report(e);
+                    // Whatever it was, a lost graphics device or Explorer closing: start afresh.
+                    self.wallpaper = None;
+                    self.painter = None;
+                    self.retry = Some(start + RETRY);
+                }
+            }
+            let spent = start.elapsed();
+            self.updates += 1;
+            self.spent += spent;
+            self.worst = self.worst.max(spent);
+        }
+        match self.overlay.step(ready) {
+            Ok(true) => {}
+            Ok(false) => CHANGED.store(true, Relaxed), // The rest in the next frame.
+            Err(e) => self.report(e),
+        }
+        if ready {
+            self.trouble.clear();
+        }
+    }
+
+    /// The same trouble only once, until it is over.
+    fn report(&mut self, e: Error) {
+        let text = format!("stepping aside: {e}");
+        if text != self.trouble {
+            complain(&text);
+            self.trouble = text;
+        }
+    }
+
+    /// Brings both windows up to date with the desktop. False when they may not be shown.
+    fn draw(&mut self) -> Result<bool> {
+        let only_pid = self.args.only_pid;
+        let Some(progman) = desktop::progman(only_pid) else {
             self.wallpaper = None;
-            return self.overlay.hide();
+            return Ok(false);
         };
-        if !self.args.cloak && desktop::full_screen(progman, monitor) {
-            return self.overlay.hide();
+        let monitor = desktop::monitor()?;
+        let mut list = desktop::top_level();
+        if desktop::full_screen(&list, progman, &monitor, only_pid) {
+            return Ok(false);
         }
 
         self.overlay.fit(monitor)?;
-        let mut list = desktop::top_level();
-        if self.overlay.below(&list).is_none() {
-            self.overlay.place(&list)?;
+        if self.overlay.below(&list, only_pid).is_none() {
+            self.overlay.place(&list, only_pid)?;
             list = desktop::top_level();
         }
         // Still out of place when others were faster; then the next look has to do it.
-        if let Some(below) = self.overlay.below(&list) {
-            let windows = desktop::to_draw(below, progman, monitor, self.args.only_pid);
-            self.painter.draw(&windows, &monitor)?;
-        }
+        let Some(below) = self.overlay.below(&list, only_pid) else {
+            return Ok(false);
+        };
+        let windows = desktop::to_draw(below, progman, monitor, only_pid);
+
+        let painter = match &mut self.painter {
+            Some(painter) => painter,
+            none => none.insert(new_painter(&self.overlay, &self.args)?),
+        };
+        painter.check_device()?;
+        let complete = painter.draw(&windows, &monitor)?;
+        self.most = self.most.max(painter.count());
+
         if self.wallpaper.as_ref().is_none_or(|w| w.progman != progman) {
             self.wallpaper = Some(Wallpaper::new(self.overlay.wallpaper, progman)?);
         }
         if let (Some(wallpaper), Some(place)) = (&mut self.wallpaper, desktop::rect(progman)) {
             wallpaper.draw(&place, &monitor)?;
         }
-        if !self.args.cloak {
-            self.overlay.show()?;
-        }
-
-        let spent = start.elapsed();
-        self.updates += 1;
-        self.spent += spent;
-        self.worst = self.worst.max(spent);
-        self.most = self.most.max(self.painter.count());
-        Ok(())
+        Ok(complete)
     }
 
     fn print_summary(&self) {
         let ms = |d: Duration| d.as_secs_f64() * 1e3;
         println!(
             "windows drawn {} (most {}), failed {}, updates {}, mean {:.2} ms, worst {:.2} ms",
-            self.painter.count(),
+            self.painter.as_ref().map_or(0, Painter::count),
             self.most,
-            self.painter.failures,
+            FAILURES.load(Relaxed),
             self.updates,
             ms(self.spent) / self.updates.max(1) as f64,
             ms(self.worst),
@@ -215,25 +290,30 @@ impl App {
     }
 }
 
-/// The events that can change what has to be drawn.
-fn hook_events() -> Vec<HWINEVENTHOOK> {
-    let ranges = [
-        (EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND),
-        (EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND),
-        (EVENT_OBJECT_DESTROY, EVENT_OBJECT_REORDER),
-        (EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE),
-        (EVENT_OBJECT_CLOAKED, EVENT_OBJECT_UNCLOAKED),
-    ];
-    let flags = WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS;
-    ranges
-        .map(|(from, to)| unsafe { SetWinEventHook(from, to, None, Some(on_event), 0, 0, flags) })
-        .to_vec()
+fn new_painter(overlay: &Overlay, args: &Args) -> Result<Painter> {
+    Painter::new(overlay.stage, args.mark, args.no_147, args.no_interop)
 }
 
-fn unhook(hooks: &mut Vec<HWINEVENTHOOK>) {
-    for hook in hooks.drain(..) {
-        let _ = unsafe { UnhookWinEvent(hook) };
+/// The events that can change what has to be drawn.
+const EVENTS: [(u32, u32); 5] = [
+    (EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND),
+    (EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND),
+    (EVENT_OBJECT_DESTROY, EVENT_OBJECT_REORDER),
+    (EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE),
+    (EVENT_OBJECT_CLOAKED, EVENT_OBJECT_UNCLOAKED),
+];
+
+fn hook(ranges: &[(u32, u32)], only_pid: Option<u32>) -> Vec<HWINEVENTHOOK> {
+    let flags = WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS;
+    let pid = only_pid.unwrap_or(0);
+    let mut hooks = vec![];
+    for &(from, to) in ranges {
+        let hook = unsafe { SetWinEventHook(from, to, None, Some(on_event), pid, 0, flags) };
+        if !hook.is_invalid() {
+            hooks.push(hook);
+        }
     }
+    hooks
 }
 
 extern "system" fn on_event(
@@ -245,7 +325,6 @@ extern "system" fn on_event(
     _: u32,
     _: u32,
 ) {
-    // Most events are about the cursor or about controls inside a window.
     let desktop = unsafe { GetDesktopWindow() };
     let relevant = if event == EVENT_OBJECT_REORDER {
         hwnd == desktop
@@ -256,20 +335,5 @@ extern "system" fn on_event(
     };
     if relevant {
         CHANGED.store(true, Relaxed);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_hotkey_can_be_taken_only_once() {
-        // The first one may fail too, when a stage is running right now.
-        let _first = take_hotkey();
-        std::thread::spawn(|| assert!(take_hotkey().is_err()))
-            .join()
-            .unwrap();
-        let _ = unsafe { UnregisterHotKey(None, 1) };
     }
 }

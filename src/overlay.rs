@@ -9,67 +9,102 @@ use windows::core::*;
 pub struct Overlay {
     pub stage: HWND,
     pub wallpaper: HWND,
-    shown: bool,
+    stage_on: bool,
+    wallpaper_on: bool,
     placed: bool,
+    /// Stay cloaked and only note what would have been done.
+    pretend: bool,
+    steps: isize,
 }
 
 impl Overlay {
     /// Both start cloaked, so nothing is on the screen yet.
-    pub fn new(monitor: RECT) -> Result<Self> {
+    pub fn new(monitor: RECT, pretend: bool) -> Result<Self> {
         Ok(Self {
             wallpaper: cover(w!("DesktopStageWallpaper"), monitor)?,
             stage: cover(w!("DesktopStage"), monitor)?,
-            shown: false,
+            stage_on: false,
+            wallpaper_on: false,
             placed: false,
+            pretend,
+            steps: 0,
         })
     }
 
-    /// The stage has to be there first: the bare wallpaper would hide every window.
-    pub fn show(&mut self) -> Result<()> {
-        if !self.shown {
-            self.shown = true;
-            cloak(self.stage, false)?;
-            unsafe { DwmFlush()? };
-            cloak(self.wallpaper, false)?;
-        }
-        Ok(())
+    pub fn is_off(&self) -> bool {
+        !self.stage_on && !self.wallpaper_on
     }
 
-    pub fn hide(&mut self) -> Result<()> {
-        if self.shown {
-            cloak(self.wallpaper, true)?;
-            unsafe { DwmFlush()? };
-            cloak(self.stage, true)?;
-            self.shown = false;
+    /// Goes one step towards showing or hiding both, one frame at a time instead of waiting for
+    /// DWM. True when there is nothing left to do.
+    pub fn step(&mut self, show: bool) -> Result<bool> {
+        // The stage comes first and goes last: the bare wallpaper would hide every window.
+        if show && !self.stage_on {
+            self.switch(self.stage, true)?;
+            self.stage_on = true;
+        } else if show && !self.wallpaper_on {
+            self.switch(self.wallpaper, true)?;
+            self.wallpaper_on = true;
+        } else if !show && self.wallpaper_on {
+            self.switch(self.wallpaper, false)?;
+            self.wallpaper_on = false;
+        } else if !show && self.stage_on {
+            self.switch(self.stage, false)?;
+            self.stage_on = false;
             self.placed = false;
+        } else {
+            return Ok(true);
         }
-        Ok(())
+        Ok(false)
     }
 
-    /// The windows below ours in `list`, or none when ours are not where they belong.
-    pub fn below<'a>(&self, list: &'a [HWND]) -> Option<&'a [HWND]> {
-        let at = list.iter().position(|&h| h == self.stage)?;
-        let (above, rest) = list.split_at(at);
+    fn switch(&mut self, hwnd: HWND, on: bool) -> Result<()> {
+        if !self.pretend {
+            return cloak(hwnd, !on);
+        }
+        // For tests: the number of the step, doubled, plus one when on.
+        self.steps += 1;
+        let note = HANDLE((self.steps * 2 + on as isize) as _);
+        unsafe { SetPropW(hwnd, w!("DesktopStageShown"), Some(note)) }
+    }
+
+    /// The windows below ours in `list`, or none when ours are not where they belong. Windows
+    /// that nobody sees may lie anywhere; the input method puts one of its own between our two.
+    pub fn below<'a>(&self, list: &'a [HWND], only_pid: Option<u32>) -> Option<&'a [HWND]> {
+        let stage = list.iter().position(|&h| h == self.stage)?;
+        let wallpaper = list.iter().position(|&h| h == self.wallpaper)?;
+        let (above, below) = (&list[..stage], &list[wallpaper + 1..]);
+        let matters = |h: &&HWND| desktop::matters(**h, only_pid);
         let placed = self.placed
-            && rest.get(1) == Some(&self.wallpaper)
+            && stage < wallpaper
             && desktop::is_topmost(self.stage)
             && desktop::is_topmost(self.wallpaper)
-            && above.iter().all(|&h| desktop::is_topmost(h));
-        placed.then(|| &rest[2..])
+            && !list[stage + 1..wallpaper].iter().any(|h| matters(&h))
+            && above
+                .iter()
+                .filter(matters)
+                .all(|&h| desktop::is_topmost(h));
+        placed.then_some(below)
     }
 
     /// Puts both directly below the lowest topmost window. Bars, menus and tooltips then lie
     /// above us, and new windows open below us.
-    pub fn place(&mut self, list: &[HWND]) -> Result<()> {
-        let ours = [self.stage, self.wallpaper];
-        let lowest = list
-            .iter()
-            .filter(|h| !ours.contains(h))
-            .take_while(|&&h| desktop::is_topmost(h))
-            .last();
+    pub fn place(&mut self, list: &[HWND], only_pid: Option<u32>) -> Result<()> {
+        let mut lowest = None;
+        let mut above_all_normal = true;
+        for &hwnd in list {
+            if desktop::process(hwnd) == std::process::id() {
+                continue; // Ours, and those the input method adds to them.
+            }
+            if !desktop::is_topmost(hwnd) {
+                above_all_normal = false;
+            } else if above_all_normal || desktop::matters(hwnd, only_pid) {
+                lowest = Some(hwnd);
+            }
+        }
         let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
-        let mut after = lowest.copied().unwrap_or(HWND_TOPMOST);
-        for hwnd in ours {
+        let mut after = lowest.unwrap_or(HWND_TOPMOST);
+        for hwnd in [self.stage, self.wallpaper] {
             unsafe {
                 if !desktop::is_topmost(hwnd) {
                     SetWindowPos(hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, flags)?;
@@ -98,7 +133,7 @@ impl Overlay {
 
 impl Drop for Overlay {
     fn drop(&mut self) {
-        let _ = self.hide();
+        while let Ok(false) = self.step(false) {}
         for hwnd in [self.wallpaper, self.stage] {
             let _ = unsafe { DestroyWindow(hwnd) };
         }

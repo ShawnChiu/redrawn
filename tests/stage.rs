@@ -153,31 +153,130 @@ fn draws_a_window_that_has_only_a_colour_key() {
     each_way(|_, camera| camera.expect(&[(&red, a)]));
 }
 
-/// Events, not only the slow poll, have to bring changes to the stage.
+/// Well below the program's slow poll, which would find every change in the end.
+const AT_ONCE: Duration = Duration::from_millis(130);
+
+/// Every kind of change has an event that brings it to the stage at once.
 #[test]
-fn follows_at_once() {
+fn every_kind_of_change_arrives_at_once() {
     let _alone = alone();
-    let mut place = (100, 100, 400, 300);
-    let red = TestWindow::new(RED, place);
+    let at = (100, 100, 400, 300);
+    let red = TestWindow::new(RED, at);
+    let green = TestWindow::new(GREEN, at);
+    let clock = TestWindow::new(BLUE, (0, 0, 20, 20));
+    let blue = RefCell::default();
     let program = Program::start(&[]);
     let mut camera = Camera::on(&program);
-    camera.expect(&[(&red, place)]);
-    let mut delays = vec![];
-    for _ in 0..21 {
-        pump(Duration::from_millis(37));
-        let start = Instant::now();
-        place.0 += 20;
-        red.place(place);
-        wait_for(|| match camera.look().unwrap().at(place.0, 200) {
-            // The outline has arrived at its new place.
-            c if c == (RED.0 / 2, RED.1 / 2, RED.2 / 2) => Ok(()),
-            c => Err(format!("still {c:?}")),
-        });
-        delays.push(start.elapsed());
+    let kinds: [(&str, &dyn Fn(), Rgb); 10] = [
+        ("hide", &|| green.show(SW_HIDE), RED),
+        ("show", &|| green.show(SW_SHOWNA), GREEN),
+        ("minimize", &|| green.show(SW_SHOWMINNOACTIVE), RED),
+        ("restore", &|| green.show(SW_SHOWNOACTIVATE), GREEN),
+        ("lower", &|| green.put_below(red.hwnd), RED),
+        ("raise", &|| green.put_below(HWND_TOP), GREEN),
+        ("move away", &|| green.place((900, 100, 400, 300)), RED),
+        ("move back", &|| green.place(at), GREEN),
+        (
+            "open",
+            &|| drop(blue.replace(Some(TestWindow::new(BLUE, at)))),
+            BLUE,
+        ),
+        ("close", &|| drop(blue.take()), GREEN),
+    ];
+    let mut slow = kinds.map(|(name, ..)| Some(name));
+    for round in 0..3 {
+        for (i, (name, change, color)) in kinds.iter().enumerate() {
+            // The poll comes a fixed time after the last look at the desktop. So bring about a
+            // look first, and the poll cannot come to help by chance.
+            let x = 40 + 40 * ((round * kinds.len() + i) % 20) as i32;
+            clock.place((x, 0, 20, 20));
+            wait_for_color(&mut camera, x + 10, 10, BLUE);
+            pump(Duration::from_millis(40));
+            let start = Instant::now();
+            change();
+            wait_for_color(&mut camera, 300, 200, *color);
+            println!("{name}: {:?}", start.elapsed());
+            if start.elapsed() < AT_ONCE {
+                slow[i] = None;
+            }
+        }
+        // A busy computer may delay a change, but not the same one three times.
+        if slow.iter().all(Option::is_none) {
+            return;
+        }
     }
-    delays.sort();
-    println!("median {:?}, worst {:?}", delays[10], delays[20]);
-    assert!(delays[10] < Duration::from_millis(100), "{delays:?}");
+    panic!("too slow: {:?}", slow.iter().flatten().collect::<Vec<_>>());
+}
+
+fn wait_for_color(camera: &mut Camera, x: i32, y: i32, color: Rgb) {
+    wait_for(|| match camera.look().map(|p| p.at(x, y)) {
+        Some(found) if found == color => Ok(()),
+        found => Err(format!("{found:?} instead of {color:?}")),
+    });
+}
+
+#[test]
+fn the_hotkey_switches_it_off_and_on() {
+    let _alone = alone();
+    let (a, b) = ((100, 100, 400, 300), (500, 400, 400, 300));
+    let red = TestWindow::new(RED, a);
+    let program = Program::start(&[]);
+    let mut camera = Camera::on(&program);
+    camera.expect(&[(&red, a)]);
+    for _ in 0..2 {
+        program.expect_shown(true);
+        program.press_hotkey();
+        program.expect_shown(false);
+        // It does nothing while it is off.
+        red.place(b);
+        pump(Duration::from_millis(400));
+        assert!(!program.is_shown());
+        camera.expect(&[(&red, a)]);
+        program.press_hotkey();
+        camera.expect(&[(&red, b)]);
+        program.expect_shown(true);
+        red.place(a);
+        camera.expect(&[(&red, a)]);
+    }
+}
+
+#[test]
+fn steps_aside_for_a_full_screen_program() {
+    let _alone = alone();
+    let (w, h) = screen();
+    let _red = TestWindow::new(RED, (100, 100, 400, 300));
+    let program = Program::start(&[]);
+    program.expect_shown(true);
+    let game = TestWindow::new(GREEN, (0, 0, w, h));
+    program.expect_shown(false);
+    drop(game);
+    program.expect_shown(true);
+    // Launchers and screenshot tools are topmost.
+    let _launcher = TestWindow::with(GREEN, (0, 0, w, h), WS_POPUP, WS_EX_TOPMOST);
+    pump(Duration::from_millis(400));
+    program.expect_shown(true);
+}
+
+#[test]
+fn shows_the_wallpaper() {
+    let _alone = alone();
+    let (w, h) = screen();
+    let red = TestWindow::new(RED, (100, 100, 400, 300));
+    let program = Program::start(&[]);
+    let mut camera = Camera::on_wallpaper(&program);
+    camera.expect(&[(&program.desk, (0, 0, w, h))]);
+    // The desktop reaches over other monitors too, here one to the left.
+    let wide = (-w, 0, 2 * w, h);
+    program.desk.place(wide);
+    camera.expect(&[(&program.desk, wide)]);
+    // Without it, as while Explorer restarts, only the real windows are right.
+    program.expect_shown(true);
+    program.desk.show(SW_HIDE);
+    program.expect_shown(false);
+    program.desk.show(SW_SHOWNA);
+    program.expect_shown(true);
+    camera.expect(&[(&program.desk, wide)]);
+    Camera::on(&program).expect(&[(&red, (100, 100, 400, 300))]);
 }
 
 #[test]
@@ -226,7 +325,7 @@ fn marks_every_window() {
     let _alone = alone();
     let (a, b) = ((100, 100, 400, 300), (300, 250, 500, 300));
     let _red = TestWindow::new(RED, a);
-    let w = unsafe { GetSystemMetrics(SM_CXSCREEN) } as usize;
+    let w = screen().0 as usize;
     for way in [&["--mark"][..], &["--mark", "--no-interop"]] {
         let green = TestWindow::new(GREEN, b);
         let program = Program::start(way);
@@ -254,17 +353,33 @@ fn marks_every_window() {
 
 /// The stage directly above the wallpaper, and only topmost windows above both.
 fn in_place(program: &Program) -> Result<(), String> {
-    let list = top_level();
-    let at = list.iter().position(|&h| h == program.stage);
-    let at = at.ok_or("the stage is gone")?;
-    if list.get(at + 1) != Some(&program.wallpaper) {
-        return Err("the wallpaper is not directly below the stage".into());
+    let list = chain();
+    let place = |hwnd| list.iter().position(|&h| h == hwnd);
+    let stage = place(program.stage).ok_or("the stage is gone")?;
+    let wallpaper = place(program.wallpaper).ok_or("the wallpaper is gone")?;
+    // Programs of other tests lie somewhere between, cloaked; and nobody sees hidden windows.
+    let seen = |h: &&HWND| is_seen(**h);
+    if stage > wallpaper {
+        return Err("the wallpaper lies above the stage".into());
     }
-    if !list[..at + 2].iter().all(|&h| is_topmost(h)) {
-        return Err("not among the topmost windows".into());
+    if list[stage + 1..wallpaper].iter().any(|h| is_seen(*h)) {
+        return Err("something lies between the two".into());
     }
-    if list.get(at + 2).is_some_and(|&h| is_topmost(h)) {
-        return Err("not at the bottom of the topmost windows".into());
+    if ![program.stage, program.wallpaper]
+        .iter()
+        .all(|&h| is_topmost(h))
+    {
+        return Err("not topmost any more".into());
+    }
+    if !list[..stage].iter().filter(seen).all(|&h| is_topmost(h)) {
+        return Err("a normal window lies above".into());
+    }
+    if list[wallpaper..]
+        .iter()
+        .filter(seen)
+        .any(|&h| is_topmost(h))
+    {
+        return Err("a topmost window lies below".into());
     }
     Ok(())
 }
@@ -275,7 +390,7 @@ fn keeps_both_windows_in_place() {
     let program = Program::start(&[]);
     let ours = [program.stage, program.wallpaper];
     wait_for(|| in_place(&program));
-    let (w, h) = unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) };
+    let (w, h) = screen();
     for hwnd in ours {
         let wanted =
             WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST;
@@ -300,21 +415,6 @@ fn keeps_both_windows_in_place() {
             place => Err(format!("still at {place:?}")),
         });
     }
-}
-
-#[test]
-fn draws_a_topmost_window_only_when_it_is_below() {
-    let _alone = alone();
-    let (a, b) = ((100, 100, 400, 300), (300, 250, 500, 300));
-    let program = Program::start(&[]);
-    wait_for(|| in_place(&program));
-    let mut camera = Camera::on(&program);
-    let red = TestWindow::new(RED, a);
-    let green = TestWindow::with(GREEN, b, WS_POPUP, WS_EX_TOPMOST);
-    camera.expect(&[(&red, a)]);
-    green.put_below(program.wallpaper);
-    assert!(is_topmost(green.hwnd));
-    camera.expect(&[(&green, b), (&red, a)]);
 }
 
 #[test]

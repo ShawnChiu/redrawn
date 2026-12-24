@@ -1,0 +1,180 @@
+//! The parts that a whole program cannot be brought to do from outside. All windows are cloaked.
+use super::*;
+use std::ffi::c_void;
+use std::sync::{Mutex, MutexGuard};
+use windows::Win32::Graphics::Dwm::*;
+
+/// Windows and the program's counters belong to the whole process.
+fn alone() -> MutexGuard<'static, ()> {
+    static LOCK: Mutex<()> = Mutex::new(());
+    LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+struct Test(HWND);
+
+impl Test {
+    fn window(ex: WINDOW_EX_STYLE) -> Self {
+        let ex = ex | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
+        unsafe {
+            let (class, name) = (w!("STATIC"), w!("desktop-stage test"));
+            let hwnd = CreateWindowExW(
+                ex, class, name, WS_POPUP, 50, 60, 300, 200, None, None, None, None,
+            );
+            let hwnd = hwnd.unwrap();
+            let on = TRUE;
+            DwmSetWindowAttribute(hwnd, DWMWA_CLOAK, &raw const on as _, 4).unwrap();
+            let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+            Self(hwnd)
+        }
+    }
+}
+
+impl Drop for Test {
+    fn drop(&mut self) {
+        let _ = unsafe { DestroyWindow(self.0) };
+    }
+}
+
+/// Draws this process's windows, all cloaked.
+fn app() -> App {
+    let args = Args {
+        cloak: true,
+        only_pid: Some(std::process::id()),
+        ..Args::default()
+    };
+    App::new(args).unwrap()
+}
+
+fn is_shown(app: &mut App) -> bool {
+    // Three steps at most: one for each window, and one to see that all is done.
+    for _ in 0..3 {
+        app.update();
+    }
+    !app.overlay.is_off()
+}
+
+fn drawn(app: &App) -> usize {
+    app.painter.as_ref().map_or(0, Painter::count)
+}
+
+unsafe extern "system" fn failing_147(
+    _: HWND,
+    _: HWND,
+    _: u32,
+    _: *const DWM_THUMBNAIL_PROPERTIES,
+    _: *mut c_void,
+    _: *mut *mut c_void,
+    _: *mut isize,
+) -> HRESULT {
+    E_INVALIDARG
+}
+
+#[test]
+fn the_hotkey_can_be_taken_only_once() {
+    // The first one may fail too, when a stage is running right now.
+    let _first = take_hotkey();
+    std::thread::spawn(|| assert!(take_hotkey().is_err()))
+        .join()
+        .unwrap();
+    let _ = unsafe { UnregisterHotKey(None, 1) };
+}
+
+#[test]
+fn listens_to_everything_that_changes_the_picture() {
+    // The end-to-end tests cannot bring about all of these.
+    for event in [
+        EVENT_SYSTEM_FOREGROUND,
+        EVENT_OBJECT_DESTROY,
+        EVENT_OBJECT_SHOW,
+        EVENT_OBJECT_HIDE,
+        EVENT_OBJECT_REORDER,
+        EVENT_OBJECT_LOCATIONCHANGE,
+        EVENT_OBJECT_CLOAKED,
+        EVENT_OBJECT_UNCLOAKED,
+    ] {
+        let heard = EVENTS.iter().any(|(a, b)| (*a..=*b).contains(&event));
+        assert!(heard, "{event:#x}");
+    }
+}
+
+#[test]
+fn leaves_out_cloaked_windows() {
+    let _alone = alone();
+    let window = Test::window(WINDOW_EX_STYLE(0));
+    assert!(!desktop::is_showing(window.0, None));
+    assert!(desktop::is_showing(window.0, Some(std::process::id())));
+    assert!(!desktop::is_showing(window.0, Some(4)));
+    // Hidden by somebody else, as on another virtual desktop, is hidden for tests too.
+    for (cloaked, for_a_test) in [(1, true), (2, false), (4, false), (3, false)] {
+        assert!(!desktop::counts(cloaked, None));
+        assert_eq!(desktop::counts(cloaked, Some(1)), for_a_test, "{cloaked}");
+    }
+    assert!(desktop::counts(0, None));
+}
+
+#[test]
+fn goes_on_with_public_thumbnails_when_147_fails() {
+    let _alone = alone();
+    let mut app = app();
+    let _first = Test::window(WINDOW_EX_STYLE(0));
+    assert!(is_shown(&mut app));
+    assert_eq!(drawn(&app), 1);
+    app.painter.as_mut().unwrap().create_visual = Some(failing_147);
+    let _second = Test::window(WINDOW_EX_STYLE(0));
+    let before = FAILURES.load(Relaxed);
+    assert!(is_shown(&mut app));
+    assert_eq!(drawn(&app), 2);
+    assert!(app.painter.as_ref().unwrap().create_visual.is_none());
+    assert_eq!(FAILURES.load(Relaxed), before);
+}
+
+#[test]
+fn steps_aside_when_a_window_cannot_be_drawn() {
+    let _alone = alone();
+    let mut app = app();
+    assert!(is_shown(&mut app));
+    let _window = Test::window(WINDOW_EX_STYLE(0));
+    let painter = app.painter.as_mut().unwrap();
+    // Without a window to draw into, neither kind of thumbnail works.
+    let stage = std::mem::take(&mut painter.stage);
+    assert!(!is_shown(&mut app));
+    assert_eq!(drawn(&app), 0);
+    app.painter.as_mut().unwrap().stage = stage;
+    assert!(is_shown(&mut app));
+    assert_eq!(drawn(&app), 1);
+}
+
+#[test]
+fn steps_aside_and_starts_afresh_after_a_failure() {
+    let _alone = alone();
+    let mut app = app();
+    let _window = Test::window(WINDOW_EX_STYLE(0));
+    assert!(is_shown(&mut app));
+    // Only one painter can have the stage, so a new one cannot be made.
+    let other = app.painter.take();
+    assert!(!is_shown(&mut app));
+    assert!(app.painter.is_none());
+    drop(other);
+    assert!(!is_shown(&mut app), "it waits a little");
+    app.retry = None;
+    assert!(is_shown(&mut app));
+    assert_eq!(drawn(&app), 1);
+}
+
+#[test]
+fn shows_nothing_before_it_has_drawn() {
+    let _alone = alone();
+    let mut app = app();
+    // It cannot find its place.
+    let _ = unsafe { DestroyWindow(app.overlay.stage) };
+    assert!(!is_shown(&mut app));
+}
+
+#[test]
+fn shows_and_hides_one_window_at_a_time() {
+    let _alone = alone();
+    let mut app = app();
+    let steps = |app: &mut App, on| std::array::from_fn(|_| app.overlay.step(on).unwrap());
+    assert_eq!(steps(&mut app, true), [false, false, true]);
+    assert_eq!(steps(&mut app, false), [false, false, true]);
+}

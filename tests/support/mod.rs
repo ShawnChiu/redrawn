@@ -1,6 +1,7 @@
 //! Cloaked windows to draw, the program to draw them, and a camera to look at the result.
 //! Nothing here is ever visible on the screen, takes focus or looks at another program's window.
 use std::ffi::c_void;
+use std::io::Read;
 use std::os::windows::process::CommandExt;
 use std::process::{Child, Command, Stdio};
 use std::sync::{Mutex, MutexGuard, Once};
@@ -27,8 +28,14 @@ pub const RED: Rgb = (200, 40, 20);
 pub const GREEN: Rgb = (30, 180, 60);
 pub const BLUE: Rgb = (20, 60, 220);
 pub const YELLOW: Rgb = (230, 200, 10);
+pub const GRAY: Rgb = (90, 90, 90);
 pub const MARK: Rgb = (255, 0, 255);
 pub const NOTHING: [u8; 4] = [0; 4];
+
+/// The program takes a window of this class for the desktop.
+fn wallpaper_class() -> String {
+    format!("DesktopStageTestWallpaper{}", std::process::id())
+}
 
 pub type Rgb = (u8, u8, u8);
 /// Left, top, width, height.
@@ -48,6 +55,12 @@ pub fn alone() -> MutexGuard<'static, ()> {
             ..Default::default()
         };
         assert_ne!(RegisterClassW(&class), 0);
+        let wallpaper = HSTRING::from(wallpaper_class());
+        let wallpaper = WNDCLASSW {
+            lpszClassName: PCWSTR(wallpaper.as_ptr()),
+            ..class
+        };
+        assert_ne!(RegisterClassW(&wallpaper), 0);
     });
     unsafe { RoInitialize(RO_INIT_MULTITHREADED).unwrap() };
     guard
@@ -95,11 +108,22 @@ impl TestWindow {
     }
 
     pub fn with(color: Rgb, at: Place, style: WINDOW_STYLE, ex: WINDOW_EX_STYLE) -> Self {
+        Self::of_class(w!("DesktopStageTest"), color, at, style, ex)
+    }
+
+    /// Cloaked for all its life. Never uncloak one, not even the hidden owner of one: that
+    /// uncloaks the owned window too.
+    pub fn of_class(
+        class: PCWSTR,
+        color: Rgb,
+        at: Place,
+        style: WINDOW_STYLE,
+        ex: WINDOW_EX_STYLE,
+    ) -> Self {
         let (x, y, w, h) = at;
         // Tool windows are left alone by tiling window managers.
         let ex = ex | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
         unsafe {
-            let class = w!("DesktopStageTest");
             let name = w!("desktop-stage test");
             let hwnd = CreateWindowExW(ex, class, name, style, x, y, w, h, None, None, None, None);
             let hwnd = hwnd.unwrap();
@@ -176,10 +200,16 @@ pub struct Program {
     pub child: Child,
     pub stage: HWND,
     pub wallpaper: HWND,
+    /// Stands for the user's desktop, which no test may look at.
+    pub desk: TestWindow,
 }
 
 impl Program {
     pub fn start(more: &[&str]) -> Self {
+        let class = HSTRING::from(wallpaper_class());
+        let class = PCWSTR(class.as_ptr());
+        let (w, h) = screen();
+        let desk = TestWindow::of_class(class, GRAY, (0, 0, w, h), WS_POPUP, WINDOW_EX_STYLE(0));
         let child = Command::new(env!("CARGO_BIN_EXE_desktop-stage"))
             .args(["--cloak", "--only-pid", &std::process::id().to_string()])
             .args(more)
@@ -208,7 +238,36 @@ impl Program {
             child,
             stage,
             wallpaper,
+            desk,
         }
+    }
+
+    /// Presses the hotkey, but only for this program.
+    pub fn press_hotkey(&self) {
+        unsafe {
+            let main = GetWindowThreadProcessId(self.stage, None);
+            PostThreadMessageW(main, WM_HOTKEY, WPARAM(1), LPARAM(0)).unwrap();
+        }
+    }
+
+    /// Waits until the program would show both windows, or neither. It notes when it would have
+    /// done what, and the order has to be right: the bare wallpaper hides every window.
+    pub fn expect_shown(&self, shown: bool) {
+        wait_for(|| {
+            let (stage, wallpaper) = (note(self.stage), note(self.wallpaper));
+            if (stage.1, wallpaper.1) != (shown, shown) {
+                return Err(format!(
+                    "stage {stage:?}, wallpaper {wallpaper:?}, not {shown}"
+                ));
+            }
+            let first = if shown { stage } else { wallpaper };
+            assert_eq!(first.0, stage.0.min(wallpaper.0), "in the wrong order");
+            Ok(())
+        });
+    }
+
+    pub fn is_shown(&self) -> bool {
+        note(self.stage).1 || note(self.wallpaper).1
     }
 
     /// Everything it printed, once it has ended by itself.
@@ -218,7 +277,6 @@ impl Program {
             None => Err("the program is still running".into()),
         });
         let mut text = String::new();
-        use std::io::Read;
         let (out, err) = (self.child.stdout.take(), self.child.stderr.take());
         out.unwrap().read_to_string(&mut text).unwrap();
         err.unwrap().read_to_string(&mut text).unwrap();
@@ -230,7 +288,24 @@ impl Drop for Program {
     fn drop(&mut self) {
         let _ = self.child.kill();
         let _ = self.child.wait();
+        if std::thread::panicking()
+            && let Some(mut complaints) = self.child.stderr.take()
+        {
+            let mut text = String::new();
+            let _ = complaints.read_to_string(&mut text);
+            println!("the program said: {text}");
+        }
     }
+}
+
+/// Which step of the program last switched this window, and whether on.
+fn note(hwnd: HWND) -> (isize, bool) {
+    let note = unsafe { GetPropW(hwnd, w!("DesktopStageShown")) }.0 as isize;
+    (note / 2, note % 2 == 1)
+}
+
+pub fn screen() -> (i32, i32) {
+    unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) }
 }
 
 pub fn top_level() -> Vec<HWND> {
@@ -241,6 +316,25 @@ pub fn top_level() -> Vec<HWND> {
     let mut list = vec![];
     unsafe { EnumWindows(Some(each), LPARAM(&raw mut list as isize)).unwrap() };
     list
+}
+
+/// The same in their real order.
+pub fn chain() -> Vec<HWND> {
+    let mut list = vec![];
+    let mut next = unsafe { GetTopWindow(None) };
+    while let Ok(hwnd) = next
+        && list.len() < 5000
+    {
+        list.push(hwnd);
+        next = unsafe { GetWindow(hwnd, GW_HWNDNEXT) };
+    }
+    list
+}
+
+/// On the user's screen, or one of the windows that stand for them here.
+pub fn is_seen(hwnd: HWND) -> bool {
+    unsafe { IsWindowVisible(hwnd) }.as_bool()
+        && (!is_cloaked(hwnd) || pid_of(hwnd) == std::process::id())
 }
 
 pub fn pid_of(hwnd: HWND) -> u32 {
@@ -302,6 +396,10 @@ impl Camera {
     /// Only ever the stage of a program that draws nothing but this process's windows.
     pub fn on(program: &Program) -> Self {
         Self::open(program.stage).unwrap()
+    }
+
+    pub fn on_wallpaper(program: &Program) -> Self {
+        Self::open(program.wallpaper).unwrap()
     }
 
     fn open(hwnd: HWND) -> Result<Self> {
