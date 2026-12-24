@@ -175,6 +175,14 @@ impl TestWindow {
         unsafe { SetWindowPos(self.hwnd, None, x, y, w, h, flags).unwrap() };
     }
 
+    /// Cuts it to left, top, right and bottom, or makes it whole again.
+    pub fn set_region(&self, to: Option<Place>) {
+        unsafe {
+            let region = to.map(|(l, t, r, b)| CreateRectRgn(l, t, r, b));
+            assert_ne!(SetWindowRgn(self.hwnd, region, true), 0);
+        }
+    }
+
     pub fn put_below(&self, other: HWND) {
         restack(self.hwnd, other);
     }
@@ -187,6 +195,49 @@ impl TestWindow {
 impl Drop for TestWindow {
     fn drop(&mut self) {
         let _ = unsafe { DestroyWindow(self.hwnd) };
+    }
+}
+
+/// DWM draws a frame and a shadow for it.
+pub const FRAMED: WINDOW_STYLE = WINDOW_STYLE(WS_POPUP.0 | WS_CAPTION.0 | WS_THICKFRAME.0);
+
+/// Where a window that takes its frame keeps the procedure it had before.
+const PAINTER: PCWSTR = w!("painter");
+
+unsafe extern "system" fn bare(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    if message == WM_NCCALCSIZE && w.0 != 0 {
+        return LRESULT(0);
+    }
+    unsafe {
+        let before = std::mem::transmute::<*mut c_void, WNDPROC>(GetPropW(hwnd, PAINTER).0);
+        CallWindowProcW(before, hwnd, message, w, l)
+    }
+}
+
+/// A window with a frame's styles that has taken all of the frame for itself, so that all that
+/// shows of it is the window. DWM then gives it a shadow only when it asks for corners, and its
+/// public picture keeps the whole of that shadow.
+pub fn bare_window(color: Rgb, at: Place, style: WINDOW_STYLE, ex: WINDOW_EX_STYLE) -> TestWindow {
+    let window = TestWindow::with(color, at, style, ex);
+    let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED;
+    unsafe {
+        let before = GetWindowLongPtrW(window.hwnd, GWLP_WNDPROC);
+        SetPropW(window.hwnd, PAINTER, Some(HANDLE(before as _))).unwrap();
+        SetWindowLongPtrW(window.hwnd, GWLP_WNDPROC, bare as *const () as isize);
+        SetWindowPos(window.hwnd, None, 0, 0, 0, 0, flags).unwrap();
+    }
+    assert_eq!(place_of(window.hwnd), at);
+    window
+}
+
+/// Dark, and looking as if it had the focus, which it never gets.
+pub fn set_look(window: &TestWindow, dark: bool, active: bool) {
+    let on = BOOL::from(dark);
+    unsafe {
+        let which = DWMWA_USE_IMMERSIVE_DARK_MODE;
+        DwmSetWindowAttribute(window.hwnd, which, &raw const on as _, 4).unwrap();
+        let active = Some(WPARAM(active as usize));
+        SendMessageW(window.hwnd, WM_NCACTIVATE, active, Some(LPARAM(0)));
     }
 }
 

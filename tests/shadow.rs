@@ -2,64 +2,18 @@
 mod support;
 
 use std::collections::BTreeMap;
-use std::ffi::c_void;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 use support::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dwm::*;
-use windows::Win32::Graphics::Gdi::{CreateRectRgn, SetWindowRgn};
 use windows::Win32::UI::WindowsAndMessaging::*;
-use windows::core::{BOOL, PCWSTR, w};
-
-/// DWM draws a frame and a shadow for it.
-const FRAMED: WINDOW_STYLE = WINDOW_STYLE(WS_POPUP.0 | WS_CAPTION.0 | WS_THICKFRAME.0);
-
-/// Where a window that takes its frame keeps the procedure it had before.
-const PAINTER: PCWSTR = w!("painter");
-
-unsafe extern "system" fn bare(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
-    if message == WM_NCCALCSIZE && w.0 != 0 {
-        return LRESULT(0);
-    }
-    unsafe {
-        let before = std::mem::transmute::<*mut c_void, WNDPROC>(GetPropW(hwnd, PAINTER).0);
-        CallWindowProcW(before, hwnd, message, w, l)
-    }
-}
-
-/// A window with a frame's styles that has taken all of the frame for itself, so that all that
-/// shows of it is the window. DWM then gives it a shadow only when it asks for corners, and its
-/// public picture keeps the whole of that shadow.
-fn bare_window(color: Rgb, at: Place, style: WINDOW_STYLE, ex: WINDOW_EX_STYLE) -> TestWindow {
-    let window = TestWindow::with(color, at, style, ex);
-    let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED;
-    unsafe {
-        let before = GetWindowLongPtrW(window.hwnd, GWLP_WNDPROC);
-        SetPropW(window.hwnd, PAINTER, Some(HANDLE(before as _))).unwrap();
-        SetWindowLongPtrW(window.hwnd, GWLP_WNDPROC, bare as *const () as isize);
-        SetWindowPos(window.hwnd, None, 0, 0, 0, 0, flags).unwrap();
-    }
-    assert_eq!(place_of(window.hwnd), at);
-    window
-}
 
 fn with_corners(color: Rgb, at: Place, corners: DWM_WINDOW_CORNER_PREFERENCE) -> TestWindow {
     let window = bare_window(color, at, FRAMED, WINDOW_EX_STYLE(0));
     prefer_corners(&window, corners);
     window
-}
-
-/// Dark, and looking as if it had the focus, which it never gets.
-fn set_look(window: &TestWindow, dark: bool, active: bool) {
-    let on = BOOL::from(dark);
-    unsafe {
-        let which = DWMWA_USE_IMMERSIVE_DARK_MODE;
-        DwmSetWindowAttribute(window.hwnd, which, &raw const on as _, 4).unwrap();
-        let active = Some(WPARAM(active as usize));
-        SendMessageW(window.hwnd, WM_NCACTIVATE, active, Some(LPARAM(0)));
-    }
 }
 
 fn prefer_corners(window: &TestWindow, corners: DWM_WINDOW_CORNER_PREFERENCE) {
@@ -366,10 +320,7 @@ fn a_window_that_loses_its_shadow_is_whole_again() {
     let at = (300, 200, 400, 300);
     let window = TestWindow::with(RED, at, FRAMED, WINDOW_EX_STYLE(0));
     // DWM draws neither frame nor shadow for a window with a region of its own.
-    let set_region = |on: bool| unsafe {
-        let region = on.then(|| CreateRectRgn(0, 0, at.2, at.3));
-        assert_ne!(SetWindowRgn(window.hwnd, region, true), 0);
-    };
+    let set_region = |on: bool| window.set_region(on.then_some((0, 0, at.2, at.3)));
     let with = as_dwm_shows(&[(&window, 255)]);
     set_region(true);
     let without = as_dwm_shows(&[(&window, 255)]);
