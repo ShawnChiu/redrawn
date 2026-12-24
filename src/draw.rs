@@ -7,7 +7,7 @@ use crate::fade::eased;
 use crate::glass::{Glass, Pane};
 use crate::look::LOOK;
 use crate::overlay::size;
-use crate::shader::Shaders;
+use crate::shader::{Output, Shaded, Shaders};
 use crate::shadow::{Kind, Shadows, WindowShadow};
 use crate::tree::{Outer, Tree};
 use std::cell::RefCell;
@@ -72,7 +72,7 @@ pub struct Painter {
     /// Without the InteropCompositor, windows that have no look stay as DWM pictures them.
     interop: bool,
     pub dresser: Dresser,
-    /// None when windows are to be opaque. Takes the InteropCompositor, and for the wallpaper ordinal 147.
+    /// None when windows are to be opaque. Takes the InteropCompositor.
     glass: Option<Glass>,
     /// Whether windows are seen closing, for which a picture of each has to be at hand.
     closing: bool,
@@ -144,7 +144,9 @@ pub struct Behind {
     progman: HWND,
     place: RECT,
     visual: IDCompositionVisual,
-    _picture: Thumbnail,
+    /// None if it has been captured, and which picture that is, or else 0.
+    _picture: Option<Thumbnail>,
+    output: u32,
 }
 
 /// Unregisters itself.
@@ -285,14 +287,21 @@ impl Painter {
             right: desktop.right - monitor.left,
             bottom: desktop.bottom - monitor.top,
         };
-        let fits = |w: &Behind| w.progman == progman && w.place == place;
+        let mut output = None;
+        if self.create_visual.is_none() {
+            output = self.shaders.wallpaper(progman).and_then(Shaded::output);
+        }
+        let number = output.as_ref().map_or(0, |o| o.number);
+        let is_live = |w: &Behind| w.output == number || w.output == 0;
+        let fits = |w: &Behind| w.progman == progman && w.place == place && is_live(w);
         if self.wallpaper.as_ref().is_some_and(fits) {
             return Ok(());
         }
-        if self.create_visual.is_none() {
-            return self.clear_wallpaper(); // Until 147 is back.
+        let output = output.filter(|o| o.size == size(&place));
+        if self.create_visual.is_none() && output.is_none() {
+            return self.clear_wallpaper(); // Until there is one that fits.
         }
-        match self.lay_wallpaper(progman, place) {
+        match self.lay_wallpaper(progman, place, output) {
             Ok(()) => self.no_wallpaper = false,
             Err(e) => {
                 // Explorer's new window may be too new for 147, so every update tries again.
@@ -305,9 +314,20 @@ impl Painter {
         Ok(())
     }
 
-    fn lay_wallpaper(&mut self, progman: HWND, place: RECT) -> Result<()> {
+    fn lay_wallpaper(
+        &mut self,
+        progman: HWND,
+        place: RECT,
+        captured: Option<Output>,
+    ) -> Result<()> {
         // A new picture for a new size too: it is rare, and the area may have to grow.
-        let (picture, visual) = self.picture(progman, area(&place))?;
+        let (picture, visual) = match &captured {
+            Some(output) => (None, self.through(&output.chain)?.cast()?),
+            None => {
+                let (picture, visual) = self.picture(progman, area(&place))?;
+                (Some(picture), visual)
+            }
+        };
         unsafe {
             visual.SetOffsetX2(place.left as f32)?;
             visual.SetOffsetY2(place.top as f32)?;
@@ -318,6 +338,7 @@ impl Painter {
             place,
             visual,
             _picture: picture,
+            output: captured.map_or(0, |o| o.number),
         };
         // Kept until the new one is there, so that nothing flashes.
         let old = self.wallpaper.replace(new);
@@ -352,7 +373,12 @@ impl Painter {
 
     /// Decides how each of `windows` is drawn, given top to bottom. Leaves out those that still have to wait for their
     /// first picture, and returns them.
-    pub fn choose(&mut self, windows: &mut Vec<Window>, monitor: &RECT) -> Vec<HWND> {
+    pub fn choose(
+        &mut self,
+        windows: &mut Vec<Window>,
+        progman: HWND,
+        monitor: &RECT,
+    ) -> Vec<HWND> {
         if let Some((refused, create)) = self.refused
             && !windows.iter().any(|w| same(w, &refused))
         {
@@ -364,7 +390,7 @@ impl Painter {
         let public = self.drawn.iter().filter(|d| d.way() == Way::Public);
         let public: Vec<Window> = public.map(|d| d.window).collect();
         let need_not_wait = |window: &Window| public.iter().any(|p| same(p, window));
-        let waiting = self
+        let mut waiting = self
             .shaders
             .choose(windows, monitor, without, need_not_wait);
         if without {
@@ -377,6 +403,13 @@ impl Painter {
                     (window.look, window.shadow, window.state) = (None, None, None);
                     public.push(window.frame);
                 }
+            }
+            if self.glass.is_some()
+                && let Some(wallpaper) = self.shaders.wallpaper(progman)
+                && wallpaper.output().is_none()
+                && wallpaper.is_coming()
+            {
+                waiting.push(progman);
             }
         }
         waiting

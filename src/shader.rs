@@ -99,6 +99,8 @@ pub struct Shaders {
     all: Vec<(Option<String>, Shader)>,
     /// There as long as every window has to go through a shader.
     plain: Option<Shader>,
+    /// Goes through that one.
+    wallpaper: Option<Arc<Shaded>>,
     /// None for a window without one.
     windows: HashMap<(isize, u32), Option<Shown>>,
 }
@@ -121,6 +123,7 @@ impl Shaders {
         Self {
             all: files.iter().map(new).collect(),
             plain: None,
+            wallpaper: None,
             windows: HashMap::new(),
         }
     }
@@ -142,6 +145,7 @@ impl Shaders {
         } else if !every && self.plain.take().is_some() {
             let has_file = |shown: &Option<Shown>| shown.as_ref().is_some_and(|s| !s.plain);
             self.windows.retain(|_, shown| has_file(shown));
+            self.wallpaper = None;
         }
         if self.all.is_empty() && !every {
             return waiting;
@@ -210,6 +214,20 @@ impl Shaders {
         waiting
     }
 
+    /// The window with the wallpaper, as long as every window goes through a shader.
+    pub fn wallpaper(&mut self, progman: HWND) -> Option<&Shaded> {
+        let plain = self.plain.as_ref()?;
+        let known = self.wallpaper.take();
+        let known = known.filter(|w| w.hwnd == progman.0 as isize);
+        let values = Values {
+            scale: 1.0,
+            active: false,
+            dark: false,
+        };
+        let shown = known.unwrap_or_else(|| plain.window(progman, values));
+        Some(self.wallpaper.insert(shown))
+    }
+
     /// The one that was chosen.
     pub fn output(&self, window: &Window) -> Option<&Output> {
         self.shown(window)?.output.as_ref()
@@ -233,6 +251,7 @@ impl Shaders {
 
     pub fn end_all(&mut self) {
         self.windows.clear();
+        self.wallpaper = None;
     }
 }
 

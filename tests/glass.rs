@@ -567,7 +567,7 @@ fn without_glass_all_is_sharp_and_opaque() {
         set_look(&opaque, false, true); // Or it would lose colour.
         // With glass, there is none for windows that have no look.
         let mut free = Some((GRAY, 255));
-        if way.is_empty() {
+        if way.is_empty() || way == ["--no-147"] {
             hole.set_style(WS_POPUP);
             opaque.set_style(WS_POPUP);
         } else if way == ["--no-interop"] {

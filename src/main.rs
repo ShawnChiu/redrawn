@@ -354,7 +354,7 @@ impl App {
         windows.retain(|w| desktop::is_there(w.hwnd));
         let is_gone = |h| !windows.iter().any(|w| w.hwnd == h) && !desktop::is_there(h);
         painter.take_off(is_gone)?;
-        let waiting = painter.choose(&mut windows, &monitor);
+        let waiting = painter.choose(&mut windows, progman, &monitor);
         if !waiting.is_empty() && self.overlay.is_off() {
             return Ok(false); // Rather a little later than without them.
         }
