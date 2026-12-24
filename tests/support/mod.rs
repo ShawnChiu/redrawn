@@ -16,6 +16,7 @@ use windows::Win32::Graphics::Dwm::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::Win32::Graphics::Dxgi::IDXGIDevice;
 use windows::Win32::Graphics::Gdi::*;
+use windows::Win32::System::Com::CoIncrementMTAUsage;
 use windows::Win32::System::Threading::CREATE_NO_WINDOW;
 use windows::Win32::System::WinRT::Direct3D11::*;
 use windows::Win32::System::WinRT::Graphics::Capture::IGraphicsCaptureItemInterop;
@@ -49,6 +50,9 @@ pub fn alone() -> MutexGuard<'static, ()> {
     static SETUP: Once = Once::new();
     let guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
     SETUP.call_once(|| unsafe {
+        // Between two tests no thread uses COM. It would unload the capture library then, which
+        // the `windows` crate goes on using.
+        CoIncrementMTAUsage().unwrap();
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2).unwrap();
         let class = WNDCLASSW {
             style: CS_HREDRAW | CS_VREDRAW,
@@ -235,6 +239,8 @@ impl Program {
         let desk = TestWindow::of_class(class, GRAY, (0, 0, w, h), WS_POPUP, WINDOW_EX_STYLE(0));
         let child = Command::new(env!("CARGO_BIN_EXE_desktop-stage"))
             .args(["--cloak", "--only-pid", &std::process::id().to_string()])
+            // Should this process die, the program ends by itself.
+            .args(["--seconds", "60"])
             .args(more)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
