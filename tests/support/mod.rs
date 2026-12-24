@@ -32,6 +32,8 @@ pub const GRAY: Rgb = (90, 90, 90);
 pub const MARK: Rgb = (255, 0, 255);
 pub const NOTHING: [u8; 4] = [0; 4];
 
+pub const IME_CLASS: PCWSTR = w!("DesktopStageTestIme");
+
 /// The program takes a window of this class for the desktop.
 fn wallpaper_class() -> String {
     format!("DesktopStageTestWallpaper{}", std::process::id())
@@ -55,6 +57,13 @@ pub fn alone() -> MutexGuard<'static, ()> {
             ..Default::default()
         };
         assert_ne!(RegisterClassW(&class), 0);
+        let ime = WNDCLASSW {
+            // Makes EnumWindows list its windows last, as it does with those of input methods.
+            style: class.style | CS_IME,
+            lpszClassName: IME_CLASS,
+            ..class
+        };
+        assert_ne!(RegisterClassW(&ime), 0);
         let wallpaper = HSTRING::from(wallpaper_class());
         let wallpaper = WNDCLASSW {
             lpszClassName: PCWSTR(wallpaper.as_ptr()),

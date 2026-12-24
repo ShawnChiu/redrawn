@@ -1,4 +1,5 @@
 //! What is on the desktop right now. Only reads, never changes anything.
+use std::collections::HashSet;
 use std::ffi::c_void;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dwm::*;
@@ -45,8 +46,36 @@ fn find(class: &str) -> Option<HWND> {
 }
 
 /// All top-level windows, top to bottom.
-pub fn top_level() -> Vec<HWND> {
+pub fn top_level(ours: &[HWND]) -> Vec<HWND> {
+    for _ in 0..3 {
+        if let Some(list) = chain()
+            && ours.iter().all(|h| list.contains(h))
+        {
+            return list;
+        }
+    }
     enumerated()
+}
+
+/// Follows the real order from window to window. It can change on the way: then the walk ends
+/// early or comes by the same window twice, and has no result.
+fn chain() -> Option<Vec<HWND>> {
+    let mut list = Vec::with_capacity(512);
+    let mut seen = HashSet::new();
+    let mut next = unsafe { GetTopWindow(None) }.ok()?;
+    loop {
+        if !seen.insert(next.0) {
+            return None;
+        }
+        list.push(next);
+        // The end and a window that has just closed look the same but for the error.
+        unsafe { SetLastError(ERROR_SUCCESS) };
+        match unsafe { GetWindow(next, GW_HWNDNEXT) } {
+            Ok(hwnd) => next = hwnd,
+            Err(e) if e.code() == ERROR_INVALID_WINDOW_HANDLE.to_hresult() => return None,
+            Err(_) => return Some(list),
+        }
+    }
 }
 
 /// Always complete, but windows that belong to an input method come last, whatever their place.
@@ -258,6 +287,18 @@ mod tests {
         let style = WS_POPUP | WS_VISIBLE;
         assert!(is_full_screen(&MONITOR, style, false, &MONITOR));
         assert!(!is_full_screen(&MONITOR, style, true, &MONITOR));
+    }
+
+    #[test]
+    fn the_chain_and_the_enumeration_know_the_same_windows() {
+        // Other programs may open and close windows in between.
+        let same = (0..20).any(|_| {
+            let (chain, enumerated) = (chain(), enumerated());
+            chain.is_some_and(|c| {
+                c.len() >= enumerated.len() && enumerated.iter().all(|h| c.contains(h))
+            })
+        });
+        assert!(same);
     }
 
     #[test]

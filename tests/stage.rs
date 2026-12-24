@@ -216,6 +216,22 @@ fn wait_for_color(camera: &mut Camera, x: i32, y: i32, color: Rgb) {
 }
 
 #[test]
+fn draws_input_method_windows_in_their_real_place() {
+    let _alone = alone();
+    let (a, b) = ((100, 100, 400, 300), (300, 250, 500, 300));
+    let red = TestWindow::new(RED, a);
+    let green = TestWindow::of_class(IME_CLASS, GREEN, b, WS_POPUP, NO_STYLE);
+    let list = top_level();
+    let place = |w: &TestWindow| list.iter().position(|&h| h == w.hwnd);
+    assert!(
+        place(&green) > place(&red),
+        "EnumWindows does not list it last"
+    );
+    let program = Program::start(&[]);
+    Camera::on(&program).expect(&[(&green, b), (&red, a)]);
+}
+
+#[test]
 fn the_hotkey_switches_it_off_and_on() {
     let _alone = alone();
     let (a, b) = ((100, 100, 400, 300), (500, 400, 400, 300));

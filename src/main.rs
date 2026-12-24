@@ -243,7 +243,8 @@ impl App {
             return Ok(false);
         };
         let monitor = desktop::monitor()?;
-        let mut list = desktop::top_level();
+        let ours = [self.overlay.stage, self.overlay.wallpaper];
+        let mut list = desktop::top_level(&ours);
         if desktop::full_screen(&list, progman, &monitor, only_pid) {
             return Ok(false);
         }
@@ -251,7 +252,7 @@ impl App {
         self.overlay.fit(monitor)?;
         if self.overlay.below(&list, only_pid).is_none() {
             self.overlay.place(&list, only_pid)?;
-            list = desktop::top_level();
+            list = desktop::top_level(&ours);
         }
         // Still out of place when others were faster; then the next look has to do it.
         let Some(below) = self.overlay.below(&list, only_pid) else {
