@@ -350,6 +350,174 @@ fn a_shader_goes_by_the_file() {
     }
 }
 
+/// Writes `text` into the file while filming. No frame may show anything but `before` or, from some frame on, `after`.
+fn save_and_see(camera: &mut Camera, config: &Config, text: &str, before: &Ideal, after: &Ideal) {
+    println!("saving {text:?}");
+    config.write(text);
+    let film = camera.film(Duration::from_millis(1200));
+    let shows = |seen: &Picture, ideal| compare(seen, &[(ideal, AT)], WAYS[0].1);
+    let mut is_after = false;
+    for (at, seen) in &film {
+        let new = shows(seen, after);
+        is_after |= new.is_ok();
+        if let Err(e) = new
+            && (is_after || shows(seen, before).is_err())
+        {
+            save(seen);
+            panic!("{e} after {at} s, already changed: {is_after}");
+        }
+    }
+    shows(camera.look().unwrap(), after).unwrap();
+}
+
+#[test]
+fn a_saved_file_changes_windows_in_one_step() {
+    let _alone = alone();
+    let window = bare_window(RED, AT, FRAMED, NO_STYLE);
+    set_look(&window, false, true);
+    let config = Config::new("");
+    let program = Program::with_looks(&["--config", config.path()]);
+    let mut camera = Camera::on(&program);
+    let mut before = Ideal::new(RED, SIZE, (false, true));
+    expect_look(&mut camera, &before, AT, WAYS[0].1);
+    let looks = [
+        (
+            "radius = 0",
+            Numbers {
+                radius: 0.0,
+                ..BUILT_IN
+            },
+        ),
+        (
+            "radius = 30\nexponent = 4\nborder = 4\nborder_active = ['#0000ff', '#0000ff']",
+            Numbers {
+                radius: 30.0,
+                exponent: 4.0,
+                border: 4.0,
+                colors: Some([(BLUE_OUT, 255); 2]),
+                ..BUILT_IN
+            },
+        ),
+        (
+            "border = 0\nshadow = false",
+            Numbers {
+                border: 0.0,
+                shadow: (1.0, 0.0, 0.0),
+                ..BUILT_IN
+            },
+        ),
+        (
+            "shadow_size = 14",
+            Numbers {
+                shadow: (14.0, 3.3, 0.62),
+                ..BUILT_IN
+            },
+        ),
+        ("", BUILT_IN),
+    ];
+    for (text, look) in looks {
+        let after = Ideal::with(&look, RED, SIZE, (false, true));
+        save_and_see(
+            &mut camera,
+            &config,
+            &format!("[look]\n{text}"),
+            &before,
+            &after,
+        );
+        before = after;
+    }
+    // One that is no good changes nothing.
+    let no_good = "[look]\nradius = 0\nborder = -1";
+    save_and_see(&mut camera, &config, no_good, &before, &before);
+    let after = Ideal::with(&looks[0].1, RED, SIZE, (false, true));
+    let repaired = "[look]\nradius = 0\nborder = 1";
+    save_and_see(&mut camera, &config, repaired, &before, &after);
+    program.quit();
+    let (_, text) = program.finish();
+    let said = "line 3: border has to be a number from 0 to 20\n    border = -1";
+    assert_eq!(text.matches(said).count(), 1, "{text}");
+    assert_eq!(text.matches("line").count(), 1, "{text}");
+}
+
+#[test]
+fn a_shader_comes_and_goes_with_the_file() {
+    let _alone = alone();
+    let blue = ShaderFile::beside_config("blue", "return float4(0, 0, 1, 1);");
+    let green = ShaderFile::beside_config("green", "return float4(0, 1, 0, 1);");
+    let bad = ShaderFile::beside_config("bad", "return nothing;");
+    let window = bare_window(RED, AT, FRAMED, NO_STYLE);
+    set_look(&window, false, true);
+    let config = Config::new("");
+    let program = Program::with_looks(&["--config", config.path()]);
+    let mut camera = Camera::on(&program);
+    let ideal = |color| Ideal::new(color, SIZE, (false, true));
+    let mut before = ideal(RED);
+    expect_look(&mut camera, &before, AT, WAYS[0].1);
+    for (file, color) in [
+        (blue.name(), BLUE_OUT),
+        (green.name(), (0, 255, 0)),
+        ("", RED),
+        (green.name(), (0, 255, 0)),
+        (bad.name(), RED),
+        (blue.name(), BLUE_OUT),
+    ] {
+        let after = ideal(color);
+        let text = format!("[look]\nshader = '{file}'");
+        save_and_see(&mut camera, &config, &text, &before, &after);
+        before = after;
+    }
+}
+
+/// White through black, without anything in between.
+#[test]
+fn glass_comes_and_goes_with_the_file() {
+    let _alone = alone();
+    let _white = TestWindow::new((255, 255, 255), (200, 100, 600, 600));
+    let window = bare_window((0, 0, 0), AT, FRAMED, NO_STYLE);
+    set_look(&window, false, true);
+    let config = Config::new("[look]\nopacity = 1");
+    let program = Program::with_glass(&["--config", config.path()]);
+    let mut camera = Camera::on(&program);
+    let mut before = 0;
+    let at = |seen: &Picture| seen.pixels[350 * seen.width + 500];
+    let shows = |seen: &Picture, wanted: u8| {
+        let [b, _, _, a] = at(seen);
+        a == 255 && b.abs_diff(wanted) < 3
+    };
+    wait_for(|| {
+        let right = camera.look().is_some_and(|seen| shows(seen, before));
+        right.then_some(()).ok_or("not there".into())
+    });
+    for (text, after) in [
+        ("opacity = 0.6", 102),
+        ("opacity = 0.2\nblur = 0", 204),
+        ("opacity = 1", 0),
+        ("opacity = 0.6\nxray = true", 102 * GRAY.0 as i32 / 255),
+        ("opacity = 0.6", 102),
+        ("opacity = 1", 0),
+    ] {
+        println!("saving {text:?}");
+        let after = after as u8;
+        config.write(&format!("[look]\n{text}"));
+        let film = camera.film(Duration::from_millis(1200));
+        let mut is_after = false;
+        for (time, seen) in &film {
+            is_after |= shows(seen, after);
+            let right = shows(seen, if is_after { after } else { before });
+            assert!(right, "{:?} after {time} s, changed: {is_after}", at(seen));
+        }
+        assert!(
+            shows(camera.look().unwrap(), after),
+            "{:?}",
+            at(camera.look().unwrap())
+        );
+        before = after;
+    }
+    // Nor is the wallpaper left on the stage.
+    let seen = camera.look().unwrap();
+    assert_eq!(seen.pixels[800 * seen.width + 1000][3], 0);
+}
+
 /// The one in front lets only the wallpaper through, the other one all that lies behind it.
 #[test]
 fn xray_goes_by_the_file() {

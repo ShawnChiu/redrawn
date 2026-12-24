@@ -272,6 +272,17 @@ impl Painter {
         }
     }
 
+    /// For settings that have changed. What is on the stage stays until the next `draw`.
+    pub fn renew_looks(&mut self, settings: &Settings) {
+        self.see_through = settings.see_through();
+        self.shaders.load(settings.shaders());
+        self.shadows.forget();
+        self.dresser.forget();
+        if let Some(glass) = &mut self.glass {
+            glass.forget();
+        }
+    }
+
     pub fn count(&self) -> usize {
         self.drawn.len()
     }
@@ -304,8 +315,17 @@ impl Painter {
     /// Puts the wallpaper on the stage, if there is to be one. `desktop` is the place of its
     /// window, which covers all monitors.
     pub fn draw_wallpaper(&mut self, progman: HWND, desktop: &RECT, monitor: &RECT) -> Result<()> {
-        if self.glass.is_none() || !self.see_through {
+        if self.glass.is_none() {
             return Ok(());
+        }
+        if !self.see_through {
+            // Not before nothing is seen of it any more.
+            let is_seen = self.drawn.iter().any(|d| d.pane.is_some());
+            return if is_seen {
+                Ok(())
+            } else {
+                self.clear_wallpaper()
+            };
         }
         let place = RECT {
             left: desktop.left - monitor.left,

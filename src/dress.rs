@@ -44,6 +44,12 @@ impl Dresser {
         }
     }
 
+    /// Lets go of what windows may no longer look like.
+    pub fn forget(&mut self) {
+        self.borders.clear();
+        self.corners.clear();
+    }
+
     pub fn dress(&self) -> Result<Dress> {
         let picture = self.cut()?;
         unsafe {

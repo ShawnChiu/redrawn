@@ -6,13 +6,22 @@ use crate::look::{Color, LOOK, Look};
 use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::io::ErrorKind::NotFound;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant, SystemTime};
 use toml::Spanned;
 use toml::de::{DeTable, DeValue};
 use windows::Win32::Foundation::HWND;
 
+/// How often to see whether the file has changed.
+const LOOK_AT_FILE: Duration = Duration::from_millis(100);
+/// Whoever writes a file that is newer than this may not be done with it.
+const WRITING: Duration = Duration::from_millis(50);
+
 pub struct Settings {
+    file: Option<PathBuf>,
+    /// When it had been changed that was read last.
+    stamp: Option<SystemTime>,
+    looked: Option<Instant>,
     looks: &'static Looks,
     /// Windows that have been asked for, by handle and thread, as finding out the program takes some time.
     known: RefCell<HashMap<(isize, u32), Known>>,
@@ -38,19 +47,49 @@ type Wrong = (usize, String);
 impl Settings {
     /// Without a file, or with one that is no good, all is as built in.
     pub fn new(args: &Args) -> Self {
-        let mut looks = start(args);
         let file = args.config.clone().or_else(|| own_file(args));
-        if let Some(file) = file.filter(|_| !args.plain) {
-            match read(&file, args) {
-                Ok(Some(new)) => looks = new,
-                Ok(None) if args.config.is_none() => {}
-                Ok(None) => complain(&format!("there is no {}", file.display())),
-                Err(e) => complain(&e),
-            }
-        }
-        Self {
-            looks: Box::leak(Box::new(looks)),
+        let mut new = Self {
+            file: file.filter(|_| !args.plain),
+            stamp: None,
+            looked: None,
+            looks: Box::leak(Box::new(start(args))),
             known: RefCell::default(),
+        };
+        if let Some(file) = args.config.as_ref().filter(|file| !file.exists()) {
+            complain(&format!("there is no {}", file.display()));
+        }
+        new.refresh(args);
+        new
+    }
+
+    /// Reads the file if it has changed. If the new one is no good, the last good one stays, and also while there is
+    /// none. True when windows are to look different.
+    pub fn refresh(&mut self, args: &Args) -> bool {
+        let Some(file) = &self.file else {
+            return false;
+        };
+        if self.looked.is_some_and(|t| t.elapsed() < LOOK_AT_FILE) {
+            return false;
+        }
+        let is_first = self.looked.replace(Instant::now()).is_none();
+        let stamp = std::fs::metadata(file).and_then(|m| m.modified()).ok();
+        let is_new = |t: SystemTime| t.elapsed().is_ok_and(|t| t < WRITING);
+        if stamp.is_none() || stamp == self.stamp || !is_first && stamp.is_some_and(is_new) {
+            return false;
+        }
+        self.stamp = stamp;
+        match read(file, args) {
+            Ok(new) if new == *self.looks => false,
+            Ok(new) => {
+                // A few hundred bytes for each time that the user saves something else.
+                self.looks = Box::leak(Box::new(new));
+                self.known.take();
+                true
+            }
+            Err(e) => {
+                complain(&e);
+                false
+            }
         }
     }
 
@@ -137,18 +176,13 @@ fn start(args: &Args) -> Looks {
     }
 }
 
-/// None if there is no such file.
-fn read(file: &Path, args: &Args) -> Result<Option<Looks>, String> {
+fn read(file: &Path, args: &Args) -> Result<Looks, String> {
     let name = file.display();
-    let text = match std::fs::read_to_string(file) {
-        Ok(text) => text,
-        Err(e) if e.kind() == NotFound => return Ok(None),
-        Err(e) => return Err(format!("{name}: {e}")),
-    };
+    let text = std::fs::read(file).map_err(|e| format!("{name}: {e}"))?;
+    let text = String::from_utf8(text);
+    let text = text.map_err(|_| format!("{name} has to be saved as UTF-8"))?;
     let folder = file.parent().unwrap_or(Path::new(""));
-    parse(&text, folder, args)
-        .map(Some)
-        .map_err(|wrong| format!("{name}, {}", tell(&text, wrong)))
+    parse(&text, folder, args).map_err(|wrong| format!("{name}, {}", tell(&text, wrong)))
 }
 
 fn tell(text: &str, (at, what): Wrong) -> String {

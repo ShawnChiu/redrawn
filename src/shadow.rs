@@ -199,6 +199,11 @@ impl Shadows {
         }
     }
 
+    /// Lets go of what windows may no longer look like.
+    pub fn forget(&mut self) {
+        self.looks.clear();
+    }
+
     /// A shadow for one window. It shows once it is placed.
     pub fn shadow(&mut self, kind: Kind) -> Result<WindowShadow> {
         let visual = unsafe { self.dcomp.CreateVisual()? };

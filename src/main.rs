@@ -355,6 +355,9 @@ impl App {
             )?),
         };
         painter.check_device()?;
+        if self.settings.refresh(&self.args) {
+            painter.renew_looks(&self.settings);
+        }
         let look = |hwnd| self.settings.look(hwnd);
         let mut windows = desktop::to_draw(below, progman, only_pid, look);
         let places = windows.iter().map(|w| (w.hwnd, (w.rect, w.frame)));

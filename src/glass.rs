@@ -45,6 +45,11 @@ impl Glass {
         }
     }
 
+    /// Lets go of what windows may no longer look like.
+    pub fn forget(&mut self) {
+        self.effects.clear();
+    }
+
     pub fn pane(&self, outer: &Outer, wallpaper: Option<Behind>) -> Result<Pane> {
         let Outer::Box(outer) = outer else {
             return Err(E_NOTIMPL.into());
