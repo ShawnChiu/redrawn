@@ -288,6 +288,7 @@ impl App {
 
     /// Brings both windows up to date with the desktop. False when they may not be shown.
     fn draw(&mut self) -> Result<bool> {
+        let before = events::places();
         let only_pid = self.args.only_pid;
         let Some(progman) = desktop::progman(only_pid) else {
             self.wallpaper = None;
@@ -313,7 +314,16 @@ impl App {
             return Ok(false);
         };
         let mut windows = desktop::to_draw(below, progman, monitor, only_pid, self.args.plain);
-        events::set_drawn(windows.iter().map(|w| w.hwnd).chain([progman]));
+        let places = windows.iter().map(|w| (w.hwnd, (w.rect, w.frame)));
+        events::set_drawn(places.chain([(progman, Default::default())]));
+        for window in &mut windows {
+            // DWM's picture has the size from before the frame began. If ours were larger than that,
+            // there would be nothing in the rest of it.
+            let known = before.iter().find(|(id, _)| *id == window.hwnd.0 as isize);
+            if known.is_some_and(|(_, place)| window.limit(*place)) {
+                CHANGED.set(); // The rest in the next frame.
+            }
+        }
         // Nobody has heard of one that was new and went before that.
         windows.retain(|w| unsafe { IsWindowVisible(w.hwnd) }.as_bool());
 

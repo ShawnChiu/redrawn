@@ -1,5 +1,6 @@
 //! What is on the desktop right now. Only reads, never changes anything.
 use crate::look::State;
+use crate::overlay::size;
 use crate::shadow::{DwmShadow, Kind};
 use std::collections::HashSet;
 use std::ffi::c_void;
@@ -11,7 +12,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::*;
 
 /// A window as it has to be drawn.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Window {
     pub hwnd: HWND,
     /// Tells a new window from a closed one whose handle it got.
@@ -233,9 +234,26 @@ fn visible(
     })
 }
 
+impl Window {
+    /// Keeps it from being larger than at another place. Where it is, in width or in height, it goes
+    /// back there in that direction. True when it was.
+    pub fn limit(&mut self, (rect, frame): (RECT, RECT)) -> bool {
+        let (now, other) = (size(&self.frame), size(&frame));
+        if now.0 > other.0 {
+            (self.rect.left, self.rect.right) = (rect.left, rect.right);
+            (self.frame.left, self.frame.right) = (frame.left, frame.right);
+        }
+        if now.1 > other.1 {
+            (self.rect.top, self.rect.bottom) = (rect.top, rect.bottom);
+            (self.frame.top, self.frame.bottom) = (frame.top, frame.bottom);
+        }
+        now.0 > other.0 || now.1 > other.1
+    }
+}
+
 /// Both of the same moment, although the window may be moving: the picture is cut by the
 /// difference between them.
-fn rect_and_frame(hwnd: HWND) -> Option<(RECT, RECT)> {
+pub fn rect_and_frame(hwnd: HWND) -> Option<(RECT, RECT)> {
     let mut now = rect(hwnd)?;
     let mut frame = now;
     for _ in 0..5 {

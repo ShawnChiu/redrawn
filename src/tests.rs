@@ -192,6 +192,46 @@ fn the_hotkey_can_be_taken_only_once() {
 }
 
 #[test]
+fn a_window_is_limited_in_each_direction_by_itself() {
+    let place = |(left, top, right, bottom)| {
+        let frame = RECT {
+            left,
+            top,
+            right,
+            bottom,
+        };
+        let rect = RECT {
+            left: left - 8,
+            right: right + 8,
+            bottom: bottom + 8,
+            ..frame
+        };
+        (rect, frame)
+    };
+    let before = (100, 100, 500, 400);
+    for (now, limited) in [
+        ((100, 100, 500, 400), (100, 100, 500, 400)),
+        ((300, 200, 700, 500), (300, 200, 700, 500)), // Only moved.
+        ((100, 100, 505, 400), (100, 100, 500, 400)), // Pulled larger by each side.
+        ((95, 100, 500, 400), (100, 100, 500, 400)),
+        ((100, 90, 500, 400), (100, 100, 500, 400)),
+        ((100, 100, 500, 420), (100, 100, 500, 400)),
+        ((110, 100, 500, 390), (110, 100, 500, 390)), // Smaller.
+        ((95, 110, 500, 400), (100, 110, 500, 400)),  // Pulled by a corner.
+        ((90, 120, 490, 430), (90, 100, 490, 400)),
+    ] {
+        let (rect, frame) = place(now);
+        let mut window = desktop::Window {
+            rect,
+            frame,
+            ..Default::default()
+        };
+        assert_eq!(window.limit(place(before)), now != limited, "{now:?}");
+        assert_eq!((window.rect, window.frame), place(limited), "{now:?}");
+    }
+}
+
+#[test]
 fn listens_to_everything_that_changes_the_picture() {
     // The end-to-end tests cannot bring about all of these.
     for event in [

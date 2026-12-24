@@ -1,5 +1,5 @@
 //! Hears what happens to windows, on a thread of its own: the main one is deaf while it waits for a frame.
-use crate::complain;
+use crate::{complain, desktop};
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::mpsc::channel;
 use std::sync::{Mutex, OnceLock};
@@ -13,11 +13,16 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 pub static CHANGED: Signal = Signal::new(true);
 /// A window that we draw was hidden or closed.
 pub static GONE: Signal = Signal::new(false);
-/// The windows on the stage, and the desktop's own.
-static DRAWN: Mutex<Vec<isize>> = Mutex::new(vec![]);
+/// The windows on the stage and the desktop's own, and where each was last: the whole window and its frame.
+static DRAWN: Mutex<Vec<(isize, (RECT, RECT))>> = Mutex::new(vec![]);
 
-pub fn set_drawn(windows: impl Iterator<Item = HWND>) {
-    *DRAWN.lock().unwrap() = windows.map(|h| h.0 as isize).collect();
+pub fn set_drawn(windows: impl Iterator<Item = (HWND, (RECT, RECT))>) {
+    *DRAWN.lock().unwrap() = windows.map(|(h, place)| (h.0 as isize, place)).collect();
+}
+
+/// Where they are, as far as heard or read.
+pub fn places() -> Vec<(isize, (RECT, RECT))> {
+    DRAWN.lock().unwrap().clone()
 }
 
 /// Can be waited for.
@@ -89,6 +94,8 @@ impl Drop for Ears {
     fn drop(&mut self) {
         let _ = unsafe { PostThreadMessageW(self.id, WM_QUIT, WPARAM(0), LPARAM(0)) };
         let _ = self.thread.take().map(JoinHandle::join);
+        // From now on nobody hears where they go.
+        DRAWN.lock().unwrap().clear();
     }
 }
 
@@ -125,7 +132,17 @@ extern "system" fn on_event(
     _: u32,
 ) {
     let desktop = unsafe { GetDesktopWindow() };
-    let drawn = DRAWN.lock().unwrap().contains(&(hwnd.0 as isize));
+    let mut all = DRAWN.lock().unwrap();
+    let known = all.iter_mut().find(|(id, _)| *id == hwnd.0 as isize);
+    let drawn = known.is_some();
+    if let Some((_, place)) = known
+        && event == EVENT_OBJECT_LOCATIONCHANGE
+        && object == OBJID_WINDOW.0
+        && let Some(now) = desktop::rect_and_frame(hwnd)
+    {
+        *place = now;
+    }
+    drop(all);
     let relevant = if event == EVENT_OBJECT_REORDER {
         hwnd == desktop
     } else {
