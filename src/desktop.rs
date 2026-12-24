@@ -1,9 +1,11 @@
 //! What is on the desktop right now. Only reads, never changes anything.
+use crate::shadow::Kind;
 use std::collections::HashSet;
 use std::ffi::c_void;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dwm::*;
 use windows::Win32::Graphics::Gdi::*;
+use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::*;
 
@@ -18,6 +20,8 @@ pub struct Window {
     /// The part of it that looks like the window.
     pub frame: RECT,
     pub alpha: u8,
+    /// The shadow that is ours to draw. None leaves DWM's picture of the window as it is.
+    pub shadow: Option<Kind>,
 }
 
 /// The primary monitor.
@@ -183,7 +187,7 @@ fn visible(hwnd: HWND, monitor: RECT, only_pid: Option<u32>) -> Option<Window> {
     if !is_showing(hwnd, only_pid) {
         return None;
     }
-    let frame: RECT = dwm_attribute(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS)?;
+    let (rect, frame) = rect_and_frame(hwnd)?;
     if !overlap(&frame, &monitor) {
         return None;
     }
@@ -194,10 +198,95 @@ fn visible(hwnd: HWND, monitor: RECT, only_pid: Option<u32>) -> Option<Window> {
     Some(Window {
         hwnd,
         thread: unsafe { GetWindowThreadProcessId(hwnd, None) },
-        rect: rect(hwnd)?,
+        rect,
         frame,
         alpha,
+        shadow: shadow(hwnd),
     })
+}
+
+/// Both of the same moment, although the window may be moving: the picture is cut by the
+/// difference between them.
+fn rect_and_frame(hwnd: HWND) -> Option<(RECT, RECT)> {
+    let mut now = rect(hwnd)?;
+    let mut frame = now;
+    for _ in 0..5 {
+        frame = dwm_attribute(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS)?;
+        let before = std::mem::replace(&mut now, rect(hwnd)?);
+        if before == now {
+            break;
+        }
+    }
+    Some((now, frame))
+}
+
+/// Which shadow DWM gives a window. None when it has none, and also when it is not certain that it
+/// has one: a shadow that is not on the real screen must never be added.
+fn shadow(hwnd: HWND) -> Option<Kind> {
+    // Windows 10 does not know this attribute, and its shadows are other ones.
+    let corner: i32 = dwm_attribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE)?;
+    // Maximized windows have none. Snapped ones are taken to be the same.
+    let fixed = unsafe { IsZoomed(hwnd).as_bool() || IsWindowArranged(hwnd).as_bool() };
+    if fixed || !shadows_wanted() {
+        return None;
+    }
+    let mut info = WINDOWINFO {
+        cbSize: size_of::<WINDOWINFO>() as u32,
+        ..Default::default()
+    };
+    unsafe { GetWindowInfo(hwnd, &mut info) }.ok()?;
+    let style = info.dwStyle;
+    let mut small = corner == DWMWCP_ROUNDSMALL.0;
+    // Asking for round corners brings a shadow to any window. Without that, only the windows
+    // whose frame DWM draws have one.
+    if corner != DWMWCP_ROUND.0 && !small {
+        // A window that has taken all of its frame for itself has a shadow only if it has asked
+        // DWM to extend the frame into it, which cannot be seen from outside.
+        if info.rcClient == info.rcWindow || !dwm_draws_frame(hwnd, style) {
+            return None;
+        }
+        // Left to itself, DWM gives small corners to tool windows with a system menu.
+        small = corner == DWMWCP_DEFAULT.0
+            && ex_style(hwnd).contains(WS_EX_TOOLWINDOW)
+            && style.contains(WS_CAPTION | WS_SYSMENU);
+    }
+    let dark = dwm_attribute::<BOOL>(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE);
+    Some(Kind {
+        dark: !small && dark.is_some_and(|dark| dark.as_bool()),
+        // Whether the frame looks active, which is what DWM goes by.
+        active: !small && info.dwWindowStatus == WS_ACTIVECAPTION.0,
+        small,
+        dpi: dpi()?,
+    })
+}
+
+fn dwm_draws_frame(hwnd: HWND, style: WINDOW_STYLE) -> bool {
+    // Off as well for a window with a region of its own.
+    let rendered = dwm_attribute::<BOOL>(hwnd, DWMWA_NCRENDERING_ENABLED);
+    (style.contains(WS_CAPTION) || style.contains(WS_THICKFRAME))
+        && rendered.is_some_and(|on| on.as_bool())
+        // Not known for windows with per-pixel alpha, whose attributes cannot be read.
+        && (!ex_style(hwnd).contains(WS_EX_LAYERED)
+            || unsafe { GetLayeredWindowAttributes(hwnd, None, None, None) }.is_ok())
+}
+
+/// The system setting "Show shadows under windows".
+fn shadows_wanted() -> bool {
+    let mut on = TRUE;
+    let to = Some(&raw mut on as *mut c_void);
+    let flags = SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0);
+    let _ = unsafe { SystemParametersInfoW(SPI_GETDROPSHADOW, 0, to, flags) };
+    on.as_bool()
+}
+
+/// Of the primary monitor.
+fn dpi() -> Option<u32> {
+    let (mut x, mut y) = (0, 0);
+    unsafe {
+        let primary = MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY);
+        GetDpiForMonitor(primary, MDT_EFFECTIVE_DPI, &mut x, &mut y).ok()?;
+    }
+    Some(x)
 }
 
 fn overlap(a: &RECT, b: &RECT) -> bool {

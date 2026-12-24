@@ -4,6 +4,7 @@ mod args;
 mod desktop;
 mod draw;
 mod overlay;
+mod shadow;
 #[cfg(test)]
 mod tests;
 

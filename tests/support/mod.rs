@@ -1,5 +1,6 @@
 //! Cloaked windows to draw, the program to draw them, and a camera to look at the result.
 //! Nothing here is ever visible on the screen, takes focus or looks at another program's window.
+#![allow(dead_code)] // Each test binary uses a part of it.
 use std::ffi::c_void;
 use std::io::Read;
 use std::os::windows::process::CommandExt;
@@ -438,6 +439,13 @@ impl Camera {
 
     pub fn on_wallpaper(program: &Program) -> Self {
         Self::open(program.wallpaper).unwrap()
+    }
+
+    /// One of this process's own cloaked windows.
+    pub fn on_own(window: &TestWindow) -> Self {
+        assert_eq!(pid_of(window.hwnd), std::process::id());
+        assert!(is_cloaked(window.hwnd));
+        Self::open(window.hwnd).unwrap()
     }
 
     fn open(hwnd: HWND) -> Result<Self> {

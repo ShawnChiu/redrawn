@@ -367,7 +367,8 @@ fn draws_a_framed_window_one_to_one() {
         ((end.0 - 1, inside.1 + 100), RED),
         ((inside.0 + 100, end.1 - 1), RED),
     ];
-    // Corners, border and shadow come from DWM; all ways have to show the same.
+    // Corners, border and shadow come from DWM; all ways have to show the same, as far as the
+    // window reaches. Further out the shadow is ours, see shadow.rs.
     let first: RefCell<Option<Picture>> = RefCell::default();
     each_way(|_, camera| {
         wait_for(|| {
@@ -378,7 +379,14 @@ fn draws_a_framed_window_one_to_one() {
                     return Err(format!("{found:?} instead of {color:?} at {x},{y}"));
                 }
             }
-            difference(seen, first.borrow_mut().get_or_insert(seen.clone()))
+            let mut seen = seen.clone();
+            for (i, pixel) in seen.pixels.iter_mut().enumerate() {
+                let (px, py) = ((i % seen.width) as i32, (i / seen.width) as i32);
+                if !(px >= x && px < x + w && py >= y && py < y + h) {
+                    *pixel = NOTHING;
+                }
+            }
+            difference(&seen, first.borrow_mut().get_or_insert(seen.clone()))
         });
     });
 }

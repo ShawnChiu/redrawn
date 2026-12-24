@@ -1,6 +1,7 @@
 //! Draws windows into the stage with DWM's live pictures of them.
 use crate::desktop::Window;
 use crate::overlay::size;
+use crate::shadow::{Shadows, WindowShadow};
 use std::cell::RefCell;
 use std::collections::HashSet;
 use std::ffi::c_void;
@@ -51,6 +52,8 @@ pub struct Painter {
     /// Empty and below all others, so that every window has a neighbour to be put above.
     floor: IDCompositionVisual2,
     mark: Option<IDCompositionSurface>,
+    /// None without the InteropCompositor or ordinal 147: windows then stay as DWM pictures them.
+    shadows: Option<Shadows>,
     /// Top to bottom.
     drawn: Vec<Drawn>,
     /// Those that cannot be drawn, to say so only once.
@@ -63,6 +66,9 @@ struct Drawn {
     /// None only while a public thumbnail is still to be registered.
     picture: Option<Thumbnail>,
     visual: IDCompositionVisual3,
+    /// The picture in it, when that is a visual.
+    content: Option<IDCompositionVisual>,
+    shadow: Option<WindowShadow>,
     edges: Vec<IDCompositionVisual2>,
 }
 
@@ -110,6 +116,10 @@ impl Painter {
                 eprintln!("no dwmapi ordinal 147, using public thumbnails");
             }
 
+            // Only the InteropCompositor's device is a `Compositor` as well.
+            let shadows = (create_visual.is_some() && dcomp.cast::<Compositor>().is_ok())
+                .then(|| Shadows::new(dcomp.clone()));
+
             let target = dcomp.CreateTargetForHwnd(stage, true)?;
             let (root, floor) = (dcomp.CreateVisual()?, dcomp.CreateVisual()?);
             target.SetRoot(&root)?;
@@ -124,6 +134,7 @@ impl Painter {
                 root,
                 floor,
                 mark,
+                shadows,
                 drawn: vec![],
                 failed: HashSet::new(),
                 _target: target,
@@ -213,7 +224,7 @@ impl Painter {
         unsafe { self.root.AddVisual(&new.visual, true, below) }
     }
 
-    fn follow(&self, drawn: &mut Drawn, window: &Window, monitor: &RECT) -> Result<()> {
+    fn follow(&mut self, drawn: &mut Drawn, window: &Window, monitor: &RECT) -> Result<()> {
         let before = std::mem::replace(&mut drawn.window, *window);
         if let (Some(_), Some(picture)) = (self.create_visual, &drawn.picture)
             && reach(&before) != reach(window)
@@ -236,11 +247,11 @@ impl Painter {
         true
     }
 
-    fn create(&self, window: &Window, monitor: &RECT) -> Result<Drawn> {
+    fn create(&mut self, window: &Window, monitor: &RECT) -> Result<Drawn> {
         unsafe {
             let visual = self.dcomp.CreateVisual()?;
             let mut picture = None;
-            let mut top: Option<IDCompositionVisual> = None;
+            let mut content = None;
             if let Some(create) = self.create_visual {
                 let (mut raw, mut id) = (std::ptr::null_mut(), 0);
                 let properties = picture_properties(reach(window));
@@ -256,11 +267,12 @@ impl Painter {
                 )
                 .ok()?;
                 picture = Some(Thumbnail(id));
-                let content: IDCompositionVisual = IUnknown::from_raw(raw).cast()?;
-                visual.AddVisual(&content, true, None)?;
-                top = Some(content);
+                let made: IDCompositionVisual = IUnknown::from_raw(raw).cast()?;
+                visual.AddVisual(&made, true, None)?;
+                content = Some(made);
             }
             let mut edges = vec![];
+            let mut top = content.clone();
             if let Some(mark) = &self.mark {
                 for _ in 0..4 {
                     let edge = self.dcomp.CreateVisual()?;
@@ -273,19 +285,21 @@ impl Painter {
                     edges.push(edge);
                 }
             }
-            let drawn = Drawn {
+            let mut drawn = Drawn {
                 window: *window,
                 picture,
                 visual: visual.cast()?,
+                content,
+                shadow: None,
                 edges,
             };
-            self.arrange(&drawn, monitor)?;
+            self.arrange(&mut drawn, monitor)?;
             Ok(drawn)
         }
     }
 
     /// Puts a drawn window where its real one is.
-    fn arrange(&self, drawn: &Drawn, monitor: &RECT) -> Result<()> {
+    fn arrange(&mut self, drawn: &mut Drawn, monitor: &RECT) -> Result<()> {
         let Window { rect, frame, .. } = &drawn.window;
         let (left, top) = (frame.left - rect.left, frame.top - rect.top);
         let (w, h) = size(frame);
@@ -313,7 +327,55 @@ impl Painter {
         {
             self.arrange_public(picture, &drawn.window, monitor)?;
         }
+        // A window is better drawn without our shadow than not at all.
+        if let Err(e) = self.dress(drawn) {
+            if self.failed.insert(drawn.window.hwnd.0 as isize) {
+                crate::complain(&format!("cannot draw a shadow: {e}"));
+            }
+            undress(drawn)?;
+        }
         Ok(())
+    }
+
+    /// Puts our shadow under a window that is to have one and cuts its picture to the frame, or
+    /// takes both away again.
+    fn dress(&mut self, drawn: &mut Drawn) -> Result<()> {
+        let (Some(shadows), Some(content)) = (&mut self.shadows, &drawn.content) else {
+            return Ok(());
+        };
+        let Window {
+            rect,
+            frame,
+            shadow: kind,
+            ..
+        } = drawn.window;
+        let Some(kind) = kind else {
+            return undress(drawn);
+        };
+        let shadow = match &mut drawn.shadow {
+            Some(shadow) => shadow,
+            none => {
+                let new = shadows.shadow(kind)?;
+                unsafe { drawn.visual.AddVisual(&new.visual, false, content)? };
+                none.insert(new)
+            }
+        };
+        shadows.dress(shadow, kind)?;
+        // The frame as seen from the window's top left corner.
+        let inside = RECT {
+            left: frame.left - rect.left,
+            top: frame.top - rect.top,
+            right: frame.right - rect.left,
+            bottom: frame.bottom - rect.top,
+        };
+        shadow.place(inside)?;
+        let clip = D2D_RECT_F {
+            left: inside.left as f32,
+            top: inside.top as f32,
+            right: inside.right as f32,
+            bottom: inside.bottom as f32,
+        };
+        unsafe { content.SetClip2(&clip) }
     }
 
     /// Public thumbnails lie in the order in which they were registered. Registers all again
@@ -362,6 +424,17 @@ impl Painter {
         }
         let destination = moved(source, rect.left - monitor.left, rect.top - monitor.top);
         set_public(picture, source, destination, window.alpha)
+    }
+}
+
+/// Leaves a window as DWM pictures it: whole, and without a shadow of ours.
+fn undress(drawn: &mut Drawn) -> Result<()> {
+    if let Some(old) = drawn.shadow.take() {
+        unsafe { drawn.visual.RemoveVisual(&old.visual)? };
+    }
+    match &drawn.content {
+        Some(content) => unsafe { content.SetClip(None::<&IDCompositionClip>) },
+        None => Ok(()),
     }
 }
 
