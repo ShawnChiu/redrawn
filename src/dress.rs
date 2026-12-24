@@ -146,11 +146,21 @@ impl Dresser {
                 side.SetClip2(&part)?;
             }
         }
+        let shades = |from: f32, to: f32| {
+            let at = |down: f32| shade(colors, down / h).map(|v| v.round() as u8);
+            let ends = [at(from), at(to)];
+            let far = |i: usize| ends[0][i].abs_diff(ends[1][i]) > 6;
+            if (0..4).any(far) {
+                ends
+            } else {
+                [at((from + to) / 2.0); 2]
+            }
+        };
         let kind = Corners {
             wide: wide as u32,
             radius: radius.to_bits(),
             exponent: state.look.exponent.to_bits(),
-            shades: [y / 2.0, h - y / 2.0].map(|at| shade(colors, at / h).map(|v| v.round() as u8)),
+            shades: [shades(0.0, y), shades(h - y, h)],
         };
         let surface = self.corner(kind)?;
         let all = 2.0 * corner;
@@ -186,6 +196,10 @@ impl Dresser {
 
     fn corner(&mut self, kind: Corners) -> Result<&IDCompositionSurface> {
         if !self.corners.contains_key(&kind) {
+            // With strong colours there is one for each height of a window.
+            if self.corners.len() >= 64 {
+                self.corners.clear();
+            }
             let [radius, exponent] = [kind.radius, kind.exponent].map(f32::from_bits);
             let wide = kind.wide as f32;
             let across = 2 * radius.ceil().max(wide) as usize;
@@ -199,8 +213,14 @@ impl Dresser {
                 }
                 // As much as shows beside the picture, although that lies over all of the pixel.
                 let part = ((shape - picture) / (1.0 - picture)).max(0.0);
-                let shade = kind.shades[i / across * 2 / across];
-                let [r, g, b, a] = shade.map(|v| (part * v as f32).round() as u8);
+                let row = i / across;
+                let [from, to] = kind.shades[row * 2 / across];
+                let down = (row % (across / 2)) as f32 + 0.5;
+                let down = down / (across / 2) as f32;
+                let [r, g, b, a] = std::array::from_fn(|i| {
+                    let [from, to] = [from[i], to[i]].map(f32::from);
+                    (part * (from + (to - from) * down)).round() as u8
+                });
                 [b, g, r, a]
             };
             let pixels: Vec<u8> = (0..across * across).flat_map(pixel).collect();
@@ -333,8 +353,9 @@ struct Corners {
     radius: u32,
     /// Its bits, too.
     exponent: u32,
-    /// One for the upper two and one for the lower two. In all but low windows the same.
-    shades: [Color; 2],
+    /// Where the upper two begin and end, and the lower two. One shade is enough where no one sees the difference,
+    /// and with that most windows have the same corners.
+    shades: [[Color; 2]; 2],
 }
 
 /// Visuals one in the other that together cut what is in the innermost.
