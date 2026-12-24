@@ -155,6 +155,15 @@ impl TestWindow {
         }
     }
 
+    /// Of a program that knows nothing of scales, so that Windows enlarges it. The place is in its own pixels.
+    pub fn enlarged(color: Rgb, at: Place, style: WINDOW_STYLE) -> Self {
+        let set = |to| unsafe { SetThreadDpiAwarenessContext(to) };
+        let before = set(DPI_AWARENESS_CONTEXT_UNAWARE);
+        let window = Self::with(color, at, style, WINDOW_EX_STYLE(0));
+        set(before);
+        window
+    }
+
     /// One that is never shown at all.
     pub fn hidden(at: Place) -> Self {
         let (x, y, w, h) = at;

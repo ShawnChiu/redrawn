@@ -962,11 +962,6 @@ fn closing_colours(film: &[(f32, Picture)]) {
 fn the_kept_picture_lies_where_the_live_one_was() {
     let _alone = alone();
     let at = (300, 200, 1000, 600);
-    let window = TestWindow::with(RED, at, WS_OVERLAPPEDWINDOW, NO_STYLE);
-    set_look(&window, false, true);
-    let program = Program::with_motion(ALL[0]);
-    let mut camera = Camera::on(&program);
-    pump(ON_THE_WAY * 2);
     // The sides of the red in the middle row, and those in the middle column.
     let red = |seen: &Picture| {
         let is_red = |x: usize, y: usize| {
@@ -981,17 +976,35 @@ fn the_kept_picture_lies_where_the_live_one_was() {
         let ends = |line: &[usize]| Some([*line.first()? as i32, *line.last()? as i32]);
         Some([ends(&row)?, ends(&column)?])
     };
-    let before = red(camera.look().unwrap()).unwrap();
-    window.show(SW_HIDE);
-    let film = camera.film(ON_THE_WAY);
-    // One of the first frames, when it has hardly shrunk.
-    let kept = film
-        .iter()
-        .find(|(_, p)| p.pixels[500 * p.width + 800][3] < 250);
-    let kept = red(&kept.unwrap().1).unwrap();
-    println!("{before:?}, then {kept:?}");
-    let far = before.iter().flatten().zip(kept.iter().flatten());
-    assert!(far.into_iter().all(|(a, b)| (a - b).abs() <= 3));
+    let known = || TestWindow::with(RED, at, WS_OVERLAPPEDWINDOW, NO_STYLE);
+    // Windows draws this one larger than its program does.
+    let (x, y, w, h) = at;
+    let its_own = |v: i32| (v as f32 / scale()).round() as i32;
+    let small = (its_own(x), its_own(y), its_own(w), its_own(h));
+    let enlarged = || TestWindow::enlarged(RED, small, WS_OVERLAPPEDWINDOW);
+    let shader = ShaderFile::new("same", SAME);
+    for (way, new) in [
+        (ALL[0], &known as &dyn Fn() -> TestWindow),
+        (ALL[0], &enlarged),
+        (&["--no-glass", "--shader", shader.path()], &enlarged),
+    ] {
+        let window = new();
+        set_look(&window, false, true);
+        let program = Program::with_motion(way);
+        let mut camera = Camera::on(&program);
+        pump(ON_THE_WAY * 2);
+        let before = red(camera.look().unwrap()).unwrap();
+        window.show(SW_HIDE);
+        let film = camera.film(ON_THE_WAY);
+        // One of the first frames, when it has hardly shrunk.
+        let kept = film
+            .iter()
+            .find(|(_, p)| p.pixels[500 * p.width + 800][3] < 250);
+        let kept = red(&kept.unwrap().1).unwrap();
+        println!("{before:?}, then {kept:?}");
+        let far = before.iter().flatten().zip(kept.iter().flatten());
+        assert!(far.into_iter().all(|(a, b)| (a - b).abs() <= 3));
+    }
 }
 
 /// Nothing is kept of a window that is only out of sight, or that nobody may have a picture of. One that is hardly there

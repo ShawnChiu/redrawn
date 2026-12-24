@@ -34,6 +34,15 @@ fn a_shader_that_changes_nothing_changes_nothing() {
         let through = seen(&[way, &["--shader", shader.path()]].concat());
         difference(&through, &plain).unwrap_or_else(|e| panic!("{way:?}: {e}"));
     }
+    // Windows itself draws one of these larger than its program does, and the other one reaches beyond the screen.
+    let enlarged = TestWindow::enlarged(BLUE, (30, 400, 300, 201), WS_OVERLAPPEDWINDOW);
+    let (w, h) = screen();
+    green.set_style(WS_OVERLAPPEDWINDOW | WS_MAXIMIZE);
+    green.place((-8, -8, w + 16, h + 16));
+    let plain = seen(&[]);
+    difference(&seen(&["--shader", shader.path()]), &plain).unwrap();
+    green.show(SW_HIDE);
+    drop(enlarged);
     // The program that it is for is another one.
     let inverted = ShaderFile::new("inverted", "return float4(1 - Picture[at.xy].rgb, 1);");
     let own = std::env::current_exe().unwrap();
