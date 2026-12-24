@@ -326,6 +326,47 @@ fn glass_goes_by_the_file() {
     drop((black, white));
 }
 
+/// The one in front lets only the wallpaper through, the other one all that lies behind it.
+#[test]
+fn xray_goes_by_the_file() {
+    let _alone = alone();
+    let window = |at| {
+        let window = bare_window((0, 0, 0), at, FRAMED, WS_EX_LAYERED);
+        // All that is seen of it is glass.
+        let how = LWA_COLORKEY;
+        unsafe { SetLayeredWindowAttributes(window.hwnd, COLORREF(0), 0, how).unwrap() };
+        window
+    };
+    let green = TestWindow::new(GREEN, (100, 100, 1000, 500));
+    let all = window((200, 200, 300, 300));
+    for (text, is_green) in [
+        ("[look]\nxray = true".to_string(), false),
+        ("[look]\nxray = false".to_string(), true),
+        (
+            format!(
+                "[look]\nxray = true\n[[app]]\nexe = '{}'\nxray = false",
+                own_name()
+            ),
+            true,
+        ),
+    ] {
+        let config = Config::new(&text);
+        let program = Program::with_glass(&["--xray", "--config", config.path()]);
+        let mut camera = Camera::on(&program);
+        wait_for(|| {
+            let seen = camera.look().ok_or("no picture arrived")?;
+            let (r, g, b) = seen.at(350, 350);
+            let grey = r.abs_diff(g) < 3 && g.abs_diff(b) < 3 && g > 50;
+            let green = g > r.saturating_add(50);
+            let right = if is_green { green } else { grey };
+            right
+                .then_some(())
+                .ok_or(format!("{:?} with {text}", (r, g, b)))
+        });
+    }
+    drop((green, all));
+}
+
 #[test]
 fn colours_behind_a_window_go_by_the_file() {
     let _alone = alone();

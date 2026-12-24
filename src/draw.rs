@@ -79,8 +79,6 @@ pub struct Painter {
     glass: Option<Glass>,
     /// Whether any window lets something through. If not, there need be no wallpaper on the stage.
     see_through: bool,
-    /// Whether only the wallpaper shows through, without the windows in between.
-    xray: bool,
     /// Whether windows are seen closing, for which a picture of each has to be at hand.
     closing: bool,
     /// Without ordinal 147, all windows go through one.
@@ -261,7 +259,6 @@ impl Painter {
                 mark,
                 glass: glass.map(Glass::new),
                 see_through: settings.see_through(),
-                xray: args.xray,
                 closing: !args.no_motion,
                 shaders: Shaders::new(&args.shaders),
                 wallpaper: None,
@@ -355,7 +352,8 @@ impl Painter {
         unsafe { self.tree.floor.AddVisual(&new.visual, false, None)? };
         // Kept until the new one is there, so that nothing flashes.
         let old = self.wallpaper.replace(new);
-        if old.is_none() || self.xray {
+        let has_own = |d: &Drawn| d.pane.as_ref().is_some_and(|p| p.wallpaper.is_some());
+        if old.is_none() || self.drawn.iter().any(has_own) {
             self.forget_looks();
         }
         unsafe {
@@ -1047,12 +1045,13 @@ impl Painter {
             return unglaze(drawn);
         }
         let kind = |w: &Behind| (w.progman, w.place, w.number());
-        let own = drawn.pane.as_ref().and_then(|p| p.wallpaper.as_ref());
-        if own.is_some_and(|own| kind(own) != kind(wallpaper)) {
-            unglaze(drawn)?; // For one with the new wallpaper.
+        let own = drawn.pane.as_ref().map(|p| p.wallpaper.as_ref().map(kind));
+        let xray = state.look.xray;
+        if own.is_some_and(|own| own != xray.then(|| kind(wallpaper))) {
+            unglaze(drawn)?; // For one with the new wallpaper, or of the other sort.
         }
         let mut own = None;
-        if self.xray && drawn.pane.is_none() {
+        if xray && drawn.pane.is_none() {
             let captured = wallpaper.captured.clone();
             own = Some(self.behind(wallpaper.progman, wallpaper.place, captured)?);
         }

@@ -17,7 +17,7 @@ pub struct Args {
     pub no_interop: bool,
     /// Leave out the blur behind windows and the wallpaper it takes on the stage.
     pub no_glass: bool,
-    /// Let only the wallpaper through, as if there were no windows in between.
+    /// Let only the wallpaper through, unless the settings say otherwise.
     pub xray: bool,
     /// Show windows where they are at once instead of gliding there.
     pub no_motion: bool,

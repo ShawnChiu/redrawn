@@ -39,13 +39,12 @@ impl Settings {
     /// Without a file, or with one that is no good, all is as built in.
     pub fn new(args: &Args) -> Self {
         let mut looks = Looks {
-            all: LOOK.clone(),
+            all: start(args),
             apps: vec![],
         };
-        looks.all.plain = args.plain;
         let file = args.config.clone().or_else(|| own_file(args));
         if let Some(file) = file.filter(|_| !args.plain) {
-            match read(&file) {
+            match read(&file, args) {
                 Ok(Some(new)) => looks = new,
                 Ok(None) if args.config.is_none() => {}
                 Ok(None) => complain(&format!("there is no {}", file.display())),
@@ -99,15 +98,24 @@ fn own_file(args: &Args) -> Option<PathBuf> {
     Some(Path::new(&folder).join("desktop-stage").join("config.toml"))
 }
 
+/// What a file begins with.
+fn start(args: &Args) -> Look {
+    Look {
+        plain: args.plain,
+        xray: args.xray,
+        ..LOOK.clone()
+    }
+}
+
 /// None if there is no such file.
-fn read(file: &Path) -> Result<Option<Looks>, String> {
+fn read(file: &Path, args: &Args) -> Result<Option<Looks>, String> {
     let name = file.display();
     let text = match std::fs::read_to_string(file) {
         Ok(text) => text,
         Err(e) if e.kind() == NotFound => return Ok(None),
         Err(e) => return Err(format!("{name}: {e}")),
     };
-    parse(&text)
+    parse(&text, args)
         .map(Some)
         .map_err(|wrong| format!("{name}, {}", tell(&text, wrong)))
 }
@@ -118,12 +126,12 @@ fn tell(text: &str, (at, what): Wrong) -> String {
     format!("line {}: {what}\n    {}", number + 1, line.trim())
 }
 
-fn parse(text: &str) -> Result<Looks, Wrong> {
+fn parse(text: &str, args: &Args) -> Result<Looks, Wrong> {
     let file = DeTable::parse(text).map_err(|e| {
         let at = e.span().map_or(0, |span| span.start);
         (at, e.message().to_string())
     })?;
-    let mut all = LOOK.clone();
+    let mut all = start(args);
     let mut entries = [].iter();
     for (key, value) in in_order(file.get_ref()) {
         let what = match (key.get_ref().as_ref(), value.get_ref()) {
@@ -199,6 +207,7 @@ fn set(look: &mut Look, key: &Key, value: &Value) -> Result<(), Wrong> {
         "opacity" => {
             number(value, 0.0, 1.0).map(|v| (look.dark_opacity, look.light_opacity) = (v, v))
         }
+        "xray" => switch(value).map(|v| look.xray = v),
         "blur" => number(value, 0.0, 100.0).map(|v| look.blur = v),
         "blur_saturation" => number(value, 0.0, 2.0).map(|v| look.blur_saturation = v),
         "inactive_saturation" => number(value, 0.0, 1.0).map(|v| look.inactive_saturation = v),
@@ -260,6 +269,10 @@ fn color(value: &Value) -> Option<Color> {
 mod tests {
     use super::*;
 
+    fn parse(text: &str) -> Result<Looks, Wrong> {
+        super::parse(text, &Args::default())
+    }
+
     /// Without looks of single programs.
     fn for_all(text: &str) -> Look {
         let looks = parse(text).unwrap();
@@ -284,6 +297,7 @@ mod tests {
             shadow_y = 2
             shadow_opacity = 0.3
             opacity = 1
+            xray = true
             blur = 0
             blur_saturation = 1.5
             inactive_saturation = 1.0
@@ -306,6 +320,7 @@ mod tests {
             shadow_opacity: 0.3,
             dark_opacity: 1.0,
             light_opacity: 1.0,
+            xray: true,
             blur: 0.0,
             blur_saturation: 1.5,
             inactive_saturation: 1.0,

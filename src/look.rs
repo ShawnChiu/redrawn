@@ -36,6 +36,8 @@ pub struct Look {
     /// it shows through.
     pub dark_opacity: f32,
     pub light_opacity: f32,
+    /// Whether only the wallpaper shows through, as if there were no windows in between.
+    pub xray: bool,
     /// The standard deviation of the blur of what lies behind.
     pub blur: f32,
     /// How strong its colours are. 1 leaves them as they are.
@@ -106,6 +108,7 @@ pub static LOOK: Look = Look {
     curve: [0.17, 0.0, 0.11, 1.0],
     dark_opacity: 0.92,
     light_opacity: 0.95,
+    xray: false,
     blur: 20.0,
     blur_saturation: 1.8,
 };
