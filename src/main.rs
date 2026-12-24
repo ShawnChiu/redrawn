@@ -250,8 +250,9 @@ impl App {
         } else if let (Some(painter), Ok(monitor)) = (&mut self.painter, desktop::monitor()) {
             let (now, dragged) = (painter.next_frame(), events::dragged());
             let glides = |h| self.motion.glides(h, now, dragged);
+            let jumps = |h| self.motion.jumps(h, now, dragged);
             let done = painter.take_off(is_gone);
-            if let Err(e) = done.and_then(|_| painter.shrink(&monitor, glides)) {
+            if let Err(e) = done.and_then(|_| painter.shrink(&monitor, glides, jumps)) {
                 self.report(e);
             }
         }
@@ -347,6 +348,7 @@ impl App {
         if self.args.no_motion || painter.create_visual.is_none() {
             self.motion = Motion::default();
         } else {
+            painter.cover_all(&windows, |h| self.motion.jumps(h, now, dragged))?;
             painter.add_kept(&mut windows, |h| self.motion.kept(h, now));
             let there = list.iter().filter(|&&h| desktop::is_there(h));
             let there = there.map(|h| h.0 as isize).collect();
@@ -370,6 +372,9 @@ impl App {
             painter.draw_wallpaper(progman, &place, &monitor)?;
         }
         let complete = painter.draw(&windows, &monitor)?;
+        if painter.covers() {
+            CHANGED.set();
+        }
         self.most = self.most.max(painter.count());
 
         if self.wallpaper.as_ref().is_none_or(|w| w.progman != progman) {

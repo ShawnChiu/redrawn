@@ -2,7 +2,9 @@
 use crate::capture::{Capture, Picture};
 use crate::desktop::{self, Window, overlap};
 use crate::dress::{Dress, Dresser};
+use crate::fade::eased;
 use crate::glass::{Glass, Pane};
+use crate::look::LOOK;
 use crate::overlay::size;
 use crate::shadow::{Kind, Shadows, WindowShadow};
 use crate::tree::{Outer, Tree};
@@ -37,8 +39,10 @@ const MARK: D2D1_COLOR_F = D2D1_COLOR_F {
     a: 1.0,
 };
 const MARK_WIDTH: i32 = 3;
-/// How old the picture of a window that closes may be.
+/// How old the picture of a window that closes or jumps to another size may be.
 const PICTURES: Duration = Duration::from_millis(250);
+/// How much of a glide the old contents of a window stay as they are, for those that need some time to paint.
+const HOLD: f32 = 0.2;
 
 /// dwmapi ordinal 147, `DwmpCreateSharedThumbnailVisual`.
 pub type CreateVisual = unsafe extern "system" fn(
@@ -96,10 +100,18 @@ pub struct Drawn {
     pane: Option<Pane>,
     shadow: Option<WindowShadow>,
     edges: Vec<IDCompositionVisual2>,
-    /// For the day when the window goes.
+    /// For the moment when the window goes or jumps to another size.
     capture: Option<Capture>,
     /// The size of the picture that is shown since then, in the place of DWM's.
     kept: Option<(i32, i32)>,
+    /// What it looked like before it jumped to another size, over what it looks like now.
+    old: Option<Old>,
+}
+
+struct Old {
+    visual: IDCompositionVisual3,
+    size: (i32, i32),
+    begin: f64,
 }
 
 /// The wallpaper, below all windows, for what is blurred behind them.
@@ -332,7 +344,7 @@ impl Painter {
         for dress in self.drawn.iter_mut().filter_map(|d| d.dress.as_mut()) {
             settled |= dress.settle()?;
         }
-        if self.drawn.iter().map(|d| &d.window).eq(windows) {
+        if self.drawn.iter().map(|d| &d.window).eq(windows) && !self.covers() {
             if settled {
                 unsafe { self.dcomp.Commit()? };
             }
@@ -361,7 +373,7 @@ impl Painter {
                     now.insert(at, moved);
                 }
                 let is_back = now[at].kept.is_some() && !window.kept;
-                let done = now[at].window == *window
+                let done = now[at].window == *window && now[at].old.is_none()
                     || (!is_back && self.follow(&mut now[at], window, monitor).is_ok());
                 if done {
                     at += 1;
@@ -433,11 +445,90 @@ impl Painter {
         done
     }
 
+    /// Covers the windows that jump to another size, for which `jumps` has to be true.
+    pub fn cover_all(&mut self, windows: &[Window], jumps: impl Fn(HWND) -> bool) -> Result<()> {
+        let mut all = std::mem::take(&mut self.drawn);
+        let done = all.iter_mut().try_for_each(|drawn| {
+            let window = windows.iter().find(|w| same(w, &drawn.window));
+            let window = window.filter(|w| jumps(w.hwnd));
+            window.map_or(Ok(()), |w| self.cover(drawn, w.size))
+        });
+        self.drawn = all;
+        done
+    }
+
+    /// Lays the last picture of a window over it when it has jumped to another size. The new contents have to be
+    /// squeezed or drawn out, and may be late.
+    fn cover(&self, drawn: &mut Drawn, new: (i32, i32)) -> Result<()> {
+        if new == drawn.window.size {
+            return Ok(());
+        }
+        let Some(picture) = drawn.capture.as_ref().and_then(Capture::newest) else {
+            return Ok(());
+        };
+        let is_there = drawn.old.as_ref().is_some_and(|o| o.size == picture.size);
+        if picture.size != new && !is_there && self.lay(drawn, &picture).is_ok() {
+            // At once, for copying a picture for the next one takes its time.
+            unsafe { self.dcomp.Commit()? };
+        }
+        Ok(())
+    }
+
+    fn lay(&self, drawn: &mut Drawn, picture: &Picture) -> Result<()> {
+        let Some(content) = &drawn.content else {
+            return Err(E_NOTIMPL.into());
+        };
+        let visual = self.still(picture)?;
+        unsafe { content.AddVisual(&visual, false, None)? };
+        uncover(drawn)?;
+        drawn.old = Some(Old {
+            visual,
+            size: picture.size,
+            begin: self.next_frame(),
+        });
+        stretch(drawn)
+    }
+
+    /// Is there a window that is covered by its old contents?
+    pub fn covers(&self) -> bool {
+        self.drawn.iter().any(|d| d.old.is_some())
+    }
+
+    /// Lets go of the old contents bit by bit.
+    fn fade(&self, drawn: &mut Drawn) -> Result<()> {
+        let Some(old) = &drawn.old else {
+            return Ok(());
+        };
+        let time = (self.next_frame() - old.begin) as f32 / LOOK.motion;
+        let opacity = 1.0 - eased((time - HOLD).max(0.0) / (1.0 - HOLD));
+        if opacity <= 0.0 {
+            return uncover(drawn);
+        }
+        unsafe { old.visual.SetOpacity2(opacity) }
+    }
+
     /// Puts a picture of a window in the place of DWM's.
     fn keep(&self, drawn: &mut Drawn, picture: &Picture) -> Result<()> {
         let Some(content) = &drawn.content else {
             return Err(E_NOTIMPL.into());
         };
+        let visual = self.still(picture)?;
+        unsafe {
+            // It has nothing of what is outside the frame.
+            let RECT { left, top, .. } = inside(&drawn.window);
+            visual.SetOffsetX2(left as f32)?;
+            visual.SetOffsetY2(top as f32)?;
+            content.RemoveAllVisuals()?;
+            content.AddVisual(&visual, true, None)?;
+        }
+        drawn.old = None;
+        drawn.window.kept = true;
+        drawn.kept = Some(picture.size);
+        stretch(drawn)
+    }
+
+    /// A copy of a picture as a visual.
+    fn still(&self, picture: &Picture) -> Result<IDCompositionVisual3> {
         let (w, h) = picture.size;
         let (right, bottom) = (w as u32, h as u32);
         let part = D3D11_BOX {
@@ -458,16 +549,8 @@ impl Painter {
             surface.EndDraw()?;
             let visual = self.dcomp.CreateVisual()?;
             visual.SetContent(&surface)?;
-            // It has nothing of what is outside the frame.
-            let RECT { left, top, .. } = inside(&drawn.window);
-            visual.SetOffsetX2(left as f32)?;
-            visual.SetOffsetY2(top as f32)?;
-            content.RemoveAllVisuals()?;
-            content.AddVisual(&visual, true, None)?;
+            visual.cast()
         }
-        drawn.window.kept = true;
-        drawn.kept = Some(picture.size);
-        stretch(drawn)
     }
 
     /// Adds the windows that are closing, each above the one that was below it. `kept` says what is to
@@ -487,8 +570,14 @@ impl Painter {
     }
 
     /// Makes the pictures of windows smaller that have become so, and leaves all others as they are. One
-    /// that glides keeps its place, and what is left of its picture is stretched over it.
-    pub fn shrink(&mut self, monitor: &RECT, glides: impl Fn(HWND) -> bool) -> Result<()> {
+    /// that glides keeps its place, and what is left of its picture is stretched over it. Covers those that jump, too:
+    /// both have to go by the same place, or a window that changes in between would be left out.
+    pub fn shrink(
+        &mut self,
+        monitor: &RECT,
+        glides: impl Fn(HWND) -> bool,
+        jumps: impl Fn(HWND) -> bool,
+    ) -> Result<()> {
         let mut all = std::mem::take(&mut self.drawn);
         let mut changed = false;
         let done = all
@@ -496,8 +585,13 @@ impl Painter {
             .filter(|d| !d.window.kept)
             .try_for_each(|drawn| {
                 let mut window = drawn.window;
-                let place = desktop::rect_and_frame(window.hwnd);
-                if place.is_some_and(|place| window.limit(place, glides(window.hwnd))) {
+                let Some(place) = desktop::rect_and_frame(window.hwnd) else {
+                    return Ok(());
+                };
+                if jumps(window.hwnd) {
+                    self.cover(drawn, size(&place.1))?;
+                }
+                if window.limit(place, glides(window.hwnd)) {
                     changed = true;
                     self.follow(drawn, &window, monitor)?;
                 }
@@ -584,6 +678,7 @@ impl Painter {
                 capture: (self.closing && window.moves)
                     .then(|| Capture::new(&self.device, window.hwnd, PICTURES)),
                 kept: None,
+                old: None,
             };
             self.arrange(&mut drawn, monitor)?;
             Ok(drawn)
@@ -636,6 +731,7 @@ impl Painter {
             self.lacks(drawn, "look", &e);
             undress(drawn)?;
         }
+        self.fade(drawn)?;
         stretch(drawn)?;
         if let Err(e) = self.glaze(drawn, monitor) {
             self.lacks(drawn, "blur", &e);
@@ -818,7 +914,22 @@ fn stretch(drawn: &Drawn) -> Result<()> {
     unsafe {
         content.SetTransform2(&Matrix3x2::scale(across, down))?;
         content.SetOffsetX2(x - left * across)?;
-        content.SetOffsetY2(y - top * down)
+        content.SetOffsetY2(y - top * down)?;
+        if let Some(old) = &drawn.old {
+            let (across, down) = (part(real.0, old.size.0), part(real.1, old.size.1));
+            let visual: &IDCompositionVisual = &old.visual;
+            visual.SetTransform2(&Matrix3x2::scale(across, down))?;
+            visual.SetOffsetX2(left - edge * across)?;
+            visual.SetOffsetY2(top - edge * down)?;
+        }
+    }
+    Ok(())
+}
+
+fn uncover(drawn: &mut Drawn) -> Result<()> {
+    match (drawn.old.take(), &drawn.content) {
+        (Some(old), Some(content)) => unsafe { content.RemoveVisual(&old.visual) },
+        _ => Ok(()),
     }
 }
 

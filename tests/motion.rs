@@ -61,6 +61,15 @@ fn jump(window: &TestWindow, to: Place) {
     let _ = unsafe { UpdateWindow(window.hwnd) };
 }
 
+/// Has other contents from now on.
+fn recolour(window: &TestWindow, (r, g, b): Rgb) {
+    unsafe {
+        let color = u32::from_le_bytes([r, g, b, 0]) as isize;
+        SetWindowLongPtrW(window.hwnd, GWLP_USERDATA, color);
+        let _ = InvalidateRect(Some(window.hwnd), None, false);
+    }
+}
+
 /// Another window that never rests, so that the program is always waiting for a frame.
 struct Restless(Arc<AtomicBool>, Option<JoinHandle<()>>);
 
@@ -702,13 +711,11 @@ fn a_window_that_comes_back_opens_from_where_it_is_seen_in_one_frame() {
         assert!(seen.windows(2).all(|p| (p[0] - p[1]).abs() < 0.4));
         assert_eq!(seen.last(), Some(&1.0));
         // It is alive again.
-        for (r, g, b) in [GREEN, RED] {
-            let color = u32::from_le_bytes([r, g, b, 0]) as isize;
-            unsafe { SetWindowLongPtrW(window.hwnd, GWLP_USERDATA, color) };
-            let _ = unsafe { InvalidateRect(Some(window.hwnd), None, false) };
+        for color in [GREEN, RED] {
+            recolour(&window, color);
             wait_for(|| {
                 let now = camera.look().ok_or("no picture arrived")?.at(800, 500);
-                (now == (r, g, b)).then_some(()).ok_or(format!("{now:?}"))
+                (now == color).then_some(()).ok_or(format!("{now:?}"))
             });
         }
     }
@@ -789,6 +796,167 @@ fn the_newest_picture_is_seen_closing() {
     assert!(seen.len() > 8 && seen.last() == Some(&0.0), "{seen:?}");
 }
 
+/// How much of each frame is still red in the middle of a window that has turned from red to blue.
+fn still_red(film: &[(f32, Picture)], (x, y): (i32, i32)) -> Vec<f32> {
+    let each = film.iter().map(|(time, seen)| {
+        let now = seen.at(x, y);
+        let red = (now.0 as f32 - BLUE.0 as f32) / (RED.0 as f32 - BLUE.0 as f32);
+        for (now, red_one, blue_one) in [(now.1, RED.1, BLUE.1), (now.2, RED.2, BLUE.2)] {
+            let both = red_one as f32 * red + blue_one as f32 * (1.0 - red);
+            assert!((now as f32 - both).abs() < 4.0, "{time}: {now}, not {both}");
+        }
+        red
+    });
+    each.collect()
+}
+
+#[test]
+fn old_contents_give_way_to_new_ones_in_one_frame_after_the_other() {
+    let _alone = alone();
+    let (small, large) = ((300, 200, 600, 400), (300, 200, 1100, 800));
+    let middle = (500, 350);
+    for (way, busy) in [(ALL[0], false), (ALL[0], true), (ALL[1], false)] {
+        let program = Program::with_motion(way);
+        let mut camera = Camera::on(&program);
+        let _other = busy.then(Restless::start);
+        let window = settled(&mut camera, small);
+        for to in [large, small, large, small] {
+            recolour(&window, RED);
+            pump(Duration::from_millis(700));
+            camera.look();
+            window.place(to);
+            recolour(&window, BLUE);
+            let _ = unsafe { UpdateWindow(window.hwnd) };
+            let film = camera.film(ON_THE_WAY);
+            let red = still_red(&film, middle);
+            println!("{way:?} busy {busy}: {red:.2?}");
+            // The old contents cover all of the new ones at first.
+            let covered = red.iter().take_while(|r| **r > 0.99).count();
+            assert!(covered >= 3);
+            for (_, seen) in &film[..covered] {
+                let mut above_the_other = seen.pixels[..1000 * seen.width].iter();
+                assert!(above_the_other.all(|p| p[0] <= p[2].saturating_add(2)));
+            }
+            assert!(red.is_sorted_by(|a, b| a + 0.01 >= *b));
+            // Two steps of the curve at most.
+            assert!(red.windows(2).all(|p| p[0] - p[1] < 0.5 * p[0] + 0.05));
+            assert!(red.last().unwrap().abs() < 0.01);
+        }
+        // Nothing covers one that only moves.
+        recolour(&window, RED);
+        pump(Duration::from_millis(700));
+        camera.look();
+        window.place((320, 210, 600, 400));
+        recolour(&window, BLUE);
+        let _ = unsafe { UpdateWindow(window.hwnd) };
+        let red = still_red(&camera.film(ON_THE_WAY), middle);
+        println!("moved: {red:.2?}");
+        assert!(red.iter().all(|r| r.abs() < 0.01 || (r - 1.0).abs() < 0.01));
+        assert!(red.iter().filter(|r| **r > 0.5).count() <= 3);
+    }
+}
+
+#[test]
+fn no_window_is_left_out_when_many_jump_at_once_in_one_frame() {
+    let _alone = alone();
+    let program = Program::with_motion(ALL[0]);
+    let mut camera = Camera::on(&program);
+    let place = |i: i32, w: i32| (20 + 460 * i, 100, w, w);
+    let windows: Vec<_> = (0..4)
+        .map(|i| bare_window(RED, place(i, 200), FRAMED, NO_STYLE))
+        .collect();
+    for window in &windows {
+        set_look(window, false, true);
+    }
+    for w in [440, 200, 440, 200] {
+        for window in &windows {
+            recolour(window, RED);
+        }
+        pump(Duration::from_millis(700));
+        camera.look();
+        for (i, window) in windows.iter().enumerate() {
+            window.place(place(i as i32, w));
+        }
+        for window in &windows {
+            recolour(window, BLUE);
+            let _ = unsafe { UpdateWindow(window.hwnd) };
+        }
+        let film = camera.film(ON_THE_WAY);
+        for i in 0..4 {
+            let red = still_red(&film, (100 + 460 * i, 200));
+            println!("{w} {i}: {red:.2?}");
+            assert!(red.iter().take_while(|r| **r > 0.99).count() >= 3);
+            assert!(red.last().unwrap().abs() < 0.01);
+        }
+    }
+}
+
+/// Two pictures one over the other let as much through as one.
+#[test]
+fn a_window_stays_as_translucent_while_it_has_two_contents() {
+    let _alone = alone();
+    let window = bare_window(RED, (300, 200, 600, 400), FRAMED, NO_STYLE);
+    set_look(&window, false, true);
+    let program = Program::with_motion(&[]);
+    let mut camera = Camera::on(&program);
+    let before = camera.film(ON_THE_WAY * 3);
+    let before = before.last().unwrap().1.at(500, 350);
+    assert_ne!(before, RED);
+    window.place((300, 200, 1100, 800));
+    for (time, seen) in camera.film(ON_THE_WAY) {
+        let (r, g, b) = seen.at(500, 350);
+        let far = [(r, before.0), (g, before.1), (b, before.2)];
+        let far = far.map(|(a, b)| a.abs_diff(b)).into_iter().max().unwrap();
+        assert!(far <= 2, "{time}: {:?}, not {before:?}", (r, g, b));
+    }
+}
+
+#[test]
+fn a_window_can_jump_or_go_while_it_has_two_contents() {
+    let _alone = alone();
+    let (small, large) = ((300, 200, 600, 400), (300, 200, 1100, 800));
+    let program = Program::with_motion(ALL[0]);
+    let mut camera = Camera::on(&program);
+    // Before and after there is a picture of the new contents.
+    for wait in [60, 200] {
+        for goes in [false, true] {
+            let window = settled(&mut camera, small);
+            pump(ON_THE_WAY);
+            window.place(large);
+            pump(Duration::from_millis(wait));
+            if goes {
+                camera.look();
+                window.show(SW_HIDE);
+                closing_colours(&camera.film(ON_THE_WAY));
+                camera.expect(&[]);
+            } else {
+                window.place((300, 200, 900, 500));
+                recolour(&window, BLUE);
+                let film = camera.film(ON_THE_WAY);
+                let red = still_red(&film, (500, 350));
+                println!("{red:.2?}");
+                assert!(red.is_sorted_by(|a, b| a + 0.01 >= *b));
+                let seen = film.last().unwrap().1.place_of(BLUE);
+                assert_eq!(seen, Some((300, 200, 900, 500)));
+            }
+            drop(window);
+            camera.expect(&[]);
+        }
+    }
+}
+
+/// All that is seen in the middle of a red window has its colour, more or less of it.
+fn closing_colours(film: &[(f32, Picture)]) {
+    for (time, seen) in film {
+        let [b, g, r, a] = seen.pixels[350 * seen.width + 500];
+        let part = a as f32 / 255.0;
+        for (now, own) in [(r, RED.0), (g, RED.1), (b, RED.2)] {
+            let far = (now as f32 - own as f32 * part).abs();
+            assert!(far <= 2.0, "{time}: {:?}", [b, g, r, a]);
+        }
+    }
+}
+
 /// DWM's picture of such a window has the invisible borders that one drags, the kept one has not.
 #[test]
 fn the_kept_picture_lies_where_the_live_one_was() {
@@ -867,7 +1035,7 @@ fn updates(jumps: i32) -> i32 {
     let program = Program::with_motion(&["--seconds", "2"]);
     pump(Duration::from_millis(500));
     for i in 1..=jumps {
-        window.place((100 + 300 * i, 100, 400, 300));
+        window.place((100 + 300 * i, 100, 400 + 100 * i, 300));
         pump(Duration::from_millis(300));
     }
     if jumps > 0 {

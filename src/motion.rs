@@ -126,6 +126,12 @@ impl Motion {
         })
     }
 
+    /// Would a window jump if it changed now?
+    pub fn jumps(&self, hwnd: HWND, now: f64, dragged: HWND) -> bool {
+        let track = self.windows.get(&(hwnd.0 as isize));
+        track.is_some_and(|t| t.jumps(now, hwnd == dragged))
+    }
+
     /// Is a window on its way, or would be if it changed now? If not, it is seen as it is.
     pub fn glides(&self, hwnd: HWND, now: f64, dragged: HWND) -> bool {
         let track = self.windows.get(&(hwnd.0 as isize));
