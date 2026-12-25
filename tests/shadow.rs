@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::time::{Duration, Instant};
-use support::ideal::dwms_line;
+use support::ideal::{dwms_line, scale};
 use support::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dwm::*;
@@ -187,11 +187,13 @@ fn chooses_the_shadow_that_dwm_chooses_by_style() {
     }
 }
 
-/// Windows that are too small for whole corners, and one of another size than any before.
+/// Windows that are too small for whole corners, and one of another size than any before. Around still smaller ones,
+/// DWM's own picture falls apart: both ends of its shadow, 9.6 DIPs each, no longer have room side by side.
 #[test]
 fn fits_the_shadow_to_tiny_windows() {
     let _alone = alone();
-    for (w, h) in [(24, 24), (25, 60), (200, 32)] {
+    let least = (2.0 * 9.6 * scale()).ceil() as i32;
+    for (w, h) in [(least, least), (least + 1, 60), (200, 32)] {
         let window = TestWindow::new(RED, (300, 200, w, h));
         prefer_corners(&window, DWMWCP_ROUND);
         let wanted = with_shadow(&window);
