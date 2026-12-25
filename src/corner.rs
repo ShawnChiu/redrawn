@@ -88,7 +88,16 @@ impl Shape {
 
     /// What is left of it `wide` away from its edge.
     fn inside(&self, wide: f32) -> Self {
-        Self(self.0.each_ref().map(|corner| inside(corner, wide)))
+        let corners = self.0.each_ref();
+        // Most windows have four of the same.
+        let first = inside(corners[0], wide);
+        Self(corners.map(|corner| {
+            if corner == corners[0] {
+                first.clone()
+            } else {
+                inside(corner, wide)
+            }
+        }))
     }
 
     /// How far the corners reach into the window.
@@ -265,12 +274,17 @@ fn area(a: Vector2, b: Vector2) -> f32 {
     a.X * b.Y - a.Y * b.X
 }
 
-/// Where a level line runs inside an outline.
-pub fn spans(outline: &[Vector2], y: f32) -> Vec<[f32; 2]> {
+/// All the way around an outline.
+pub fn pieces(outline: &[Vector2]) -> Vec<[Vector2; 2]> {
     let next = outline.iter().cycle().skip(1);
-    let crossed = outline.iter().zip(next);
-    let crossed = crossed.filter(|(a, b)| (a.Y <= y) != (b.Y <= y));
-    let at = crossed.map(|(a, b)| a.X + (b.X - a.X) * (y - a.Y) / (b.Y - a.Y));
+    let both = outline.iter().zip(next);
+    both.map(|(from, to)| [*from, *to]).collect()
+}
+
+/// Where a level line runs inside an outline with these pieces.
+pub fn spans(pieces: &[[Vector2; 2]], y: f32) -> Vec<[f32; 2]> {
+    let crossed = pieces.iter().filter(|[a, b]| (a.Y <= y) != (b.Y <= y));
+    let at = crossed.map(|[a, b]| a.X + (b.X - a.X) * (y - a.Y) / (b.Y - a.Y));
     let mut at: Vec<f32> = at.collect();
     at.sort_by(f32::total_cmp);
     at.as_chunks().0.to_vec()
@@ -279,18 +293,25 @@ pub fn spans(outline: &[Vector2], y: f32) -> Vec<[f32; 2]> {
 /// How much of each pixel lies in an outline that begins at `from`, row by row. All of it only when that is exactly so.
 pub fn coverage(outline: &[Vector2], from: Vector2, [w, h]: [usize; 2]) -> Vec<f32> {
     const FINE: usize = 16;
+    let pieces = pieces(outline);
     let mut all = vec![0.0; w * h];
-    for (i, line) in (0..h).flat_map(|y| (0..=FINE).map(move |i| (y, i))) {
-        // The first and the last are the edges of the pixel, and count half.
-        let part = if line % FINE == 0 { 0.5 } else { 1.0 } / FINE as f32;
-        let down = i as f32 + (line as f32 / FINE as f32).clamp(0.001, 0.999);
+    for i in 0..h {
         let row = &mut all[i * w..][..w];
-        for span in spans(outline, down - from.Y) {
-            let [left, right] = span.map(|x| x + from.X);
-            let pixels = row.iter_mut().enumerate().take(right.ceil() as usize);
-            for (x, pixel) in pixels.skip(left as usize) {
-                let x = x as f32;
-                *pixel += part * (right.min(x + 1.0) - left.max(x));
+        let top = i as f32 - from.Y;
+        // A row has few of them.
+        let is_near = |[a, b]: &&[Vector2; 2]| a.Y.min(b.Y) <= top + 1.0 && a.Y.max(b.Y) >= top;
+        let near: Vec<_> = pieces.iter().filter(is_near).copied().collect();
+        for line in 0..=FINE {
+            // The first and the last are the edges of the pixel, and count half.
+            let part = if line % FINE == 0 { 0.5 } else { 1.0 } / FINE as f32;
+            let down = top + (line as f32 / FINE as f32).clamp(0.001, 0.999);
+            for span in spans(&near, down) {
+                let [left, right] = span.map(|x| x + from.X);
+                let pixels = row.iter_mut().enumerate().take(right.ceil() as usize);
+                for (x, pixel) in pixels.skip(left as usize) {
+                    let x = x as f32;
+                    *pixel += part * (right.min(x + 1.0) - left.max(x));
+                }
             }
         }
     }
@@ -423,22 +444,23 @@ mod tests {
         let mut edge = vec![Vector2::new(0.0, 200.0)];
         edge.extend(&outer.0[0]);
         edge.push(Vector2::new(200.0, 0.0));
-        let within = |outline: &[Vector2], at: Vector2| {
+        let within = |outline: &[[Vector2; 2]], at: Vector2| {
             let spans = spans(outline, at.Y);
             spans.iter().any(|&[from, to]| from <= at.X && at.X < to)
         };
+        let window = pieces(&outer.around(500.0, 500.0));
         let mut all = 0;
         for wide in [1.0, 3.0, 15.0] {
-            let inner = outer.inside(wide).around(500.0, 500.0);
+            let inner = pieces(&outer.inside(wide).around(500.0, 500.0));
             let far = (outer.reach() + 2.0 * wide) as i32 + 3;
             for (x, y) in (0..far * far).map(|i| (i % far, i / far)) {
                 let at = Vector2::new(x as f32 + 0.37, y as f32 + 0.41);
                 // Outside, the wrong side of the edge may be as far away.
-                if !within(&outer.around(500.0, 500.0), at) {
+                if !within(&window, at) {
                     continue;
                 }
-                let pieces = edge.windows(2).filter(|ends| ends[0] != ends[1]);
-                let away = pieces.map(|ends| distance(&at, ends[0], ends[1]));
+                let sides = edge.windows(2).filter(|ends| ends[0] != ends[1]);
+                let away = sides.map(|ends| distance(&at, ends[0], ends[1]));
                 let away = away.fold(f32::MAX, f32::min);
                 if away < wide - 0.02 || away > wide * limit + 0.02 {
                     all += 1;

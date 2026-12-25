@@ -2,7 +2,7 @@
 //! covers. DWM's picture has what is between a rounded corner and the frame, so its shadow leaves out the whole frame;
 //! that of the look leaves out only what is inside the border. Each kind is drawn
 //! once into a surface of which every window shows eight pieces, so that a resize changes only properties.
-use crate::corner::{Shape, Shapes, coverage, spans};
+use crate::corner::{Shape, Shapes, coverage, pieces, spans};
 use crate::look::{Corner, State};
 use std::collections::HashMap;
 use windows::Win32::Foundation::{POINT, RECT};
@@ -412,7 +412,7 @@ fn blurred(
     us: &[f32],
     vs: &[f32],
 ) -> Vec<f32> {
-    let (outline, reach) = (shape.around(width, height), shape.reach());
+    let (outline, reach) = (pieces(&shape.around(width, height)), shape.reach());
     let n = (2.0 * reach).ceil().max(1.0) as usize;
     let top = (0..=n).map(|i| reach * i as f32 / n as f32);
     let edges: Vec<f32> = top.clone().chain(top.map(|e| height - reach + e)).collect();
@@ -521,7 +521,7 @@ mod tests {
         };
         let shapes = Kind::Look(state).shapes(true);
         let opaque = render(&Shadow::of(Kind::Look(state)), &shapes, state.scale());
-        let picture = shapes.inner.around(500.0, 500.0);
+        let picture = pieces(&shapes.inner.around(500.0, 500.0));
         for cover in [LOOK.light_opacity, 0.5, 0.0] {
             let through = Shadow {
                 cover,
