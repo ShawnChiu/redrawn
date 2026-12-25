@@ -107,6 +107,10 @@ fn the_content_stays_where_it_is() {
     let light = ((235, 235, 240), (false, false));
     for (color, state) in [dark, light] {
         let window = TestWindow::with(color, AT, WS_OVERLAPPEDWINDOW, NO_STYLE);
+        // DWM's own shade for the title bar changes after a while.
+        let title = COLORREF(0x5a3c46);
+        let (kind, to) = (DWMWA_CAPTION_COLOR, &raw const title as _);
+        unsafe { DwmSetWindowAttribute(window.hwnd, kind, to, 4) }.unwrap();
         set_look(&window, state.0, state.1);
         let (left, top, w, h) = frame_of(&window);
         let mut pictures = vec![];
