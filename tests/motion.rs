@@ -1303,6 +1303,34 @@ fn red_again(camera: &mut Camera, window: &TestWindow) {
     camera.look();
 }
 
+/// Some window managers do that to have it painted.
+#[test]
+fn a_window_that_is_only_nudged_does_not_stand_still_in_one_frame() {
+    let _alone = alone();
+    let program = Program::with_motion(ALL[0]);
+    let mut camera = Camera::on(&program);
+    let (x, y, w, h) = (300, 200, 1000, 600);
+    let window = settled(&mut camera, (x, y, w, h));
+    for _ in 0..3 {
+        red_again(&mut camera, &window);
+        recolour(&window, BLUE);
+        jump(&window, (x, y, w - 1, h));
+        pump(Duration::from_millis(10));
+        jump(&window, (x, y, w, h));
+        let film = camera.film(ON_THE_WAY);
+        let red = still_red(&film, (x + w / 2, y + h / 2));
+        println!("{red:.2?}");
+        let until = |least: f32| {
+            let at = red.iter().position(|r| *r < least).expect("they stay");
+            film[at].0 - film[0].0
+        };
+        let (fades, gone) = (until(0.98), until(0.05));
+        println!("fades after {fades:.3} s, gone after {gone:.3} s");
+        // What it paints has some time to come, and then that is soon seen.
+        assert!(fades > 0.03 && gone < 0.15);
+    }
+}
+
 /// Somebody else brings a window to another size step by step. It is empty from the first one on, and paints only after
 /// the last one.
 #[test]

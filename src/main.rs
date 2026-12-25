@@ -392,7 +392,7 @@ impl App {
             if self.motion.step(&mut windows, there, now, dragged) {
                 CHANGED.set(); // Comes round with every frame.
             }
-            painter.hold(now, |h| self.motion.is_resized(h, now, dragged));
+            painter.hold(now, |h| self.motion.resized(h, now, dragged));
         }
         for window in windows.iter_mut().filter(|w| !w.kept) {
             let glides = self.motion.glides(window.hwnd, now, dragged);

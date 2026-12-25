@@ -165,6 +165,8 @@ struct Old {
     begin: f64,
     /// When the window got another size since then.
     resized: f64,
+    /// Was that never more than a nudge? Then it takes less time.
+    nudged: bool,
     /// If not, it goes all at once after `LATE`.
     fades: bool,
 }
@@ -172,9 +174,19 @@ struct Old {
 impl Old {
     /// When it begins to fade.
     fn end(&self, look: &Look) -> f64 {
-        let hold = (HOLD * look.animation) as f64;
-        (self.resized + hold).min(self.begin + LONGEST)
+        let hold = HOLD * look.animation * self.pace();
+        (self.resized + hold as f64).min(self.begin + LONGEST)
     }
+
+    fn pace(&self) -> f32 {
+        if self.nudged { 0.4 } else { 1.0 }
+    }
+}
+
+/// Some window managers make a window a pixel smaller and larger again to have it painted. That may leave it empty for a
+/// moment, but it should not be seen to stand still.
+fn is_nudge((w, h): (i32, i32), (new_w, new_h): (i32, i32)) -> bool {
+    (new_w - w).abs().max((new_h - h).abs()) <= 2
 }
 
 /// The wallpaper, below all windows, for what is blurred behind them.
@@ -653,14 +665,14 @@ impl Painter {
             return Ok(());
         };
         let is_there = drawn.old.as_ref().is_some_and(|o| o.size == picture.size);
-        if picture.size != new && !is_there && self.lay(drawn, &picture).is_ok() {
+        if picture.size != new && !is_there && self.lay(drawn, &picture, new).is_ok() {
             // At once, for copying a picture for the next one takes its time.
             unsafe { self.dcomp.Commit()? };
         }
         Ok(())
     }
 
-    fn lay(&self, drawn: &mut Drawn, picture: &Picture) -> Result<()> {
+    fn lay(&self, drawn: &mut Drawn, picture: &Picture, new: (i32, i32)) -> Result<()> {
         let Some(content) = &drawn.content else {
             return Err(E_NOTIMPL.into());
         };
@@ -673,20 +685,22 @@ impl Painter {
             size: picture.size,
             begin: now,
             resized: now,
+            nudged: is_nudge(picture.size, new),
             fades: true,
         });
         stretch(drawn)
     }
 
     /// Leaves the old contents of windows that change their size again as they are, but for those that fade already.
-    pub fn hold(&mut self, now: f64, resizes: impl Fn(HWND) -> bool) {
+    pub fn hold(&mut self, now: f64, resized: impl Fn(HWND) -> Option<(i32, i32)>) {
         for drawn in &mut self.drawn {
             let (hwnd, look) = (drawn.window.hwnd, drawn.window.numbers());
             if let Some(old) = &mut drawn.old
                 && now < old.end(look)
-                && resizes(hwnd)
+                && let Some(new) = resized(hwnd)
             {
                 old.resized = now;
+                old.nudged &= is_nudge(old.size, new);
             }
         }
     }
@@ -719,6 +733,7 @@ impl Painter {
             size: before.window.size,
             begin: now,
             resized: now,
+            nudged: false,
             fades: false,
         });
         stretch(new)
@@ -747,7 +762,7 @@ impl Painter {
             let time = (now - old.begin) as f32;
             return if time < LATE { 1.0 } else { 0.0 };
         }
-        let time = (now - old.end(look)) as f32;
+        let time = (now - old.end(look)) as f32 / old.pace();
         1.0 - look.done(time.max(0.0) / (1.0 - HOLD))
     }
 
@@ -986,6 +1001,7 @@ impl Painter {
             size: before,
             begin: now,
             resized: now,
+            nudged: is_nudge(before, drawn.window.size),
             fades: true,
         });
         Ok(())

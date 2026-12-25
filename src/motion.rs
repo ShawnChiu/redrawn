@@ -154,10 +154,10 @@ impl Motion {
         track.is_some_and(|t| t.jumps(now, hwnd == dragged) && now - t.resized >= PAINTED)
     }
 
-    /// Did it get another size in the step at the time `now`, and not from the user?
-    pub fn is_resized(&self, hwnd: HWND, now: f64, dragged: HWND) -> bool {
-        let track = self.windows.get(&(hwnd.0 as isize));
-        track.is_some_and(|t| t.resized == now) && hwnd != dragged
+    /// The size that it got in the step at the time `now`, if there was another one before, and not from the user.
+    pub fn resized(&self, hwnd: HWND, now: f64, dragged: HWND) -> Option<(i32, i32)> {
+        let track = self.windows.get(&(hwnd.0 as isize))?;
+        (track.resized == now && hwnd != dragged).then_some(track.window.size)
     }
 
     /// Is a window on its way, or would be if it changed now? If not, it is seen as it is.
