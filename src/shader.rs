@@ -31,13 +31,15 @@ cbuffer Window : register(b0) { float Time; float Scale; float2 Size; float4 Bla
 const PLAIN: &str = "float4 main(float4 at : SV_Position) : SV_Target { return Picture[at.xy]; }";
 
 /// One triangle that covers everything.
-const CORNERS: &str = "
+pub const CORNERS: &str = "
 void main(uint i : SV_VertexID, out float4 at : SV_Position, out float2 uv : TEXCOORD)
 {
     uv = float2((i << 1) & 2, i & 2);
     at = float4(uv * float2(2, -2) + float2(-1, 1), 0, 1);
 }";
 
+/// As many as any file is given at most, and four more make a row.
+const NUMBERS: usize = 64;
 /// How long a window is held back until its first picture has gone through the shader.
 const PATIENCE: Duration = Duration::from_millis(500);
 /// How often to see whether the file has changed.
@@ -616,8 +618,6 @@ impl Gpu {
             1.0,
             values.active as u8 as f32,
             values.dark as u8 as f32,
-            0.0,
-            0.0,
         ];
         let part = D3D11_BOX {
             right: w as u32,
@@ -635,9 +635,7 @@ impl Gpu {
         unsafe {
             let from = picture.texture()?;
             context.CopySubresourceRegion(&canvas.picture, 0, 0, 0, 0, &from, 0, Some(&part));
-            if let Some(buffer) = &self.values {
-                context.UpdateSubresource(buffer, 0, None, numbers.as_ptr().cast(), 0, 0);
-            }
+            fill(context, &self.values, &numbers);
             // It has to be bound again after each `Present`.
             context.OMSetRenderTargets(Some(std::slice::from_ref(&canvas.to)), None);
             context.RSSetViewports(Some(&[all]));
@@ -670,8 +668,8 @@ unsafe fn begin() -> Result<(ID3D11Device, ID3D11DeviceContext, Option<ID3D11Buf
         let _ = context
             .cast::<ID3D11Multithread>()?
             .SetMultithreadProtected(true);
-        let fixed = Fixed::new(&device)?;
-        fixed.fill(&context, &[0.0; 12]);
+        let fixed = Fixed::new(&device, CORNERS)?;
+        fixed.fill(&context, &[]);
         Ok((device, context, fixed.values))
     }
 }
@@ -684,7 +682,10 @@ pub struct Fixed {
 }
 
 impl Fixed {
-    pub fn new(device: &ID3D11Device) -> Result<Self> {
+    /// `corners` is a vertex shader for one triangle that covers everything.
+    pub fn new(device: &ID3D11Device, corners: &str) -> Result<Self> {
+        let code = compile(corners, "corners", s!("vs_5_0"));
+        let code = code.map_err(|e| Error::new(E_FAIL, e))?;
         let (mut corners, mut smooth, mut values) = (None, None, None);
         let sampler = D3D11_SAMPLER_DESC {
             Filter: D3D11_FILTER_MIN_MAG_MIP_LINEAR,
@@ -695,12 +696,10 @@ impl Fixed {
             ..Default::default()
         };
         let buffer = D3D11_BUFFER_DESC {
-            ByteWidth: 48,
+            ByteWidth: 4 * NUMBERS as u32,
             BindFlags: D3D11_BIND_CONSTANT_BUFFER.0 as u32,
             ..Default::default()
         };
-        let code = compile(CORNERS, "corners", s!("vs_5_0"));
-        let code = code.map_err(|e| Error::new(E_FAIL, e))?;
         unsafe {
             device.CreateVertexShader(bytes(&code), None, Some(&mut corners))?;
             device.CreateSamplerState(&sampler, Some(&mut smooth))?;
@@ -714,16 +713,25 @@ impl Fixed {
     }
 
     /// Makes a context ready for drawing with these numbers in the buffer.
-    pub fn fill(&self, context: &ID3D11DeviceContext, numbers: &[f32; 12]) {
+    pub fn fill(&self, context: &ID3D11DeviceContext, numbers: &[f32]) {
+        fill(context, &self.values, numbers);
         unsafe {
-            if let Some(buffer) = &self.values {
-                context.UpdateSubresource(buffer, 0, None, numbers.as_ptr().cast(), 0, 0);
-            }
             context.IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
             context.VSSetShader(self.corners.as_ref(), None);
             context.PSSetSamplers(0, Some(std::slice::from_ref(&self.smooth)));
-            context.PSSetConstantBuffers(0, Some(std::slice::from_ref(&self.values)));
+            let values = Some(std::slice::from_ref(&self.values));
+            context.VSSetConstantBuffers(0, values);
+            context.PSSetConstantBuffers(0, values);
         }
+    }
+}
+
+/// What is not mentioned becomes 0.
+fn fill(context: &ID3D11DeviceContext, buffer: &Option<ID3D11Buffer>, numbers: &[f32]) {
+    let mut all = [0.0f32; NUMBERS];
+    all[..numbers.len()].copy_from_slice(numbers);
+    if let Some(buffer) = buffer {
+        unsafe { context.UpdateSubresource(buffer, 0, None, all.as_ptr().cast(), 0, 0) };
     }
 }
 

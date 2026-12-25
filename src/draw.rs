@@ -4,10 +4,11 @@ use crate::capture::{Capture, EVERY_FRAME, Picture, Seen};
 use crate::desktop::{self, Window, overlap};
 use crate::dress::{Dress, Dresser};
 use crate::events::CHANGED;
+use crate::files::{Files, larger};
 use crate::glass::{Glass, Pane};
 use crate::look::{Look, Style};
 use crate::overlay::size;
-use crate::resize::{Resizers, Resizing, larger};
+use crate::resize::{self, Resizing};
 use crate::settings::Settings;
 use crate::shader::{Output, Shaded, Shaders};
 use crate::shadow::{Kind, Shadows, WindowShadow};
@@ -97,7 +98,7 @@ pub struct Painter {
     closing: bool,
     /// Without ordinal 147, all windows go through one.
     pub shaders: Shaders,
-    resizers: Resizers,
+    resizers: Files,
     /// Windows are opaque as long as there is none.
     pub wallpaper: Option<Behind>,
     /// The last try to draw it failed, which is said only once.
@@ -503,7 +504,7 @@ impl Painter {
             dcomp.Commit()?;
             Ok(Self {
                 stage,
-                resizers: Resizers::new(&device, settings.resizers()),
+                resizers: Files::new(&resize::SORT, &device, settings.resizers()),
                 device,
                 dcomp,
                 create_visual,
