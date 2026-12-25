@@ -44,8 +44,11 @@ const MARK_WIDTH: i32 = 3;
 const PICTURES: Duration = Duration::from_millis(250);
 /// How long something may shine through a window that was opaque until it is believed. The window may be about to go.
 const SHINING: Duration = Duration::from_millis(100);
-/// How much of a glide the old contents of a window stay as they are, for those that need some time to paint.
-const HOLD: f32 = 0.2;
+/// How much of a glide the old contents of a window stay as they are after its size has changed, for those that need
+/// some time to paint.
+const HOLD: f32 = 0.4;
+/// How long they stay at most, in seconds, or a window that changes its size all the time would never be seen.
+const LONGEST: f64 = 0.5;
 /// How long one of DWM's pictures lasts after it was taken off the stage. It is still seen until that is committed and
 /// the next frame begins, and would be empty.
 const LEAVING: Duration = Duration::from_millis(500);
@@ -156,8 +159,18 @@ struct Old {
     visual: IDCompositionVisual3,
     size: (i32, i32),
     begin: f64,
+    /// When the window got another size since then.
+    resized: f64,
     /// If not, it goes all at once after `LATE`.
     fades: bool,
+}
+
+impl Old {
+    /// When it begins to fade.
+    fn end(&self, look: &Look) -> f64 {
+        let hold = (HOLD * look.animation) as f64;
+        (self.resized + hold).min(self.begin + LONGEST)
+    }
 }
 
 /// The wallpaper, below all windows, for what is blurred behind them.
@@ -649,13 +662,28 @@ impl Painter {
         let visual = self.still(picture)?;
         unsafe { content.AddVisual(&visual, false, None)? };
         uncover(drawn)?;
+        let now = self.next_frame();
         drawn.old = Some(Old {
             visual,
             size: picture.size,
-            begin: self.next_frame(),
+            begin: now,
+            resized: now,
             fades: true,
         });
         stretch(drawn)
+    }
+
+    /// Leaves the old contents of windows that change their size again as they are, but for those that fade already.
+    pub fn hold(&mut self, now: f64, resizes: impl Fn(HWND) -> bool) {
+        for drawn in &mut self.drawn {
+            let (hwnd, look) = (drawn.window.hwnd, drawn.window.numbers());
+            if let Some(old) = &mut drawn.old
+                && now < old.end(look)
+                && resizes(hwnd)
+            {
+                old.resized = now;
+            }
+        }
     }
 
     /// Leaves what came out of a shader last over DWM's picture until that is there.
@@ -672,10 +700,12 @@ impl Painter {
             from.RemoveVisual(output)?;
             content.AddVisual(output, false, None)?;
         }
+        let now = self.next_frame();
         new.old = Some(Old {
             visual: output.cast()?,
             size: before.window.size,
-            begin: self.next_frame(),
+            begin: now,
+            resized: now,
             fades: false,
         });
         stretch(new)
@@ -699,11 +729,12 @@ impl Painter {
     }
 
     fn opacity(&self, old: &Old, look: &Look) -> f32 {
-        let time = (self.next_frame() - old.begin) as f32;
+        let now = self.next_frame();
         if !old.fades {
+            let time = (now - old.begin) as f32;
             return if time < LATE { 1.0 } else { 0.0 };
         }
-        let time = time - HOLD * look.animation;
+        let time = (now - old.end(look)) as f32;
         1.0 - look.done(time.max(0.0) / (1.0 - HOLD))
     }
 
@@ -897,11 +928,13 @@ impl Painter {
         let (old, new) = (old.cast()?, self.through(&output.chain)?);
         unsafe { content.AddVisual(&new, true, None)? };
         uncover(drawn)?;
+        let now = self.next_frame();
         drawn.output = Some(new);
         drawn.old = Some(Old {
             visual: old,
             size: before,
-            begin: self.next_frame(),
+            begin: now,
+            resized: now,
             fades: true,
         });
         Ok(())

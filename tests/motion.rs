@@ -1131,6 +1131,142 @@ fn an_empty_window_does_not_cover_its_contents() {
     }
 }
 
+/// Films like the camera, and tells `change` all the while how long it has done so.
+fn film_while(
+    camera: &mut Camera,
+    time: Duration,
+    mut change: impl FnMut(Duration),
+) -> Vec<(f32, Picture)> {
+    camera.look();
+    let (start, first) = (Instant::now(), camera.time);
+    let mut film = vec![];
+    while start.elapsed() < time {
+        while let Some(seen) = camera.next().cloned() {
+            film.push(((camera.time - first).as_secs_f32(), seen));
+        }
+        change(start.elapsed());
+        pump(Duration::from_millis(1));
+    }
+    film
+}
+
+/// A window at rest with red contents, of which there is a picture.
+fn red_again(camera: &mut Camera, window: &TestWindow) {
+    recolour(window, RED);
+    pump(LOOKED_AT);
+    camera.look();
+}
+
+/// Somebody else brings a window to another size step by step. It is empty from the first one on, and paints only after
+/// the last one.
+#[test]
+fn an_empty_window_is_not_seen_while_its_size_changes_in_one_frame() {
+    let _alone = alone();
+    let shader = ShaderFile::new("same", SAME);
+    let through = ["--no-glass", "--shader", shader.path()];
+    for way in [ALL[0], ALL[1], &through] {
+        let program = Program::with_motion(way);
+        let mut camera = Camera::on(&program);
+        let window = bare_window(RED, (100, 200, 900, 600), FRAMED, NO_STYLE);
+        set_look(&window, false, true);
+        for (from, to) in [(900, 1300), (1300, 900)] {
+            red_again(&mut camera, &window);
+            let (mut step, mut painted) = (0, false);
+            let film = film_while(&mut camera, Duration::from_millis(800), |now| {
+                let next = (now.as_millis() as i32 / 17 + 1).min(12);
+                if next > step {
+                    let left = (1.0 - next as f32 / 12.0).powi(3);
+                    window.place((100, 200, to + ((from - to) as f32 * left) as i32, 600));
+                    if step == 0 {
+                        recolour(&window, GREEN);
+                    }
+                    let _ = unsafe { UpdateWindow(window.hwnd) };
+                    step = next;
+                } else if !painted && now > Duration::from_millis(11 * 17 + 40) {
+                    recolour(&window, BLUE);
+                    painted = true;
+                }
+            });
+            let green = film.iter().map(|(_, seen)| seen.at(500, 500).1);
+            let empty = green.filter(|g| *g > BLUE.1 + 4).count();
+            println!("{way:?} to {to}: {empty} of {} are empty", film.len());
+            assert_eq!(empty, 0);
+            let red = still_red(&film, (500, 500));
+            println!("{red:.2?}");
+            assert!(red.is_sorted_by(|a, b| a + 0.01 >= *b));
+            assert!(red[0] > 0.99 && red.last().unwrap().abs() < 0.01);
+        }
+    }
+}
+
+/// How long all of the old contents are seen, and any of them, of a window that turns blue and gets another size every
+/// so many milliseconds.
+fn old_ones(camera: &mut Camera, window: &TestWindow, every: u128) -> (f32, f32) {
+    let mut step = 0;
+    let film = film_while(camera, Duration::from_millis(1200), |now| {
+        let next = now.as_millis() / every + 1;
+        if next > step {
+            window.place((300, 200, 700 + next as i32 % 10 * 40, 600));
+            if step == 0 {
+                recolour(window, BLUE);
+            }
+            let _ = unsafe { UpdateWindow(window.hwnd) };
+            step = next;
+        }
+    });
+    let red = still_red(&film, (500, 500));
+    println!("every {every} ms: {red:.2?}");
+    assert!(red.is_sorted_by(|a, b| a + 0.01 >= *b), "they come back");
+    let until = |least: f32| {
+        let at = red.iter().position(|r| *r < least).expect("they stay");
+        film[at].0 - film[0].0
+    };
+    let both = (until(0.99), until(0.01));
+    println!(
+        "all of the old ones for {:.3} s, some for {:.3} s",
+        both.0, both.1
+    );
+    both
+}
+
+#[test]
+fn a_window_that_never_rests_is_seen_after_half_a_second_in_one_frame() {
+    let _alone = alone();
+    for way in ALL {
+        let program = Program::with_motion(way);
+        let mut camera = Camera::on(&program);
+        let window = bare_window(RED, (300, 200, 700, 600), FRAMED, NO_STYLE);
+        set_look(&window, false, true);
+        // In the second case, each change is a jump of its own.
+        for every in [17, 70] {
+            red_again(&mut camera, &window);
+            println!("{way:?}");
+            let (all, some) = old_ones(&mut camera, &window, every);
+            assert!((0.42..0.55).contains(&all) && some < 0.72);
+        }
+    }
+}
+
+/// The user has to see what he does, even if there still are old contents when he begins.
+#[test]
+fn a_drag_does_not_keep_the_old_contents_in_one_frame() {
+    let _alone = alone();
+    let program = Program::with_motion(ALL[0]);
+    let mut camera = Camera::on(&program);
+    let window = bare_window(RED, (300, 200, 1100, 600), FRAMED, NO_STYLE);
+    set_look(&window, false, true);
+    red_again(&mut camera, &window);
+    window.place((300, 200, 700, 600));
+    recolour(&window, BLUE);
+    let _ = unsafe { UpdateWindow(window.hwnd) };
+    pump(Duration::from_millis(50));
+    let tell = |event| unsafe { NotifyWinEvent(event, window.hwnd, OBJID_WINDOW.0, 0) };
+    tell(EVENT_SYSTEM_MOVESIZESTART);
+    let (_, some) = old_ones(&mut camera, &window, 17);
+    tell(EVENT_SYSTEM_MOVESIZEEND);
+    assert!(some < 0.25);
+}
+
 /// All that is seen in the middle of a red window has its colour, more or less of it.
 fn closing_colours(film: &[(f32, Picture)]) {
     for (time, seen) in film {
