@@ -4,16 +4,25 @@ use crate::fade::eased;
 use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
 
+/// What a corner is cut along.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Corner {
+    /// The n of a superellipse |x|^n + |y|^n = 1. 2 is a circle, and more is squarer up to a right angle, which is
+    /// infinite; 1 is a straight cut, and less goes inwards.
+    Power(f32),
+    /// Points of any other curve in the upper left corner, from the upright side of the window to the level one and in
+    /// parts of the radius.
+    Drawn(Vec<[f32; 2]>),
+}
+
 /// Lengths are in DIPs.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Look {
     /// As DWM draws it, with nothing of all this.
     pub plain: bool,
-    /// How far from each corner its curve begins, clockwise from the upper left one.
+    /// How far from each corner its curve begins, clockwise from the upper left one, and what curve that is.
     pub radius: [f32; 4],
-    /// The n of the superellipse |x|^n + |y|^n = 1 that a corner is part of. 2 is a circle, and more is squarer up to
-    /// a right angle, which is infinite; 1 is a straight cut, and less goes inwards.
-    pub corner: [f32; 4],
+    pub corner: [Corner; 4],
     /// How wide the border is. Rounded to whole pixels, and at least one, but for 0: then nothing is drawn in its place.
     pub border: f32,
     /// The border's colour for dark and for light windows.
@@ -79,7 +88,7 @@ pub struct Border {
 pub static LOOK: Look = Look {
     plain: false,
     radius: [13.0; 4],
-    corner: [2.618; 4],
+    corner: [const { Corner::Power(2.618) }; 4],
     border: 1.0,
     dark: Border {
         active: [[255, 255, 255, 0x25], [255, 255, 255, 0x0e]],

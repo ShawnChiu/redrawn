@@ -111,6 +111,24 @@ fn corners_go_by_the_file() {
                 ..BUILT_IN
             },
         ),
+        // A circle after a piece of the side, which leaves it half of the radius.
+        (
+            "border = 2\nradius = 36\ncorner = 'M0,40 V20 A20,20 0 0 1 20,0 H40'",
+            Numbers {
+                border: 2.0,
+                radius: 18.0,
+                corner: 2.0,
+                ..BUILT_IN
+            },
+        ),
+        (
+            "border = 4\nradius = 25\ncorner = ['m0,2 h2 v-2', 'M0,1 L1,0', 'M0,9 C0,9 0,0 0,0 L9,0', 'M0,3 a3 3 0 003-3']",
+            Numbers {
+                border: 4.0,
+                corners: Some([(25.0, 0.0), (25.0, 1.0), (0.0, 2.0), (25.0, 0.5)]),
+                ..BUILT_IN
+            },
+        ),
         // The hole in the shadow reaches further than the notch, and far beyond what the shadow makes softer.
         (
             "border = 12\nradius = 8\ncorner = 'notch'\nshadow_size = 2.4\nshadow_y = 0",
@@ -223,7 +241,12 @@ fn expect_files(cases: &[(&str, Numbers)]) {
                 set_look(&window, state.0, state.1);
                 let ideal = Ideal::with(&look, RED, SIZE, state);
                 // DWM makes an edge softer the more it slants.
-                let slanting = if look.corner == 1.0 { 0.15 } else { soft.0 };
+                let all = look.corners.unwrap_or([(look.radius, look.corner); 4]);
+                let slanting = if all.iter().any(|c| c.1 == 1.0) {
+                    0.15
+                } else {
+                    soft.0
+                };
                 // Without a shadow behind them, soft corners are a little further off.
                 expect_look(&mut camera, &ideal, AT, (slanting, 1.2 * soft.1));
             }

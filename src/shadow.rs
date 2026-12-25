@@ -3,7 +3,7 @@
 //! that of the look leaves out only what is inside the border. Each kind is drawn
 //! once into a surface of which every window shows eight pieces, so that a resize changes only properties.
 use crate::corner::{Shape, Shapes, coverage, spans};
-use crate::look::State;
+use crate::look::{Corner, State};
 use std::collections::HashMap;
 use windows::Win32::Foundation::{POINT, RECT};
 use windows::Win32::Graphics::Direct2D::Common::*;
@@ -162,8 +162,8 @@ impl Kind {
             Kind::Dwm(shadow) => {
                 let radius = if shadow.small { 4.0 } else { 8.0 };
                 Shapes {
-                    outer: Shape::new([(radius * self.scale(), 2.0); 4]),
-                    inner: Shape::new([(0.0, 2.0); 4]),
+                    outer: Shape::new([(radius * self.scale(), &Corner::Power(2.0)); 4]),
+                    inner: Shape::new([(0.0, &Corner::Power(2.0)); 4]),
                     part: 1.0,
                     border: 0.0,
                 }

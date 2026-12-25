@@ -1,5 +1,5 @@
 //! The outlines of windows: rectangles with a curve in each corner.
-use crate::look::{LOOK, State};
+use crate::look::{Corner, LOOK, State};
 use windows_numerics::Vector2;
 
 /// The curves of the corners, clockwise from the upper left one. Each goes from the upright side of the window to the
@@ -22,9 +22,10 @@ impl Shapes {
     pub fn new(state: State, paths: bool) -> Self {
         let look = state.look;
         let outer = Shape::new(std::array::from_fn(|i| {
-            let corner = match look.corner[i] {
-                corner if paths || corner == LOOK.corner[i] || corner.is_infinite() => corner,
-                _ => 2.0,
+            let corner = match &look.corner[i] {
+                corner if paths || *corner == LOOK.corner[i] => corner,
+                Corner::Power(f32::INFINITY) => &Corner::Power(f32::INFINITY),
+                _ => &Corner::Power(2.0),
             };
             (look.radius[i] * state.scale(), corner)
         }));
@@ -68,10 +69,13 @@ impl Shapes {
 }
 
 impl Shape {
-    /// From the radius of each corner and the n of its superellipse.
-    pub fn new(corners: [(f32, f32); 4]) -> Self {
+    /// From the radius of each corner and what it is cut along.
+    pub fn new(corners: [(f32, &Corner); 4]) -> Self {
         Self(corners.map(|(radius, corner)| {
-            let mut points = curve(corner);
+            let mut points = match corner {
+                Corner::Power(exponent) => curve(*exponent),
+                Corner::Drawn(points) => points.iter().map(|&[x, y]| Vector2::new(x, y)).collect(),
+            };
             points.iter_mut().for_each(|p| *p = *p * radius);
             tidied(points)
         }))
@@ -97,18 +101,17 @@ impl Shape {
 
     /// For each corner the radii of three elliptical ones that together cut off the same, as far as it is a circle or
     /// that of the built-in look: for want of the InteropCompositor.
-    pub fn ellipses(&self, corners: [f32; 4]) -> [[(f32, f32); 3]; 4] {
+    pub fn ellipses(&self, corners: &[Corner; 4]) -> [[(f32, f32); 3]; 4] {
         // As parts of the radius. Their overlap is at most 0.2 % of it off the superellipse.
         const BUILT_IN: [(f32, f32); 3] = [(0.6469, 0.8984), (0.8984, 0.6469), (0.7984, 0.7984)];
         const CIRCLE: [(f32, f32); 3] = [(1.0, 1.0), (0.0, 0.0), (0.0, 0.0)];
         std::array::from_fn(|i| {
-            let (parts, corner) = if corners[i] == LOOK.corner[i] {
-                (BUILT_IN, corners[i])
-            } else {
-                (CIRCLE, 2.0)
+            let (parts, exponent) = match corners[i] {
+                Corner::Power(n) if corners[i] == LOOK.corner[i] => (BUILT_IN, n),
+                _ => (CIRCLE, 2.0),
             };
             // By how much the curve takes from the corner, for inside a border it is a little flatter.
-            let radius = depth(&self.0[i]) / (1.0 - 0.5f32.powf(1.0 / corner));
+            let radius = depth(&self.0[i]) / (1.0 - 0.5f32.powf(1.0 / exponent));
             parts.map(|(x, y)| (x * radius, y * radius))
         })
     }
@@ -248,7 +251,7 @@ fn distance(at: &Vector2, from: Vector2, to: Vector2) -> f32 {
 }
 
 /// How far along the first piece of a line another one crosses it, as a part of its length.
-fn crossing(piece: &[Vector2], other: &[Vector2]) -> Option<f32> {
+pub fn crossing(piece: &[Vector2], other: &[Vector2]) -> Option<f32> {
     let (along, across) = (piece[1] - piece[0], other[1] - other[0]);
     let between = other[0] - piece[0];
     let all = area(along, across);
@@ -298,9 +301,14 @@ pub fn coverage(outline: &[Vector2], from: Vector2, [w, h]: [usize; 2]) -> Vec<f
 mod tests {
     use super::*;
 
+    /// With four of the same.
+    fn even(radius: f32, exponent: f32) -> Shape {
+        Shape::new([(radius, &Corner::Power(exponent)); 4])
+    }
+
     #[test]
     fn a_pixel_is_whole_only_when_nothing_is_missing() {
-        let shape = Shape::new([(8.0, 2.0); 4]);
+        let shape = even(8.0, 2.0);
         let (w, h) = (30, 20);
         let all = coverage(&shape.around(26.0, 17.0), Vector2::new(3.0, 1.0), [w, h]);
         let area: f32 = all.iter().sum();
@@ -322,15 +330,37 @@ mod tests {
         }
     }
 
+    /// All corners are drawn as the upper left one.
+    #[test]
+    fn the_other_corners_are_mirror_images() {
+        let line = Corner::Drawn(vec![[0.0, 1.0], [0.2, 0.3], [0.5, 0.0]]);
+        let shape = Shape::new([(10.0, &line); 4]);
+        let wanted = [
+            [(0.0, 10.0), (2.0, 3.0), (5.0, 0.0)],
+            [(95.0, 0.0), (98.0, 3.0), (100.0, 10.0)],
+            [(100.0, 40.0), (98.0, 47.0), (95.0, 50.0)],
+            [(5.0, 50.0), (2.0, 47.0), (0.0, 40.0)],
+        ];
+        let found = shape.around(100.0, 50.0);
+        assert_eq!(found.len(), 12);
+        for (found, &(x, y)) in found.iter().zip(wanted.as_flattened()) {
+            assert!(
+                found.distance(&Vector2::new(x, y)) < 1e-4,
+                "{found:?} instead of {x},{y}"
+            );
+        }
+    }
+
     #[test]
     fn the_ellipses_overlap_in_the_superellipse() {
-        let built_in = Shape::new([(100.0, LOOK.corner[0]); 4]);
-        let [ellipses, ..] = built_in.ellipses(LOOK.corner);
+        let Corner::Power(n) = LOOK.corner[0] else {
+            panic!("{:?}", LOOK.corner);
+        };
+        let [ellipses, ..] = even(100.0, n).ellipses(&LOOK.corner);
         let ellipses = ellipses.map(|(x, y)| (x / 100.0, y / 100.0));
         // From the inner end of the corner outwards, in every direction.
         for degrees in 1..90 {
             let (sin, cos) = (degrees as f32).to_radians().sin_cos();
-            let n = LOOK.corner[0];
             let wanted = (sin.powf(n) + cos.powf(n)).powf(-1.0 / n);
             let is_inside = |far: f32| {
                 let (x, y) = (1.0 - far * cos, 1.0 - far * sin);
@@ -352,18 +382,15 @@ mod tests {
     #[test]
     fn a_circle_is_one_ellipse_and_a_right_angle_none() {
         let corners = [2.0, 2.0, f32::INFINITY, 2.0];
-        let shape = Shape::new([
-            (20.0, corners[0]),
-            (9.0, corners[1]),
-            (20.0, corners[2]),
-            (0.0, corners[3]),
-        ]);
+        let corners = corners.map(Corner::Power);
+        let [a, b, c, d] = &corners;
+        let shape = Shape::new([(20.0, a), (9.0, b), (20.0, c), (0.0, d)]);
         // Inside a border the circle is smaller by as much as that is wide.
         for (shape, wanted) in [
             (shape.clone(), [20.0, 9.0, 0.0, 0.0]),
             (shape.inside(3.0), [17.0, 6.0, 0.0, 0.0]),
         ] {
-            for (found, wanted) in shape.ellipses(corners).iter().zip(wanted) {
+            for (found, wanted) in shape.ellipses(&corners).iter().zip(wanted) {
                 let [(x, y), others @ ..] = *found;
                 assert!((x - wanted).abs() < 0.01 && x == y, "{x} and {y}");
                 assert_eq!(others, [(0.0, 0.0); 2]);
@@ -373,7 +400,8 @@ mod tests {
 
     #[test]
     fn corners_shrink_with_the_window() {
-        let outer = Shape::new([(20.0, 2.618), (8.0, 1.0), (0.0, 2.0), (20.0, 0.5)]);
+        let [a, b, c, d] = &[2.618, 1.0, 2.0, 0.5].map(Corner::Power);
+        let outer = Shape::new([(20.0, a), (8.0, b), (0.0, c), (20.0, d)]);
         let shapes = Shapes {
             inner: outer.inside(2.0),
             outer,
@@ -430,7 +458,7 @@ mod tests {
         let mut all = 0;
         for exponent in [0.3, 0.5, 0.8, 1.0, 1.5, 2.0, 2.618, 4.0, 20.0] {
             for radius in [0.0, 2.0, 16.25, 60.0] {
-                all += expect_even(&Shape::new([(radius, exponent); 4]), 1.0);
+                all += expect_even(&even(radius, exponent), 1.0);
             }
         }
         assert!(all > 100_000, "{all}");
@@ -457,20 +485,19 @@ mod tests {
             let corner = [[0.0, radius], [radius, radius], [radius, 0.0]];
             corner.map(|[x, y]| Vector2::new(x, y)).to_vec()
         };
-        let outer = Shape::new([(20.0, 0.0); 4]);
+        let outer = even(20.0, 0.0);
         assert_eq!(outer.0[0], notch(20.0));
         assert_eq!(outer.inside(3.0).0[0], notch(20.0));
     }
 
     #[test]
     fn a_curve_may_leave_nothing_or_be_none() {
-        let small = Shape::new([(4.0, 2.618); 4]);
-        assert_eq!(small.inside(12.0).reach(), 0.0);
-        let none = Shape::new([(0.0, 2.618); 4]);
+        assert_eq!(even(4.0, 2.618).inside(12.0).reach(), 0.0);
+        let none = even(0.0, 2.618);
         assert_eq!(none.0[0], [Vector2::zero()]);
         assert_eq!(none.inside(0.0), none);
         assert_eq!(none.inside(3.0), none);
-        let round = Shape::new([(10.0, 2.0); 4]);
+        let round = even(10.0, 2.0);
         assert_eq!(round.inside(0.0), round);
     }
 }

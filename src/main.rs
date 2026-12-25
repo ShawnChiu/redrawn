@@ -12,6 +12,7 @@ mod glass;
 mod look;
 mod motion;
 mod overlay;
+mod path;
 mod settings;
 mod shader;
 mod shadow;

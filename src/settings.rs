@@ -2,7 +2,8 @@
 use crate::args::Args;
 use crate::complain;
 use crate::desktop;
-use crate::look::{Color, LOOK, Look};
+use crate::look::{Color, Corner, LOOK, Look};
+use crate::path;
 use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -338,8 +339,8 @@ fn four<T: Clone>(
         .map_err(|_| wrong.to_string())
 }
 
-/// One of the names that web pages have for them, or the n of any superellipse.
-fn corner(value: &Value) -> Result<f32, String> {
+/// One of the names that web pages have for them, the n of any superellipse, or a curve of the user's own.
+fn corner(value: &Value) -> Result<Corner, String> {
     let found = match value.get_ref().as_str() {
         Some("round") => Some(2.0),
         Some("squircle") => Some(4.0),
@@ -347,11 +348,13 @@ fn corner(value: &Value) -> Result<f32, String> {
         Some("bevel") => Some(1.0),
         Some("scoop") => Some(0.5),
         Some("notch") => Some(0.0),
+        Some(path) if path.trim_start().starts_with(['M', 'm']) => {
+            return Ok(Corner::Drawn(path::corner(path)?));
+        }
         _ => number(value, 0.0, 20.0).ok(),
     };
-    let wanted =
-        r#""round", "squircle", "square", "bevel", "scoop", "notch" or a number from 0 to 20"#;
-    found.ok_or(wanted.into())
+    let wanted = r#""round", "squircle", "square", "bevel", "scoop", "notch", a number from 0 to 20 or a path"#;
+    found.map(Corner::Power).ok_or(wanted.into())
 }
 
 fn switch(value: &Value) -> Result<bool, String> {
@@ -441,7 +444,7 @@ mod tests {
         let wanted = Look {
             plain: true,
             radius: [20.0; 4],
-            corner: [2.0; 4],
+            corner: [const { Corner::Power(2.0) }; 4],
             border: 2.5,
             dark: border.clone(),
             light: border,
@@ -477,11 +480,22 @@ mod tests {
             ("20", 20.0),
         ] {
             let look = for_all(&format!("[look]\ncorner = {text}"));
-            assert_eq!(look.corner, [wanted; 4]);
+            assert_eq!(look.corner, [wanted; 4].map(Corner::Power));
         }
         let look = for_all("[look]\ncorner = ['round', 0.5, 'square', 3]\nradius = [1, 2.5, 0, 4]");
-        assert_eq!(look.corner, [2.0, 0.5, f32::INFINITY, 3.0]);
+        let wanted = [2.0, 0.5, f32::INFINITY, 3.0].map(Corner::Power);
+        assert_eq!(look.corner, wanted);
         assert_eq!(look.radius, [1.0, 2.5, 0.0, 4.0]);
+        let look = for_all("[look]\ncorner = ['M0,2 L1,1 2,0', 1, 1, ' m 0 4 h 4 v -4']");
+        let [line, _, _, notch] = look.corner;
+        assert_eq!(
+            line,
+            Corner::Drawn(vec![[0.0, 1.0], [0.5, 0.5], [1.0, 0.0]])
+        );
+        assert_eq!(
+            notch,
+            Corner::Drawn(vec![[0.0, 1.0], [1.0, 1.0], [1.0, 0.0]])
+        );
     }
 
     /// It has every setting with its built-in value, but for those that differ for dark and light windows, which are
@@ -615,13 +629,17 @@ mod tests {
             ),
             (
                 "[look]\ncorner = 'Round'",
-                "2: corner has to be \"round\", \"squircle\", \"square\", \"bevel\", \"scoop\", \"notch\" or a number \
-                 from 0 to 20, or four of these",
+                "2: corner has to be \"round\", \"squircle\", \"square\", \"bevel\", \"scoop\", \"notch\", a number \
+                 from 0 to 20 or a path, or four of these",
             ),
             (
                 "[look]\ncorner = 21",
-                "2: corner has to be \"round\", \"squircle\", \"square\", \"bevel\", \"scoop\", \"notch\" or a number \
-                 from 0 to 20, or four of these",
+                "2: corner has to be \"round\", \"squircle\", \"square\", \"bevel\", \"scoop\", \"notch\", a number \
+                 from 0 to 20 or a path, or four of these",
+            ),
+            (
+                "[look]\ncorner = [1, 1, 1, 'M0,1 C0,0.3 0.3,0']",
+                "2: corner has to be a path such as \"M0,1 C0,0.3 0.3,0 1,0\", or four of these",
             ),
             ("[look]\nexponent = 2", "2: there is no setting exponent"),
             (

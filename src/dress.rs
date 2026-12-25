@@ -1,4 +1,4 @@
-//! What the look puts around DWM's picture of a window: corners cut along a superellipse, a
+//! What the look puts around DWM's picture of a window: corners cut along a curve, a
 //! border along the same curve, and less colour while it is not active.
 use crate::corner::{Shape, Shapes, coverage};
 use crate::fade::Fade;
@@ -337,7 +337,7 @@ impl Dresser {
             };
             return cut.outer().cast::<Visual>()?.SetClip(&clip);
         }
-        let ellipses = shape.ellipses(look.corner);
+        let ellipses = shape.ellipses(&look.corner);
         for (i, visual) in cut.0.iter().enumerate() {
             let [a, b, c, d] = ellipses.map(|all| all[i]);
             unsafe {
