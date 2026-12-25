@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::time::{Duration, Instant};
+use support::ideal::dwms_line;
 use support::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dwm::*;
@@ -292,8 +293,12 @@ fn a_moving_window_is_never_cut() {
     stop.store(true, Relaxed);
     mover.join().unwrap();
     widths.remove(&0); // Before it was drawn for the first time.
-    // DWM's border lets something through, one pixel on each side.
-    assert!(widths.keys().eq([&398]), "widths and how often: {widths:?}");
+    // DWM's line lets something through, on each side.
+    let wanted = 400 - 2 * dwms_line() as usize;
+    assert!(
+        widths.keys().eq([&wanted]),
+        "widths and how often: {widths:?}"
+    );
 }
 
 #[test]

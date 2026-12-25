@@ -4,7 +4,7 @@ mod support;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::time::{Duration, Instant};
-use support::ideal::{CORNER, Outline, RADIUS};
+use support::ideal::{CORNER, Outline, RADIUS, dwms_line};
 use support::*;
 use windows::Win32::Foundation::{COLORREF, RECT};
 use windows::Win32::Graphics::Dwm::DWMWCP_ROUND;
@@ -123,7 +123,7 @@ fn difference_inside(
     let (left, top, w, h) = window;
     let corner = (13.0 * scale()).ceil() as i32;
     // Where DWM gives a window its line, a hollow one has a shade next to it as well.
-    let line = scale().round().max(1.0) as i32 + 2;
+    let line = dwms_line() + 2;
     for y in top.max(glass_at.1)..(top + h).min(glass_at.1 + glass_at.3) {
         for x in left.max(glass_at.0)..(left + w).min(glass_at.0 + glass_at.2) {
             let across = (x - left).min(left + w - 1 - x);

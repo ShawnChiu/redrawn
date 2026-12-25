@@ -67,9 +67,19 @@ pub fn scale() -> f32 {
     unsafe { GetDpiForSystem() as f32 / 96.0 }
 }
 
-/// How many pixels wide the border of the built-in look is.
+/// How many pixels wide the line is that DWM draws around windows.
+pub fn dwms_line() -> i32 {
+    scale().round() as i32
+}
+
+/// How many pixels a border takes: even one that is not drawn takes the place of DWM's line.
+fn width_of(border: f32) -> i32 {
+    ((border * scale()).round() as i32).max(dwms_line())
+}
+
+/// The same for that of the built-in look.
 pub fn border_width() -> i32 {
-    (BUILT_IN.border * scale()).round().max(1.0) as i32
+    width_of(BUILT_IN.border)
 }
 
 /// A rectangle at 0,0 whose corners are parts of superellipses.
@@ -193,8 +203,7 @@ impl Ideal {
 
     pub fn with(look: &Numbers, color: Rgb, size: (i32, i32), state: State) -> Self {
         let (w, h) = size;
-        // Even one that is not drawn takes the place of DWM's line.
-        let wide = (look.border * scale()).round().max(1.0) as i32;
+        let wide = width_of(look.border);
         let corners = look.corners.unwrap_or([(look.radius, look.corner); 4]);
         let corners = corners.map(|(radius, corner)| (radius * scale(), corner));
         let outline = Outline::new(size, corners);

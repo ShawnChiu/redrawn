@@ -125,10 +125,11 @@ fn the_content_stays_where_it_is() {
             save(&pictures[pictures.len() - 1]);
         }
         let around = (RADIUS * scale()).ceil() as i32;
-        for y in top + 1..top + h - 1 {
-            // Not the corners, nor the row or column next to the frame.
+        let line = dwms_line();
+        for y in top + line..top + h - line {
+            // Neither the corners nor the line.
             let near = y < top + around || y >= top + h - around;
-            let cut = if near { around } else { 1 };
+            let cut = if near { around } else { line };
             for x in left + cut..left + w - cut {
                 let [plain, look, fallback] = [0, 1, 2].map(|i: usize| pictures[i].at(x, y));
                 // Blending rounds a little differently.
