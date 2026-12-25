@@ -4,10 +4,11 @@
 pub mod ideal;
 
 use std::ffi::c_void;
-use std::io::Read;
+use std::io::{Read, Write};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::sync::{Mutex, MutexGuard, Once};
 use std::time::{Duration, Instant};
 use windows::Foundation::TimeSpan;
@@ -81,7 +82,26 @@ pub fn alone() -> MutexGuard<'static, ()> {
         assert_ne!(RegisterClassW(&wallpaper), 0);
     });
     unsafe { RoInitialize(RO_INIT_MULTITHREADED).unwrap() };
+    limit();
     guard
+}
+
+/// Ends all tests if this one still runs after two minutes. One that hangs in Windows would hold up the others for ever.
+fn limit() {
+    static TURN: AtomicU32 = AtomicU32::new(0);
+    let turn = TURN.fetch_add(1, Relaxed) + 1;
+    let name = std::thread::current()
+        .name()
+        .unwrap_or_default()
+        .to_string();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(120));
+        if TURN.load(Relaxed) == turn {
+            // `eprintln` would be kept back until the test ends.
+            let _ = writeln!(std::io::stderr(), "{name} is stuck");
+            std::process::exit(101);
+        }
+    });
 }
 
 /// Lets this thread's windows answer for a while.
