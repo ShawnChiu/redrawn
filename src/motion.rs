@@ -35,6 +35,8 @@ struct Track {
     from: Sides,
     to: Sides,
     begin: f64,
+    /// How far they were in the last step.
+    last: Sides,
     /// How much of it is seen, likewise.
     opacity: [f32; 2],
     fade: f64,
@@ -74,6 +76,7 @@ impl Motion {
                     },
                     to: [0.0; 4],
                     begin: now,
+                    last: [0.0; 4],
                     opacity: [if opens { 0.0 } else { 1.0 }, 1.0],
                     fade: now,
                 }
@@ -97,11 +100,15 @@ impl Motion {
                 track.begin = now;
             } else if before.kept && !window.kept || before.frame != window.frame {
                 let is_dragged = window.hwnd == dragged;
+                let (old, new) = (sides(before.frame), sides(window.frame));
+                let moved: Sides = std::array::from_fn(|i| (new[i] - old[i]) as f32);
+                let to_go = 1.0 - track.done(track.begin, now);
                 if before.kept || track.jumps(now, is_dragged) {
-                    let (old, new) = (sides(before.frame), sides(window.frame));
-                    track.from = std::array::from_fn(|i| away[i] + (old[i] - new[i]) as f32);
+                    track.from = std::array::from_fn(|i| away[i] - moved[i]);
                     track.to = [0.0; 4];
                     track.begin = now;
+                } else if to_go > 0.0 {
+                    track.from = wait(track.last, away, moved).map(|v| v / to_go);
                 }
                 // Once it is let go, it jumps if a window manager puts it into its place.
                 track.changed = if is_dragged { f64::NEG_INFINITY } else { now };
@@ -109,6 +116,7 @@ impl Motion {
             let sizes = track.sizes;
             track.sizes = [sizes[1], window.size];
             let (left, opacity) = (track.away(now), track.opacity(now));
+            track.last = left;
             window.alpha = (window.alpha as f32 * opacity).round() as u8;
             on_the_way |= window.kept || left != [0.0; 4] || opacity < 1.0;
             if left != [0.0; 4] {
@@ -174,6 +182,25 @@ impl Track {
     fn done(&self, begin: f64, now: f64) -> f32 {
         self.window.numbers().done((now - begin) as f32)
     }
+}
+
+/// How far the sides are seen from the real ones after those have moved. They were seen `last` far away, and the glide alone
+/// would have brought that down to `away`. A window that comes nearer to where it is seen is waited for there: if it was
+/// seen going along, it would get to where it has never been.
+fn wait(last: Sides, away: Sides, moved: Sides) -> Sides {
+    // The middle and the length for themselves, or a window that only moves would change its size.
+    let parts = |[left, top, right, bottom]: Sides| {
+        [left + right, top + bottom, right - left, bottom - top].map(|v| v / 2.0)
+    };
+    let (last, away, moved) = (parts(last), parts(away), parts(moved));
+    let [x, y, w, h] = std::array::from_fn(|i| {
+        if last[i] * moved[i] <= 0.0 {
+            return away[i];
+        }
+        let still = last[i].abs() - moved[i].abs();
+        still.clamp(0.0, away[i].abs()).copysign(last[i])
+    });
+    [x - w, y - h, x + w, y + h]
 }
 
 /// How far the sides of a window go in when it closes.
@@ -359,6 +386,43 @@ mod tests {
             assert!((0..=20).contains(&behind), "{behind} behind at step {step}");
             assert_eq!(on_the_way, step <= 15, "at step {step}");
             assert!(on_the_way || behind == 0);
+        }
+    }
+
+    #[test]
+    fn a_window_that_comes_back_is_waited_for() {
+        // A window manager puts it where its own animation begins, and brings it from there to where it was, or elsewhere.
+        for first in [968, 100] {
+            let mut motion = Motion::default();
+            let (mut last, _) = seen(&mut motion, at(first, 0, 400, 300), 1.0);
+            for i in 0..=15 {
+                let left = 968 + (952.0 * (1.0 - i as f32 / 12.0).max(0.0).powi(3)) as i32;
+                let (now, _) = seen(&mut motion, at(left, 0, 400, 300), 2.0 + i as f64 / 60.0);
+                let between = last[0].min(left)..=last[0].max(left);
+                assert!(
+                    between.contains(&now[0]),
+                    "{now:?} after {last:?}, at {left}"
+                );
+                assert_eq!(now[2], 400);
+                assert!(first != 968 || now[0] == 968, "{now:?} at {left}");
+                last = now;
+            }
+            assert_eq!(last, [968, 0, 400, 300]);
+        }
+    }
+
+    #[test]
+    fn a_window_opens_alike_while_it_is_moved() {
+        let [mut stays, mut goes] = [0; 2].map(|_| {
+            let mut motion = Motion::default();
+            motion.step(&mut [], HashSet::new(), 1.0, NOBODY);
+            motion
+        });
+        for i in 0..20 {
+            let now = 2.0 + i as f64 / 60.0;
+            let ([x, y, w, h], alpha, _) = opening(&mut stays, at(0, 0, 1000, 500), now);
+            let moved = opening(&mut goes, at(-70 * i, 0, 1000, 500), now);
+            assert_eq!((moved.0, moved.1), ([x - 70 * i, y, w, h], alpha));
         }
     }
 
