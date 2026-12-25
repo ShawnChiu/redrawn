@@ -516,6 +516,10 @@ fn a_shader_comes_and_goes_with_the_file() {
 fn glass_comes_and_goes_with_the_file() {
     let _alone = alone();
     let _white = TestWindow::new((255, 255, 255), (200, 100, 600, 600));
+    // They are changed after the one on top, which is not to be seen half changed until then.
+    let beside = |i| (850 + 210 * (i % 4), 100 + 110 * (i / 4), 200, 100);
+    let below = (0..20).map(|i| bare_window((0, 0, 0), beside(i), FRAMED, NO_STYLE));
+    let _below: Vec<TestWindow> = below.collect();
     let window = bare_window((0, 0, 0), AT, FRAMED, NO_STYLE);
     set_look(&window, false, true);
     let config = Config::new("[look]\nopacity = 1");
@@ -536,7 +540,8 @@ fn glass_comes_and_goes_with_the_file() {
         ("opacity = 0.2\nblur = 0", 204),
         ("opacity = 1", 0),
         ("opacity = 0.6\nxray = true", 102 * GRAY.0 as i32 / 255),
-        ("opacity = 0.6", 102),
+        // Not the same as before, which would look like this with nothing blurred behind the window.
+        ("opacity = 0.7", 76),
         ("opacity = 1", 0),
     ] {
         println!("saving {text:?}");

@@ -14,8 +14,6 @@ use crate::tree::{Outer, Tree};
 use std::cell::RefCell;
 use std::collections::HashSet;
 use std::ffi::c_void;
-use std::sync::LazyLock;
-use std::sync::mpsc::{Sender, channel};
 use std::time::{Duration, Instant};
 use windows::System::DispatcherQueueController;
 use windows::UI::Composition::Compositor;
@@ -48,6 +46,9 @@ const PICTURES: Duration = Duration::from_millis(250);
 const SHINING: Duration = Duration::from_millis(100);
 /// How much of a glide the old contents of a window stay as they are, for those that need some time to paint.
 const HOLD: f32 = 0.2;
+/// How long one of DWM's pictures lasts after it was taken off the stage. It is still seen until that is committed and
+/// the next frame begins, and would be empty.
+const LEAVING: Duration = Duration::from_millis(500);
 
 /// dwmapi ordinal 147, `DwmpCreateSharedThumbnailVisual`.
 pub type CreateVisual = unsafe extern "system" fn(
@@ -180,23 +181,30 @@ impl Behind {
 }
 
 /// Unregisters itself.
-pub struct Thumbnail(pub isize);
+pub struct Thumbnail {
+    pub id: isize,
+    /// How long it lasts then.
+    pub lasts: Duration,
+}
+
+impl Thumbnail {
+    /// No part of what is committed, so it has to go at once.
+    fn public(id: isize) -> Self {
+        let lasts = Duration::ZERO;
+        Self { id, lasts }
+    }
+}
 
 impl Drop for Thumbnail {
     /// On a thread of its own: DWM can take a second for one when it is busy, and with a few of
     /// them the watchdog would end the program.
     fn drop(&mut self) {
-        static OLD: LazyLock<Sender<isize>> = LazyLock::new(|| {
-            let (sender, old) = channel();
-            std::thread::spawn(move || {
-                for id in old {
-                    // Fails when the window has closed: DWM has given it up by itself then.
-                    let _ = unsafe { DwmUnregisterThumbnail(id) };
-                }
-            });
-            sender
+        let (id, lasts) = (self.id, self.lasts);
+        std::thread::spawn(move || {
+            std::thread::sleep(lasts);
+            // Fails when the window has closed: DWM has given it up by itself then.
+            let _ = unsafe { DwmUnregisterThumbnail(id) };
         });
-        let _ = OLD.send(self.0);
     }
 }
 
@@ -802,7 +810,7 @@ impl Painter {
 
     fn has_public(&self, window: &Window) -> bool {
         let picture = unsafe { DwmRegisterThumbnail(self.stage, window.hwnd) };
-        picture.map(Thumbnail).is_ok()
+        picture.map(Thumbnail::public).is_ok()
     }
 
     fn insert(&self, new: &Drawn, below: Option<&Drawn>) -> Result<()> {
@@ -816,7 +824,7 @@ impl Painter {
             && !window.kept
         {
             let properties = picture_properties(reach(window));
-            unsafe { DwmUpdateThumbnailProperties(picture.0, &properties)? };
+            unsafe { DwmUpdateThumbnailProperties(picture.id, &properties)? };
         }
         if before.output != window.output && !window.kept {
             self.renew(drawn, before.size)?;
@@ -971,7 +979,8 @@ impl Painter {
         let device = self.dcomp.as_raw();
         unsafe {
             create(self.stage, of, 2, &properties, device, &mut raw, &mut id).ok()?;
-            let thumbnail = Thumbnail(id);
+            let lasts = LEAVING;
+            let thumbnail = Thumbnail { id, lasts };
             Ok((thumbnail, IUnknown::from_raw(raw).cast()?))
         }
     }
@@ -1148,7 +1157,8 @@ impl Painter {
         let mut complete = true;
         for &at in public[..out_of_place].iter().rev() {
             let window = now[at].window;
-            let new = unsafe { DwmRegisterThumbnail(self.stage, window.hwnd) }.map(Thumbnail);
+            let new = unsafe { DwmRegisterThumbnail(self.stage, window.hwnd) };
+            let new = new.map(Thumbnail::public);
             let new = new.and_then(|t| self.arrange_public(&t, &window, monitor).map(|_| t));
             match new {
                 Ok(new) => old.push(now[at].picture.replace(new)),
@@ -1361,7 +1371,7 @@ fn set_public(picture: &Thumbnail, source: RECT, destination: RECT, alpha: u8) -
         fVisible: TRUE,
         fSourceClientAreaOnly: FALSE,
     };
-    unsafe { DwmUpdateThumbnailProperties(picture.0, &properties) }
+    unsafe { DwmUpdateThumbnailProperties(picture.id, &properties) }
 }
 
 /// The desktop's picture, filling a window of its own: public thumbnails cover everything else
@@ -1376,7 +1386,7 @@ impl Wallpaper {
     pub fn new(host: HWND, progman: HWND) -> Result<Self> {
         Ok(Self {
             progman,
-            picture: Thumbnail(unsafe { DwmRegisterThumbnail(host, progman)? }),
+            picture: Thumbnail::public(unsafe { DwmRegisterThumbnail(host, progman)? }),
             source: RECT::default(),
         })
     }

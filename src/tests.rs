@@ -387,7 +387,7 @@ fn replaces_everything_after_a_failure() {
     let _window = Test::window(WINDOW_EX_STYLE(0));
     assert!(is_shown(&mut app));
     let wallpaper = app.wallpaper.as_mut().unwrap();
-    unsafe { DwmUnregisterThumbnail(wallpaper.picture.0).unwrap() };
+    unsafe { DwmUnregisterThumbnail(wallpaper.picture.id).unwrap() };
     wallpaper.source = RECT::default(); // So that it has to be set again.
     assert!(!is_shown(&mut app));
     assert!(app.wallpaper.is_none() && app.painter.is_none());
@@ -475,14 +475,17 @@ fn a_dropped_thumbnail_is_unregistered() {
     let _alone = alone();
     let app = app();
     let window = Test::window(WINDOW_EX_STYLE(0));
-    let id = unsafe { DwmRegisterThumbnail(app.overlay.stage, window.0) }.unwrap();
-    let works = || unsafe { DwmQueryThumbnailSourceSize(id) }.is_ok();
-    assert!(works());
-    drop(draw::Thumbnail(id));
-    let start = Instant::now();
-    while works() {
-        assert!(start.elapsed() < Duration::from_secs(5));
-        std::thread::sleep(Duration::from_millis(5));
+    for lasts in [0, 200].map(Duration::from_millis) {
+        let id = unsafe { DwmRegisterThumbnail(app.overlay.stage, window.0) }.unwrap();
+        let works = || unsafe { DwmQueryThumbnailSourceSize(id) }.is_ok();
+        assert!(works());
+        let start = Instant::now();
+        drop(draw::Thumbnail { id, lasts });
+        while works() {
+            assert!(start.elapsed() < Duration::from_secs(5));
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(start.elapsed() >= lasts, "{:?}", start.elapsed());
     }
 }
 
