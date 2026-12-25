@@ -44,29 +44,31 @@ inactive_saturation = 0.5           # how much colour a window keeps that is not
 animation = 0.25
 curve = "smooth"
 
-# What each of them looks like. "none" leaves one out. Any can have a time and a curve of its own, and those that open
-# and close more than that: how large the window is at first, how far from its place in x and y, and how opaque. So these
-# are other ways to write them:
+# What each of them looks like: a name, "none" to leave it out, or, for all but the last one, an HLSL file of your own that
+# draws it, such as "open.hlsl" beside this file. The folders shaders/open, move and resize have some to begin with. What
+# there is for such a file is explained in zoom.hlsl, glide.hlsl and crop.hlsl in there.
+#
+# Any can have a time and a curve of its own, and those that open and close more than that: how large the window is at
+# first, how far from its place in x and y, and how opaque. So these are other ways to write them:
 #   open = { style = "slide", time = 0.4, curve = "overshoot" }
 #   open = { size = 0.8, x = 0, y = 40, opacity = 0 }
-#   close = { style = "fade", time = 0.15 }
+#   open = { style = "aperture.hlsl", time = 0.3 }
+#   close = { style = "burn.hlsl", time = 0.8, curve = "linear" }
 #   move = { curve = { stiffness = 800, damping = 0.7 } }
 #   resize = { style = "crop", snapshot = false }
 #   focus = { time = 0.1, curve = "linear" }
 open = "zoom"                       # a new window: "zoom", "fade", or "slide", which comes from below
 close = "zoom"                      # one that goes: the same names
 move = "glide"                      # to another place
-# To another size, and maybe place:
-# - "crop": the contents keep their own size, only the sides of the window move over them;
-# - "stretch": they are stretched along with the window;
-# - an HLSL file of your own that draws the window out of its old and its new contents, such as "resize.hlsl" beside this
-#   file. shaders/resize/crop.hlsl is one to begin with. It is not used for windows that have a shader, too: they are
-#   cropped.
-# The old contents are seen first and fade once there are new ones. With snapshot = false, only the new ones are seen.
+# To another size, and maybe place: with "crop" the contents keep their own size, only the sides of the window move over
+# them, and with "stretch" they are stretched along with it. The old contents are seen first and fade once there are new
+# ones. With snapshot = false, only the new ones are seen.
 resize = "crop"
 focus = "fade"                      # losing its colour when another one is active, and getting it back
 
-shader = ""                         # an HLSL file that windows go through, such as "warm.hlsl" beside this file
+# An HLSL file that windows go through at any time, such as "warm.hlsl" beside this file. While they do, no other file draws
+# them: they open, close, move and change their size as if there were none.
+shader = ""
 plain = false                       # true for windows as Windows draws them, with nothing of all this
 
 # For single programs, by the name of their file. Each can have all of the settings above; what it does not mention is

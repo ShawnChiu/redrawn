@@ -1,5 +1,6 @@
 //! Where windows are shown: a window that jumps to another place or size is seen gliding there, a new one opens, and
 //! one that goes closes.
+use crate::act::Doing;
 use crate::desktop::Window;
 use crate::look::{Act, Far};
 use crate::overlay::size;
@@ -49,6 +50,8 @@ struct Track {
     opacity: Way<f32>,
     /// It has opened or gone since it was last seen as it is.
     zooms: bool,
+    /// How far it is with what a file draws, and where it was when that began.
+    own: Option<(Way<f32>, RECT)>,
 }
 
 impl Motion {
@@ -81,24 +84,36 @@ impl Motion {
                 track.resized = now;
             }
             let (away, opacity) = (track.away(now), track.opacity(now));
+            let act = if window.kept { Act::Close } else { Act::Open };
+            let closing = window.far(Act::Close);
             if window.kept != before.kept {
-                let (act, to) = match window.kept {
-                    true => (Act::Close, window.numbers().closing.opacity),
-                    false => (Act::Open, 1.0),
+                let (is_own, is_open) = (window.has_file(act), track.is_open(now));
+                // Without a file, there is no other way to go on from where one has opened it to.
+                let from = opacity * if is_own { 1.0 } else { is_open.clamp(0.0, 1.0) };
+                let [seen, open] = if window.kept {
+                    [closing.opacity.min(from), 0.0]
+                } else {
+                    [1.0; 2]
                 };
                 track.opacity = Way {
                     act,
                     begin: now,
-                    from: opacity,
-                    to,
+                    from,
+                    to: seen,
                 };
                 track.zooms = true;
+                let way = Way {
+                    act,
+                    begin: now,
+                    from: is_open,
+                    to: open,
+                };
+                track.own = is_own.then_some((way, window.frame));
             }
             if window.kept && !before.kept {
                 let mut seen = *window;
                 show(&mut seen, away);
-                let far = far(&seen, &window.numbers().closing);
-                track.go(Act::Close, now, away, added(away, far));
+                track.go(Act::Close, now, away, added(away, far(&seen, closing)));
             } else if before.kept && !window.kept || before.frame != window.frame {
                 let is_dragged = window.hwnd == dragged;
                 let (old, new) = (sides(before.frame), sides(window.frame));
@@ -114,6 +129,20 @@ impl Motion {
                         Act::Move
                     };
                     track.go(act, now, from, [0.0; 4]);
+                    // What opens goes on with that.
+                    let opens = track.own.as_ref().is_some_and(|(o, _)| o.act == Act::Open);
+                    if !opens {
+                        let mut seen = before;
+                        show(&mut seen, away);
+                        let way = Way {
+                            act,
+                            begin: now,
+                            from: 0.0,
+                            to: 1.0,
+                        };
+                        let is_own = act == Act::Move && window.has_file(act);
+                        track.own = is_own.then_some((way, seen.frame));
+                    }
                 } else if !track.is_over(&track.sides, now) {
                     let away = wait(track.last, away, moved);
                     track.more = ([0.0; 4], now);
@@ -132,6 +161,10 @@ impl Motion {
             window.zooms = track.zooms;
             window.alpha = (window.alpha as f32 * opacity).round() as u8;
             on_the_way |= goes || !track.is_over(&track.opacity, now);
+            window.doing = track.doing(now);
+            if window.doing.is_none() {
+                track.own = None;
+            }
             if goes {
                 // When a window has grown, DWM's picture of it does so with the next frame, or with the one after
                 // that when the computer is busy. Taken for a large one too early, it would fill only a corner.
@@ -186,7 +219,7 @@ impl Motion {
 impl Track {
     /// Of a window that is first seen now.
     fn new(window: Window, opens: bool, now: f64) -> Self {
-        let opening = &window.numbers().opening;
+        let opening = window.far(Act::Open);
         // What does not open has done so long ago.
         let begin = if opens { now } else { f64::NEG_INFINITY };
         Self {
@@ -209,6 +242,15 @@ impl Track {
                 to: 1.0,
             },
             zooms: opens,
+            own: (opens && window.has_file(Act::Open)).then_some((
+                Way {
+                    act: Act::Open,
+                    begin,
+                    from: 0.0,
+                    to: 1.0,
+                },
+                window.frame,
+            )),
         }
     }
 
@@ -268,6 +310,26 @@ impl Track {
         let done = self.window.numbers().change(act);
         let done = done.faded((now - begin) as f32);
         from * (1.0 - done) + to * done
+    }
+
+    /// What a file is to draw now.
+    fn doing(&self, now: f64) -> Option<Doing> {
+        let (way, before) = self.own.as_ref().filter(|(w, _)| !self.is_over(w, now))?;
+        let time = (now - way.begin) as f32;
+        let done = self.window.numbers().change(way.act).done(time);
+        Some(Doing {
+            act: way.act,
+            progress: way.from * (1.0 - done) + way.to * done,
+            time,
+            from: *before,
+            to: self.window.frame,
+        })
+    }
+
+    /// How far a file has opened it, from 0 to 1.
+    fn is_open(&self, now: f64) -> f32 {
+        let doing = self.doing(now).filter(|doing| doing.act != Act::Move);
+        doing.map_or(1.0, |doing| doing.progress)
     }
 }
 
@@ -330,7 +392,7 @@ fn show(window: &mut Window, away: Sides) {
 mod tests {
     use super::*;
     use crate::curve::Curve;
-    use crate::look::{Change, LOOK, Look, State, Style};
+    use crate::look::{Change, LOOK, Look, State, Style, THERE};
 
     const NOBODY: HWND = HWND(std::ptr::null_mut());
 
@@ -361,6 +423,8 @@ mod tests {
             output: 0,
             kept: false,
             zooms: false,
+            files: [false; 4],
+            doing: None,
         }
     }
 
@@ -814,6 +878,67 @@ mod tests {
         assert_eq!(back, (before, alpha, true));
         let there = ([100, 100, 1000, 500], 255, false);
         assert_eq!(opening(&mut motion, window, 2.33), there);
+    }
+
+    #[test]
+    fn a_window_goes_on_as_open_as_it_was_whatever_draws_it() {
+        for (opens, closes) in [(true, true), (true, false), (false, true), (false, false)] {
+            let of = |own: bool| {
+                let style = if own {
+                    Style::Own("own.hlsl".into())
+                } else {
+                    Style::BuiltIn
+                };
+                let far = Far {
+                    opacity: own as u8 as f32,
+                    ..THERE
+                };
+                let change = Change {
+                    style,
+                    ..change(1.0, "linear")
+                };
+                (change, far)
+            };
+            let ((open, opening), (close, closing)) = (of(opens), of(closes));
+            let look = Look {
+                open,
+                opening,
+                close,
+                closing,
+                ..LOOK.clone()
+            };
+            let window = Window {
+                files: [opens, closes, false, false],
+                ..with(look, at(0, 0, 400, 300))
+            };
+            let mut motion = Motion::default();
+            motion.step(&mut [], HashSet::new(), 1.0, NOBODY);
+            for (now, kept, wanted) in [
+                (2.0, false, 0.0),
+                (2.4, false, 0.4),
+                (2.4, true, 0.4),
+                (2.65, true, 0.3),
+                (2.65, false, 0.3),
+                (2.9, false, 0.475),
+                (2.9, true, 0.475),
+                (2.9, false, 0.475),
+                (3.9, false, 1.0),
+            ] {
+                let window = if kept {
+                    motion.kept(window.hwnd, now).unwrap()
+                } else {
+                    window
+                };
+                let mut list = [window];
+                motion.step(&mut list, HashSet::from([7]), now, NOBODY);
+                let drawn = list[0].doing.map_or(1.0, |doing| doing.progress);
+                let seen = drawn * list[0].alpha as f32 / 255.0;
+                assert!(
+                    (seen - wanted).abs() < 0.01,
+                    "{opens} {closes}: {seen}, not {wanted}, at {now}"
+                );
+            }
+        }
     }
 
     #[test]

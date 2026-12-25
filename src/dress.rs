@@ -221,6 +221,21 @@ impl Dresser {
         Ok(())
     }
 
+    /// How much of each pixel in the corners of a window belongs to its contents and to all of it, in the colours that
+    /// `act::Suit` wants, and how large each corner is.
+    pub fn corners(&mut self, state: State, (w, h): (i32, i32)) -> (Vec<u8>, i32) {
+        let shapes = self.shapes(state, w as f32, h as f32);
+        let wide = state.border();
+        let cut = shapes.reach().ceil().max(wide + 1.0) as i32;
+        let [window, contents] = covers(&shapes, wide, 2 * cut as usize);
+        let pixels = window.into_iter().zip(contents);
+        let pixels = pixels.flat_map(|(window, contents)| {
+            let [window, contents] = [window, contents].map(|v| (255.0 * v).round() as u8);
+            [0, window, contents, 255]
+        });
+        (pixels.collect(), cut)
+    }
+
     fn corner(
         &mut self,
         kind: Corners,
@@ -232,13 +247,7 @@ impl Dresser {
             if self.corners.len() >= 64 {
                 self.corners.clear();
             }
-            let cover = |shape: &Shape, inside: f32| {
-                let length = across as f32 - 2.0 * inside;
-                let outline = shape.around(length, length);
-                coverage(&outline, Vector2::new(inside, inside), [across; 2])
-            };
-            let window = cover(&shapes.outer, 0.0);
-            let picture = cover(&shapes.inner, kind.wide as f32);
+            let [window, picture] = covers(shapes, kind.wide as f32, across);
             let pixel = |i: usize| {
                 let (window, picture) = (window[i], picture[i]);
                 if picture == 1.0 {
@@ -431,8 +440,17 @@ impl Cut {
     }
 }
 
+/// How much of each pixel belongs to a window of this size, and how much to its contents inside the border.
+fn covers(shapes: &Shapes, wide: f32, across: usize) -> [Vec<f32>; 2] {
+    [(&shapes.outer, 0.0), (&shapes.inner, wide)].map(|(shape, inside)| {
+        let length = across as f32 - 2.0 * inside;
+        let outline = shape.around(length, length);
+        coverage(&outline, Vector2::new(inside, inside), [across; 2])
+    })
+}
+
 /// The border's colour this part of the way down, from 0 to 255 and premultiplied.
-fn shade(colors: [Color; 2], down: f32) -> [f32; 4] {
+pub fn shade(colors: [Color; 2], down: f32) -> [f32; 4] {
     let [top, bottom] = colors.map(|color| {
         let [r, g, b, a] = color.map(f32::from);
         [r, g, b, 255.0].map(|v| v / 255.0 * a)

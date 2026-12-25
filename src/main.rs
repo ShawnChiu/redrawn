@@ -1,5 +1,6 @@
 //! Covers the desktop with the wallpaper and draws every window on top of it. The real windows
 //! stay where they are, right below, and take all input.
+mod act;
 mod args;
 mod capture;
 mod corner;
@@ -234,10 +235,9 @@ impl App {
         CHANGED.set();
     }
 
-    /// Lets the shaders do nothing while nobody sees it.
     fn rest(&mut self) {
         if let Some(painter) = &mut self.painter {
-            painter.shaders.end_all();
+            painter.rest();
         }
     }
 
@@ -378,7 +378,12 @@ impl App {
         windows.retain(|w| desktop::is_there(w.hwnd));
         let is_gone = |h| !windows.iter().any(|w| w.hwnd == h) && !desktop::is_there(h);
         painter.take_off(is_gone)?;
-        let waiting = painter.choose(&mut windows, progman, &monitor);
+        let mut waiting = painter.choose(&mut windows, progman, &monitor);
+        let is_new = |h| !self.motion.was_there(h);
+        waiting.extend(painter.await_pictures(&mut windows, is_new));
+        if !waiting.is_empty() {
+            CHANGED.set(); // Nobody tells when they have waited long enough.
+        }
         if !waiting.is_empty() && self.overlay.is_off() {
             return Ok(false); // Rather a little later than without them.
         }
@@ -388,6 +393,7 @@ impl App {
         } else {
             painter.cover_all(&windows, |h| self.motion.can_cover(h, now, dragged))?;
             painter.add_kept(&mut windows, |h| self.motion.kept(h, now));
+            painter.find_files(&mut windows);
             // A new one that waits opens when it is seen.
             let waits = |h| waiting.contains(&h) && !self.motion.was_there(h);
             let there = there.into_iter().filter(|&h| !waits(h));

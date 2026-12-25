@@ -588,6 +588,13 @@ impl Program {
     }
 }
 
+/// Ends a program that may not have complained about anything.
+pub fn says_nothing(program: Program) {
+    program.quit();
+    let said = program.finish().1;
+    assert_eq!(said.lines().count(), 1, "{said}");
+}
+
 impl Drop for Program {
     fn drop(&mut self) {
         let ended = self.child.try_wait().unwrap_or(None);

@@ -108,6 +108,11 @@ impl Fade {
         Ok(self.effect.insert(effect))
     }
 
+    /// How much colour there is right now.
+    pub fn now(&self) -> f32 {
+        now().map_or(self.to, |now| self.at(now))
+    }
+
     fn at(&self, time: i64) -> f32 {
         let done = self.look.focus.faded(seconds(self.begin, time));
         self.from + (self.to - self.from) * done

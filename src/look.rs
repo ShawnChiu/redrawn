@@ -178,9 +178,13 @@ impl Look {
         all.iter().any(|act| self.change(*act).time() > 0.0)
     }
 
-    /// Whether the last picture of a window is needed when it goes, or changes its size.
+    /// Whether the last picture of a window is needed when it goes, changes its size, or is drawn by a file.
     pub fn needs_pictures(&self) -> bool {
-        self.close.time() > 0.0 || self.resize.time() > 0.0 && self.snapshot
+        let takes_time = |act| self.change(act).time() > 0.0;
+        let is_own = matches!(self.shift.style, Style::Own(_));
+        takes_time(Act::Close)
+            || takes_time(Act::Resize) && self.snapshot
+            || takes_time(Act::Move) && is_own
     }
 }
 
@@ -209,6 +213,11 @@ pub const ZOOM: Far = Far {
 pub const FADE: Far = Far { size: 1.0, ..ZOOM };
 pub const SLIDE: Far = Far {
     away: [0.0, 60.0],
+    ..FADE
+};
+/// For a file of the user's, which does all of it by itself.
+pub const THERE: Far = Far {
+    opacity: 1.0,
     ..FADE
 };
 

@@ -151,6 +151,15 @@ impl Settings {
     }
 
     /// The files that draw windows whose size changes.
+    /// Those that draw windows while they open, close, or go to another place.
+    pub fn actors(&self) -> impl Iterator<Item = &'static Path> {
+        let of = |look: &'static Look| [&look.open, &look.close, &look.shift];
+        self.all().flat_map(of).filter_map(|c| match &c.style {
+            Style::Own(file) => Some(file.as_path()),
+            _ => None,
+        })
+    }
+
     pub fn resizers(&self) -> impl Iterator<Item = &'static Path> {
         self.all().filter_map(|look| match &look.resize.style {
             Style::Own(file) => Some(file.as_path()),
@@ -448,7 +457,10 @@ fn style(look: &mut Look, folder: &Path, name: &str, value: &Value) -> Result<()
         ("slide", look::SLIDE),
     ];
     let text = value.get_ref().as_str().unwrap_or_default();
+    let is_file = text.to_lowercase().ends_with(".hlsl");
     let far = FARS.iter().find(|(style, _)| *style == text);
+    let far = far.map(|(_, far)| (Style::BuiltIn, *far));
+    let far = far.or(is_file.then(|| (Style::Own(folder.join(text)), look::THERE)));
     let style = match (name, text) {
         (_, "none") => Style::None,
         ("move", "glide") | ("focus", "fade") => Style::BuiltIn,
@@ -456,21 +468,23 @@ fn style(look: &mut Look, folder: &Path, name: &str, value: &Value) -> Result<()
             look.stretch = text == "stretch";
             Style::BuiltIn
         }
-        ("open" | "close", _) if let Some((_, far)) = far => {
+        ("open" | "close", _) if let Some((style, far)) = far => {
             match name {
-                "open" => look.opening = *far,
-                _ => look.closing = *far,
+                "open" => look.opening = far,
+                _ => look.closing = far,
             }
-            Style::BuiltIn
+            style
         }
-        ("resize", file) if file.to_lowercase().ends_with(".hlsl") => {
-            look.stretch = false;
+        ("move" | "resize", file) if is_file => {
+            look.stretch &= name != "resize";
             Style::Own(folder.join(file))
         }
         _ => {
             return Err(match name {
-                "open" | "close" => r#""zoom", "fade", "slide" or "none""#,
-                "move" => r#""glide" or "none""#,
+                "open" | "close" => {
+                    r#""zoom", "fade", "slide", "none" or a file, such as "open.hlsl""#
+                }
+                "move" => r#""glide", "none" or a file, such as "move.hlsl""#,
                 "resize" => r#""crop", "stretch", "none" or a file, such as "resize.hlsl""#,
                 _ => r#""fade" or "none""#,
             }
@@ -706,6 +720,18 @@ mod tests {
             assert_eq!((look.opening, look.closing), (far, far));
             assert_eq!((&look.open, &look.close), (&LOOK.open, &LOOK.close));
         }
+        // A file does all of it, but for what is said beside it.
+        let look = for_all(
+            "[look]\nopen = 'a.hlsl'\nclose = { y = 9, style = 'b.hlsl' }\nmove.style = 'c.hlsl'",
+        );
+        assert_eq!(look.open.style, own("c:/of/a.hlsl"));
+        assert_eq!(look.close.style, own("c:/of/b.hlsl"));
+        assert_eq!(look.shift.style, own("c:/of/c.hlsl"));
+        let lower = Far {
+            away: [0.0, 9.0],
+            ..look::THERE
+        };
+        assert_eq!((look.opening, look.closing), (look::THERE, lower));
         for name in ["open", "close", "move", "resize", "focus"] {
             let mut look = for_all(&format!("[look]\n{name} = 'none'"));
             assert_eq!(look.named(name).time(), 0.0);
@@ -1008,11 +1034,11 @@ mod tests {
             ),
             (
                 "[look]\nopen = 'glide'",
-                "2: open has to be \"zoom\", \"fade\", \"slide\" or \"none\", or more in {}, such as { time = 0.4 }",
+                "2: open has to be \"zoom\", \"fade\", \"slide\", \"none\" or a file, such as \"open.hlsl\", or more in {}, such as { time = 0.4 }",
             ),
             (
                 "[look]\nmove = 1",
-                "2: move has to be \"glide\" or \"none\", or more in {}, such as { time = 0.4 }",
+                "2: move has to be \"glide\", \"none\" or a file, such as \"move.hlsl\", or more in {}, such as { time = 0.4 }",
             ),
             (
                 "[look]\nfocus = { style = 'zoom' }",

@@ -1,5 +1,6 @@
 //! What is on the desktop right now. Only reads, never changes anything.
-use crate::look::{LOOK, Look, State};
+use crate::act::Doing;
+use crate::look::{Act, Far, LOOK, Look, State, Style, ZOOM};
 use crate::overlay::size;
 use crate::shadow::{DwmShadow, Kind};
 use std::collections::HashSet;
@@ -39,6 +40,10 @@ pub struct Window {
     pub kept: bool,
     /// Opens or closes, so that all of it is seen smaller. If not, its size changes where `frame` has another one.
     pub zooms: bool,
+    /// Whether there is a file of the user's that can draw it while it does each of `Act`.
+    pub files: [bool; 4],
+    /// What such a file is to draw now, instead of all that but for the place.
+    pub doing: Option<Doing>,
 }
 
 /// The primary monitor.
@@ -263,6 +268,8 @@ fn visible(
         output: 0,
         kept: false,
         zooms: false,
+        files: [false; 4],
+        doing: None,
     })
 }
 
@@ -298,6 +305,25 @@ impl Window {
     /// Of its look, even while it has none.
     pub fn numbers(&self) -> &'static Look {
         self.state.map_or(&LOOK, |state| state.look)
+    }
+
+    pub fn has_file(&self, act: Act) -> bool {
+        self.files[act as usize]
+    }
+
+    /// What it is like when it begins to open, or has closed. Without the file that is to draw that, it is as if nobody had
+    /// asked for one.
+    pub fn far(&self, act: Act) -> &'static Far {
+        let look = self.numbers();
+        let far = if act == Act::Close {
+            &look.closing
+        } else {
+            &look.opening
+        };
+        match look.change(act).style {
+            Style::Own(_) if !self.has_file(act) => &ZOOM,
+            _ => far,
+        }
     }
 
     /// Keeps DWM's picture of it from being larger than at another place. Where it was, in width or in
@@ -339,10 +365,15 @@ impl Window {
         }
     }
 
-    /// One just off the screen can throw its shadow into it.
+    /// One just off the screen can throw its shadow into it, and a file may draw one that moves at either end of its way.
     pub fn is_on(&self, monitor: &RECT) -> bool {
         let reach = self.shadow.map_or(self.frame, |s| s.reach(self.frame));
-        overlap(&reach, monitor)
+        let ends = self
+            .doing
+            .map_or([reach; 2], |doing| [doing.from, doing.to]);
+        [reach, ends[0], ends[1]]
+            .iter()
+            .any(|r| overlap(r, monitor))
     }
 }
 

@@ -176,9 +176,7 @@ impl Kind {
 /// The prepared surface of one look.
 struct Look {
     surface: IDCompositionSurface,
-    size: [f32; 2],
-    margin: [f32; 4],
-    cut: f32,
+    picture: Picture,
 }
 
 /// Makes shadows. All windows with the same kind share one look.
@@ -233,17 +231,27 @@ impl Shadows {
         if shadow.kind == Some(kind) {
             return Ok(());
         }
+        let Look { surface, picture } = self.look(kind)?;
+        for piece in &shadow.pieces {
+            unsafe { piece.SetContent(surface)? };
+        }
+        shadow.size = picture.size.map(|v| v as f32);
+        (shadow.margin, shadow.cut) = (picture.margin, picture.cut);
+        shadow.kind = Some(kind);
+        Ok(())
+    }
+
+    /// The same for whoever draws it himself.
+    pub fn picture(&mut self, kind: Kind) -> Result<&Picture> {
+        Ok(&self.look(kind)?.picture)
+    }
+
+    fn look(&mut self, kind: Kind) -> Result<&Look> {
         if !self.looks.contains_key(&kind) {
             let look = self.draw(kind)?;
             self.looks.insert(kind, look);
         }
-        let look = &self.looks[&kind];
-        for piece in &shadow.pieces {
-            unsafe { piece.SetContent(&look.surface)? };
-        }
-        (shadow.size, shadow.margin, shadow.cut) = (look.size, look.margin, look.cut);
-        shadow.kind = Some(kind);
-        Ok(())
+        Ok(&self.looks[&kind])
     }
 
     fn draw(&self, kind: Kind) -> Result<Look> {
@@ -255,12 +263,7 @@ impl Shadows {
                 .CreateSurface(width, height, format, DXGI_ALPHA_MODE_PREMULTIPLIED)?
         };
         upload(&surface, picture.size, &picture.bgra)?;
-        Ok(Look {
-            surface,
-            size: [width as f32, height as f32],
-            margin: picture.margin,
-            cut: picture.cut,
-        })
+        Ok(Look { surface, picture })
     }
 }
 
@@ -322,11 +325,12 @@ impl WindowShadow {
     }
 }
 
-struct Picture {
-    size: [usize; 2],
-    bgra: Vec<u8>,
-    margin: [f32; 4],
-    cut: f32,
+/// Drawn, with how far it goes beyond the window, and how much at each end of it is not to be stretched.
+pub struct Picture {
+    pub size: [usize; 2],
+    pub bgra: Vec<u8>,
+    pub margin: [f32; 4],
+    pub cut: f32,
 }
 
 /// The shadow of a window just large enough to hold the four corner pieces and the model's middle between them.

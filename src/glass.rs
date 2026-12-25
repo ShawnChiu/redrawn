@@ -5,24 +5,32 @@ use crate::dress::Dresser;
 use crate::look::State;
 use crate::overlay::size;
 use crate::tree::Outer;
-use windows::Foundation::{IPropertyValue, PropertyValue};
+use windows::Foundation::{IPropertyValue, PropertyValue, Size};
+use windows::Graphics::DirectX::{DirectXAlphaMode, DirectXPixelFormat};
 use windows::Graphics::Effects::*;
 use windows::UI::Composition::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Direct2D::Common::D2D1_BORDER_MODE_HARD;
 use windows::Win32::Graphics::Direct2D::*;
+use windows::Win32::Graphics::Direct3D11::ID3D11Device;
+use windows::Win32::System::WinRT::Composition::ICompositorInterop;
 use windows::Win32::System::WinRT::Graphics::Direct2D::*;
 use windows::core::*;
 use windows_numerics::{Vector2, Vector3};
 
-/// The name under which the effect knows its input.
+/// The names under which the effect knows its input, and what says where that is seen while a file draws the window.
 const BEHIND: &str = "behind";
+const MASK: &str = "mask";
 
 pub struct Glass {
     compositor: Compositor,
-    /// With the blur, in pixels, and the saturation that each is for.
-    effects: Vec<([f32; 2], CompositionEffectFactory)>,
+    effects: Vec<(Kind, CompositionEffectFactory)>,
+    /// What masks are drawn with.
+    drawing: Option<CompositionGraphicsDevice>,
 }
+
+/// The blur, in pixels, and the saturation that an effect is for, and whether it has a mask.
+type Kind = ([f32; 2], bool);
 
 /// The glass of one window.
 pub struct Pane {
@@ -32,7 +40,7 @@ pub struct Pane {
     /// What is in the layer: a picture of the wallpaper for this window alone.
     pub wallpaper: Option<Behind>,
     /// Those of its effect.
-    kind: Option<[f32; 2]>,
+    kind: Option<Kind>,
     /// The frame, the part of it on the screen, and the state that it was made for.
     fitted: Option<(RECT, RECT, State)>,
 }
@@ -42,6 +50,7 @@ impl Glass {
         Self {
             compositor,
             effects: vec![],
+            drawing: None,
         }
     }
 
@@ -85,21 +94,7 @@ impl Glass {
         if pane.fitted == Some((frame, seen, state)) {
             return Ok(());
         }
-        let look = state.look;
-        // Direct2D knows no wider blur.
-        let kind = [(look.blur * state.scale()).min(250.0), look.blur_saturation];
-        if pane.kind != Some(kind) {
-            let brush = self.brush(kind)?;
-            if pane.wallpaper.is_some() {
-                // It gives the brush what is in it.
-                pane.visual.cast::<LayerVisual>()?.SetEffect(&brush)?;
-            } else {
-                let behind = self.compositor.CreateBackdropBrush()?;
-                brush.SetSourceParameter(&BEHIND.into(), &behind)?;
-                pane.visual.cast::<SpriteVisual>()?.SetBrush(&brush)?;
-            }
-            pane.kind = Some(kind);
-        }
+        self.paint(pane, state, None)?;
         // Beyond the screen there is nothing to be seen, which would show in the blur. And it
         // may not be larger than the window in order to see more: DWM does not draw it again
         // when only something beside the window changes.
@@ -121,11 +116,81 @@ impl Glass {
         Ok(())
     }
 
-    fn brush(&mut self, kind: [f32; 2]) -> Result<CompositionEffectBrush> {
+    /// Something of this size to draw a mask on.
+    pub fn surface(
+        &mut self,
+        device: &ID3D11Device,
+        (w, h): (i32, i32),
+    ) -> Result<CompositionDrawingSurface> {
+        if self.drawing.is_none() {
+            let interop: ICompositorInterop = self.compositor.cast()?;
+            self.drawing = Some(unsafe { interop.CreateGraphicsDevice(device)? });
+        }
+        let size = Size {
+            Width: w as f32,
+            Height: h as f32,
+        };
+        let format = DirectXPixelFormat::B8G8R8A8UIntNormalized;
+        let drawing = self.drawing.as_ref().ok_or(Error::empty())?;
+        drawing.CreateDrawingSurface(size, format, DirectXAlphaMode::Premultiplied)
+    }
+
+    /// Lets the pane be seen as far as `mask` is opaque, which is as large as the screen. `at` is where that begins, in the
+    /// coordinates of the box.
+    pub fn mask(
+        &mut self,
+        pane: &mut Pane,
+        mask: &CompositionDrawingSurface,
+        (at, screen): (Vector2, Vector2),
+        state: State,
+    ) -> Result<()> {
+        self.paint(pane, state, Some(mask))?;
+        pane.visual.SetOffset(Vector3::new(at.X, at.Y, 0.0))?;
+        pane.visual.SetSize(screen)?;
+        pane.visual.SetClip(None)?;
+        pane.fitted = None;
+        if let Some(wallpaper) = &pane.wallpaper {
+            wallpaper.seen_from(0, 0)?;
+        }
+        Ok(())
+    }
+
+    fn paint(
+        &mut self,
+        pane: &mut Pane,
+        state: State,
+        mask: Option<&CompositionDrawingSurface>,
+    ) -> Result<()> {
+        let look = state.look;
+        // Direct2D knows no wider blur.
+        let blur = (look.blur * state.scale()).min(250.0);
+        let kind = ([blur, look.blur_saturation], mask.is_some());
+        if pane.kind == Some(kind) {
+            return Ok(());
+        }
+        let brush = self.brush(kind)?;
+        if let Some(mask) = mask {
+            let mask = self.compositor.CreateSurfaceBrushWithSurface(mask)?;
+            mask.SetStretch(CompositionStretch::None)?;
+            brush.SetSourceParameter(&MASK.into(), &mask)?;
+        }
+        if pane.wallpaper.is_some() {
+            // It gives the brush what is in it.
+            pane.visual.cast::<LayerVisual>()?.SetEffect(&brush)?;
+        } else {
+            let behind = self.compositor.CreateBackdropBrush()?;
+            brush.SetSourceParameter(&BEHIND.into(), &behind)?;
+            pane.visual.cast::<SpriteVisual>()?.SetBrush(&brush)?;
+        }
+        pane.kind = Some(kind);
+        Ok(())
+    }
+
+    fn brush(&mut self, kind: Kind) -> Result<CompositionEffectBrush> {
         if let Some((_, factory)) = self.effects.iter().find(|(of, _)| *of == kind) {
             return factory.CreateBrush();
         }
-        let effect = effect(kind[0], kind[1])?;
+        let effect = effect(kind)?;
         let factory = self.compositor.CreateEffectFactory(&effect)?;
         let brush = factory.CreateBrush();
         self.effects.push((kind, factory));
@@ -134,6 +199,13 @@ impl Glass {
 }
 
 impl Pane {
+    /// If it has a mask, it has it no longer, and is to be fitted again.
+    pub fn unmask(&mut self) {
+        if self.kind.is_some_and(|(_, has_mask)| has_mask) {
+            (self.kind, self.fitted) = (None, None);
+        }
+    }
+
     pub fn remove(self, outer: &Outer) -> Result<()> {
         match outer {
             Outer::Box(outer) => outer.Children()?.Remove(&self.visual),
@@ -142,12 +214,12 @@ impl Pane {
     }
 }
 
-fn effect(blur: f32, saturation: f32) -> Result<IGraphicsEffect> {
+fn effect(([blur, saturation], has_mask): Kind) -> Result<IGraphicsEffect> {
     let source = CompositionEffectSourceParameter::Create(&BEHIND.into())?;
     let blurred: IGraphicsEffect = Effect {
         name: "blur",
         id: CLSID_D2D1GaussianBlur,
-        source: source.cast()?,
+        sources: vec![source.cast()?],
         properties: vec![
             PropertyValue::CreateSingle(blur)?.cast()?,
             PropertyValue::CreateUInt32(D2D1_GAUSSIANBLUR_OPTIMIZATION_BALANCED.0 as u32)?
@@ -156,13 +228,24 @@ fn effect(blur: f32, saturation: f32) -> Result<IGraphicsEffect> {
         ],
     }
     .into();
-    let saturated = Effect {
+    let saturated: IGraphicsEffect = Effect {
         name: "saturation",
         id: CLSID_D2D1Saturation,
-        source: blurred.cast()?,
+        sources: vec![blurred.cast()?],
         properties: vec![PropertyValue::CreateSingle(saturation)?.cast()?],
+    }
+    .into();
+    if !has_mask {
+        return Ok(saturated);
+    }
+    let mask = CompositionEffectSourceParameter::Create(&MASK.into())?;
+    let masked = Effect {
+        name: "masked",
+        id: CLSID_D2D1AlphaMask,
+        sources: vec![saturated.cast()?, mask.cast()?],
+        properties: vec![],
     };
-    Ok(saturated.into())
+    Ok(masked.into())
 }
 
 /// How Windows.UI.Composition takes an effect of Direct2D.
@@ -171,7 +254,7 @@ struct Effect {
     /// Two in one chain may not have the same.
     name: &'static str,
     id: GUID,
-    source: IGraphicsEffectSource,
+    sources: Vec<IGraphicsEffectSource>,
     /// In the order of Direct2D's indices.
     properties: Vec<IPropertyValue>,
 }
@@ -211,11 +294,12 @@ impl IGraphicsEffectD2D1Interop_Impl for Effect_Impl {
         property.cloned().ok_or(E_BOUNDS.into())
     }
 
-    fn GetSource(&self, _: u32) -> Result<IGraphicsEffectSource> {
-        Ok(self.source.clone())
+    fn GetSource(&self, index: u32) -> Result<IGraphicsEffectSource> {
+        let source = self.sources.get(index as usize);
+        source.cloned().ok_or(E_BOUNDS.into())
     }
 
     fn GetSourceCount(&self) -> Result<u32> {
-        Ok(1)
+        Ok(self.sources.len() as u32)
     }
 }

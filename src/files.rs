@@ -5,11 +5,13 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
+use windows::UI::Composition::CompositionDrawingSurface;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::DirectComposition::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::Win32::Graphics::Dxgi::IDXGISurface;
+use windows::Win32::System::WinRT::Composition::ICompositionDrawingSurfaceInterop;
 use windows::core::*;
 
 /// How soon after a file was used the graphics device has to be lost for the file to be the reason. Windows waits two seconds
@@ -62,6 +64,7 @@ pub struct Tools {
 }
 
 /// A picture that can be drawn from and into.
+#[derive(Clone)]
 pub struct Sheet {
     pub texture: ID3D11Texture2D,
     pub from: Option<ID3D11ShaderResourceView>,
@@ -248,16 +251,45 @@ impl Sheet {
         }
     }
 
+    /// With these pixels, row by row.
+    pub fn of(device: &ID3D11Device, size: (i32, i32), bgra: &[u8]) -> Result<Self> {
+        let new = Self::new(device, size)?;
+        unsafe {
+            let context = device.GetImmediateContext()?;
+            let row = 4 * size.0 as u32;
+            context.UpdateSubresource(&new.texture, 0, None, bgra.as_ptr().cast(), row, 0);
+        }
+        Ok(new)
+    }
+
     /// Copies it to a surface of the same size.
     pub fn show(&self, context: &ID3D11DeviceContext, to: &IDCompositionSurface) -> Result<()> {
         unsafe {
             let mut at = POINT::default();
             let target: IDXGISurface = to.BeginDraw(None, &mut at)?;
-            let target: ID3D11Texture2D = target.cast()?;
-            let (x, y) = (at.x as u32, at.y as u32);
-            context.CopySubresourceRegion(&target, 0, x, y, 0, &self.texture, 0, None);
+            self.copy(context, &target.cast()?, at);
             to.EndDraw()
         }
+    }
+
+    /// The same for one that a brush shows.
+    pub fn show_in_brush(
+        &self,
+        context: &ID3D11DeviceContext,
+        to: &CompositionDrawingSurface,
+    ) -> Result<()> {
+        let to: ICompositionDrawingSurfaceInterop = to.cast()?;
+        unsafe {
+            let mut at = POINT::default();
+            let target: ID3D11Texture2D = to.BeginDraw(None, &mut at)?;
+            self.copy(context, &target, at);
+            to.EndDraw()
+        }
+    }
+
+    unsafe fn copy(&self, context: &ID3D11DeviceContext, to: &ID3D11Texture2D, at: POINT) {
+        let (x, y) = (at.x as u32, at.y as u32);
+        unsafe { context.CopySubresourceRegion(to, 0, x, y, 0, &self.texture, 0, None) };
     }
 }
 
