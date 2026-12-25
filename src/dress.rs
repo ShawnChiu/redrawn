@@ -1,9 +1,10 @@
 //! What the look puts around DWM's picture of a window: corners cut along a superellipse, a
 //! border along the same curve, and less colour while it is not active.
+use crate::corner::{Shape, Shapes, coverage};
 use crate::fade::Fade;
 use crate::look::{Color, Look, State};
 use crate::overlay::size;
-use crate::shadow::{covered, upload};
+use crate::shadow::upload;
 use std::collections::HashMap;
 use windows::Graphics::{IGeometrySource2D, IGeometrySource2D_Impl};
 use windows::UI::Composition::{
@@ -26,6 +27,8 @@ pub struct Dresser {
     dcomp: IDCompositionDesktopDevice,
     /// What it takes to cut along a path. None without the InteropCompositor.
     pub paths: Option<(Compositor, ID2D1Factory1)>,
+    /// Of large windows, whatever their colours are.
+    shapes: HashMap<State, Shapes>,
     /// By their colours: one column from top to bottom, to be stretched.
     borders: HashMap<[Color; 2], IDCompositionSurface>,
     /// The border's four corners, side by side as in a tiny window.
@@ -40,6 +43,7 @@ impl Dresser {
         Self {
             dcomp,
             paths,
+            shapes: HashMap::new(),
             borders: HashMap::new(),
             corners: HashMap::new(),
             fades: true,
@@ -48,6 +52,7 @@ impl Dresser {
 
     /// Lets go of what windows may no longer look like.
     pub fn forget(&mut self) {
+        self.shapes.clear();
         self.borders.clear();
         self.corners.clear();
     }
@@ -85,13 +90,13 @@ impl Dresser {
         }
         let (w, h) = size(&frame);
         let (w, h) = (w as f32, h as f32);
-        let (radius, wide) = (state.look.radius * state.scale(), state.border());
+        let (shapes, wide) = (self.shapes(state, w, h), state.border());
         let (left, top) = (frame.left as f32, frame.top as f32);
         place(&dress.all, left, top)?;
         place(dress.picture.outer(), wide, wide)?;
         let (inner_w, inner_h) = (w - 2.0 * wide, h - 2.0 * wide);
-        self.shape(&dress.picture, inner_w, inner_h, radius - wide, state.look)?;
-        self.surround(dress, (w, h), radius, state)?;
+        self.shape(&dress.picture, inner_w, inner_h, &shapes.inner, state.look)?;
+        self.surround(dress, (w, h), &shapes, state)?;
         if self.fades
             && let Err(e) = self.fade(dress, state)
         {
@@ -112,13 +117,24 @@ impl Dresser {
         Ok(())
     }
 
+    /// Those of a window of this size.
+    fn shapes(&mut self, state: State, w: f32, h: f32) -> Shapes {
+        let any = State {
+            dark: false,
+            active: false,
+            ..state
+        };
+        let shapes = self.shapes.entry(any);
+        shapes.or_insert_with(|| Shapes::new(any)).fitting(w, h)
+    }
+
     /// Draws the border from pieces, because a clip as large as the window costs DWM more than all
     /// the rest of the look when it has to draw the window in every frame.
     fn surround(
         &mut self,
         dress: &Dress,
         (w, h): (f32, f32),
-        radius: f32,
+        shapes: &Shapes,
         state: State,
     ) -> Result<()> {
         if state.look.border == 0.0 {
@@ -128,9 +144,10 @@ impl Dresser {
             return Ok(());
         }
         let wide = state.border();
-        let (w, h, radius) = fitting(w.max(1.0), h.max(1.0), radius);
+        let (w, h) = (w.max(1.0), h.max(1.0));
         // Whole pixels. In a window too small for four whole corners each gets half of it.
-        let corner = radius.ceil().max(wide);
+        let corner = shapes.outer.reach().max(wide + shapes.inner.reach());
+        let corner = corner.ceil();
         let (x, y) = (corner.min((w / 2.0).floor()), corner.min((h / 2.0).floor()));
         let colors = state.colors();
         let shades = self.border(colors)?;
@@ -165,13 +182,14 @@ impl Dresser {
             }
         };
         let kind = Corners {
+            look: state.look,
+            dpi: state.dpi,
             wide: wide as u32,
-            radius: radius.to_bits(),
-            exponent: state.look.exponent.to_bits(),
+            part: shapes.part.to_bits(),
             shades: [shades(0.0, y), shades(h - y, h)],
         };
-        let surface = self.corner(kind)?;
         let all = 2.0 * corner;
+        let surface = self.corner(kind, shapes, all as usize)?;
         for (piece, (is_right, is_lower)) in
             dress
                 .corners
@@ -202,25 +220,31 @@ impl Dresser {
         Ok(())
     }
 
-    fn corner(&mut self, kind: Corners) -> Result<&IDCompositionSurface> {
+    fn corner(
+        &mut self,
+        kind: Corners,
+        shapes: &Shapes,
+        across: usize,
+    ) -> Result<&IDCompositionSurface> {
         if !self.corners.contains_key(&kind) {
             // With strong colours there is one for each height of a window.
             if self.corners.len() >= 64 {
                 self.corners.clear();
             }
-            let [radius, exponent] = [kind.radius, kind.exponent].map(f32::from_bits);
-            let wide = kind.wide as f32;
-            let across = 2 * radius.ceil().max(wide) as usize;
+            let cover = |shape: &Shape, inside: f32| {
+                let length = across as f32 - 2.0 * inside;
+                let outline = shape.around(length, length);
+                coverage(&outline, Vector2::new(inside, inside), [across; 2])
+            };
+            let window = cover(&shapes.outer, 0.0);
+            let picture = cover(&shapes.inner, kind.wide as f32);
             let pixel = |i: usize| {
-                let into = |at: usize| at.min(across - 1 - at) as f32;
-                let (x, y) = (into(i % across), into(i / across));
-                let shape = covered((x, y), radius, exponent);
-                let picture = covered((x - wide, y - wide), radius - wide, exponent);
+                let (window, picture) = (window[i], picture[i]);
                 if picture == 1.0 {
                     return [0; 4];
                 }
                 // As much as shows beside the picture, although that lies over all of the pixel.
-                let part = ((shape - picture) / (1.0 - picture)).max(0.0);
+                let part = ((window - picture) / (1.0 - picture)).max(0.0);
                 let row = i / across;
                 let [from, to] = kind.shades[row * 2 / across];
                 let down = (row % (across / 2)) as f32 + 0.5;
@@ -286,21 +310,21 @@ impl Dresser {
         Ok(Cut(nested))
     }
 
-    /// The shape of a window as a clip, which takes the InteropCompositor.
-    pub fn clip(
-        &self,
-        w: f32,
-        h: f32,
-        radius: f32,
-        look: &Look,
-    ) -> Result<CompositionGeometricClip> {
-        let (compositor, d2d) = self.paths.as_ref().ok_or(Error::from(E_NOTIMPL))?;
-        clip(compositor, superellipse(d2d, w, h, radius, look.exponent)?)
+    /// What the picture of a window of this size is cut to, which takes the InteropCompositor.
+    pub fn clip(&mut self, w: f32, h: f32, state: State) -> Result<CompositionGeometricClip> {
+        let (shapes, wide) = (self.shapes(state, w, h), state.border());
+        self.path(&shapes.inner, w - 2.0 * wide, h - 2.0 * wide)
     }
 
-    /// Cuts all that is in `cut` to a rectangle whose corners are superellipses.
-    fn shape(&self, cut: &Cut, w: f32, h: f32, radius: f32, look: &Look) -> Result<()> {
-        let (w, h, radius) = fitting(w, h, radius);
+    fn path(&self, shape: &Shape, w: f32, h: f32) -> Result<CompositionGeometricClip> {
+        let (compositor, d2d) = self.paths.as_ref().ok_or(Error::from(E_NOTIMPL))?;
+        let outline = shape.around(w.max(0.0), h.max(0.0));
+        clip(compositor, polygon(d2d, &outline)?)
+    }
+
+    /// Cuts all that is in `cut` to a rectangle with such corners.
+    fn shape(&self, cut: &Cut, w: f32, h: f32, shape: &Shape, look: &Look) -> Result<()> {
+        let (w, h, radius) = (w.max(0.0), h.max(0.0), shape.reach());
         if let Some((compositor, _)) = &self.paths {
             let clip: CompositionClip = if radius == 0.0 {
                 // This costs DWM much less than a path.
@@ -308,7 +332,7 @@ impl Dresser {
                     .CreateRectangleClipWithSides(0.0, 0.0, w, h)?
                     .cast()?
             } else {
-                self.clip(w, h, radius, look)?.cast()?
+                self.path(shape, w, h)?.cast()?
             };
             return cut.outer().cast::<Visual>()?.SetClip(&clip);
         }
@@ -363,11 +387,11 @@ impl Dress {
 /// What the corners of a border depend on.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 struct Corners {
+    look: &'static Look,
+    dpi: u32,
     wide: u32,
-    /// Its bits. Smaller than usual only in tiny windows.
-    radius: u32,
-    /// Its bits, too.
-    exponent: u32,
+    /// Its bits. Less than 1 only in tiny windows.
+    part: u32,
     /// Where the upper two begin and end, and the lower two. One shade is enough where no one sees the difference,
     /// and with that most windows have the same corners.
     shades: [[Color; 2]; 2],
@@ -400,12 +424,6 @@ fn shade(colors: [Color; 2], down: f32) -> [f32; 4] {
     std::array::from_fn(|i| top[i] + (bottom[i] - top[i]) * down)
 }
 
-/// With sides that are not negative, and a radius that fits into them.
-fn fitting(w: f32, h: f32, radius: f32) -> (f32, f32, f32) {
-    let (w, h) = (w.max(0.0), h.max(0.0));
-    (w, h, radius.min(w / 2.0).min(h / 2.0).max(0.0))
-}
-
 fn clip(compositor: &Compositor, shape: ID2D1Geometry) -> Result<CompositionGeometricClip> {
     let source: IGeometrySource2D = Geometry(shape).into();
     let path = CompositionPath::Create(&source)?;
@@ -436,34 +454,7 @@ impl IGeometrySource2DInterop_Impl for Geometry_Impl {
     }
 }
 
-/// A rectangle whose corners follow |x|^n + |y|^n = radius^n.
-fn superellipse(
-    d2d: &ID2D1Factory1,
-    w: f32,
-    h: f32,
-    radius: f32,
-    exponent: f32,
-) -> Result<ID2D1Geometry> {
-    const STEPS: usize = 64;
-    let (w, h, radius) = fitting(w, h, radius);
-    // From the middle of a side towards the next one, seen from the corner's centre.
-    let corner = |i: usize| {
-        let (sin, cos) = (std::f32::consts::FRAC_PI_2 * i as f32 / STEPS as f32).sin_cos();
-        let along = |v: f32| radius * v.max(0.0).powf(2.0 / exponent);
-        (along(sin), along(cos))
-    };
-    let (left, top, right, bottom) = (radius, radius, w - radius, h - radius);
-    let mut points = Vec::with_capacity(4 * (STEPS + 1));
-    for quarter in 0..4 {
-        for (a, b) in (0..=STEPS).map(corner) {
-            points.push(match quarter {
-                0 => Vector2::new(right + a, top - b),
-                1 => Vector2::new(right + b, bottom + a),
-                2 => Vector2::new(left - a, bottom + b),
-                _ => Vector2::new(left - b, top - a),
-            });
-        }
-    }
+fn polygon(d2d: &ID2D1Factory1, points: &[Vector2]) -> Result<ID2D1Geometry> {
     unsafe {
         let path = d2d.CreatePathGeometry()?;
         let sink = path.Open()?;

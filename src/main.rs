@@ -2,6 +2,7 @@
 //! stay where they are, right below, and take all input.
 mod args;
 mod capture;
+mod corner;
 mod desktop;
 mod draw;
 mod dress;

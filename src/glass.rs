@@ -77,7 +77,7 @@ impl Glass {
     pub fn fit(
         &mut self,
         pane: &mut Pane,
-        dresser: &Dresser,
+        dresser: &mut Dresser,
         frame: RECT,
         seen: RECT,
         state: State,
@@ -111,8 +111,7 @@ impl Glass {
         let (w, h) = size(&frame);
         // Only below the picture: the border lies on what is really behind the window.
         let edge = state.border();
-        let radius = look.radius * state.scale() - edge;
-        let clip = dresser.clip(w as f32 - 2.0 * edge, h as f32 - 2.0 * edge, radius, look)?;
+        let clip = dresser.clip(w as f32, h as f32, state)?;
         clip.SetOffset(Vector2::new(
             frame.left as f32 + edge - left,
             frame.top as f32 + edge - top,

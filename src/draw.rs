@@ -1132,7 +1132,8 @@ impl Painter {
             let captured = wallpaper.captured.clone();
             own = Some(self.behind(wallpaper.progman, wallpaper.place, captured)?);
         }
-        let (Some(glass), dresser, Some(dress)) = (&mut self.glass, &self.dresser, &drawn.dress)
+        let (Some(glass), dresser, Some(dress)) =
+            (&mut self.glass, &mut self.dresser, &drawn.dress)
         else {
             return Ok(()); // There is no wallpaper without them.
         };

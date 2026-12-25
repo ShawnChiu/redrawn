@@ -2,6 +2,7 @@
 //! covers. DWM's picture has what is between a rounded corner and the frame, so its shadow leaves out the whole frame;
 //! that of the look leaves out only what is inside the border. Each kind is drawn
 //! once into a surface of which every window shows eight pieces, so that a resize changes only properties.
+use crate::corner::{Shape, Shapes, coverage, spans};
 use crate::look::State;
 use std::collections::HashMap;
 use windows::Win32::Foundation::{POINT, RECT};
@@ -10,7 +11,7 @@ use windows::Win32::Graphics::Direct2D::*;
 use windows::Win32::Graphics::DirectComposition::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::core::{Interface, Result};
-use windows_numerics::Matrix3x2;
+use windows_numerics::{Matrix3x2, Vector2};
 
 /// A blurred copy of the window's shape, shifted by x, y. Lengths are in DIPs.
 #[derive(Clone, Copy)]
@@ -25,16 +26,11 @@ pub struct Layer {
 #[derive(Clone, Copy)]
 pub struct Shadow {
     pub color: [u8; 3],
-    pub radius: f32,
-    /// Of the superellipses that the corners are. 2 is a circle.
-    pub exponent: f32,
     pub layers: [Layer; 2], // opacity 0 leaves one out
     /// DWM blurs a window of this size and stretches the middle of the result to bigger and smaller ones.
     pub model: [f32; 2],
     /// How far inside the frame the stretched part begins.
     pub inset: f32,
-    /// Nothing is drawn this far inside the frame, and the radius of that hole's corners. In physical pixels.
-    pub hole: [f32; 2],
     /// How opaque the picture is that covers the hole.
     pub cover: f32,
 }
@@ -66,8 +62,6 @@ impl Shadow {
         let inset = (corner + 3.0 * layer.sigma + layer.y).max(1.0);
         Shadow {
             color: [0; 3],
-            radius: look.radius,
-            exponent: look.exponent,
             layers: [
                 layer,
                 Layer {
@@ -77,7 +71,6 @@ impl Shadow {
             ],
             model: [2.0 * inset + 1.0; 2],
             inset,
-            hole: [state.border(), look.radius * state.scale() - state.border()],
             cover,
         }
     }
@@ -94,12 +87,9 @@ impl Shadow {
         if kind.small {
             return Shadow {
                 color: [0; 3],
-                radius: 4.0,
-                exponent: 2.0,
                 layers: [layer(0.14, 16.0 / 3.0, 8.0), layer(0.0, 0.0, 0.0)],
                 model: [16.0, 16.0],
                 inset: 6.4,
-                hole: [0.0; 2],
                 cover: 1.0,
             };
         }
@@ -112,12 +102,9 @@ impl Shadow {
         let near = layer(near, if kind.active { 14.0 } else { 7.0 }, 2.0);
         Shadow {
             color: [0; 3],
-            radius: 8.0,
-            exponent: 2.0,
             layers: [near, layer(far, 21.0, 32.0)],
             model: [63.0, 65.0],
             inset: 9.6,
-            hole: [0.0; 2],
             cover: 1.0,
         }
     }
@@ -173,6 +160,19 @@ impl Kind {
         match self {
             Kind::Dwm(shadow) => shadow.dpi as f32 / 96.0,
             Kind::Look(state) | Kind::Glass(state) => state.scale(),
+        }
+    }
+
+    /// The outline of the window, and that of the hole in which nothing is drawn.
+    fn shapes(self) -> Shapes {
+        match self {
+            Kind::Dwm(shadow) => {
+                let radius = if shadow.small { 4.0 } else { 8.0 };
+                let mut shapes = Shapes::with(radius * self.scale(), 2.0, 0.0);
+                shapes.inner = Shape::new(0.0, 2.0);
+                shapes
+            }
+            Kind::Look(state) | Kind::Glass(state) => Shapes::new(state),
         }
     }
 }
@@ -235,7 +235,7 @@ impl Shadows {
             return Ok(());
         }
         if !self.looks.contains_key(&kind) {
-            let look = self.draw(&Shadow::of(kind), kind.scale())?;
+            let look = self.draw(kind)?;
             self.looks.insert(kind, look);
         }
         let look = &self.looks[&kind];
@@ -247,8 +247,8 @@ impl Shadows {
         Ok(())
     }
 
-    fn draw(&self, shadow: &Shadow, scale: f32) -> Result<Look> {
-        let picture = render(shadow, scale);
+    fn draw(&self, kind: Kind) -> Result<Look> {
+        let picture = render(&Shadow::of(kind), &kind.shapes(), kind.scale());
         let [width, height] = picture.size.map(|v| v as u32);
         let format = DXGI_FORMAT_B8G8R8A8_UNORM;
         let surface = unsafe {
@@ -331,7 +331,7 @@ struct Picture {
 }
 
 /// The shadow of a window just large enough to hold the four corner pieces and the model's middle between them.
-fn render(shadow: &Shadow, scale: f32) -> Picture {
+fn render(shadow: &Shadow, shapes: &Shapes, scale: f32) -> Picture {
     let layers: Vec<Layer> = shadow
         .layers
         .iter()
@@ -346,35 +346,34 @@ fn render(shadow: &Shadow, scale: f32) -> Picture {
     let margin = shadow.margin(scale);
     let cut = (shadow.inset * scale).round();
     let model = [shadow.model[0] * scale, shadow.model[1] * scale];
-    let radius = (shadow.radius * scale)
-        .min(model[0] / 2.0)
-        .min(model[1] / 2.0);
 
-    // Per axis: where each column or row of the surface is in the model window, and how far inside the hole's side its
-    // outer edge is.
-    let axis = |model: f32, before: f32, after: f32| -> (Vec<f32>, Vec<f32>) {
+    // Per axis: where each column or row of the surface is in the model window, and how long the window is in there.
+    let axis = |model: f32, before: f32, after: f32| -> (Vec<f32>, f32) {
         let middle = (model - 2.0 * cut).round().max(1.0);
         let inner = 2.0 * cut + middle;
-        (0..(before + inner + after) as usize)
-            .map(|i| {
-                let p = i as f32 + 0.5 - before;
-                let at = if p < cut {
-                    p
-                } else if p < cut + middle {
-                    cut + (p - cut) * (model - 2.0 * cut) / middle
-                } else {
-                    model - (inner - p)
-                };
-                (at, p.min(inner - p) - 0.5 - shadow.hole[0])
-            })
-            .unzip()
+        let at = (0..(before + inner + after) as usize).map(|i| {
+            let p = i as f32 + 0.5 - before;
+            if p < cut {
+                p
+            } else if p < cut + middle {
+                cut + (p - cut) * (model - 2.0 * cut) / middle
+            } else {
+                model - (inner - p)
+            }
+        });
+        (at.collect(), inner)
     };
-    let (us, into_x) = axis(model[0], margin[0], margin[2]);
-    let (vs, into_y) = axis(model[1], margin[1], margin[3]);
+    let (us, w) = axis(model[0], margin[0], margin[2]);
+    let (vs, h) = axis(model[1], margin[1], margin[3]);
+    let size = [us.len(), vs.len()];
+    let side = shapes.border;
+    let hole = shapes.inner.around(w - 2.0 * side, h - 2.0 * side);
+    let from = Vector2::new(margin[0] + side, margin[1] + side);
+    let hole = coverage(&hole, from, size);
 
     let mut clear = vec![1.0f32; us.len() * vs.len()]; // what each layer lets through
     for layer in &layers {
-        let coverage = blurred(model, radius, shadow.exponent, layer, &us, &vs);
+        let coverage = blurred(&shapes.outer, model, layer, &us, &vs);
         clear
             .iter_mut()
             .zip(coverage)
@@ -382,8 +381,7 @@ fn render(shadow: &Shadow, scale: f32) -> Picture {
     }
     let mut bgra = vec![0; clear.len() * 4];
     for (i, pixel) in bgra.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-        let into = (into_x[i % us.len()], into_y[i / us.len()]);
-        let covered = covered(into, shadow.hole[1], shadow.exponent);
+        let covered = hole[i];
         if covered < 1.0 {
             // As much as shows beside the picture, although the picture lies over all of the pixel.
             let part = (1.0 - covered) / (1.0 - covered * shadow.cover);
@@ -393,72 +391,38 @@ fn render(shadow: &Shadow, scale: f32) -> Picture {
         }
     }
     Picture {
-        size: [us.len(), vs.len()],
+        size,
         bgra,
         margin,
         cut,
     }
 }
 
-/// How much of a pixel lies in a shape with superellipses as corners, given how far inside the shape's sides its outer
-/// edges are. All of it only when that is exactly so.
-pub fn covered((x, y): (f32, f32), radius: f32, exponent: f32) -> f32 {
-    const FINE: usize = 16;
-    let is_inside = |x: f32, y: f32| {
-        let out = |into: f32| ((radius - into).max(0.0) / radius.max(0.01)).powf(exponent);
-        x >= 0.0 && y >= 0.0 && out(x) + out(y) <= 1.0
-    };
-    if is_inside(x, y) {
-        return 1.0;
-    }
-    if x <= -1.0 || y <= -1.0 {
-        return 0.0;
-    }
-    let at = |from: f32, i: usize| from + (i as f32 + 0.5) / FINE as f32;
-    let hits = (0..FINE * FINE).filter(|i| is_inside(at(x, i / FINE), at(y, i % FINE)));
-    hits.count().min(FINE * FINE - 1) as f32 / (FINE * FINE) as f32
-}
-
-/// How much of the Gaussian around each point (us[i], vs[j]) falls into the layer's rounded rectangle, row by row.
-/// The rectangle is taken as horizontal slices: thin ones where the corners are, one for the straight middle.
+/// How much of the Gaussian around each point (us[i], vs[j]) falls into the layer's copy of the window, row by row.
+/// The window is taken as horizontal slices: thin ones where the corners are, one for the straight middle.
 fn blurred(
-    size: [f32; 2],
-    radius: f32,
-    exponent: f32,
+    shape: &Shape,
+    [width, height]: [f32; 2],
     layer: &Layer,
     us: &[f32],
     vs: &[f32],
 ) -> Vec<f32> {
-    let [width, height] = size;
-    let n = (2.0 * radius).ceil().max(1.0) as usize;
-    let top = (0..=n).map(|i| radius * i as f32 / n as f32);
-    let edges: Vec<f32> = top
-        .clone()
-        .chain(top.map(|e| height - radius + e))
-        .collect();
-    // How far each slice is pulled in from the sides.
-    let pulled: Vec<f32> = edges
-        .windows(2)
-        .map(|e| {
-            let middle = (e[0] + e[1]) / 2.0;
-            let into = radius - middle.min(height - middle);
-            if into > 0.0 {
-                let out = 1.0 - (into / radius).min(1.0).powf(exponent);
-                radius - radius * out.powf(1.0 / exponent)
-            } else {
-                0.0
-            }
-        })
+    let (outline, reach) = (shape.around(width, height), shape.reach());
+    let n = (2.0 * reach).ceil().max(1.0) as usize;
+    let top = (0..=n).map(|i| reach * i as f32 / n as f32);
+    let edges: Vec<f32> = top.clone().chain(top.map(|e| height - reach + e)).collect();
+    let slices = edges.windows(2);
+    let slices: Vec<_> = slices
+        .map(|e| spans(&outline, (e[0] + e[1]) / 2.0))
         .collect();
     let between =
         |from: f32, to: f32, at: f32| phi((to - at) / layer.sigma) - phi((from - at) / layer.sigma);
     let across: Vec<Vec<f32>> = us
         .iter()
         .map(|u| {
-            pulled
-                .iter()
-                .map(|p| between(*p, width - p, u - layer.x))
-                .collect()
+            let part = |[from, to]: &[f32; 2]| between(*from, *to, u - layer.x);
+            let slices = slices.iter();
+            slices.map(|s| s.iter().map(part).sum()).collect()
         })
         .collect();
     let mut out = Vec::with_capacity(us.len() * vs.len());
@@ -550,14 +514,16 @@ mod tests {
             dpi: 120,
             line: 1,
         };
-        let opaque = render(&Shadow::of(Kind::Look(state)), state.scale());
+        let shapes = Kind::Look(state).shapes();
+        let opaque = render(&Shadow::of(Kind::Look(state)), &shapes, state.scale());
+        let side = state.border();
+        let radius = LOOK.radius * state.scale() - side;
         for cover in [LOOK.light_opacity, 0.5, 0.0] {
             let through = Shadow {
                 cover,
                 ..Shadow::of(Kind::Look(state))
             };
-            let [side, radius] = through.hole;
-            let through = render(&through, state.scale());
+            let through = render(&through, &shapes, state.scale());
             let [width, _] = through.size;
             // The picture's upper left corner, and a little of what is around it.
             let from = |margin: f32| (margin + side) as usize;
