@@ -41,7 +41,7 @@ void main(uint i : SV_VertexID, out float4 at : SV_Position, out float2 uv : TEX
 /// How long a window is held back until its first picture has gone through the shader.
 const PATIENCE: Duration = Duration::from_millis(500);
 /// How often to see whether the file has changed.
-const LOOK_AT_FILE: Duration = Duration::from_millis(250);
+pub const LOOK_AT_FILE: Duration = Duration::from_millis(250);
 /// How long to wait for a picture of a window that has grown in which all of it is filled.
 const FILL: Duration = Duration::from_millis(40);
 
@@ -50,8 +50,6 @@ const FILL: Duration = Duration::from_millis(40);
 pub struct Shader(Arc<Shared>);
 
 struct Shared {
-    /// None for `PLAIN`.
-    file: Option<PathBuf>,
     /// Something is new for the thread.
     wake: Signal,
     /// Those that it has not taken over yet.
@@ -268,7 +266,6 @@ impl Shaders {
 impl Shader {
     pub fn new(file: Option<PathBuf>) -> Self {
         let shared = Arc::new(Shared {
-            file,
             wake: Signal::new(true),
             new: Mutex::default(),
             broken: AtomicBool::new(false),
@@ -276,8 +273,7 @@ impl Shader {
         });
         let worker = Worker {
             shared: shared.clone(),
-            stamp: None,
-            said: String::new(),
+            source: Source::new(file, DECLARATIONS),
             gpu: None,
             jobs: vec![],
         };
@@ -298,13 +294,6 @@ impl Shader {
         self.0.new.lock().unwrap().push(Arc::downgrade(&new));
         self.0.wake.set();
         new
-    }
-}
-
-impl Shared {
-    fn name(&self) -> String {
-        let name = |file: &PathBuf| file.display().to_string();
-        self.file.as_ref().map_or("without a shader".into(), name)
     }
 }
 
@@ -347,11 +336,20 @@ impl Shaded {
 /// Lives on the thread of a shader, with all that belongs to its device.
 struct Worker {
     shared: Arc<Shared>,
-    /// When the file had been changed that was read last.
-    stamp: Option<SystemTime>,
-    said: String,
+    source: Source,
     gpu: Option<Gpu>,
     jobs: Vec<Job>,
+}
+
+/// An HLSL file, to be read again when it has changed.
+pub struct Source {
+    /// None for `PLAIN`.
+    file: Option<PathBuf>,
+    /// What it need not declare itself.
+    declarations: &'static str,
+    /// When it had been changed that was read last.
+    stamp: Option<SystemTime>,
+    said: String,
 }
 
 struct Job {
@@ -413,7 +411,8 @@ impl Worker {
             }));
             self.jobs.retain(|job| job.window.strong_count() > 0);
             if let Err(e) = self.draw(again) {
-                self.complain(format!("{}: {e}", self.shared.name()));
+                let name = self.source.name();
+                self.source.complain(format!("{name}: {e}"));
                 self.gpu = None;
                 self.give_up();
             }
@@ -434,7 +433,8 @@ impl Worker {
             }
         }
         if let Some(e) = said {
-            self.complain(format!("cannot draw a window through a shader: {e}"));
+            let what = format!("cannot draw a window through a shader: {e}");
+            self.source.complain(what);
         }
         Ok(())
     }
@@ -442,34 +442,22 @@ impl Worker {
     /// Reads the file if it has changed. If the new one is no good, the last good one stays. True when there is
     /// another one.
     fn load(&mut self) -> bool {
-        let stamp = match &self.shared.file {
-            Some(file) => std::fs::metadata(file).and_then(|m| m.modified()).ok(),
-            None => Some(SystemTime::UNIX_EPOCH),
-        };
-        // One that is just being replaced may be missing for a moment.
-        if self.stamp.is_some() && (stamp == self.stamp || stamp.is_none()) {
+        let Some(new) = self.source.read() else {
             return false;
-        }
-        let name = self.shared.name();
-        let source = self.shared.file.as_ref();
-        let source = source.map_or(Ok(PLAIN.into()), std::fs::read);
-        let new = source.map_err(|e| format!("{name}: {e}"));
-        let new = new.and_then(|source| {
-            self.stamp = stamp;
-            let compiled = Compiled::new(&source, &name)?;
+        };
+        let new = new.and_then(|compiled| {
             let gpu = Gpu::new(&compiled, self.gpu.as_ref());
-            gpu.map_err(|e| format!("{name}: {e}"))
+            gpu.map_err(|e| format!("{}: {e}", self.source.name()))
         });
         let error = match new {
             Ok(gpu) => {
                 self.gpu = Some(gpu);
-                self.said.clear();
                 self.shared.broken.store(false, SeqCst);
                 return true;
             }
             Err(e) => e,
         };
-        self.complain(error);
+        self.source.complain(error);
         if self.gpu.is_none() {
             self.give_up();
         }
@@ -482,9 +470,49 @@ impl Worker {
         self.shared.broken.store(true, SeqCst);
         CHANGED.set();
     }
+}
+
+impl Source {
+    pub fn new(file: Option<PathBuf>, declarations: &'static str) -> Self {
+        Self {
+            file,
+            declarations,
+            stamp: None,
+            said: String::new(),
+        }
+    }
+
+    pub fn name(&self) -> String {
+        let name = |file: &PathBuf| file.display().to_string();
+        self.file.as_ref().map_or("without a shader".into(), name)
+    }
+
+    /// None if it is as it was the last time.
+    pub fn read(&mut self) -> Option<std::result::Result<Compiled, String>> {
+        let stamp = match &self.file {
+            Some(file) => std::fs::metadata(file).and_then(|m| m.modified()).ok(),
+            None => Some(SystemTime::UNIX_EPOCH),
+        };
+        // One that is just being replaced may be missing for a moment.
+        if self.stamp.is_some() && (stamp == self.stamp || stamp.is_none()) {
+            return None;
+        }
+        let name = self.name();
+        let source = self.file.as_ref();
+        let source = source.map_or(Ok(PLAIN.into()), std::fs::read);
+        let new = source.map_err(|e| format!("{name}: {e}"));
+        let new = new.and_then(|source| {
+            self.stamp = stamp;
+            Compiled::new(&source, &name, self.declarations)
+        });
+        if new.is_ok() {
+            self.said.clear();
+        }
+        Some(new)
+    }
 
     /// The same only once.
-    fn complain(&mut self, text: String) {
+    pub fn complain(&mut self, text: String) {
         if text != self.said {
             complain(&text);
             self.said = text;
@@ -557,13 +585,12 @@ impl Gpu {
                 Some(b) => (b.device.clone(), b.context.clone(), b.values.clone()),
                 None => begin()?,
             };
-            let mut shader = None;
-            device.CreatePixelShader(bytes(&compiled.code), None, Some(&mut shader))?;
+            let shader = compiled.shader(&device)?;
             Ok(Self {
                 device,
                 context,
                 values,
-                shader: shader.ok_or(Error::empty())?,
+                shader,
                 uses_time: compiled.uses_time,
                 loaded: Instant::now(),
             })
@@ -620,20 +647,6 @@ impl Gpu {
 /// A device, all set for drawing but for the shader, and the buffer for `Window`.
 unsafe fn begin() -> Result<(ID3D11Device, ID3D11DeviceContext, Option<ID3D11Buffer>)> {
     let (mut device, mut context) = (None, None);
-    let (mut corners, mut smooth, mut values) = (None, None, None);
-    let sampler = D3D11_SAMPLER_DESC {
-        Filter: D3D11_FILTER_MIN_MAG_MIP_LINEAR,
-        AddressU: D3D11_TEXTURE_ADDRESS_CLAMP,
-        AddressV: D3D11_TEXTURE_ADDRESS_CLAMP,
-        AddressW: D3D11_TEXTURE_ADDRESS_CLAMP,
-        MaxLOD: f32::MAX,
-        ..Default::default()
-    };
-    let buffer = D3D11_BUFFER_DESC {
-        ByteWidth: 48,
-        BindFlags: D3D11_BIND_CONSTANT_BUFFER.0 as u32,
-        ..Default::default()
-    };
     unsafe {
         D3D11CreateDevice(
             None,
@@ -652,16 +665,60 @@ unsafe fn begin() -> Result<(ID3D11Device, ID3D11DeviceContext, Option<ID3D11Buf
         let _ = context
             .cast::<ID3D11Multithread>()?
             .SetMultithreadProtected(true);
+        let fixed = Fixed::new(&device)?;
+        fixed.fill(&context, &[0.0; 12]);
+        Ok((device, context, fixed.values))
+    }
+}
+
+/// What is the same for all shaders.
+pub struct Fixed {
+    corners: Option<ID3D11VertexShader>,
+    smooth: Option<ID3D11SamplerState>,
+    values: Option<ID3D11Buffer>,
+}
+
+impl Fixed {
+    pub fn new(device: &ID3D11Device) -> Result<Self> {
+        let (mut corners, mut smooth, mut values) = (None, None, None);
+        let sampler = D3D11_SAMPLER_DESC {
+            Filter: D3D11_FILTER_MIN_MAG_MIP_LINEAR,
+            AddressU: D3D11_TEXTURE_ADDRESS_CLAMP,
+            AddressV: D3D11_TEXTURE_ADDRESS_CLAMP,
+            AddressW: D3D11_TEXTURE_ADDRESS_CLAMP,
+            MaxLOD: f32::MAX,
+            ..Default::default()
+        };
+        let buffer = D3D11_BUFFER_DESC {
+            ByteWidth: 48,
+            BindFlags: D3D11_BIND_CONSTANT_BUFFER.0 as u32,
+            ..Default::default()
+        };
         let code = compile(CORNERS, "corners", s!("vs_5_0"));
         let code = code.map_err(|e| Error::new(E_FAIL, e))?;
-        device.CreateVertexShader(bytes(&code), None, Some(&mut corners))?;
-        device.CreateSamplerState(&sampler, Some(&mut smooth))?;
-        device.CreateBuffer(&buffer, None, Some(&mut values))?;
-        context.IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-        context.VSSetShader(corners.as_ref(), None);
-        context.PSSetSamplers(0, Some(&[smooth]));
-        context.PSSetConstantBuffers(0, Some(std::slice::from_ref(&values)));
-        Ok((device, context, values))
+        unsafe {
+            device.CreateVertexShader(bytes(&code), None, Some(&mut corners))?;
+            device.CreateSamplerState(&sampler, Some(&mut smooth))?;
+            device.CreateBuffer(&buffer, None, Some(&mut values))?;
+        }
+        Ok(Self {
+            corners,
+            smooth,
+            values,
+        })
+    }
+
+    /// Makes a context ready for drawing with these numbers in the buffer.
+    pub fn fill(&self, context: &ID3D11DeviceContext, numbers: &[f32; 12]) {
+        unsafe {
+            if let Some(buffer) = &self.values {
+                context.UpdateSubresource(buffer, 0, None, numbers.as_ptr().cast(), 0, 0);
+            }
+            context.IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+            context.VSSetShader(self.corners.as_ref(), None);
+            context.PSSetSamplers(0, Some(std::slice::from_ref(&self.smooth)));
+            context.PSSetConstantBuffers(0, Some(std::slice::from_ref(&self.values)));
+        }
     }
 }
 
@@ -721,7 +778,7 @@ impl Canvas {
 }
 
 /// Compiled from a file, for any device.
-struct Compiled {
+pub struct Compiled {
     code: ID3DBlob,
     /// Whether the picture changes by itself.
     uses_time: bool,
@@ -729,17 +786,23 @@ struct Compiled {
 
 impl Compiled {
     /// The error says where in the file, and what.
-    fn new(source: &[u8], name: &str) -> std::result::Result<Self, String> {
+    pub fn new(source: &[u8], name: &str, declarations: &str) -> std::result::Result<Self, String> {
         let source = String::from_utf8_lossy(source);
         let source = source.trim_start_matches('\u{feff}');
         let before = if source.contains("cbuffer") {
             ""
         } else {
-            DECLARATIONS
+            declarations
         };
         let code = compile(&format!("{before}{source}"), name, s!("ps_5_0"))?;
         let uses_time = uses_time(&code).map_err(|e| format!("{name}: {e}"))?;
         Ok(Self { code, uses_time })
+    }
+
+    pub fn shader(&self, device: &ID3D11Device) -> Result<ID3D11PixelShader> {
+        let mut shader = None;
+        unsafe { device.CreatePixelShader(bytes(&self.code), None, Some(&mut shader))? };
+        shader.ok_or(Error::empty())
     }
 }
 
@@ -805,7 +868,7 @@ mod tests {
     use super::*;
 
     fn read(name: &str, source: &str) -> std::result::Result<Compiled, String> {
-        Compiled::new(source.as_bytes(), &format!("{name}.hlsl"))
+        Compiled::new(source.as_bytes(), &format!("{name}.hlsl"), DECLARATIONS)
     }
 
     fn body(text: &str) -> String {
@@ -839,7 +902,10 @@ mod tests {
             let file = file.unwrap();
             let name = file.file_name().into_string().unwrap();
             let source = std::fs::read(file.path()).unwrap();
-            if Compiled::new(&source, &name).unwrap().uses_time {
+            if Compiled::new(&source, &name, DECLARATIONS)
+                .unwrap()
+                .uses_time
+            {
                 moving.push(name);
             }
         }
