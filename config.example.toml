@@ -64,7 +64,7 @@ move = "glide"                      # to another place
 # them, and with "stretch" they are stretched along with it. The old contents are seen first and fade once there are new
 # ones. With snapshot = false, only the new ones are seen.
 resize = "crop"
-focus = "fade"                      # losing its colour when another one is active, and getting it back
+focus = "fade"                      # when another one becomes active: how the colour, the border and the shadow change
 
 shader = ""                         # an HLSL file that windows go through at any time, such as "warm.hlsl" beside this file
 plain = false                       # true for windows as Windows draws them, with nothing of all this

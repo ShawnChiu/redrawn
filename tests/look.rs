@@ -503,6 +503,66 @@ fn colour_goes_and_comes_back_slowly() {
     }
 }
 
+/// The border and the shadow go along with the colour, and nothing that is behind them shines through meanwhile.
+#[test]
+fn border_and_shadow_change_slowly() {
+    let _alone = alone();
+    let file = ShaderFile::beside_config("own", SAME);
+    let window = bare_window(BLUE, AT, FRAMED, NO_STYLE);
+    let other = TestWindow::new(GREEN, (900, 200, 50, 50));
+    let [with, without] = WAYS.map(|(way, _)| way);
+    for (way, style) in [
+        (with, "fade"),
+        (without, "fade"),
+        // Another way of drawing the window begins and ends with that.
+        (with, file.name()),
+        (without, file.name()),
+    ] {
+        let config = Config::new(&format!(
+            "[look]
+            border = 8
+            border_active = ['#00ff00ff', '#00ff00ff']
+            border_inactive = ['#ff0000ff', '#ff0000ff']
+            shadow_size = 30
+            focus = {{ style = '{style}', time = 0.4, curve = 'linear' }}"
+        ));
+        set_look(&window, false, true);
+        let program = Program::with_looks(&[way, &["--config", config.path()]].concat());
+        let mut camera = Camera::on(&program);
+        pump(Duration::from_millis(500));
+        // In the middle of the left side, and beside it.
+        let middle = (AT.1 + AT.3 / 2) as usize;
+        let points = [AT.0 + 4, AT.0 - 12].map(|x| x as usize);
+        let mut ends = vec![];
+        for on in [false, true] {
+            camera.look();
+            activate(&window, &other, on);
+            let film = camera.film(Duration::from_millis(800));
+            let seen = film
+                .iter()
+                .map(|(_, p)| points.map(|x| p.pixels[middle * p.width + x]));
+            let seen: Vec<[[u8; 4]; 2]> = seen.collect();
+            println!("{way:?} {style} active {on}: {seen:?}");
+            // Green and blue in BGRA, for there is more of the one the less there is of the other.
+            let part = |p: &[[u8; 4]; 2]| if on { p[0][1] } else { p[0][2] } as f32 / 255.0;
+            let all: Vec<f32> = seen.iter().map(part).collect();
+            let between = all.iter().filter(|v| **v > 0.02 && **v < 0.98).count();
+            assert!((at_60_hz(between) - 23.0).abs() <= 3.0, "{between} frames");
+            assert!(all.is_sorted() && all.windows(2).all(|v| v[1] - v[0] < 0.12));
+            for [border, _] in &seen {
+                assert!(border[3] >= 253, "something shines through");
+                assert!((border[1] as i32 + border[2] as i32 - 255).abs() <= 4);
+            }
+            let shadow: Vec<u8> = seen.iter().map(|p| p[1][3]).collect();
+            let far = |v: &[u8]| v[1] as i32 - v[0] as i32;
+            let same_way = |v: &[u8]| if on { far(v) >= -1 } else { far(v) <= 1 };
+            assert!(shadow.windows(2).all(|v| same_way(v) && far(v).abs() <= 12));
+            ends.push(shadow[shadow.len() - 1]);
+        }
+        assert!(ends[1] > ends[0] + 10, "{ends:?}");
+    }
+}
+
 #[test]
 fn a_new_window_starts_without_a_change_of_colour() {
     let _alone = alone();

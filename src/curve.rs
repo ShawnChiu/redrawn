@@ -1,8 +1,7 @@
 //! How a change goes on: which part of it is done after which part of its time.
 use crate::path;
 
-/// How many cubic pieces a Bezier curve is made of, and how many straight ones any other.
-const PIECES: usize = 8;
+/// How many straight lines a curve is made of where it may only rise.
 const LINES: usize = 64;
 /// What is left of the way when a weight on a spring counts as resting. Half a pixel of a large screen.
 const REST: f32 = 0.0002;
@@ -23,12 +22,6 @@ enum Shape {
     Bezier([f32; 4]),
     /// The time and what is done by then, with straight lines from one to the next.
     Points(Vec<[f32; 2]>),
-}
-
-/// What is done `t` after `begin` is `of[0] + of[1] * t + of[2] * t² + of[3] * t³`.
-pub struct Piece {
-    pub begin: f32,
-    pub of: [f32; 4],
 }
 
 impl Curve {
@@ -149,46 +142,14 @@ impl Curve {
         let is_inside = |y: f32| (0.0..=1.0).contains(&y);
         matches!(self.shape, Shape::Bezier([_, y1, _, y2]) if is_inside(y1) && is_inside(y2))
     }
-
-    /// The same as `faded` in pieces, one after the other.
-    pub fn pieces(&self) -> Vec<Piece> {
-        let inner = match self.shape {
-            Shape::Bezier(inner) if self.only_rises() => inner,
-            _ => {
-                let most = self.most();
-                let line = |i: usize| Piece {
-                    begin: i as f32 / LINES as f32,
-                    of: [most[i], (most[i + 1] - most[i]) * LINES as f32, 0.0, 0.0],
-                };
-                return (0..LINES).map(line).collect();
-            }
-        };
-        let knot = |i: usize| bezier(inner, i as f32 / PIECES as f32);
-        let piece = |i: usize| {
-            let ((t0, y0, slope0), (t1, y1, slope1)) = (knot(i), knot(i + 1));
-            // The cubic through both ends with the right slope at each.
-            let part = t1 - t0;
-            let rise = (y1 - y0) / part;
-            // Where the curve is upright, it would swing.
-            let [slope0, slope1] = [slope0, slope1].map(|slope| slope.min(3.0 * rise));
-            let square = (3.0 * rise - 2.0 * slope0 - slope1) / part;
-            let cube = (slope0 + slope1 - 2.0 * rise) / (part * part);
-            Piece {
-                begin: t0,
-                of: [y0, slope0, square, cube],
-            }
-        };
-        (0..PIECES).map(piece).collect()
-    }
 }
 
-/// A point of the Bezier curve with these two inner points: how much of the time has passed, how much of the change is
-/// done, and how steep it is there.
-fn bezier([x1, y1, x2, y2]: [f32; 4], s: f32) -> (f32, f32, f32) {
+/// A point of the Bezier curve with these two inner points: how much of the time has passed, and how much of the change is
+/// done.
+fn bezier([x1, y1, x2, y2]: [f32; 4], s: f32) -> (f32, f32) {
     let r = 1.0 - s;
     let at = |a: f32, b: f32| 3.0 * r * r * s * a + 3.0 * r * s * s * b + s * s * s;
-    let slope = |a: f32, b: f32| 3.0 * r * r * a + 6.0 * r * s * (b - a) + 3.0 * s * s * (1.0 - b);
-    (at(x1, x2), at(y1, y2), slope(y1, y2) / slope(x1, x2))
+    (at(x1, x2), at(y1, y2))
 }
 
 /// Like a ball that falls to the ground, and up again three times.
@@ -335,31 +296,5 @@ mod tests {
         }
         let bounce = Curve::named("bounce").unwrap();
         assert!(bounce.faded(0.3) < 0.7 && bounce.faded(0.4) > 0.97);
-    }
-
-    #[test]
-    fn pieces_are_the_same_curve() {
-        for name in [
-            "smooth",
-            "linear",
-            "ease-in",
-            "overshoot",
-            "bounce",
-            "spring",
-        ] {
-            let curve = Curve::named(name).unwrap();
-            let pieces = curve.pieces();
-            for i in 0..=100 {
-                let t = i as f32 / 100.0;
-                let piece = pieces.iter().rfind(|p| p.begin <= t).unwrap();
-                let after = t - piece.begin;
-                let at = piece.of.iter().rev().fold(0.0, |sum, v| sum * after + v);
-                let wanted = curve.faded(t);
-                assert!(
-                    (at - wanted).abs() < 0.03,
-                    "{name} at {t}: {at}, not {wanted}"
-                );
-            }
-        }
     }
 }

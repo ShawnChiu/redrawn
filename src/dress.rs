@@ -1,7 +1,7 @@
 //! What the look puts around DWM's picture of a window: corners cut along a curve, a
 //! border along the same curve, and less colour while it is not active.
 use crate::corner::{Shape, Shapes, coverage};
-use crate::fade::Fade;
+use crate::fade::{Fade, Pair};
 use crate::look::{Color, Look, State};
 use crate::overlay::size;
 use crate::shadow::upload;
@@ -62,19 +62,29 @@ impl Dresser {
         unsafe {
             let all: IDCompositionVisual = self.dcomp.CreateVisual()?.cast()?;
             all.AddVisual(picture.outer(), true, None)?;
-            let piece = || {
-                let piece = self.dcomp.CreateVisual()?;
-                piece.SetBitmapInterpolationMode(
-                    DCOMPOSITION_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR,
-                )?;
-                // Soft edges of something stretched this much would reach far into it.
-                piece.SetBorderMode(DCOMPOSITION_BORDER_MODE_HARD)?;
-                all.AddVisual(&piece, false, picture.outer())?;
-                piece.cast()
+            let border = || {
+                let border: IDCompositionVisual3 = self.dcomp.CreateVisual()?.cast()?;
+                all.AddVisual(&border, false, picture.outer())?;
+                let piece = || {
+                    let piece = self.dcomp.CreateVisual()?;
+                    piece.SetBitmapInterpolationMode(
+                        DCOMPOSITION_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR,
+                    )?;
+                    // Soft edges of something stretched this much would reach far into it.
+                    piece.SetBorderMode(DCOMPOSITION_BORDER_MODE_HARD)?;
+                    border.AddVisual(&piece, true, None)?;
+                    piece.cast()
+                };
+                Ok::<_, Error>(Border {
+                    sides: [piece()?, piece()?, piece()?, piece()?],
+                    corners: [piece()?, piece()?, piece()?, piece()?],
+                    all: border.clone(),
+                })
             };
+            let borders: [Border; 2] = [border()?, border()?];
             Ok(Dress {
-                sides: [piece()?, piece()?, piece()?, piece()?],
-                corners: [piece()?, piece()?, piece()?, piece()?],
+                turn: Pair::new([borders[0].all.clone(), borders[1].all.clone()]),
+                borders,
                 all,
                 picture,
                 fade: None,
@@ -97,7 +107,18 @@ impl Dresser {
         place(dress.picture.outer(), wide, wide)?;
         let (inner_w, inner_h) = (w - 2.0 * wide, h - 2.0 * wide);
         self.shape(&dress.picture, inner_w, inner_h, &shapes.inner, state.look)?;
-        self.surround(dress, (w, h), &shapes, state)?;
+        let on = State {
+            active: true,
+            ..state
+        };
+        let [top, bottom] = on.colors().map(|color| color[3] as f32 / 255.0);
+        dress.turn.turn(&self.dcomp, state, (top + bottom) / 2.0)?;
+        for (active, is_seen) in [false, true].into_iter().zip(dress.turn.seen()) {
+            if is_seen {
+                let border = &dress.borders[active as usize];
+                self.surround(border, (w, h), &shapes, State { active, ..state })?;
+            }
+        }
         if self.fades
             && let Err(e) = self.fade(dress, state, keeps)
         {
@@ -134,13 +155,13 @@ impl Dresser {
     /// the rest of the look when it has to draw the window in every frame.
     fn surround(
         &mut self,
-        dress: &Dress,
+        border: &Border,
         (w, h): (f32, f32),
         shapes: &Shapes,
         state: State,
     ) -> Result<()> {
         if state.look.border == 0.0 {
-            for piece in dress.sides.iter().chain(&dress.corners) {
+            for piece in border.sides.iter().chain(&border.corners) {
                 unsafe { piece.SetContent(None)? };
             }
             return Ok(());
@@ -160,7 +181,7 @@ impl Dresser {
             (0.0, y, wide, h - y),
             (w - wide, y, w, h - y),
         ];
-        for (side, (left, top, right, bottom)) in dress.sides.iter().zip(strips) {
+        for (side, (left, top, right, bottom)) in border.sides.iter().zip(strips) {
             let part = D2D_RECT_F {
                 left: left / w,
                 top: top / step,
@@ -193,7 +214,7 @@ impl Dresser {
         let all = 2.0 * corner;
         let surface = self.corner(kind, shapes, all as usize)?;
         for (piece, (is_right, is_lower)) in
-            dress
+            border
                 .corners
                 .iter()
                 .zip([(false, false), (true, false), (false, true), (true, true)])
@@ -389,9 +410,9 @@ impl Dresser {
 pub struct Dress {
     /// All the rest is in here.
     pub all: IDCompositionVisual,
-    /// The border, which leaves out what is below the picture: that may let something through.
-    sides: [IDCompositionVisual; 4],
-    corners: [IDCompositionVisual; 4],
+    /// Of a window that is not active, and of one that is.
+    borders: [Border; 2],
+    turn: Pair,
     /// For DWM's picture of the window, cut to what is inside the border, which also cuts off the
     /// line that DWM draws there.
     pub picture: Cut,
@@ -400,7 +421,23 @@ pub struct Dress {
     fitted: Option<(RECT, State, bool)>,
 }
 
+/// Leaves out what is below the picture: that may let something through.
+struct Border {
+    all: IDCompositionVisual3,
+    sides: [IDCompositionVisual; 4],
+    corners: [IDCompositionVisual; 4],
+}
+
 impl Dress {
+    /// Goes on with the change that the border of another one was in. It has to be fitted again then, which is true.
+    pub fn go_on(&mut self, dcomp: &IDCompositionDesktopDevice, other: &Self) -> Result<bool> {
+        let goes = self.turn.go_on(dcomp, &other.turn)?;
+        if goes {
+            self.fitted = None;
+        }
+        Ok(goes)
+    }
+
     /// Takes off what is no longer needed. True when that changed anything.
     pub fn settle(&mut self) -> Result<bool> {
         let Some(fade) = &mut self.fade else {

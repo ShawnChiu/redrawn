@@ -903,6 +903,7 @@ impl Painter {
             match new {
                 Ok(mut new) => {
                     if let Some(before) = old.last_mut().filter(|o| same(&o.window, window)) {
+                        let _ = self.go_on(&mut new, before);
                         let _ = self.bridge(&mut new, before);
                     }
                     self.insert(&new, now.get(at))?;
@@ -1110,6 +1111,23 @@ impl Painter {
                 }
             }
         }
+    }
+
+    /// The border and the shadow of a window go on with the change that they were in, although it is drawn in another way.
+    fn go_on(&mut self, new: &mut Drawn, before: &Drawn) -> Result<()> {
+        let mut goes_on = false;
+        if let (Some(new), Some(before)) = (&mut new.dress, &before.dress) {
+            goes_on |= new.go_on(&self.dcomp, before)?;
+        }
+        if let (Some(new), Some(before)) = (&mut new.shadow, &before.shadow) {
+            goes_on |= new.turn.go_on(&self.dcomp, &before.turn)?;
+        }
+        if goes_on {
+            // Both sorts of them are seen meanwhile.
+            self.dress(new)?;
+            self.shade(new)?;
+        }
+        Ok(())
     }
 
     /// Leaves the last picture of a window that was closing below DWM's until that is there, or what came out of a shader
@@ -1917,7 +1935,7 @@ impl Painter {
         let shadow = match &mut drawn.shadow {
             Some(shadow) => shadow,
             none => {
-                let new = shadows.shadow(kind)?;
+                let new = shadows.shadow()?;
                 let picture = drawn.dress.as_ref().map_or(content, |d| &d.all);
                 unsafe { drawn.visual.AddVisual(&new.visual, false, picture)? };
                 none.insert(new)

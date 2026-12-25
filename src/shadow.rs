@@ -3,6 +3,7 @@
 //! that of the look leaves out only what is inside the border. Each kind is drawn
 //! once into a surface of which every window shows eight pieces, so that a resize changes only properties.
 use crate::corner::{Shape, Shapes, coverage, pieces, spans};
+use crate::fade::Pair;
 use crate::look::{Corner, State};
 use std::collections::HashMap;
 use windows::Win32::Foundation::{POINT, RECT};
@@ -138,6 +139,19 @@ pub struct DwmShadow {
 }
 
 impl Kind {
+    /// The two of a window that is not active and of one that is, for one with a look.
+    fn both(self) -> Option<([Kind; 2], State)> {
+        let of = |state: State, kind: fn(State) -> Kind| {
+            let both = [false, true].map(|active| kind(State { active, ..state }));
+            Some((both, state))
+        };
+        match self {
+            Kind::Dwm(_) => None,
+            Kind::Look(state) => of(state, Kind::Look),
+            Kind::Glass(state) => of(state, Kind::Glass),
+        }
+    }
+
     /// `frame` grown by as far as the shadow reaches.
     pub fn reach(self, frame: RECT) -> RECT {
         let [left, top, right, bottom] = Shadow::of(self).margin(self.scale()).map(|m| m as i32);
@@ -201,8 +215,18 @@ impl Shadows {
         self.looks.clear();
     }
 
-    /// A shadow for one window. It shows once it is placed.
-    pub fn shadow(&mut self, kind: Kind) -> Result<WindowShadow> {
+    /// A shadow for one window. It shows once it is dressed and placed.
+    pub fn shadow(&self) -> Result<WindowShadow> {
+        let visual: IDCompositionVisual = unsafe { self.dcomp.CreateVisual()?.cast()? };
+        let both = [self.one()?, self.one()?];
+        for one in &both {
+            unsafe { visual.AddVisual(&one.visual, true, None)? };
+        }
+        let turn = Pair::new([both[0].visual.clone(), both[1].visual.clone()]);
+        Ok(WindowShadow { visual, both, turn })
+    }
+
+    fn one(&self) -> Result<One> {
         let visual = unsafe { self.dcomp.CreateVisual()? };
         let mut pieces = Vec::with_capacity(8);
         for _ in 0..8 {
@@ -214,20 +238,40 @@ impl Shadows {
                 pieces.push(piece);
             }
         }
-        let mut shadow = WindowShadow {
+        Ok(One {
             visual: visual.cast()?,
             pieces,
             kind: None,
             size: [0.0; 2],
             margin: [0.0; 4],
             cut: 0.0,
-        };
-        self.dress(&mut shadow, kind)?;
-        Ok(shadow)
+        })
     }
 
     /// Gives a shadow the look of `kind`, which `place` then has to fit to the window.
     pub fn dress(&mut self, shadow: &mut WindowShadow, kind: Kind) -> Result<()> {
+        let Some((kinds, state)) = kind.both() else {
+            // Windows changes it at once.
+            shadow.turn = Pair::new([0, 1].map(|i| shadow.both[i].visual.clone()));
+            unsafe {
+                shadow.both[0].visual.SetOpacity2(1.0)?;
+                shadow.both[1].visual.SetOpacity2(0.0)?;
+            }
+            return self.dress_one(&mut shadow.both[0], kind);
+        };
+        // It is less and less opaque from the window on.
+        let opaque = state.look.shadow_opacity / 2.0;
+        shadow.turn.turn(&self.dcomp, state, opaque)?;
+        let seen = shadow.turn.seen();
+        for ((one, kind), is_seen) in shadow.both.iter_mut().zip(kinds).zip(seen) {
+            if is_seen {
+                self.dress_one(one, kind)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn dress_one(&mut self, shadow: &mut One, kind: Kind) -> Result<()> {
         if shadow.kind == Some(kind) {
             return Ok(());
         }
@@ -271,6 +315,13 @@ impl Shadows {
 pub struct WindowShadow {
     /// Goes under the window's picture.
     pub visual: IDCompositionVisual,
+    /// For when it is not active, and for when it is. Of DWM's, there is only the first.
+    both: [One; 2],
+    pub turn: Pair,
+}
+
+struct One {
+    visual: IDCompositionVisual3,
     /// The corners and sides, each showing its part of the look's surface.
     pieces: Vec<IDCompositionVisual2>,
     kind: Option<Kind>,
@@ -282,6 +333,15 @@ pub struct WindowShadow {
 impl WindowShadow {
     /// `frame` is where the window's frame is, in the coordinates of the parent of `visual`.
     pub fn place(&self, frame: RECT) -> Result<()> {
+        for one in self.both.iter().filter(|one| one.kind.is_some()) {
+            one.place(frame)?;
+        }
+        Ok(())
+    }
+}
+
+impl One {
+    fn place(&self, frame: RECT) -> Result<()> {
         let [left, top, right, bottom] = self.margin;
         // Where the surface and the window's shadow are cut in three along one axis. In a window too small for two
         // whole corner pieces, each gets half of it: the hole in the middle then stays where the window is.
