@@ -9,8 +9,8 @@ use windows::Win32::Foundation::{HWND, RECT};
 /// A window that has rested this long, in seconds, and then changes has jumped. Any other change is one step of many,
 /// which somebody else animates.
 const REST: f64 = 0.05;
-/// How long a window has to keep its size, in seconds, until its newest picture surely shows what it has painted since.
-/// Some programs take 0.2 s to paint, and a new picture may take a little longer than that.
+/// How long a window has to keep its size, in seconds, until its newest picture surely shows what it has painted since:
+/// there is a new one only every 0.25 s, and some programs show nothing for a while.
 const PAINTED: f64 = 0.5;
 
 /// Of the left, top, right and bottom side.
