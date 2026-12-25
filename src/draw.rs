@@ -112,6 +112,8 @@ pub struct Drawn {
     content: Option<IDCompositionVisual>,
     /// What is in that instead of DWM's picture, for a window with a shader.
     output: Option<IDCompositionVisual2>,
+    /// It has jumped to another size, for which there is no output yet.
+    jumped: bool,
     /// The look of a program window. Holds the picture then.
     pub dress: Option<Dress>,
     pane: Option<Pane>,
@@ -644,6 +646,7 @@ impl Painter {
         if new == drawn.window.size {
             return Ok(());
         }
+        drawn.jumped = drawn.output.is_some();
         let Some(picture) = drawn.capture.as_ref().and_then(Capture::newest) else {
             return Ok(());
         };
@@ -919,12 +922,10 @@ impl Painter {
         };
         let glides = size(&drawn.window.frame) != drawn.window.size;
         // There can be more than one new size on the way to the last one.
-        let look = drawn.window.numbers();
-        let covers = |o: &Old| self.opacity(o, look) >= 1.0;
-        let covered = drawn.old.as_ref().is_some_and(covers);
-        if !glides || covered {
+        if !glides || !drawn.jumped {
             return unsafe { old.SetContent(&output.chain) };
         }
+        drawn.jumped = false;
         let (old, new) = (old.cast()?, self.through(&output.chain)?);
         unsafe { content.AddVisual(&new, true, None)? };
         uncover(drawn)?;
@@ -1026,6 +1027,7 @@ impl Painter {
                 kept: None,
                 old: None,
                 output,
+                jumped: false,
             };
             self.capture(&mut drawn);
             self.arrange(&mut drawn, monitor)?;

@@ -1232,7 +1232,9 @@ fn old_ones(camera: &mut Camera, window: &TestWindow, every: u128) -> (f32, f32)
 #[test]
 fn a_window_that_never_rests_is_seen_after_half_a_second_in_one_frame() {
     let _alone = alone();
-    for way in ALL {
+    let shader = ShaderFile::new("same", SAME);
+    let through = ["--no-glass", "--shader", shader.path()];
+    for way in [ALL[0], ALL[1], &through] {
         let program = Program::with_motion(way);
         let mut camera = Camera::on(&program);
         let window = bare_window(RED, (300, 200, 700, 600), FRAMED, NO_STYLE);
