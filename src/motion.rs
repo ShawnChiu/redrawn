@@ -42,8 +42,9 @@ struct Track {
 
 impl Motion {
     /// Changes `windows` from what they are to what is to be seen of them at the time `now`, in seconds. `dragged` is
-    /// followed directly. `there` are all windows that have a place on the desktop: one that only was cloaked, as window
-    /// managers do for their own animations, does not open. True as long as one is on its way.
+    /// followed directly. `there` are all windows that have a place on the desktop and have been seen: one that only is
+    /// cloaked for a while, as window managers do for their own animations, does not open again. True as long as one is
+    /// on its way.
     pub fn step(
         &mut self,
         windows: &mut [Window],

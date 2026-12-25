@@ -358,9 +358,13 @@ impl App {
         if self.settings.refresh(&self.args) {
             painter.renew_looks(&self.settings);
         }
-        // Before they are looked at: one that comes in between still counts as new the next time.
-        let there = list.iter().copied().filter(|&h| desktop::is_there(h));
-        let there: Vec<HWND> = there.collect();
+        // Before they are looked at: one that comes in between still counts as new the next time. So does one that nobody
+        // has seen yet, because its program cloaks it until it has painted.
+        let is_there = |&h: &HWND| match self.motion.was_there(h) {
+            true => desktop::is_there(h),
+            false => desktop::is_showing(h, only_pid),
+        };
+        let there: Vec<HWND> = list.iter().copied().filter(is_there).collect();
         let look = |hwnd| self.settings.look(hwnd);
         let mut windows = desktop::to_draw(below, progman, only_pid, look);
         let places = windows.iter().map(|w| (w.hwnd, (w.rect, w.frame)));
