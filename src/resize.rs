@@ -1,11 +1,10 @@
 //! An HLSL file of the user's that draws a window while its size changes.
-use crate::capture::Picture;
+use crate::contents::Contents;
 use crate::files::{Sheet, Sort, Tools, larger, surface};
 use crate::look::State;
 use crate::shader::CORNERS;
 use std::sync::Arc;
 use std::time::Instant;
-use windows::Win32::Foundation::POINT;
 use windows::Win32::Graphics::Direct3D11::ID3D11PixelShader;
 use windows::Win32::Graphics::DirectComposition::*;
 use windows::core::Result;
@@ -46,7 +45,7 @@ pub struct Resizing {
     drawn: Sheet,
     pub surface: IDCompositionSurface,
     /// See `Picture::copy`.
-    frame: (i32, i32),
+    cut: (i32, i32),
 }
 
 fn draw(
@@ -81,24 +80,24 @@ fn spread(tools: &Tools, from: &Sheet, size: (i32, i32)) -> Result<Sheet> {
 }
 
 impl Resizing {
-    /// From the size of its last picture to the size `to`.
+    /// From the size of its last contents to the size `to`.
     pub fn new(
         tools: Arc<Tools>,
         dcomp: &IDCompositionDesktopDevice,
-        last: &Picture,
+        last: &Contents,
         to: (i32, i32),
-        frame: (i32, i32),
+        cut: (i32, i32),
     ) -> Result<Self> {
-        let old = Sheet::new(&tools.device, last.size)?;
-        last.copy(&tools.context, &old.texture, POINT::default(), frame)?;
-        let room = larger(last.size, to);
+        let old = Sheet::new(&tools.device, last.size())?;
+        last.copy(&tools.context, &old, cut)?;
+        let room = larger(old.size, to);
         Ok(Self {
             new: spread(&tools, &old, to)?,
             old,
             at: None,
             drawn: Sheet::new(&tools.device, room)?,
             surface: surface(dcomp, room)?,
-            frame,
+            cut,
             tools,
         })
     }
@@ -111,14 +110,13 @@ impl Resizing {
         Ok(())
     }
 
-    /// The program has painted.
-    pub fn take(&mut self, new: &Picture) -> Result<()> {
-        if new.size == self.new.size && self.at != Some(new.at) {
-            let (context, to) = (&self.tools.context, &self.new.texture);
-            new.copy(context, to, POINT::default(), self.frame)?;
-            self.at = Some(new.at);
+    /// The program has painted. If that cannot be had right now, older contents will do.
+    pub fn take(&mut self, new: &Contents) {
+        let at = Some(new.at());
+        if new.size() == self.new.size && self.at != at {
+            let done = new.copy(&self.tools.context, &self.new, self.cut);
+            self.at = if done.is_ok() { at } else { self.at };
         }
-        Ok(())
     }
 
     /// True if there is another surface.

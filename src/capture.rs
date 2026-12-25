@@ -206,6 +206,44 @@ impl Drop for Running {
     }
 }
 
+/// See `Picture::copy`.
+pub fn copy(
+    context: &ID3D11DeviceContext,
+    (from, (w, h)): (&ID3D11Texture2D, (i32, i32)),
+    (to, at): (&ID3D11Texture2D, POINT),
+    (corner, edge): (i32, i32),
+) {
+    let copy = |(x, y): (i32, i32), (left, top): (i32, i32), (across, down): (i32, i32)| {
+        let part = D3D11_BOX {
+            left: left as u32,
+            top: top as u32,
+            front: 0,
+            right: (left + across) as u32,
+            bottom: (top + down) as u32,
+            back: 1,
+        };
+        let (x, y) = ((at.x + x) as u32, (at.y + y) as u32);
+        unsafe { context.CopySubresourceRegion(to, 0, x, y, 0, from, 0, Some(&part)) };
+    };
+    copy((0, 0), (0, 0), (w, h));
+    if w.min(h) < 4 * corner.max(edge) {
+        return;
+    }
+    if corner > 0 {
+        for (y, from) in [(0, edge), (h - corner, h - corner - edge)] {
+            copy((0, y), (corner, from), (corner, corner));
+            copy((w - corner, y), (w - 2 * corner, from), (corner, corner));
+        }
+    }
+    if edge > 0 {
+        let (across, down) = (w - 2 * corner, h - 2 * corner);
+        copy((corner, 0), (corner, edge), (across, edge));
+        copy((corner, h - edge), (corner, h - 2 * edge), (across, edge));
+        copy((0, corner), (edge, corner), (edge, down));
+        copy((w - edge, corner), (w - 2 * edge, corner), (edge, down));
+    }
+}
+
 impl Picture {
     pub fn texture(&self) -> Result<ID3D11Texture2D> {
         let access: IDirect3DDxgiInterfaceAccess = self.frame.Surface()?.cast()?;
@@ -241,39 +279,9 @@ impl Picture {
         context: &ID3D11DeviceContext,
         to: &ID3D11Texture2D,
         at: POINT,
-        (corner, edge): (i32, i32),
+        cut: (i32, i32),
     ) -> Result<()> {
-        let from = self.texture()?;
-        let (w, h) = self.size;
-        let copy = |(x, y): (i32, i32), (left, top): (i32, i32), (across, down): (i32, i32)| {
-            let part = D3D11_BOX {
-                left: left as u32,
-                top: top as u32,
-                front: 0,
-                right: (left + across) as u32,
-                bottom: (top + down) as u32,
-                back: 1,
-            };
-            let (x, y) = ((at.x + x) as u32, (at.y + y) as u32);
-            unsafe { context.CopySubresourceRegion(to, 0, x, y, 0, &from, 0, Some(&part)) };
-        };
-        copy((0, 0), (0, 0), (w, h));
-        if w.min(h) < 4 * corner.max(edge) {
-            return Ok(());
-        }
-        if corner > 0 {
-            for (y, from) in [(0, edge), (h - corner, h - corner - edge)] {
-                copy((0, y), (corner, from), (corner, corner));
-                copy((w - corner, y), (w - 2 * corner, from), (corner, corner));
-            }
-        }
-        if edge > 0 {
-            let (across, down) = (w - 2 * corner, h - 2 * corner);
-            copy((corner, 0), (corner, edge), (across, edge));
-            copy((corner, h - edge), (corner, h - 2 * edge), (across, edge));
-            copy((0, corner), (edge, corner), (edge, down));
-            copy((w - edge, corner), (w - 2 * edge, corner), (edge, down));
-        }
+        copy(context, (&self.texture()?, self.size), (to, at), cut);
         Ok(())
     }
 

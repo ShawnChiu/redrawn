@@ -686,3 +686,74 @@ fn a_shader_is_told_how_active_a_window_is() {
     assert!(!go(true).iter().any(between));
     says_nothing(program);
 }
+
+/// Files work together: what draws a window on its way gets what comes out of the one that it goes through at any time.
+#[test]
+fn a_window_that_goes_through_a_shader_can_be_drawn_by_other_files() {
+    let _alone = alone();
+    // Red becomes blue, and only while the other file draws, a part of it is green.
+    let shader = ShaderFile::beside_config("shader", "return Picture[at.xy].bgra;");
+    let own = ShaderFile::beside_config(
+        "own",
+        "return Window(uv) + float4(0, 0.5, 0, 0) * Contents(uv).a;",
+    );
+    let own = format!(
+        "{{ style = '{}', time = {TIME}, curve = 'linear' }}",
+        own.name()
+    );
+    let all =
+        format!("open = {own}\nclose = {own}\nmove = {own}\ninactive_saturation = 1\nopacity = 1");
+    let always = format!("[look]\nshader = '{}'\n{all}", shader.name());
+    let focus = format!("[look]\nfocus = '{}'\n{all}", shader.name());
+    let without = format!("[look]\n{all}");
+    let there = (420, 230, PLACE.2, PLACE.3);
+    for (way, look, active, is_swapped) in [
+        (&[][..], &always, true, true),
+        (&["--no-glass"], &always, false, true),
+        (&[], &focus, false, true),
+        (&[], &focus, true, false),
+        // Only with what everybody may use.
+        (&["--no-147"], &without, true, false),
+        (&["--no-147", "--no-interop"], &always, true, true),
+    ] {
+        let config = Config::new(look);
+        let program = Program::with_motion(&[way, &["--config", config.path()]].concat());
+        let mut camera = Camera::on(&program);
+        program.expect_shown(true);
+        rest(&mut camera, LOOKED_AT);
+        println!("{way:?} {}", if is_swapped { "swapped" } else { "" });
+        let window = bare_window(RED, PLACE, FRAMED, NO_STYLE);
+        set_look(&window, true, active);
+        let (r, g, b) = RED;
+        let (r, g, b) = if is_swapped { (b, g, r) } else { (r, g, b) };
+        let is = |c: &Rgb, wanted: Rgb| {
+            let near = |a: u8, b: u8| a.abs_diff(b) <= 3;
+            near(c.0, wanted.0) && near(c.1, wanted.1) && near(c.2, wanted.2)
+        };
+        let go = |what: &str, film: Vec<(f32, Picture)>, ends: bool| {
+            let all = middles(&film);
+            println!("{what}: {all:?}");
+            let own = |c: &Rgb| is(c, (r, g + 127, b));
+            let begin = all.iter().position(own).expect("no file is used");
+            let many = all[begin..].iter().take_while(|c| own(c)).count();
+            assert!(is_all_of_it(many), "{many} frames");
+            // And then the window without that, or nothing.
+            let after = &all[begin + many..];
+            let wanted = |c: &Rgb| {
+                if ends {
+                    !own(c) && !is(c, (r, g, b))
+                } else {
+                    is(c, (r, g, b))
+                }
+            };
+            assert!(!after.is_empty() && after.iter().all(wanted), "{after:?}");
+        };
+        go("opens", camera.film(FILM + LOOKED_AT), false);
+        window.place(there);
+        go("moves", camera.film(FILM), false);
+        rest(&mut camera, LOOKED_AT);
+        drop(window);
+        go("closes", camera.film(FILM), true);
+        says_nothing(program);
+    }
+}

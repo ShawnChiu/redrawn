@@ -7,7 +7,8 @@
 //   at.xy     the place of the pixel, from the window's upper left corner, in pixels
 //   uv        the same from 0 to 1
 //   Old       the window as it was before. Old[at.xy] is the colour of exactly one pixel, and nothing beyond its size;
-//             Old.Sample(Smooth, uv) is that at any place, stretched to the size that the window is seen with
+//             Old.Sample(Smooth, uv) is that at any place, stretched to the size that the window is seen with. If the
+//             settings have a `shader` for the window, it is what has come out of that
 //   New       the same with its new contents. For as long as the program has not painted them, the old ones
 //   Progress  how far it is, from 0 to 1. It begins when the new contents are there, and follows the curve from the
 //             settings

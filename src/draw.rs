@@ -2,6 +2,7 @@
 use crate::act::{self, Acting, Doing, Scene, Suit, Worn};
 use crate::args::Args;
 use crate::capture::{Capture, EVERY_FRAME, Picture, Seen};
+use crate::contents::{Contents, Lent};
 use crate::desktop::{self, Window, overlap};
 use crate::dress::{Dress, Dresser, shade};
 use crate::events::CHANGED;
@@ -202,6 +203,8 @@ impl Drawn {
 struct Through {
     visual: IDCompositionVisual2,
     chain: IDXGISwapChain1,
+    /// The same for the files that draw the window.
+    lent: Option<Arc<Lent>>,
 }
 
 /// Only what is solid of it can be seen, and that is not seen while there is DWM's picture above it.
@@ -531,7 +534,7 @@ impl Painter {
                 glass: glass.map(Glass::new),
                 see_through: settings.see_through(),
                 closing: !args.no_motion,
-                shaders: Shaders::new(settings.shaders()),
+                shaders: Shaders::new(settings.shaders(), settings.has_files()),
                 wallpaper: None,
                 no_wallpaper: false,
                 shadows,
@@ -555,7 +558,7 @@ impl Painter {
     /// For settings that have changed. What is on the stage stays until the next `draw`.
     pub fn renew_looks(&mut self, settings: &Settings) {
         self.see_through = settings.see_through();
-        self.shaders.load(settings.shaders());
+        self.shaders.load(settings.shaders(), settings.has_files());
         self.resizers.load(settings.resizers());
         self.actors.load(settings.actors());
         self.shadows.forget();
@@ -674,7 +677,7 @@ impl Painter {
 
     fn behind(&self, progman: HWND, place: RECT, captured: Option<Output>) -> Result<Behind> {
         let (picture, visual) = match &captured {
-            Some(output) => (None, self.through(&output.chain)?.visual.cast()?),
+            Some(output) => (None, self.through(output.clone())?.visual.cast()?),
             None => {
                 let (picture, visual) = self.picture(progman, area(&place))?;
                 (Some(picture), visual)
@@ -766,6 +769,7 @@ impl Painter {
         windows.retain(|window| {
             let is_drawn = || self.drawn.iter().any(|d| same(&d.window, window));
             if !self.closing
+                || window.output != 0
                 || !is_new(window.hwnd)
                 || is_drawn()
                 || !self.can_act(window, Act::Open)
@@ -798,8 +802,7 @@ impl Painter {
         let Style::Own(file) = &change.style else {
             return false;
         };
-        let is_possible = window.output == 0 && self.create_visual.is_some();
-        let can = change.time() > 0.0 && window.moves && is_possible;
+        let can = change.time() > 0.0 && window.moves && self.way(window) != Way::Public;
         can && self.actors.tools(file).is_some() && !desktop::is_secret(window.hwnd)
     }
 
@@ -810,12 +813,16 @@ impl Painter {
             let drawn = all.find(|d| same(&d.window, window));
             let acts = drawn.is_some_and(|d| d.acting.is_some());
             let last = drawn.and_then(|d| d.below.as_ref()?.sheet.as_ref());
-            let has_last = acts || last.is_some();
+            let shaded = match drawn {
+                Some(drawn) => drawn.output.as_ref().and_then(|o| o.lent.as_ref()),
+                None => self.shaders.output(window).and_then(|o| o.lent.as_ref()),
+            };
+            let has_last = acts || last.is_some() || shaded.is_some();
             let coming = self.coming.iter().find(|(w, ..)| same(w, window));
             let capture = drawn.map_or(coming.map(|(_, c, _)| c), |d| d.capture.as_ref());
             let has_picture = has_last || capture.is_some_and(|c| c.newest().is_some());
             // Until it closes, there will be one. One that comes from beyond the screen can be drawn as soon as there is.
-            let will_have = has_last || !window.kept;
+            let will_have = has_last || !window.kept && window.output == 0;
             for (act, has_contents) in [
                 (Act::Open, has_picture),
                 (Act::Close, will_have),
@@ -987,12 +994,21 @@ impl Painter {
         let (mut own, mut border) = (None, drawn.border());
         let (content, seen) = if let Some(output) = &drawn.output {
             // For the new size there will be another one. Nothing more is drawn into this one then.
-            (output.chain.cast()?, Seen::of_size(size))
+            let last = contents(drawn).filter(|last| last.size() == size);
+            own = last.and_then(|last| self.own(drawn, &last, new));
+            let content = match &own {
+                Some(own) => {
+                    border = 0.0;
+                    own.surface.cast()?
+                }
+                None => output.chain.cast()?,
+            };
+            (content, Seen::of_size(size))
         } else {
             // If the newest one came after the jump, it has the new size, even if there are still the old contents in it.
             let newest = drawn.capture.as_ref().and_then(Capture::newest);
             if let Some(picture) = newest.filter(|p| p.size == size) {
-                own = self.own(drawn, &picture, new);
+                own = self.own(drawn, &Contents::Picture(picture.clone()), new);
                 let content = match &own {
                     Some(own) => own.surface.cast(),
                     None => {
@@ -1019,7 +1035,7 @@ impl Painter {
     }
 
     /// None if the user has no file for that, or if it is no good.
-    fn own(&self, drawn: &Drawn, last: &Picture, to: (i32, i32)) -> Option<Resizing> {
+    fn own(&self, drawn: &Drawn, last: &Contents, to: (i32, i32)) -> Option<Resizing> {
         let Style::Own(file) = &drawn.window.numbers().resize.style else {
             return None;
         };
@@ -1333,7 +1349,7 @@ impl Painter {
             && let Some(output) = self.shaders.output(window)
         {
             unsafe { shown.visual.SetContent(&output.chain)? };
-            shown.chain = output.chain.clone();
+            (shown.chain, shown.lent) = (output.chain.clone(), output.lent.clone());
         }
         if !window.kept && self.has_captures(drawn) != drawn.capture.is_some() {
             self.capture(drawn);
@@ -1344,15 +1360,19 @@ impl Painter {
         self.arrange(drawn, monitor)
     }
 
-    fn through(&self, output: &IDXGISwapChain1) -> Result<Through> {
+    fn through(&self, output: Output) -> Result<Through> {
+        let Output { chain, lent, .. } = output;
         unsafe {
             let visual = self.dcomp.CreateVisual()?;
-            visual.SetContent(output)?;
+            visual.SetContent(&chain)?;
             // After a glide the InteropCompositor has it off by a few millionths. With soft edges, that can cost the
             // last row.
             visual.SetBorderMode(DCOMPOSITION_BORDER_MODE_HARD)?;
-            let chain = output.clone();
-            Ok(Through { visual, chain })
+            Ok(Through {
+                visual,
+                chain,
+                lent,
+            })
         }
     }
 
@@ -1397,7 +1417,7 @@ impl Painter {
                 if way == Way::Shader
                     && let Some(from) = self.shaders.output(window)
                 {
-                    let made = self.through(&from.chain)?;
+                    let made = self.through(from.clone())?;
                     holds.AddVisual(&made.visual, true, None)?;
                     output = Some(made);
                 } else {
@@ -1480,6 +1500,7 @@ impl Painter {
         let (now, look) = (self.next_frame(), drawn.window.numbers());
         let shown = size(&drawn.window.frame);
         let mut is_painted = true;
+        let shaded = drawn.output.as_ref().and_then(|_| contents(drawn));
         if let Some(old) = &mut drawn.old {
             let newest = drawn.capture.as_ref().and_then(Capture::newest);
             let newest = newest.filter(|p| p.size == old.to);
@@ -1487,8 +1508,9 @@ impl Painter {
             let is_new = seen.is_some_and(|new| new.is_painted_since(&old.seen));
             old.wait(is_new, now, look);
             is_painted = now >= old.end(look);
-            if let (true, Some(own), Some(new)) = (is_painted, &mut old.own, &newest) {
-                own.take(new)?;
+            let new = shaded.or(newest.map(Contents::Picture));
+            if let (true, Some(own), Some(new)) = (is_painted, &mut old.own, &new) {
+                own.take(new);
             }
         }
         let opacity = drawn.old.as_ref().map(|old| old.opacity(now, look));
@@ -1735,13 +1757,13 @@ impl Painter {
         monitor: &RECT,
     ) -> Result<()> {
         let (window, screen) = (drawn.window, size(monitor));
-        let (frame, kind) = (cut_off(drawn), self.shadow(drawn));
-        if window.kept {
+        let (cut, kind) = (cut_off(drawn), self.shadow(drawn));
+        if window.kept && drawn.output.is_none() {
             if let Some(last) = drawn.below.as_mut().and_then(|b| b.sheet.take()) {
                 acting.hold(last);
             }
-        } else if let Some(newest) = drawn.capture.as_ref().and_then(Capture::newest) {
-            acting.take(&newest, frame)?;
+        } else if let Some(newest) = contents(drawn) {
+            acting.take(&newest, cut)?;
         }
         let glass = window.look.filter(|_| drawn.pane.is_some());
         let side = window.look.map_or(0, |state| {
@@ -1993,8 +2015,15 @@ fn begin_with_frame(visual: &IDCompositionVisual, window: &Window) -> Result<()>
 /// Is there anything for a file to draw?
 fn has_contents(drawn: &Drawn) -> bool {
     let has_last = drawn.below.as_ref().is_some_and(|b| b.sheet.is_some());
-    let newest = drawn.capture.as_ref().and_then(Capture::newest);
-    drawn.acting.is_some() || drawn.window.kept && has_last || newest.is_some()
+    drawn.acting.is_some() || drawn.window.kept && has_last || contents(drawn).is_some()
+}
+
+/// The newest that there is, for a file to draw with.
+fn contents(drawn: &Drawn) -> Option<Contents> {
+    match &drawn.output {
+        Some(output) => Some(Contents::Shaded(output.lent.clone()?)),
+        None => Some(Contents::Picture(drawn.capture.as_ref()?.newest()?)),
+    }
 }
 
 /// How much of each corner of its picture may be missing, because Windows cuts it round, and how much of each edge, because
@@ -2061,7 +2090,6 @@ fn cut_to_frame(content: &IDCompositionVisual, drawn: &Drawn) -> Result<()> {
     unsafe { content.SetClip2(&clip) }
 }
 
-/// Leaves a window as opaque as it is.
 /// Puts what a file has drawn in the place of a window.
 fn show(drawn: &mut Drawn, acting: Acting) -> Result<()> {
     unsafe {
@@ -2092,6 +2120,7 @@ fn unact(drawn: &mut Drawn) -> Result<()> {
     }
 }
 
+/// Leaves a window as opaque as it is.
 fn unglaze(drawn: &mut Drawn) -> Result<()> {
     if let Some(pane) = drawn.pane.take() {
         pane.remove(&drawn.outer)?;

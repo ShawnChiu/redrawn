@@ -3,6 +3,7 @@
 mod act;
 mod args;
 mod capture;
+mod contents;
 mod corner;
 mod curve;
 mod desktop;

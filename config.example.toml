@@ -66,9 +66,7 @@ move = "glide"                      # to another place
 resize = "crop"
 focus = "fade"                      # losing its colour when another one is active, and getting it back
 
-# An HLSL file that windows go through at any time, such as "warm.hlsl" beside this file. While they do, also through one
-# for the focus, no other file draws them: they open, close, move and change their size as if there were none.
-shader = ""
+shader = ""                         # an HLSL file that windows go through at any time, such as "warm.hlsl" beside this file
 plain = false                       # true for windows as Windows draws them, with nothing of all this
 
 # For single programs, by the name of their file. Each can have all of the settings above; what it does not mention is

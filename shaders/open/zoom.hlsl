@@ -8,7 +8,8 @@
 //   uv            the same as seen from the window: 0 to 1 is inside, and less or more is beside it
 //   Window(uv)    the colour of the window there, with all that the stage puts around it: the corners, the border and the
 //                 shadow, which reaches beyond 0 to 1. Any other place than uv can be asked for
-//   Contents(uv)  the same without all that: only what the program has painted, up to square corners
+//   Contents(uv)  the same without all that: only what the program has painted, up to square corners. If the settings have
+//                 a `shader` for the window, both are what has come out of that
 //   Progress      how far the window is open, from 0 to 1 when it opens and from 1 to 0 when it closes. It follows the curve
 //                 from the settings, and some curves go beyond 1
 //   Closing       1 when it closes, otherwise 0

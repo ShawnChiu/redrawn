@@ -1,5 +1,6 @@
 //! An HLSL file of the user's, through which the picture of a window goes before it is shown.
 use crate::capture::{Capture, EVERY_FRAME, Picture};
+use crate::contents::Lent;
 use crate::desktop::{self, Window};
 use crate::events::{CHANGED, Signal};
 use crate::look::Act;
@@ -59,6 +60,8 @@ struct Shared {
     new: Mutex<Vec<Weak<Shaded>>>,
     /// The windows are to be drawn as without it.
     broken: AtomicBool,
+    /// Somebody else draws with what comes out.
+    lends: AtomicBool,
     over: AtomicBool,
 }
 
@@ -92,6 +95,8 @@ pub struct Output {
     pub size: (i32, i32),
     /// Never the same for two of them, and never 0.
     pub number: u32,
+    /// What is seen in it, if somebody draws with that.
+    pub lent: Option<Arc<Lent>>,
 }
 
 /// All files, and the windows on the desktop that go through one.
@@ -104,6 +109,7 @@ pub struct Shaders {
     windows: HashMap<(isize, u32), Shown>,
     /// Those that went through one until now.
     left: Vec<Arc<Shaded>>,
+    lends: bool,
 }
 
 struct Shown {
@@ -122,20 +128,22 @@ struct Shown {
 }
 
 impl Shaders {
-    pub fn new(files: impl Iterator<Item = &'static Path>) -> Self {
+    /// See `load`.
+    pub fn new(files: impl Iterator<Item = &'static Path>, lends: bool) -> Self {
         let mut new = Self {
             all: vec![],
             plain: None,
             wallpaper: None,
             windows: HashMap::new(),
             left: vec![],
+            lends,
         };
-        new.load(files);
+        new.load(files, lends);
         new
     }
 
-    /// Loads those of `files` that are new, and lets go of all others.
-    pub fn load(&mut self, files: impl Iterator<Item = &'static Path>) {
+    /// Loads those of `files` that are new, and lets go of all others. If it `lends`, others can draw with what comes out.
+    pub fn load(&mut self, files: impl Iterator<Item = &'static Path>, lends: bool) {
         let mut before = std::mem::take(&mut self.all);
         for file in files {
             if self.all.iter().any(|(f, _)| *f == file) {
@@ -146,6 +154,10 @@ impl Shaders {
                 Some(at) => before.swap_remove(at),
                 None => (file, Shader::new(Some(file.into()))),
             });
+        }
+        self.lends = lends;
+        for shader in self.all.iter().map(|(_, s)| s).chain(&self.plain) {
+            shader.lend(lends);
         }
     }
 
@@ -166,7 +178,7 @@ impl Shaders {
         if !every {
             (self.plain, self.wallpaper) = (None, None);
         } else if self.plain.is_none() {
-            self.plain = Some(Shader::new(None));
+            self.plain.insert(Shader::new(None)).lend(self.lends);
         }
         if self.all.is_empty() && !every {
             self.windows.clear();
@@ -324,6 +336,7 @@ impl Shader {
             wake: Signal::new(true),
             new: Mutex::default(),
             broken: AtomicBool::new(false),
+            lends: AtomicBool::new(false),
             over: AtomicBool::new(false),
         });
         let worker = Worker {
@@ -334,6 +347,10 @@ impl Shader {
         };
         std::thread::spawn(move || worker.run());
         Self(shared)
+    }
+
+    fn lend(&self, lends: bool) {
+        self.0.lends.store(lends, SeqCst);
     }
 
     pub fn window(&self, hwnd: HWND, values: Values) -> Arc<Shaded> {
@@ -434,6 +451,8 @@ struct Canvas {
     picture: ID3D11Texture2D,
     from: Option<ID3D11ShaderResourceView>,
     to: Option<ID3D11RenderTargetView>,
+    /// That is the same.
+    back: ID3D11Texture2D,
 }
 
 impl Worker {
@@ -610,8 +629,9 @@ impl Job {
         if is_out || !again && self.drawn.as_ref() == Some(&now) {
             return Ok(());
         }
-        let is_same_size = |c: &Canvas| c.output.size == size;
-        if self.canvas.as_ref().is_some_and(is_same_size)
+        let lends = shared.lends.load(SeqCst);
+        let is_same = |c: &Canvas| c.output.size == size && c.output.lent.is_some() == lends;
+        if self.canvas.as_ref().is_some_and(is_same)
             && let Some(canvas) = &self.canvas
         {
             // One that has jumped to a larger size may have its new contents already. Until it is drawn in that size,
@@ -620,7 +640,7 @@ impl Job {
                 gpu.draw(canvas, &now.0, now.1)?;
             }
         } else {
-            let canvas = self.canvas.insert(Canvas::new(&gpu.device, size)?);
+            let canvas = self.canvas.insert(Canvas::new(&gpu.device, size, lends)?);
             gpu.draw(canvas, &now.0, now.1)?;
             window.put(Some(canvas.output.clone()));
         }
@@ -695,6 +715,9 @@ impl Gpu {
             context.PSSetShader(&self.shader, None);
             context.PSSetShaderResources(0, Some(std::slice::from_ref(&canvas.from)));
             context.Draw(3, 0);
+            if let Some(lent) = &canvas.output.lent {
+                lent.put(context, &canvas.back)?;
+            }
             canvas.output.chain.Present(0, DXGI_PRESENT(0)).ok()
         }
     }
@@ -789,7 +812,7 @@ fn fill(context: &ID3D11DeviceContext, buffer: &Option<ID3D11Buffer>, numbers: &
 }
 
 impl Canvas {
-    fn new(device: &ID3D11Device, size: (i32, i32)) -> Result<Self> {
+    fn new(device: &ID3D11Device, size: (i32, i32), lends: bool) -> Result<Self> {
         static LAST: AtomicU32 = AtomicU32::new(0);
         let (w, h) = (size.0 as u32, size.1 as u32);
         let one = DXGI_SAMPLE_DESC {
@@ -829,15 +852,18 @@ impl Canvas {
             let picture = picture.ok_or(Error::empty())?;
             device.CreateShaderResourceView(&picture, None, Some(&mut from))?;
             let number = LAST.fetch_add(1, SeqCst) + 1;
+            let lent = lends.then(|| Lent::new(device, &back)).transpose()?;
             Ok(Self {
                 output: Output {
                     chain,
                     size,
                     number,
+                    lent: lent.map(Arc::new),
                 },
                 picture,
                 from,
                 to,
+                back,
             })
         }
     }

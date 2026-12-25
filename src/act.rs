@@ -1,6 +1,6 @@
 //! An HLSL file of the user's that draws a whole window, with its corners, its border and its shadow and anywhere on the
 //! screen, while it opens, closes or goes to another place.
-use crate::capture::Picture;
+use crate::contents::Contents;
 use crate::files::{Sheet, Sort, Tools, surface};
 use crate::look::{Act, State};
 use crate::overlay::size;
@@ -8,7 +8,7 @@ use crate::shadow;
 use std::sync::Arc;
 use std::time::Instant;
 use windows::UI::Composition::CompositionDrawingSurface;
-use windows::Win32::Foundation::{E_FAIL, POINT, RECT};
+use windows::Win32::Foundation::{E_FAIL, RECT};
 use windows::Win32::Graphics::Direct3D11::ID3D11Device;
 use windows::Win32::Graphics::DirectComposition::*;
 use windows::core::{Error, Interface, Result};
@@ -260,19 +260,22 @@ impl Acting {
         }
     }
 
-    /// Takes over newer contents. For `frame`, see `Picture::copy`.
-    pub fn take(&mut self, new: &Picture, frame: (i32, i32)) -> Result<()> {
-        if self.bare.as_ref().is_some_and(|b| b.1 == Some(new.at)) {
+    /// Takes over newer contents. If they cannot be had right now, older ones will do. For `cut`, see `Picture::copy`.
+    pub fn take(&mut self, new: &Contents, cut: (i32, i32)) -> Result<()> {
+        let (size, at) = (new.size(), Some(new.at()));
+        if self.bare.as_ref().is_some_and(|b| b.1 == at) {
             return Ok(());
         }
         let known = self.bare.as_ref().map(|(sheet, _)| sheet);
-        let sheet = match known.filter(|sheet| sheet.size == new.size) {
+        let sheet = match known.filter(|sheet| sheet.size == size) {
             Some(sheet) => sheet.clone(),
-            None => Sheet::new(&self.tools.device, new.size)?,
+            None => Sheet::new(&self.tools.device, size)?,
         };
-        new.copy(&self.tools.context, &sheet.texture, POINT::default(), frame)?;
-        self.bare = Some((sheet, Some(new.at)));
-        Ok(())
+        let done = new.copy(&self.tools.context, &sheet, cut);
+        if done.is_ok() {
+            self.bare = Some((sheet, at));
+        }
+        done.or(self.bare.as_ref().map(|_| ()).ok_or(E_FAIL.into()))
     }
 
     /// Does it wear something else than that?

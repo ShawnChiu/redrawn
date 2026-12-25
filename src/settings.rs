@@ -150,8 +150,7 @@ impl Settings {
         self.all().flat_map(|look| look.shaders()).flatten()
     }
 
-    /// The files that draw windows whose size changes.
-    /// Those that draw windows while they open, close, or go to another place.
+    /// The files that draw windows while they open, close, or go to another place.
     pub fn actors(&self) -> impl Iterator<Item = &'static Path> {
         let of = |look: &'static Look| [&look.open, &look.close, &look.shift];
         self.all().flat_map(of).filter_map(|c| match &c.style {
@@ -160,11 +159,17 @@ impl Settings {
         })
     }
 
+    /// Those that draw windows whose size changes.
     pub fn resizers(&self) -> impl Iterator<Item = &'static Path> {
         self.all().filter_map(|look| match &look.resize.style {
             Style::Own(file) => Some(file.as_path()),
             _ => None,
         })
+    }
+
+    /// Is there one of both sorts? They also draw with what has come out of `shaders`.
+    pub fn has_files(&self) -> bool {
+        self.actors().chain(self.resizers()).next().is_some()
     }
 }
 

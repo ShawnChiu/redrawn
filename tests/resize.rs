@@ -91,8 +91,7 @@ fn contents_keep_their_size_in_one_frame_after_the_other() {
             assert!(lines_are_there(last, to.2) && last.at(INSIDE.0, INSIDE.1) == color);
         }
         drop(window);
-        program.quit();
-        assert_eq!(program.finish().1.lines().count(), 1, "it complains");
+        says_nothing(program);
     }
 }
 
@@ -181,8 +180,7 @@ fn a_window_takes_its_contents_along_beyond_its_size_in_one_frame_after_the_othe
                 }
             }
         }
-        program.quit();
-        assert_eq!(program.finish().1.lines().count(), 1, "it complains");
+        says_nothing(program);
     }
 }
 
@@ -330,6 +328,43 @@ fn a_file_draws_a_window_on_its_way_in_one_frame_after_the_other() {
     }
 }
 
+/// It draws with what has come out of the shader that the window goes through.
+#[test]
+fn a_file_draws_a_window_with_a_shader_in_one_frame_after_the_other() {
+    let _alone = alone();
+    let shader = ShaderFile::beside_config("shader", "return Picture[at.xy].bgra;");
+    let file = ShaderFile::beside_config(
+        "own",
+        "return lerp(Old[int2(at.xy) % OldSize], New[at.xy], Progress) + float4(0, 0.5, 0, 0);",
+    );
+    let config = Config::new(&format!("[look]\nresize = '{}'", file.name()));
+    for way in [&["--no-glass"][..], &["--no-glass", "--no-147"]] {
+        let own = ["--config", config.path(), "--shader", shader.path()];
+        let program = Program::with_motion(&[way, &own].concat());
+        let mut camera = Camera::on(&program);
+        let window = window(&mut camera, RED, SMALL);
+        window.place(LARGE);
+        recolour(&window, BLUE);
+        let film = camera.film(ON_THE_WAY);
+        let colors: Vec<Rgb> = film.iter().map(|(_, p)| p.at(INSIDE.0, INSIDE.1)).collect();
+        println!("{way:?} {colors:?}");
+        let near = |(r, g, b): Rgb, (wanted, more): (Rgb, u8)| {
+            // Red and blue have changed places.
+            let far = [(r, wanted.2), (g, wanted.1 + more), (b, wanted.0)];
+            far.iter().all(|(a, b)| a.abs_diff(*b) <= 2)
+        };
+        let is_own = |c: &Rgb| c.1 >= RED.1.min(BLUE.1) + 120;
+        let begin = colors.iter().position(is_own).expect("no file is used");
+        let many = colors[begin..].iter().take_while(|c| is_own(c)).count();
+        assert!(begin <= 1 && at_60_hz(many) >= 8.0);
+        assert!(near(colors[begin], (RED, 127)));
+        assert!(near(colors[begin + many - 1], (BLUE, 127)));
+        let after = &colors[begin + many..];
+        assert!(!after.is_empty() && after.iter().all(|c| near(*c, (BLUE, 0))));
+        says_nothing(program);
+    }
+}
+
 #[test]
 fn without_a_good_file_contents_keep_their_size() {
     let _alone = alone();
@@ -400,6 +435,5 @@ fn a_window_can_change_again_while_a_file_draws_it() {
         camera.expect(&[]);
         drop(window);
     }
-    program.quit();
-    assert_eq!(program.finish().1.lines().count(), 1, "it complains");
+    says_nothing(program);
 }
