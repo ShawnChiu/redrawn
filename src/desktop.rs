@@ -22,7 +22,7 @@ pub struct Window {
     pub rect: RECT,
     /// The part of it that looks like the window.
     pub frame: RECT,
-    /// Of the real frame. The picture is stretched from this to `frame`.
+    /// Of the real frame, and so of its picture.
     pub size: (i32, i32),
     pub alpha: u8,
     /// The shadow that is ours to draw. None leaves DWM's picture of the window as it is.
@@ -37,6 +37,8 @@ pub struct Window {
     pub output: u32,
     /// Gone from the desktop. Only a picture that was kept of it is still to be seen, closing.
     pub kept: bool,
+    /// Opens or closes, so that all of it is seen smaller. If not, its size changes where `frame` has another one.
+    pub zooms: bool,
 }
 
 /// The primary monitor.
@@ -260,6 +262,7 @@ fn visible(
         state,
         output: 0,
         kept: false,
+        zooms: false,
     })
 }
 

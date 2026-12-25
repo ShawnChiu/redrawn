@@ -316,13 +316,46 @@ pub fn dark(c: Rgb) -> Rgb {
     (c.0 / 2, c.1 / 2, c.2 / 2)
 }
 
+/// How far the lines of a window that has some are from each other. The first ones are at its upper left corner.
+pub const LINES: i32 = 40;
+
+/// Has other contents from now on.
+pub fn recolour(window: &TestWindow, color: Rgb) {
+    repaint(window, color, 0);
+}
+
+/// It does not paint any more, whatever happens to it, until it gets another colour. What is in it stays.
+pub fn stop_painting(window: &TestWindow) {
+    repaint(window, (0, 0, 0), BUSY);
+}
+
+/// The same with lines, two pixels wide and a little darker. They count as that colour for `place_of`.
+pub fn draw_lines(window: &TestWindow, color: Rgb) {
+    repaint(window, color, 1);
+}
+
+const BUSY: u8 = 2;
+
+fn repaint(window: &TestWindow, (r, g, b): Rgb, lines: u8) {
+    unsafe {
+        let contents = u32::from_le_bytes([r, g, b, lines]) as isize;
+        SetWindowLongPtrW(window.hwnd, GWLP_USERDATA, contents);
+        let _ = InvalidateRect(Some(window.hwnd), None, false);
+    }
+}
+
 extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     unsafe {
         if message != WM_PAINT {
             return DefWindowProcW(hwnd, message, w, l);
         }
         let color = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as u32;
-        let [r, g, b, _] = color.to_le_bytes();
+        let [r, g, b, lines] = color.to_le_bytes();
+        if lines == BUSY {
+            let _ = ValidateRect(Some(hwnd), None);
+            return LRESULT(0);
+        }
+        let color = u32::from_le_bytes([r, g, b, 0]);
         let outline = dark((r, g, b));
         let outline = u32::from_le_bytes([outline.0, outline.1, outline.2, 0]);
         let mut paint = PAINTSTRUCT::default();
@@ -334,6 +367,26 @@ extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -
             FillRect(dc, &area, brush);
             let _ = DeleteObject(brush.into());
             let _ = InflateRect(&mut area, -1, -1);
+        }
+        if lines != 0 {
+            let [r, g, b] = [r, g, b].map(|c| c.saturating_sub(30));
+            let brush = CreateSolidBrush(COLORREF(u32::from_le_bytes([r, g, b, 0])));
+            for at in (LINES..area.right.max(area.bottom)).step_by(LINES as usize) {
+                let upright = RECT {
+                    left: at,
+                    right: (at + 2).min(area.right),
+                    ..area
+                };
+                let level = RECT {
+                    top: at,
+                    bottom: (at + 2).min(area.bottom),
+                    ..area
+                };
+                for line in [upright, level] {
+                    FillRect(dc, &line, brush);
+                }
+            }
+            let _ = DeleteObject(brush.into());
         }
         let _ = EndPaint(hwnd, &paint);
         LRESULT(0)
@@ -593,6 +646,11 @@ pub fn is_seen(hwnd: HWND) -> bool {
         && (!is_cloaked(hwnd) || pid_of(hwnd) == std::process::id())
 }
 
+/// How many frames of a screen with 60 Hz take as long as these.
+pub fn at_60_hz(frames: usize) -> f32 {
+    frames as f32 * 60.0 / refresh_rate() as f32
+}
+
 pub fn refresh_rate() -> i32 {
     unsafe {
         let screen = GetDC(None);
@@ -791,6 +849,25 @@ impl Camera {
                 let at = (self.time - first).as_secs_f32();
                 film.push((at, self.last.clone().unwrap()));
             }
+            pump(Duration::from_millis(1));
+        }
+        film
+    }
+
+    /// The same, and tells `change` all the while how long it has done so.
+    pub fn film_while(
+        &mut self,
+        time: Duration,
+        mut change: impl FnMut(Duration),
+    ) -> Vec<(f32, Picture)> {
+        self.look();
+        let (start, first) = (Instant::now(), self.time);
+        let mut film = vec![];
+        while start.elapsed() < time {
+            while let Some(seen) = self.next().cloned() {
+                film.push(((self.time - first).as_secs_f32(), seen));
+            }
+            change(start.elapsed());
             pump(Duration::from_millis(1));
         }
         film

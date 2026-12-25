@@ -15,6 +15,15 @@ pub enum Corner {
     Drawn(Vec<[f32; 2]>),
 }
 
+/// What becomes of the contents of a window while its size changes.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Resize {
+    /// They keep their own size, and the sides of the window go over them.
+    Crop,
+    /// They are stretched along with the window.
+    Stretch,
+}
+
 /// Lengths are in DIPs.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Look {
@@ -41,6 +50,7 @@ pub struct Look {
     pub animation: f32,
     /// Whether a window that changes its size shows its old contents until it has kept its size for a while.
     pub snapshot: bool,
+    pub resize: Resize,
     /// How much of its size a window has when it begins to open.
     pub opening: f32,
     /// The two inner points of the Bezier curve that all changes follow.
@@ -107,6 +117,7 @@ pub static LOOK: Look = Look {
     inactive_saturation: 0.5,
     animation: 0.25,
     snapshot: true,
+    resize: Resize::Crop,
     opening: 0.944272,
     curve: [0.17, 0.0, 0.11, 1.0],
     dark_opacity: 0.92,

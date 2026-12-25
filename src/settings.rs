@@ -2,7 +2,7 @@
 use crate::args::Args;
 use crate::complain;
 use crate::desktop;
-use crate::look::{Color, Corner, LOOK, Look};
+use crate::look::{Color, Corner, LOOK, Look, Resize};
 use crate::path;
 use std::borrow::Cow;
 use std::cell::RefCell;
@@ -302,6 +302,7 @@ fn set(look: &mut Look, folder: &Path, key: &Key, value: &Value) -> Result<(), W
         "blur_saturation" => number(value, 0.0, 2.0).map(|v| look.blur_saturation = v),
         "inactive_saturation" => number(value, 0.0, 1.0).map(|v| look.inactive_saturation = v),
         "animation" => number(value, 0.0, 10.0).map(|v| look.animation = v),
+        "resize" => resize(value).map(|v| look.resize = v),
         "snapshot" => switch(value).map(|v| look.snapshot = v),
         "opening" => number(value, 0.0, 1.0).map(|v| look.opening = v),
         "curve" => curve(value).map(|v| look.curve = v),
@@ -356,6 +357,14 @@ fn corner(value: &Value) -> Result<Corner, String> {
     };
     let wanted = r#""round", "squircle", "square", "bevel", "scoop", "notch", a number from 0 to 20 or a path"#;
     found.map(Corner::Power).ok_or(wanted.into())
+}
+
+fn resize(value: &Value) -> Result<Resize, String> {
+    match value.get_ref().as_str() {
+        Some("crop") => Ok(Resize::Crop),
+        Some("stretch") => Ok(Resize::Stretch),
+        _ => Err(r#""crop" or "stretch""#.into()),
+    }
 }
 
 fn switch(value: &Value) -> Result<bool, String> {
@@ -424,6 +433,7 @@ mod tests {
         blur_saturation = 1.5
         inactive_saturation = 1.0
         animation = 0
+        resize = "stretch"
         snapshot = false
         opening = 0.5
         curve = [0, 0.25, 0.5, 1]
@@ -461,6 +471,7 @@ mod tests {
             blur_saturation: 1.5,
             inactive_saturation: 1.0,
             animation: 0.0,
+            resize: Resize::Stretch,
             snapshot: false,
             opening: 0.5,
             curve: [0.0, 0.25, 0.5, 1.0],
@@ -499,6 +510,14 @@ mod tests {
             notch,
             Corner::Drawn(vec![[0.0, 1.0], [1.0, 1.0], [1.0, 0.0]])
         );
+    }
+
+    #[test]
+    fn a_change_of_the_size_has_a_name() {
+        for (text, wanted) in [("crop", Resize::Crop), ("stretch", Resize::Stretch)] {
+            let look = for_all(&format!("[look]\nresize = '{text}'"));
+            assert_eq!(look.resize, wanted);
+        }
     }
 
     /// It has every setting with its built-in value, but for those that differ for dark and light windows, which are
@@ -692,6 +711,14 @@ mod tests {
             (
                 "[look]\nshader = true",
                 "2: shader has to be a file, such as \"warm.hlsl\", or \"\" for none",
+            ),
+            (
+                "[look]\nresize = 'Crop'",
+                "2: resize has to be \"crop\" or \"stretch\"",
+            ),
+            (
+                "[look]\nresize = true",
+                "2: resize has to be \"crop\" or \"stretch\"",
             ),
             (
                 r#"shader = "c:\shaders\warm.hlsl""#,

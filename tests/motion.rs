@@ -10,7 +10,7 @@ use support::*;
 use windows::Win32::Foundation::{RECT, TRUE};
 use windows::Win32::Graphics::DirectComposition::DCompositionWaitForCompositorClock;
 use windows::Win32::Graphics::Dwm::*;
-use windows::Win32::Graphics::Gdi::{InvalidateRect, UpdateWindow};
+use windows::Win32::Graphics::Gdi::UpdateWindow;
 use windows::Win32::UI::Accessibility::NotifyWinEvent;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -62,24 +62,10 @@ fn settle_as(camera: &mut Camera, color: Rgb, at: Place) {
     pump(REST);
 }
 
-/// How many frames of a screen with 60 Hz take as long as these.
-fn at_60_hz(frames: usize) -> f32 {
-    frames as f32 * 60.0 / refresh_rate() as f32
-}
-
 /// Repaints at once.
 fn jump(window: &TestWindow, to: Place) {
     window.place(to);
     let _ = unsafe { UpdateWindow(window.hwnd) };
-}
-
-/// Has other contents from now on.
-fn recolour(window: &TestWindow, (r, g, b): Rgb) {
-    unsafe {
-        let color = u32::from_le_bytes([r, g, b, 0]) as isize;
-        SetWindowLongPtrW(window.hwnd, GWLP_USERDATA, color);
-        let _ = InvalidateRect(Some(window.hwnd), None, false);
-    }
 }
 
 /// Another window that never rests, so that the program is always waiting for a frame.
@@ -1131,15 +1117,21 @@ fn old_contents_give_way_to_new_ones_in_one_frame_after_the_other() {
             let covered = red.iter().take_while(|r| **r > 0.99).count();
             assert!(at_60_hz(covered) >= 3.0);
             for (_, seen) in &film[..covered] {
-                let mut above_the_other = seen.pixels[..1000 * seen.width].iter();
+                let mut above_the_other = seen.pixels[..1000 * seen.width].iter().enumerate();
                 let is_old = |p: &[u8; 4]| {
                     let (more, less) = if swapped { (p[0], p[2]) } else { (p[2], p[0]) };
                     less <= more.saturating_add(2)
                 };
-                if let Some(at) = above_the_other.position(|p| !is_old(p)) {
+                // Where there were no old ones, the new ones are seen at once.
+                let (left, top, w, h) = if to == large { small } else { large };
+                let (right, bottom) = (left + w - border_width(), top + h - border_width());
+                let is_there = |at: usize| {
+                    let (x, y) = ((at % seen.width) as i32, (at / seen.width) as i32);
+                    x < right && y < bottom
+                };
+                if let Some((at, p)) = above_the_other.find(|(at, p)| is_there(*at) && !is_old(p)) {
                     save(seen);
-                    let (x, y) = (at % seen.width, at / seen.width);
-                    panic!("{:?} at {x},{y}", seen.pixels[at]);
+                    panic!("{p:?} at {},{}", at % seen.width, at / seen.width);
                 }
             }
             assert!(red.is_sorted_by(|a, b| a + 0.01 >= *b));
@@ -1277,25 +1269,6 @@ fn an_empty_window_does_not_cover_its_contents() {
     }
 }
 
-/// Films like the camera, and tells `change` all the while how long it has done so.
-fn film_while(
-    camera: &mut Camera,
-    time: Duration,
-    mut change: impl FnMut(Duration),
-) -> Vec<(f32, Picture)> {
-    camera.look();
-    let (start, first) = (Instant::now(), camera.time);
-    let mut film = vec![];
-    while start.elapsed() < time {
-        while let Some(seen) = camera.next().cloned() {
-            film.push(((camera.time - first).as_secs_f32(), seen));
-        }
-        change(start.elapsed());
-        pump(Duration::from_millis(1));
-    }
-    film
-}
-
 /// A window at rest with red contents, of which there is a picture.
 fn red_again(camera: &mut Camera, window: &TestWindow) {
     recolour(window, RED);
@@ -1345,7 +1318,7 @@ fn an_empty_window_is_not_seen_while_its_size_changes_in_one_frame() {
         for (from, to) in [(900, 1300), (1300, 900)] {
             red_again(&mut camera, &window);
             let (mut step, mut painted) = (0, false);
-            let film = film_while(&mut camera, Duration::from_millis(800), |now| {
+            let film = camera.film_while(Duration::from_millis(800), |now| {
                 let next = (now.as_millis() as i32 / 17 + 1).min(12);
                 if next > step {
                     let left = (1.0 - next as f32 / 12.0).powi(3);
@@ -1376,7 +1349,7 @@ fn an_empty_window_is_not_seen_while_its_size_changes_in_one_frame() {
 /// so many milliseconds.
 fn old_ones(camera: &mut Camera, window: &TestWindow, every: u128) -> (f32, f32) {
     let mut step = 0;
-    let film = film_while(camera, Duration::from_millis(1200), |now| {
+    let film = camera.film_while(Duration::from_millis(1200), |now| {
         let next = now.as_millis() / every + 1;
         if next > step {
             window.place((300, 200, 700 + next as i32 % 10 * 40, 600));
@@ -1417,7 +1390,9 @@ fn a_window_that_never_rests_is_seen_after_half_a_second_in_one_frame() {
             red_again(&mut camera, &window);
             println!("{way:?}");
             let (all, some) = old_ones(&mut camera, &window, every);
-            assert!((0.42..0.55).contains(&all) && some < 0.72);
+            // It takes some frames until anything is seen.
+            let late = 4.0 / refresh_rate() as f32;
+            assert!((0.42..0.5 + late).contains(&all) && some < 0.7 + late);
         }
     }
 }

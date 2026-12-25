@@ -1,11 +1,11 @@
 //! Draws windows into the stage with DWM's live pictures of them.
 use crate::args::Args;
-use crate::capture::{Capture, Picture};
+use crate::capture::{Capture, EVERY_FRAME, Picture, Seen};
 use crate::desktop::{self, Window, overlap};
 use crate::dress::{Dress, Dresser};
 use crate::events::CHANGED;
 use crate::glass::{Glass, Pane};
-use crate::look::Look;
+use crate::look::{Look, Resize};
 use crate::overlay::size;
 use crate::settings::Settings;
 use crate::shader::{Output, Shaded, Shaders};
@@ -44,11 +44,17 @@ const MARK_WIDTH: i32 = 3;
 const PICTURES: Duration = Duration::from_millis(250);
 /// How long something may shine through a window that was opaque until it is believed. The window may be about to go.
 const SHINING: Duration = Duration::from_millis(100);
-/// How much of a glide the old contents of a window stay as they are after its size has changed, for those that need
-/// some time to paint.
-const HOLD: f32 = 0.4;
+/// How long the old contents of a window stay as they are after its size has changed, in seconds. Somebody who animates that
+/// has changed it again by then, and most programs have begun to paint.
+const HOLD: f64 = 0.024;
+/// How long they fade at least, as a part of the animation. Usually they are gone together with that.
+const FADE: f64 = 0.4;
+/// For which part of it they wait for the program to paint new ones if one cannot tell when it has.
+const PATIENCE: f64 = 0.4;
 /// How long they stay at most, in seconds, or a window that changes its size all the time would never be seen.
 const LONGEST: f64 = 0.5;
+/// How far from each corner Windows begins to cut a window round, in DIPs.
+const ROUND: f32 = 8.0;
 /// How long one of DWM's pictures lasts after it was taken off the stage. It is still seen until that is committed and
 /// the next frame begins, and would be empty.
 const LEAVING: Duration = Duration::from_millis(500);
@@ -110,10 +116,10 @@ pub struct Drawn {
     /// The picture in it. One of our own around DWM's, to be stretched. None with a public thumbnail, which lies above
     /// everything that is a visual.
     content: Option<IDCompositionVisual>,
+    /// Around that which is live in it, to be cut.
+    live: Option<IDCompositionVisual>,
     /// What is in that instead of DWM's picture, for a window with a shader.
-    output: Option<IDCompositionVisual2>,
-    /// It has jumped to another size, for which there is no output yet.
-    jumped: bool,
+    output: Option<Through>,
     /// The look of a program window. Holds the picture then.
     pub dress: Option<Dress>,
     pane: Option<Pane>,
@@ -148,23 +154,62 @@ impl Drawn {
             _ => Way::Dwm,
         }
     }
+
+    /// How wide the border around its picture is, in which DWM's own line is hidden.
+    fn border(&self) -> f32 {
+        let state = self.window.look.filter(|_| self.dress.is_some());
+        state.map_or(0.0, |state| state.border())
+    }
+
+    /// Whether its contents keep their size on the way to another one.
+    fn crops(&self) -> bool {
+        let Window { kept, zooms, .. } = self.window;
+        !kept && !zooms && self.window.numbers().resize != Resize::Stretch
+    }
+
+    /// The same in one direction, of which so much is shown and so much is real. Without old contents, nothing would be left
+    /// where there are no new ones.
+    fn keeps(&self, shown: i32, real: i32) -> bool {
+        self.crops() && (shown <= real || self.old.is_some())
+    }
+}
+
+/// What came out of a shader.
+struct Through {
+    visual: IDCompositionVisual2,
+    chain: IDXGISwapChain1,
 }
 
 /// Only what is solid of it can be seen, and that is not seen while there is DWM's picture above it.
 struct Below {
     visual: IDCompositionVisual3,
-    size: (i32, i32),
-    solid: RECT,
+    surface: IDCompositionSurface,
+    seen: Seen,
     opaque: bool,
     at: Instant,
 }
 
 struct Old {
-    visual: IDCompositionVisual3,
-    size: (i32, i32),
+    /// What lies over the live picture and what lies below it, from the upper left corner of the frame on.
+    over: IDCompositionVisual2,
+    below: IDCompositionVisual2,
+    /// What is in each piece of them.
+    content: IUnknown,
+    pieces: Vec<(Part, IDCompositionVisual3)>,
+    seen: Seen,
+    /// Where nothing shines through.
+    solid: Option<D2D_RECT_F>,
+    /// How wide the edges are that may not be seen in the middle of the window, for they were below the border.
+    border: f32,
     begin: f64,
     /// When the window got another size since then.
     resized: f64,
+    /// How much of them was seen when they were last held.
+    most: f32,
+    /// When there were new contents for that.
+    painted: Option<f64>,
+    /// The size that it has got.
+    to: (i32, i32),
     /// Was that never more than a nudge? Then it takes less time.
     nudged: bool,
     /// If not, it goes all at once after `LATE`.
@@ -172,14 +217,160 @@ struct Old {
 }
 
 impl Old {
-    /// When it begins to fade.
-    fn end(&self, look: &Look) -> f64 {
-        let hold = HOLD * look.animation * self.pace();
-        (self.resized + hold as f64).min(self.begin + LONGEST)
+    fn opacity(&self, now: f64, look: &Look) -> f32 {
+        if !self.fades {
+            let time = (now - self.begin) as f32;
+            return if time < LATE { 1.0 } else { 0.0 };
+        }
+        let (begin, time) = (self.end(look), self.time(look));
+        let end = (self.resized + time).max(begin + FADE * time);
+        let part = (now - begin) / (end - begin);
+        self.most * (1.0 - look.done(part.max(0.0) as f32 * look.animation))
     }
 
-    fn pace(&self) -> f32 {
-        if self.nudged { 0.4 } else { 1.0 }
+    /// When they begin to fade.
+    fn end(&self, look: &Look) -> f64 {
+        self.painted.unwrap_or(self.latest(look))
+    }
+
+    /// When nobody waits for new ones any longer: the window has got there.
+    fn latest(&self, look: &Look) -> f64 {
+        let part = if self.seen.can_tell() { 1.0 } else { PATIENCE };
+        (self.resized + part * self.time(look)).min(self.begin + LONGEST)
+    }
+
+    /// Takes note of whether there are new ones. If the window is empty again after that, what is left of these waits.
+    fn wait(&mut self, is_painted: bool, now: f64, look: &Look) {
+        let waits = now >= self.resized + HOLD && now < self.latest(look);
+        if waits && is_painted != self.painted.is_some() {
+            self.most = self.opacity(now, look);
+            self.painted = is_painted.then_some(now);
+        }
+    }
+
+    /// How long all of that takes.
+    fn time(&self, look: &Look) -> f64 {
+        look.animation as f64 * if self.nudged { 0.4 } else { 1.0 }
+    }
+}
+
+/// A part of the old contents, and how it lies in the frame.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Part {
+    /// None for all of them.
+    of: Option<D2D_RECT_F>,
+    scale: (f32, f32),
+    at: (f32, f32),
+    /// Below the live picture, for as long as there is nothing in that.
+    below: bool,
+    /// There are new contents in its place.
+    fades: bool,
+    /// Not stretched, but for the last pixel.
+    exact: bool,
+}
+
+/// Along one direction: from where to where in the frame a part of the old contents is seen, which one, and whether there are
+/// new ones below it.
+#[derive(Debug, PartialEq)]
+struct Span {
+    to: (i32, i32),
+    of: (i32, i32),
+    fades: bool,
+}
+
+/// Lays old contents of the length `old` over new ones of the length `new`, neither of them stretched. From where the old ones
+/// end, their last pixel goes on up to `far`.
+fn spans(old: i32, new: i32, far: i32) -> Vec<Span> {
+    let (old, new) = (old.max(1), new.max(1));
+    let mut ends = [old, new, far];
+    ends.sort_unstable();
+    let mut begin = 0;
+    let mut all = vec![];
+    for end in ends {
+        if end > begin {
+            all.push(Span {
+                to: (begin, end),
+                of: if begin < old {
+                    (begin, end)
+                } else {
+                    (old - 1, old)
+                },
+                fades: begin < new,
+            });
+            begin = end;
+        }
+    }
+    all
+}
+
+/// The same in both directions. Once the new contents are painted, there are only old ones over them that belong there, and
+/// below them only what they will hide. Until then, nothing is seen of the empty window.
+fn cropped(
+    old: (i32, i32),
+    new: (i32, i32),
+    far: (i32, i32),
+    solid: Option<D2D_RECT_F>,
+    is_painted: bool,
+) -> Vec<Part> {
+    let mut parts = vec![];
+    for y in &spans(old.1, new.1, far.1) {
+        for x in &spans(old.0, new.0, far.0) {
+            let along = |s: &Span| {
+                let scale = (s.to.1 - s.to.0) as f32 / (s.of.1 - s.of.0) as f32;
+                (scale, s.to.0 as f32 - s.of.0 as f32 * scale)
+            };
+            let ((across, left), (down, top)) = (along(x), along(y));
+            let is_there = x.to == x.of && y.to == y.of;
+            let fades = x.fades && y.fades;
+            let part = Part {
+                of: Some(D2D_RECT_F {
+                    left: x.of.0 as f32,
+                    top: y.of.0 as f32,
+                    right: x.of.1 as f32,
+                    bottom: y.of.1 as f32,
+                }),
+                scale: (across, down),
+                at: (left, top),
+                below: fades && !is_there && is_painted,
+                fades,
+                exact: true,
+            };
+            parts.push(part);
+            if fades && is_there {
+                parts.extend(part.solid(solid));
+            }
+        }
+    }
+    parts
+}
+
+impl Part {
+    /// All of it as it is.
+    const WHOLE: Self = Self {
+        of: None,
+        scale: (1.0, 1.0),
+        at: (0.0, 0.0),
+        below: false,
+        fades: false,
+        exact: true,
+    };
+
+    /// What of it lies below the live picture, too.
+    fn solid(self, solid: Option<D2D_RECT_F>) -> Option<Self> {
+        let mut of = solid?;
+        if let Some(own) = self.of {
+            of = D2D_RECT_F {
+                left: of.left.max(own.left),
+                top: of.top.max(own.top),
+                right: of.right.min(own.right),
+                bottom: of.bottom.min(own.bottom),
+            };
+        }
+        (of.left < of.right && of.top < of.bottom).then_some(Self {
+            of: Some(of),
+            below: true,
+            ..self
+        })
     }
 }
 
@@ -434,7 +625,7 @@ impl Painter {
 
     fn behind(&self, progman: HWND, place: RECT, captured: Option<Output>) -> Result<Behind> {
         let (picture, visual) = match &captured {
-            Some(output) => (None, self.through(&output.chain)?.cast()?),
+            Some(output) => (None, self.through(&output.chain)?.visual.cast()?),
             None => {
                 let (picture, visual) = self.picture(progman, area(&place))?;
                 (Some(picture), visual)
@@ -654,65 +845,99 @@ impl Painter {
         done
     }
 
-    /// Lays the last picture of a window over it when it has jumped to another size. The new contents have to be
-    /// squeezed or drawn out, and may be late.
+    /// Lays the last picture of a window over it when it has jumped to another size. The new contents may be late, and are
+    /// not for the size that is seen.
     fn cover(&self, drawn: &mut Drawn, new: (i32, i32)) -> Result<()> {
         let size = drawn.window.size;
-        if new == size || !drawn.window.numbers().snapshot {
+        let is_covered = drawn.old.as_ref().is_some_and(|o| o.seen.size == size);
+        if new == size || is_covered || !drawn.window.numbers().snapshot {
             return Ok(());
         }
-        drawn.jumped = drawn.output.is_some();
-        if drawn.old.as_ref().is_some_and(|o| o.size == size) {
-            return Ok(());
-        }
-        // If the newest one came after the jump, it has the new size, even if there are still the old contents in it.
-        let newest = drawn.capture.as_ref().and_then(Capture::newest);
-        let visual = match newest.filter(|p| p.size == size) {
-            Some(picture) => self.still(&picture).ok(),
-            None => take_below(drawn)?.map(|b| b.visual),
+        let mut border = drawn.border();
+        let (content, seen) = if let Some(output) = &drawn.output {
+            // For the new size there will be another one. Nothing more is drawn into this one then.
+            (output.chain.cast()?, Seen::of_size(size))
+        } else {
+            // If the newest one came after the jump, it has the new size, even if there are still the old contents in it.
+            let newest = drawn.capture.as_ref().and_then(Capture::newest);
+            if let Some(picture) = newest.filter(|p| p.size == size) {
+                let Ok(content) = self.copy(&picture, (corner(drawn), border as i32)) else {
+                    return Ok(());
+                };
+                border = 0.0; // It has been filled in.
+                (content.cast()?, picture.seen())
+            } else if let Some(below) = take_below(drawn)? {
+                (below.surface.cast()?, below.seen)
+            } else {
+                return Ok(());
+            }
         };
-        if visual.is_some_and(|visual| self.lay(drawn, visual, new).is_ok()) {
+        if self.lay(drawn, content, seen, border, new).is_ok() {
             // At once, for copying a picture for the next one takes its time.
             unsafe { self.dcomp.Commit()? };
         }
         Ok(())
     }
 
-    fn lay(&self, drawn: &mut Drawn, visual: IDCompositionVisual3, new: (i32, i32)) -> Result<()> {
-        let Some(content) = &drawn.content else {
+    /// Lays old contents over a window.
+    fn lay(
+        &self,
+        drawn: &mut Drawn,
+        content: IUnknown,
+        seen: Seen,
+        border: f32,
+        to: (i32, i32),
+    ) -> Result<()> {
+        uncover(drawn)?;
+        let (Some(around), Some(live)) = (&drawn.content, &drawn.live) else {
             return Err(E_NOTIMPL.into());
         };
-        unsafe { content.AddVisual(&visual, false, None)? };
-        uncover(drawn)?;
+        let (over, below) = unsafe { (self.dcomp.CreateVisual()?, self.dcomp.CreateVisual()?) };
+        unsafe {
+            around.AddVisual(&over, true, live)?;
+            around.AddVisual(&below, false, live)?;
+        }
+        if let Some(capture) = &drawn.capture {
+            capture.set_every(EVERY_FRAME);
+        }
         let now = self.next_frame();
         drawn.old = Some(Old {
-            visual,
-            size: drawn.window.size,
+            over,
+            below,
+            content,
+            pieces: vec![],
+            seen,
+            solid: hidden(seen),
+            border,
             begin: now,
             resized: now,
-            nudged: is_nudge(drawn.window.size, new),
+            most: 1.0,
+            painted: None,
+            to,
+            nudged: is_nudge(seen.size, to),
             fades: true,
         });
-        stretch(drawn)
+        self.fit(drawn)
     }
 
     /// The sizes of the old contents that windows are covered by.
     #[cfg(test)]
     pub fn covering(&self) -> Vec<(i32, i32)> {
         let old = self.drawn.iter().filter_map(|d| d.old.as_ref());
-        old.map(|o| o.size).collect()
+        old.map(|o| o.seen.size).collect()
     }
 
-    /// Leaves the old contents of windows that change their size again as they are, but for those that fade already.
+    /// Leaves what is still seen of the old contents of windows that change their size again.
     pub fn hold(&mut self, now: f64, resized: impl Fn(HWND) -> Option<(i32, i32)>) {
         for drawn in &mut self.drawn {
             let (hwnd, look) = (drawn.window.hwnd, drawn.window.numbers());
             if let Some(old) = &mut drawn.old
-                && now < old.end(look)
+                && now < old.begin + LONGEST
                 && let Some(new) = resized(hwnd)
             {
-                old.resized = now;
-                old.nudged &= is_nudge(old.size, new);
+                old.most = old.opacity(now, look);
+                (old.resized, old.painted, old.to) = (now, None, new);
+                old.nudged &= is_nudge(old.seen.size, new);
             }
         }
     }
@@ -724,56 +949,24 @@ impl Painter {
             return Ok(());
         }
         if let Some(last) = take_below(before)? {
-            let part = hidden(last.size, last.solid);
-            let part = part.filter(|_| last.size == new.window.size);
+            let part = hidden(last.seen);
+            let part = part.filter(|_| last.seen.size == new.window.size);
             return part.map_or(Ok(()), |part| self.put_below(new, last, part));
         }
-        let (Some(from), Some(output), Some(content)) =
-            (&before.content, &before.output, &new.content)
-        else {
-            return Ok(());
-        };
-        unsafe {
-            from.RemoveVisual(output)?;
-            content.AddVisual(output, false, None)?;
+        if let Some(output) = &before.output {
+            let seen = Seen::of_size(before.window.size);
+            let (content, border) = (output.chain.cast()?, new.border());
+            self.lay(new, content, seen, border, new.window.size)?;
         }
-        let now = self.next_frame();
-        new.old = Some(Old {
-            visual: output.cast()?,
-            size: before.window.size,
-            begin: now,
-            resized: now,
-            nudged: false,
-            fades: false,
-        });
-        stretch(new)
+        if let Some(old) = &mut new.old {
+            old.fades = false;
+        }
+        Ok(())
     }
 
     /// Is there a window that is covered by its old contents?
     pub fn covers(&self) -> bool {
         self.drawn.iter().any(|d| d.old.is_some())
-    }
-
-    /// Lets go of the old contents bit by bit.
-    fn fade(&self, drawn: &mut Drawn) -> Result<()> {
-        let Some(old) = &drawn.old else {
-            return Ok(());
-        };
-        let opacity = self.opacity(old, drawn.window.numbers());
-        if opacity <= 0.0 {
-            return uncover(drawn);
-        }
-        unsafe { old.visual.SetOpacity2(opacity) }
-    }
-
-    fn opacity(&self, old: &Old, look: &Look) -> f32 {
-        let now = self.next_frame();
-        if !old.fades {
-            let time = (now - old.begin) as f32;
-            return if time < LATE { 1.0 } else { 0.0 };
-        }
-        let time = (now - old.end(look)) as f32 / old.pace();
-        1.0 - look.done(time.max(0.0) / (1.0 - HOLD))
     }
 
     /// Puts the last picture of a window in the place of DWM's.
@@ -800,16 +993,17 @@ impl Painter {
         }
         drawn.old = None;
         drawn.window.kept = true;
-        drawn.kept = Some(below.size);
+        drawn.kept = Some(below.seen.size);
         drawn.below = Some(below);
-        stretch(drawn)
+        self.fit(drawn)
     }
 
     /// Sees to it that what lies below DWM's pictures is up to date. True if something has changed.
     fn lay_below(&mut self) -> bool {
         let mut all = std::mem::take(&mut self.drawn);
         let mut changed = false;
-        for drawn in &mut all {
+        // While there are old contents, there is a new picture in every frame, and most of it is hidden by them.
+        for drawn in all.iter_mut().filter(|d| d.old.is_none()) {
             let Some(picture) = drawn.capture.as_ref().and_then(Capture::newest) else {
                 continue;
             };
@@ -822,7 +1016,7 @@ impl Painter {
             if was_opaque && !stays && picture.at.elapsed() <= SHINING {
                 continue;
             }
-            let part = hidden(picture.size, picture.solid);
+            let part = hidden(picture.seen());
             changed |= match part.filter(|_| fits) {
                 Some(part) => {
                     let new = self.below(&picture);
@@ -836,10 +1030,13 @@ impl Painter {
     }
 
     fn below(&self, picture: &Picture) -> Result<Below> {
+        let surface = self.copy(picture, (0, 0))?;
+        let visual = unsafe { self.dcomp.CreateVisual()? };
+        unsafe { visual.SetContent(&surface)? };
         Ok(Below {
-            visual: self.still(picture)?,
-            size: picture.size,
-            solid: picture.solid,
+            visual: visual.cast()?,
+            surface,
+            seen: picture.seen(),
             opaque: picture.is_opaque(),
             at: picture.at,
         })
@@ -879,29 +1076,18 @@ impl Painter {
         self.dresser.round(visual, part, [(radius, radius); 4])
     }
 
-    /// A copy of a picture as a visual.
-    fn still(&self, picture: &Picture) -> Result<IDCompositionVisual3> {
-        let (w, h) = picture.size;
-        let (right, bottom) = (w as u32, h as u32);
-        let part = D3D11_BOX {
-            right,
-            bottom,
-            back: 1,
-            ..Default::default()
-        };
+    /// A copy of a picture for a visual. For `frame`, see `Picture::copy`.
+    fn copy(&self, picture: &Picture, frame: (i32, i32)) -> Result<IDCompositionSurface> {
+        let (w, h) = (picture.size.0 as u32, picture.size.1 as u32);
         unsafe {
             let (format, alpha) = (DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_ALPHA_MODE_PREMULTIPLIED);
-            let surface = self.dcomp.CreateSurface(right, bottom, format, alpha)?;
+            let surface = self.dcomp.CreateSurface(w, h, format, alpha)?;
             let mut at = POINT::default();
             let to: IDXGISurface = surface.BeginDraw(None, &mut at)?;
-            let (to, from): (ID3D11Texture2D, _) = (to.cast()?, picture.texture()?);
-            let (x, y) = (at.x as u32, at.y as u32);
             let context = self.device.GetImmediateContext()?;
-            context.CopySubresourceRegion(&to, 0, x, y, 0, &from, 0, Some(&part));
+            let copied = picture.copy(&context, &to.cast()?, at, frame);
             surface.EndDraw()?;
-            let visual = self.dcomp.CreateVisual()?;
-            visual.SetContent(&surface)?;
-            visual.cast()
+            copied.map(|_| surface)
         }
     }
 
@@ -974,8 +1160,13 @@ impl Painter {
             let properties = picture_properties(reach(window));
             unsafe { DwmUpdateThumbnailProperties(picture.id, &properties)? };
         }
-        if before.output != window.output && !window.kept {
-            self.renew(drawn, before.size)?;
+        if before.output != window.output
+            && !window.kept
+            && let Some(shown) = &mut drawn.output
+            && let Some(output) = self.shaders.output(window)
+        {
+            unsafe { shown.visual.SetContent(&output.chain)? };
+            shown.chain = output.chain.clone();
         }
         if before.moves != window.moves {
             self.capture(drawn);
@@ -986,44 +1177,15 @@ impl Painter {
         self.arrange(drawn, monitor)
     }
 
-    /// Shows the new output of a window. If it is on its way to another size, the one before lies over that as its old
-    /// contents: nothing is drawn into that any more.
-    fn renew(&self, drawn: &mut Drawn, before: (i32, i32)) -> Result<()> {
-        let output = self.shaders.output(&drawn.window);
-        let (Some(output), Some(content), Some(old)) = (output, &drawn.content, &drawn.output)
-        else {
-            return Ok(());
-        };
-        let glides = size(&drawn.window.frame) != drawn.window.size;
-        // There can be more than one new size on the way to the last one.
-        if !glides || !drawn.jumped {
-            return unsafe { old.SetContent(&output.chain) };
-        }
-        drawn.jumped = false;
-        let (old, new) = (old.cast()?, self.through(&output.chain)?);
-        unsafe { content.AddVisual(&new, true, None)? };
-        uncover(drawn)?;
-        let now = self.next_frame();
-        drawn.output = Some(new);
-        drawn.old = Some(Old {
-            visual: old,
-            size: before,
-            begin: now,
-            resized: now,
-            nudged: is_nudge(before, drawn.window.size),
-            fades: true,
-        });
-        Ok(())
-    }
-
-    fn through(&self, output: &IDXGISwapChain1) -> Result<IDCompositionVisual2> {
+    fn through(&self, output: &IDXGISwapChain1) -> Result<Through> {
         unsafe {
             let visual = self.dcomp.CreateVisual()?;
             visual.SetContent(output)?;
             // After a glide the InteropCompositor has it off by a few millionths. With soft edges, that can cost the
             // last row.
             visual.SetBorderMode(DCOMPOSITION_BORDER_MODE_HARD)?;
-            Ok(visual)
+            let chain = output.clone();
+            Ok(Through { visual, chain })
         }
     }
 
@@ -1054,24 +1216,27 @@ impl Painter {
             let visual: IDCompositionVisual3 = self.dcomp.CreateVisual()?.cast()?;
             let mut picture = None;
             let mut content = None;
+            let mut live = None;
             let mut output = None;
             let way = self.way(window);
             if way != Way::Public {
                 let around: IDCompositionVisual = self.dcomp.CreateVisual()?.cast()?;
                 around.SetBitmapInterpolationMode(DCOMPOSITION_BITMAP_INTERPOLATION_MODE_LINEAR)?;
+                let holds: IDCompositionVisual = self.dcomp.CreateVisual()?.cast()?;
+                around.AddVisual(&holds, true, None)?;
                 if way == Way::Shader
                     && let Some(from) = self.shaders.output(window)
                 {
                     let made = self.through(&from.chain)?;
-                    around.AddVisual(&made, true, None)?;
+                    holds.AddVisual(&made.visual, true, None)?;
                     output = Some(made);
                 } else {
                     let (thumbnail, made) = self.picture(window.hwnd, reach(window))?;
-                    around.AddVisual(&made, true, None)?;
+                    holds.AddVisual(&made, true, None)?;
                     picture = Some(thumbnail);
                 }
                 visual.AddVisual(&around, true, None)?;
-                content = Some(around);
+                (content, live) = (Some(around), Some(holds));
             }
             let mut edges = vec![];
             let mut top = content.clone();
@@ -1093,6 +1258,7 @@ impl Painter {
                 outer: self.tree.outer(&visual)?,
                 visual,
                 content,
+                live,
                 dress: None,
                 pane: None,
                 shadow: None,
@@ -1102,7 +1268,6 @@ impl Painter {
                 kept: None,
                 old: None,
                 output,
-                jumped: false,
             };
             self.capture(&mut drawn);
             self.arrange(&mut drawn, monitor)?;
@@ -1120,6 +1285,134 @@ impl Painter {
             let tell = || CHANGED.set();
             drawn.capture = Some(Capture::new(&self.device, hwnd, PICTURES, true, tell));
         }
+    }
+
+    /// Brings the picture of a window, which has the size of the real one, into the frame that is shown, and lets go of its old
+    /// contents bit by bit.
+    fn fit(&self, drawn: &mut Drawn) -> Result<()> {
+        let (now, look) = (self.next_frame(), drawn.window.numbers());
+        let shown = size(&drawn.window.frame);
+        let mut is_painted = true;
+        if let Some(old) = &mut drawn.old {
+            let newest = drawn.capture.as_ref().and_then(Capture::newest);
+            let newest = newest.filter(|p| p.size == old.to);
+            let is_new = newest.is_some_and(|new| new.seen().is_painted_since(&old.seen));
+            old.wait(is_new, now, look);
+            is_painted = now >= old.end(look);
+        }
+        let opacity = drawn.old.as_ref().map(|old| old.opacity(now, look));
+        if opacity.is_some_and(|opacity| opacity <= 0.0) {
+            uncover(drawn)?;
+        }
+        let (Some(content), Some(live)) = (&drawn.content, &drawn.live) else {
+            return Ok(());
+        };
+        let real = drawn.kept.unwrap_or(drawn.window.size);
+        // From middle to middle of the outermost pixels inside the border, or DWM's line below that would shine into them.
+        let border = drawn.border();
+        let edge = border + 0.5;
+        let part = |shown: i32, real: i32| {
+            let inside = |length: i32| (length as f32 - 2.0 * edge).max(1.0);
+            inside(shown) / inside(real)
+        };
+        let scale = |shown: i32, real: i32| match drawn.keeps(shown, real) {
+            true => 1.0,
+            false => part(shown, real),
+        };
+        let (across, down) = (scale(shown.0, real.0), scale(shown.1, real.1));
+        let frame = inside(&drawn.window);
+        let (left, top) = (frame.left as f32 + edge, frame.top as f32 + edge);
+        // Where that begins: at the origin of what cuts it, or where it is without that.
+        let (x, y) = if drawn.dress.is_some() {
+            (0.5, 0.5)
+        } else {
+            (left, top)
+        };
+        let crops = drawn.crops();
+        unsafe {
+            content.SetTransform2(&Matrix3x2::scale(across, down))?;
+            content.SetOffsetX2(x - left * across)?;
+            content.SetOffsetY2(y - top * down)?;
+            if crops && (shown != real || drawn.old.is_some()) {
+                // DWM's line and shadow would be in the middle of a window that becomes smaller.
+                live.SetClip2(&D2D_RECT_F {
+                    left: frame.left as f32,
+                    top: frame.top as f32,
+                    right: (frame.left + real.0) as f32 - border,
+                    bottom: (frame.top + real.1) as f32 - border,
+                })?;
+            } else {
+                live.SetClip(None::<&IDCompositionClip>)?;
+            }
+        }
+        let (Some(old), Some(opacity)) = (&mut drawn.old, opacity) else {
+            return Ok(());
+        };
+        let parts = if crops {
+            let without = |(w, h): (i32, i32), border: f32| (w - border as i32, h - border as i32);
+            let far = |old: i32, real: i32, shown: i32| old.max(real).max(shown);
+            let last = old.seen.size;
+            let far = (far(last.0, real.0, shown.0), far(last.1, real.1, shown.1));
+            let (before, now) = (without(last, old.border), without(real, border));
+            cropped(before, now, far, old.solid, is_painted)
+        } else {
+            let last = old.seen.size;
+            let (across, down) = (part(real.0, last.0), part(real.1, last.1));
+            let all = Part {
+                scale: (across, down),
+                at: (edge - edge * across, edge - edge * down),
+                fades: true,
+                exact: false,
+                ..Part::WHOLE
+            };
+            [all].into_iter().chain(all.solid(old.solid)).collect()
+        };
+        begin_with_frame(&old.over, &drawn.window)?;
+        begin_with_frame(&old.below, &drawn.window)?;
+        self.put(old, &parts)?;
+        for (_, piece) in old.pieces.iter().filter(|(part, _)| part.fades) {
+            unsafe { piece.SetOpacity2(opacity)? };
+        }
+        Ok(())
+    }
+
+    /// Makes the pieces of old contents what `parts` says.
+    fn put(&self, old: &mut Old, parts: &[Part]) -> Result<()> {
+        if old.pieces.iter().map(|(part, _)| part).eq(parts) {
+            return Ok(());
+        }
+        unsafe {
+            old.pieces.clear();
+            old.over.RemoveAllVisuals()?;
+            old.below.RemoveAllVisuals()?;
+            for part in parts {
+                let piece: IDCompositionVisual3 = self.dcomp.CreateVisual()?.cast()?;
+                piece.SetContent(&old.content)?;
+                if part.exact {
+                    piece.SetBitmapInterpolationMode(
+                        DCOMPOSITION_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR,
+                    )?;
+                    if self.interop {
+                        // It has them off by a few millionths, which would show where two pieces meet. Without it, round
+                        // corners are cut from each piece, and would be jagged.
+                        piece.SetBorderMode(DCOMPOSITION_BORDER_MODE_HARD)?;
+                    }
+                }
+                if let Some(of) = &part.of {
+                    piece.SetClip2(of)?;
+                }
+                let (across, down) = part.scale;
+                // Its own method of that name takes another sort of matrix.
+                let flat: &IDCompositionVisual = &piece;
+                flat.SetTransform2(&Matrix3x2::scale(across, down))?;
+                piece.SetOffsetX2(part.at.0)?;
+                piece.SetOffsetY2(part.at.1)?;
+                let to = if part.below { &old.below } else { &old.over };
+                to.AddVisual(&piece, false, None)?;
+                old.pieces.push((*part, piece));
+            }
+        }
+        Ok(())
     }
 
     /// DWM's live picture of a window as a visual, from ordinal 147.
@@ -1144,7 +1437,7 @@ impl Painter {
         let (x, y) = (rect.left - monitor.left, rect.top - monitor.top);
         let opacity = drawn.window.alpha as f32 / 255.0;
         drawn.outer.place(x as f32, y as f32, opacity)?;
-        let fits = |b: &Below| b.size == drawn.window.size;
+        let fits = |b: &Below| b.seen.size == drawn.window.size;
         if !drawn.window.kept && !drawn.below.as_ref().is_none_or(fits) {
             take_below(drawn)?;
         }
@@ -1169,15 +1462,14 @@ impl Painter {
             self.arrange_public(picture, &drawn.window, monitor)?;
         }
         if let Some(output) = &drawn.output {
-            begin_with_frame(output, &drawn.window)?;
+            begin_with_frame(&output.visual, &drawn.window)?;
         }
         // A window is better drawn without a part of its look than not at all.
         if let Err(e) = self.dress(drawn) {
             self.lacks(drawn, "look", &e);
             undress(drawn)?;
         }
-        self.fade(drawn)?;
-        stretch(drawn)?;
+        self.fit(drawn)?;
         if let Err(e) = self.glaze(drawn, monitor) {
             self.lacks(drawn, "blur", &e);
             unglaze(drawn)?;
@@ -1355,45 +1647,6 @@ fn inside(Window { rect, frame, .. }: &Window) -> RECT {
     }
 }
 
-/// Stretches DWM's picture from the real frame to the one that is shown.
-fn stretch(drawn: &Drawn) -> Result<()> {
-    let Some(content) = &drawn.content else {
-        return Ok(());
-    };
-    // With a border, only what is inside it: DWM's own line has to stay below it.
-    let wide = drawn.window.look.filter(|_| drawn.dress.is_some());
-    // From middle to middle of the outermost pixels, or that line would shine into them.
-    let edge = wide.map_or(0.0, |state| state.border()) + 0.5;
-    let part = |shown: i32, real: i32| {
-        let inside = |length: i32| (length as f32 - 2.0 * edge).max(1.0);
-        inside(shown) / inside(real)
-    };
-    let (w, h) = size(&drawn.window.frame);
-    let real = drawn.kept.unwrap_or(drawn.window.size);
-    let (across, down) = (part(w, real.0), part(h, real.1));
-    let RECT { left, top, .. } = inside(&drawn.window);
-    let (left, top) = (left as f32 + edge, top as f32 + edge);
-    // Where that begins: at the origin of what cuts it, or where it is without that.
-    let (x, y) = if drawn.dress.is_some() {
-        (0.5, 0.5)
-    } else {
-        (left, top)
-    };
-    unsafe {
-        content.SetTransform2(&Matrix3x2::scale(across, down))?;
-        content.SetOffsetX2(x - left * across)?;
-        content.SetOffsetY2(y - top * down)?;
-        if let Some(old) = &drawn.old {
-            let (across, down) = (part(real.0, old.size.0), part(real.1, old.size.1));
-            let visual: &IDCompositionVisual = &old.visual;
-            visual.SetTransform2(&Matrix3x2::scale(across, down))?;
-            visual.SetOffsetX2(left - edge * across)?;
-            visual.SetOffsetY2(top - edge * down)?;
-        }
-    }
-    Ok(())
-}
-
 /// Puts a picture that has nothing of what is outside the frame where that begins.
 fn begin_with_frame(visual: &IDCompositionVisual, window: &Window) -> Result<()> {
     let RECT { left, top, .. } = inside(window);
@@ -1403,8 +1656,15 @@ fn begin_with_frame(visual: &IDCompositionVisual, window: &Window) -> Result<()>
     }
 }
 
+/// How much of each corner of its picture may be missing, because Windows cuts it round.
+fn corner(drawn: &Drawn) -> i32 {
+    let scale = drawn.window.state.map_or(1.0, |s| s.scale());
+    (ROUND * scale).ceil() as i32 + 1
+}
+
 /// The part of a picture that DWM's picture hides when it lies below that, if it is most of the window.
-fn hidden((w, h): (i32, i32), solid: RECT) -> Option<D2D_RECT_F> {
+fn hidden(seen: Seen) -> Option<D2D_RECT_F> {
+    let ((w, h), solid) = (seen.size, seen.solid);
     // What is only a part of the window, beside something else, may have round corners.
     let from = |at: i32| if at > 4 { at + 8 } else { at };
     let [left, top] = [solid.left, solid.top].map(from);
@@ -1432,15 +1692,35 @@ fn take_below(drawn: &mut Drawn) -> Result<Option<Below>> {
 
 fn uncover(drawn: &mut Drawn) -> Result<()> {
     match (drawn.old.take(), &drawn.content) {
-        (Some(old), Some(content)) => unsafe { content.RemoveVisual(&old.visual) },
+        (Some(old), Some(content)) => {
+            if let Some(capture) = &drawn.capture {
+                capture.set_every(PICTURES);
+            }
+            unsafe {
+                content.RemoveVisual(&old.over)?;
+                content.RemoveVisual(&old.below)
+            }
+        }
         _ => Ok(()),
     }
 }
 
-/// `content` is DWM's picture, still in the size of the real window.
+/// `content` is what `Painter::fit` has brought into the frame. Where that has stretched it, it still has the size of the real
+/// window.
 fn cut_to_frame(content: &IDCompositionVisual, drawn: &Drawn) -> Result<()> {
     let RECT { left, top, .. } = inside(&drawn.window);
-    let (w, h) = drawn.kept.unwrap_or(drawn.window.size);
+    let (shown, real) = (
+        size(&drawn.window.frame),
+        drawn.kept.unwrap_or(drawn.window.size),
+    );
+    let length = |shown: i32, real: i32| {
+        if drawn.keeps(shown, real) {
+            shown
+        } else {
+            real
+        }
+    };
+    let (w, h) = (length(shown.0, real.0), length(shown.1, real.1));
     let clip = D2D_RECT_F {
         left: left as f32,
         top: top as f32,
@@ -1646,5 +1926,94 @@ fn mark_surface(dcomp: &IDCompositionDesktopDevice) -> Result<IDCompositionSurfa
         context.Clear(Some(&MARK));
         surface.EndDraw()?;
         Ok(surface)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn contents_lie_over_each_other_without_a_gap() {
+        let span = |from: i32, to: i32, of: (i32, i32), fades: bool| Span {
+            to: (from, to),
+            of,
+            fades,
+        };
+        // Larger, smaller, and larger again before it has got there.
+        assert_eq!(
+            spans(600, 1100, 1100),
+            [
+                span(0, 600, (0, 600), true),
+                span(600, 1100, (599, 600), true)
+            ]
+        );
+        assert_eq!(
+            spans(1100, 600, 1100),
+            [
+                span(0, 600, (0, 600), true),
+                span(600, 1100, (600, 1100), false)
+            ]
+        );
+        assert_eq!(
+            spans(600, 800, 1000),
+            [
+                span(0, 600, (0, 600), true),
+                span(600, 800, (599, 600), true),
+                span(800, 1000, (599, 600), false)
+            ]
+        );
+        // Of the same size.
+        assert_eq!(spans(600, 600, 600), [span(0, 600, (0, 600), true)]);
+    }
+
+    /// What is seen in each pixel: whether there are old contents over the live ones or below them, and which pixel of them.
+    #[test]
+    fn old_contents_are_where_they_were() {
+        let solid = Some(D2D_RECT_F {
+            left: 2.0,
+            top: 0.0,
+            right: 8.0,
+            bottom: 8.0,
+        });
+        let sizes = [
+            ((8, 8), (16, 12)),
+            ((16, 12), (8, 8)),
+            ((8, 12), (16, 8)),
+            ((8, 8), (8, 8)),
+        ];
+        for ((old, new), is_painted) in sizes.into_iter().flat_map(|s| [(s, true), (s, false)]) {
+            let far = (old.0.max(new.0), old.1.max(new.1));
+            let parts = cropped(old, new, far, solid, is_painted);
+            for (x, y) in (0..far.0).flat_map(|x| (0..far.1).map(move |y| (x, y))) {
+                let point = (x as f32 + 0.5, y as f32 + 0.5);
+                let at = |part: &Part| {
+                    let of = part.of.unwrap();
+                    let from = (
+                        (point.0 - part.at.0) / part.scale.0,
+                        (point.1 - part.at.1) / part.scale.1,
+                    );
+                    let across = (of.left..of.right).contains(&from.0);
+                    let down = (of.top..of.bottom).contains(&from.1);
+                    (across && down).then_some((from.0 as i32, from.1 as i32))
+                };
+                let seen = |below: bool| {
+                    let there = parts.iter().filter(|p| p.below == below);
+                    let there: Vec<_> = there.filter_map(|p| Some((at(p)?, p.fades))).collect();
+                    assert!(there.len() <= 1, "{x},{y}: {there:?}");
+                    there.first().copied()
+                };
+                let (over, below) = (seen(false), seen(true));
+                let was = (x.min(old.0 - 1), y.min(old.1 - 1));
+                let (is_old, is_new) = (was == (x, y), x < new.0 && y < new.1);
+                // They only fade where there are new ones, and once these are painted, only hide them where they were.
+                let is_over = is_old || !is_new || !is_painted;
+                let wanted = is_over.then_some((was, is_new));
+                assert_eq!(over, wanted, "{old:?} to {new:?}: {x},{y}");
+                let is_solid = is_old && (2..8).contains(&x) && y < 8;
+                let wanted = is_new && (is_solid || !is_over);
+                assert_eq!(below, wanted.then_some((was, true)), "{x},{y}");
+            }
+        }
     }
 }

@@ -40,6 +40,8 @@ struct Track {
     /// How much of it is seen, likewise.
     opacity: [f32; 2],
     fade: f64,
+    /// It has opened or gone since it was last seen as it is.
+    zooms: bool,
 }
 
 impl Motion {
@@ -79,6 +81,7 @@ impl Motion {
                     last: [0.0; 4],
                     opacity: [if opens { 0.0 } else { 1.0 }, 1.0],
                     fade: now,
+                    zooms: opens,
                 }
             });
             // Whoever is on the way already goes on from where and how he is seen.
@@ -90,6 +93,7 @@ impl Motion {
             if window.kept != before.kept {
                 track.opacity = [opacity, if window.kept { 0.0 } else { 1.0 }];
                 track.fade = now;
+                track.zooms = true;
             }
             if window.kept && !before.kept {
                 let mut seen = *window;
@@ -117,6 +121,8 @@ impl Motion {
             track.sizes = [sizes[1], window.size];
             let (left, opacity) = (track.away(now), track.opacity(now));
             track.last = left;
+            track.zooms &= window.kept || left != [0.0; 4];
+            window.zooms = track.zooms;
             window.alpha = (window.alpha as f32 * opacity).round() as u8;
             on_the_way |= window.kept || left != [0.0; 4] || opacity < 1.0;
             if left != [0.0; 4] {
@@ -272,6 +278,7 @@ mod tests {
             state: None,
             output: 0,
             kept: false,
+            zooms: false,
         }
     }
 
@@ -500,6 +507,28 @@ mod tests {
             opening(&mut motion, moved, 2.35),
             ([700, 100, 1000, 500], 200, false)
         );
+    }
+
+    /// All of it is seen then, only smaller.
+    #[test]
+    fn a_window_zooms_only_while_it_opens_or_closes() {
+        let mut motion = Motion::default();
+        motion.step(&mut [], HashSet::new(), 1.0, NOBODY);
+        let mut zooms = |window: Window, now: f64| {
+            let mut list = [window];
+            motion.step(&mut list, HashSet::from([7]), now, NOBODY);
+            list[0].zooms
+        };
+        let (small, large) = (at(0, 0, 400, 300), at(0, 0, 800, 300));
+        assert!(zooms(small, 2.0) && zooms(small, 2.2));
+        assert!(!zooms(small, 2.3) && !zooms(large, 3.0) && !zooms(large, 3.1));
+        let gone = Window {
+            kept: true,
+            ..large
+        };
+        assert!(zooms(gone, 4.0) && zooms(gone, 4.1));
+        // Back again, it does so until it is there.
+        assert!(zooms(large, 4.12) && !zooms(large, 4.5));
     }
 
     #[test]

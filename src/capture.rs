@@ -6,7 +6,7 @@ use windows::Graphics::Capture::*;
 use windows::Graphics::DirectX::Direct3D11::IDirect3DDevice;
 use windows::Graphics::DirectX::DirectXPixelFormat;
 use windows::Graphics::SizeInt32;
-use windows::Win32::Foundation::{HWND, RECT};
+use windows::Win32::Foundation::{HWND, POINT, RECT};
 use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC};
 use windows::Win32::Graphics::Dxgi::{DXGI_ERROR_WAS_STILL_DRAWING, IDXGIDevice};
@@ -17,6 +17,15 @@ use windows::core::*;
 /// The alpha of what counts as opaque. Terminals with a blurred background of their own have a little less than 255.
 const OPAQUE: u8 = 250;
 
+/// By how much two pixels beside each other have to differ in some colour to count as an edge.
+const EDGE: u8 = 16;
+/// With less of them than this, an empty window looks like one that is not.
+const SOME: usize = 8;
+/// How wide the line is at most that Windows draws around a window.
+const FRAME: usize = 4;
+/// By how much a window has to grow for something to be in what is new of it. A scroll bar is this wide.
+const MORE: i32 = 32;
+
 /// The time between two pictures if none is to be missing.
 pub const EVERY_FRAME: Duration = Duration::from_millis(1);
 
@@ -26,6 +35,8 @@ pub struct Capture(Arc<Mutex<State>>);
 struct State {
     running: Option<Running>,
     newest: Option<Picture>,
+    /// The time between two pictures, at least.
+    every: Duration,
     /// It could not begin.
     failed: bool,
     /// Called on another thread after each new picture, or only after one with another solid part if somebody wants to know
@@ -48,11 +59,65 @@ pub struct Picture {
     pub all: (i32, i32),
     /// Of a window that has just grown, the rest may still be empty. Windows tells the new size one picture too early.
     pub filled: (i32, i32),
+    /// Is it that one?
+    early: bool,
     /// Around its middle, where nothing behind the window shines through, as far as its middle row and its middle column
     /// tell. Empty if nobody wanted to know.
     pub solid: RECT,
+    /// How many edges there are in these two, and where the last one is but for those of the window itself.
+    edges: usize,
+    last: (i32, i32),
     /// When it came.
     pub at: Instant,
+}
+
+/// What is to be remembered of a picture, to see whether a program has painted since.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Seen {
+    pub size: (i32, i32),
+    pub solid: RECT,
+    edges: usize,
+    last: (i32, i32),
+    early: bool,
+}
+
+impl Seen {
+    /// If nobody has looked at more than that.
+    pub fn of_size(size: (i32, i32)) -> Self {
+        Self {
+            size,
+            ..Self::default()
+        }
+    }
+
+    /// Is there enough in it to tell whether a later one is painted?
+    pub fn can_tell(&self) -> bool {
+        self.edges >= SOME
+    }
+
+    /// Has the program painted its window for this size, as far as one can tell? Until then, there is nothing in it: what lies
+    /// behind shines through, or there is only a colour. Or there still are the old contents with nothing beside them, and for
+    /// one picture where they were on the screen.
+    pub fn is_painted_since(&self, before: &Seen) -> bool {
+        let far = |r: RECT, (w, h): (i32, i32)| [r.left, r.top, w - r.right, h - r.bottom];
+        let (old, new) = (far(before.solid, before.size), far(self.solid, self.size));
+        // What shone through beside the solid part may have grown with the window.
+        let [w, h] = [(self.size.0, before.size.0), (self.size.1, before.size.1)]
+            .map(|(new, old)| (new as f32 / old.max(1) as f32).max(1.0));
+        let is_as_far = |i: usize| new[i] as f32 <= old[i] as f32 * [w, h][i % 2] + 8.0;
+        let was_solid = before.solid.left < before.solid.right;
+        let is_full = before.can_tell() && 4 * self.edges >= before.edges;
+        // Where it has grown: the end of the old contents, and the last edge now.
+        let grown = [
+            (self.size.0, before.size.0, self.last.0),
+            (self.size.1, before.size.1, self.last.1),
+        ];
+        let mut grown = grown.into_iter().filter(|(new, old, _)| new - old > MORE);
+        // Old contents with nothing beside them end with an edge there, unless that nothing looks like the rest.
+        let goes_on = |(_, old, last): (i32, i32, i32)| last < old - 2 * FRAME as i32;
+        let has_more = grown.clone().any(|(_, old, last)| last > old + 1) || grown.all(goes_on);
+        !self.early && is_full && has_more && (!was_solid || (0..4).all(is_as_far))
+    }
 }
 
 impl Capture {
@@ -68,6 +133,7 @@ impl Capture {
         let new = Self(Arc::new(Mutex::new(State {
             running: None,
             newest: None,
+            every,
             failed: false,
             tell: Arc::new(tell),
         })));
@@ -77,7 +143,7 @@ impl Capture {
                 let interop = factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()?;
                 let item: GraphicsCaptureItem =
                     unsafe { interop.CreateForWindow(HWND(hwnd as _))? };
-                start(&state, &device, &item, item.Size()?, (every, alpha))
+                start(&state, &device, &item, item.Size()?, alpha)
             };
             let running = begin();
             let Some(state) = state.upgrade() else {
@@ -100,6 +166,15 @@ impl Capture {
             }
         });
         new
+    }
+
+    /// Changes the time between two pictures. If Windows refuses that, it stays as it is.
+    pub fn set_every(&self, every: Duration) {
+        let mut now = self.0.lock().unwrap();
+        now.every = every;
+        let session = now.running.as_ref().map(|r| r.session.clone());
+        drop(now);
+        let _ = session.map(|s| s.SetMinUpdateInterval(every.into()));
     }
 
     /// There will never be a picture.
@@ -149,11 +224,64 @@ impl Picture {
         is_all(left, right, self.size.0) && is_all(top, bottom, self.size.1)
     }
 
-    /// That takes the graphics card a moment.
-    fn find_solid(&self, device: &ID3D11Device) -> Result<RECT> {
+    pub fn seen(&self) -> Seen {
+        Seen {
+            size: self.size,
+            solid: self.solid,
+            edges: self.edges,
+            last: self.last,
+            early: self.early,
+        }
+    }
+
+    /// Copies it to the place `at`. So much of each corner and along each edge is filled with what is beside it: what Windows
+    /// has cut off or drawn there may come to lie in the middle of a window.
+    pub fn copy(
+        &self,
+        context: &ID3D11DeviceContext,
+        to: &ID3D11Texture2D,
+        at: POINT,
+        (corner, edge): (i32, i32),
+    ) -> Result<()> {
+        let from = self.texture()?;
+        let (w, h) = self.size;
+        let copy = |(x, y): (i32, i32), (left, top): (i32, i32), (across, down): (i32, i32)| {
+            let part = D3D11_BOX {
+                left: left as u32,
+                top: top as u32,
+                front: 0,
+                right: (left + across) as u32,
+                bottom: (top + down) as u32,
+                back: 1,
+            };
+            let (x, y) = ((at.x + x) as u32, (at.y + y) as u32);
+            unsafe { context.CopySubresourceRegion(to, 0, x, y, 0, &from, 0, Some(&part)) };
+        };
+        copy((0, 0), (0, 0), (w, h));
+        if w.min(h) < 4 * corner.max(edge) {
+            return Ok(());
+        }
+        if corner > 0 {
+            for (y, from) in [(0, edge), (h - corner, h - corner - edge)] {
+                copy((0, y), (corner, from), (corner, corner));
+                copy((w - corner, y), (w - 2 * corner, from), (corner, corner));
+            }
+        }
+        if edge > 0 {
+            let (across, down) = (w - 2 * corner, h - 2 * corner);
+            copy((corner, 0), (corner, edge), (across, edge));
+            copy((corner, h - edge), (corner, h - 2 * edge), (across, edge));
+            copy((0, corner), (edge, corner), (edge, down));
+            copy((w - edge, corner), (w - 2 * edge, corner), (edge, down));
+        }
+        Ok(())
+    }
+
+    /// Finds out what the middle row and the middle column tell. That takes the graphics card a moment.
+    fn look(&mut self, device: &ID3D11Device) -> Result<()> {
         let (w, h) = (self.size.0 as u32, self.size.1 as u32);
         let from = self.texture()?;
-        let mut found = [(0, 0); 2];
+        let (mut found, mut edges) = ([(0, 0, 0); 2], 0);
         let lines = [(0, h / 2, w, 1), (w / 2, 0, 1, h)];
         for (found, (x, y, across, down)) in found.iter_mut().zip(lines) {
             let line = D3D11_TEXTURE2D_DESC {
@@ -198,21 +326,30 @@ impl Picture {
                     1 => (across as usize, 4),
                     _ => (down as usize, map.RowPitch as usize),
                 };
-                let alpha = |i: usize| *(map.pData as *const u8).add(i * step + 3);
-                let shines = |&i: &usize| alpha(i) < OPAQUE;
+                let pixel = |i: usize| *(map.pData as *const u8).add(i * step).cast::<[u8; 4]>();
+                let shines = |&i: &usize| pixel(i)[3] < OPAQUE;
+                let is_edge = |&i: &usize| {
+                    let (a, b) = (pixel(i - 1), pixel(i));
+                    (0..3).any(|color| a[color].abs_diff(b[color]) > EDGE)
+                };
+                let all: Vec<usize> = (1..length).filter(is_edge).collect();
+                edges += all.len();
+                let last = all.iter().rfind(|&&i| i + FRAME < length);
                 let begin = (0..length / 2).rev().find(shines).map_or(0, |i| i + 1);
                 let end = (length / 2..length).find(shines).unwrap_or(length);
-                *found = (begin as i32, end as i32);
+                *found = (begin as i32, end as i32, last.map_or(0, |&i| i as i32));
                 context.Unmap(&to, 0);
             }
         }
-        let [(left, right), (top, bottom)] = found;
-        Ok(RECT {
+        let [(left, right, across), (top, bottom, down)] = found;
+        self.solid = RECT {
             left,
             top,
             right,
             bottom,
-        })
+        };
+        (self.edges, self.last) = (edges, (across, down));
+        Ok(())
     }
 }
 
@@ -232,8 +369,9 @@ fn start(
     device: &ID3D11Device,
     item: &GraphicsCaptureItem,
     size: SizeInt32,
-    (every, alpha): (Duration, bool),
+    alpha: bool,
 ) -> Result<Running> {
+    let every = state.upgrade().map(|s| s.lock().unwrap().every);
     let room = room(size);
     let format = DirectXPixelFormat::B8G8R8A8UIntNormalized;
     let device_for_it: IDirect3DDevice =
@@ -256,17 +394,20 @@ fn start(
             // A window that has outgrown its buffers is cut off. What it had in them before is still whole, unless
             // there were other pictures since that are missing.
             let is_cut = all.0 > room.Width || all.1 > room.Height;
-            if !is_cut || every == EVERY_FRAME {
+            if !is_cut || !alpha {
                 let mut new = Picture {
                     frame,
                     size: if is_cut { filled } else { all },
                     all,
                     filled,
+                    early: all != before,
                     solid: RECT::default(),
+                    edges: 0,
+                    last: (0, 0),
                     at: Instant::now(),
                 };
                 if alpha {
-                    new.solid = new.find_solid(&device).unwrap_or_default();
+                    let _ = new.look(&device); // If that fails, it counts as one that is not solid.
                 }
                 let mut now = state.lock().unwrap();
                 let is_like = |p: &Picture| alpha && p.solid == new.solid;
@@ -281,7 +422,7 @@ fn start(
             if self::room(size) != room {
                 // If the window stays as it is, there would be no other picture, not even after `Recreate`.
                 let state_for_it = Arc::downgrade(&state);
-                let new = start(&state_for_it, &device, &again, size, (every, alpha))?;
+                let new = start(&state_for_it, &device, &again, size, alpha)?;
                 let old = state.lock().unwrap().running.replace(new);
                 drop(old); // The state is free by now. Another picture may be waiting for it.
                 break;
@@ -293,7 +434,88 @@ fn start(
     let session = pool.CreateCaptureSession(item)?;
     session.SetIsBorderRequired(false)?;
     session.SetIsCursorCaptureEnabled(false)?;
-    session.SetMinUpdateInterval(every.into())?;
+    session.SetMinUpdateInterval(every.unwrap_or(EVERY_FRAME).into())?;
     session.StartCapture()?;
     Ok(Running { pool, session })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_window_is_painted_when_there_is_as_much_in_it() {
+        let seen = |(w, h): (i32, i32), [left, top, right, bottom]: [i32; 4], edges| Seen {
+            size: (w, h),
+            solid: RECT {
+                left,
+                top,
+                right: w - right,
+                bottom: h - bottom,
+            },
+            edges,
+            last: (w - 20, h - 20),
+            early: false,
+        };
+        let (small, large) = ((600, 400), (1200, 400));
+        let before = seen(small, [2; 4], 100);
+        for (now, is_painted) in [
+            (seen(large, [2; 4], 100), true),
+            (seen(large, [2; 4], 30), true),
+            // Only a colour, or some of the program's own frame.
+            (seen(large, [2; 4], 0), false),
+            (seen(large, [2; 4], 20), false),
+            // Nothing in the new part: what lies behind shines through there, or there is only a colour.
+            (seen(large, [2, 2, 600, 2], 100), false),
+            (
+                Seen {
+                    last: (600, 380),
+                    ..seen(large, [2; 4], 100)
+                },
+                false,
+            ),
+            (
+                Seen {
+                    early: true,
+                    ..seen(large, [2; 4], 100)
+                },
+                false,
+            ),
+        ] {
+            assert_eq!(now.is_painted_since(&before), is_painted, "{now:?}");
+        }
+        // One that lets something through on its left, which may have grown with it.
+        let before = seen(small, [150, 0, 0, 0], 100);
+        for (left, is_painted) in [(150, true), (300, true), (500, false)] {
+            let now = seen(large, [left, 0, 0, 0], 100);
+            assert_eq!(now.is_painted_since(&before), is_painted, "{left}");
+        }
+        // One that lets something through everywhere, and one in which there was next to nothing.
+        let glass = Seen {
+            solid: RECT::default(),
+            ..seen(small, [0; 4], 100)
+        };
+        assert!(glass.is_painted_since(&glass));
+        let blank = seen(small, [2; 4], 3);
+        assert!(!seen(large, [2; 4], 100).is_painted_since(&blank));
+        // One that grows in both directions, and one that hardly does.
+        let before = seen(small, [2; 4], 100);
+        for (size, last, is_painted) in [
+            ((1200, 800), (600, 400), false),
+            ((1200, 800), (700, 10), true),
+            ((1200, 800), (10, 500), true),
+            ((1200, 800), (700, 400), true),
+            ((630, 400), (600, 380), true),
+            // Nothing in the new part, but nor does the old one end anywhere.
+            ((1200, 800), (300, 200), true),
+            ((1200, 800), (300, 400), false),
+            ((1200, 800), (597, 200), false),
+        ] {
+            let now = Seen {
+                last,
+                ..seen(size, [2; 4], 100)
+            };
+            assert_eq!(now.is_painted_since(&before), is_painted, "{last:?}");
+        }
+    }
 }
