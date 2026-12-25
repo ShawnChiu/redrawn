@@ -657,38 +657,50 @@ impl Painter {
     /// Lays the last picture of a window over it when it has jumped to another size. The new contents have to be
     /// squeezed or drawn out, and may be late.
     fn cover(&self, drawn: &mut Drawn, new: (i32, i32)) -> Result<()> {
-        if new == drawn.window.size || !drawn.window.numbers().snapshot {
+        let size = drawn.window.size;
+        if new == size || !drawn.window.numbers().snapshot {
             return Ok(());
         }
         drawn.jumped = drawn.output.is_some();
-        let Some(picture) = drawn.capture.as_ref().and_then(Capture::newest) else {
+        if drawn.old.as_ref().is_some_and(|o| o.size == size) {
             return Ok(());
+        }
+        // If the newest one came after the jump, it has the new size, even if there are still the old contents in it.
+        let newest = drawn.capture.as_ref().and_then(Capture::newest);
+        let visual = match newest.filter(|p| p.size == size) {
+            Some(picture) => self.still(&picture).ok(),
+            None => take_below(drawn)?.map(|b| b.visual),
         };
-        let is_there = drawn.old.as_ref().is_some_and(|o| o.size == picture.size);
-        if picture.size != new && !is_there && self.lay(drawn, &picture, new).is_ok() {
+        if visual.is_some_and(|visual| self.lay(drawn, visual, new).is_ok()) {
             // At once, for copying a picture for the next one takes its time.
             unsafe { self.dcomp.Commit()? };
         }
         Ok(())
     }
 
-    fn lay(&self, drawn: &mut Drawn, picture: &Picture, new: (i32, i32)) -> Result<()> {
+    fn lay(&self, drawn: &mut Drawn, visual: IDCompositionVisual3, new: (i32, i32)) -> Result<()> {
         let Some(content) = &drawn.content else {
             return Err(E_NOTIMPL.into());
         };
-        let visual = self.still(picture)?;
         unsafe { content.AddVisual(&visual, false, None)? };
         uncover(drawn)?;
         let now = self.next_frame();
         drawn.old = Some(Old {
             visual,
-            size: picture.size,
+            size: drawn.window.size,
             begin: now,
             resized: now,
-            nudged: is_nudge(picture.size, new),
+            nudged: is_nudge(drawn.window.size, new),
             fades: true,
         });
         stretch(drawn)
+    }
+
+    /// The sizes of the old contents that windows are covered by.
+    #[cfg(test)]
+    pub fn covering(&self) -> Vec<(i32, i32)> {
+        let old = self.drawn.iter().filter_map(|d| d.old.as_ref());
+        old.map(|o| o.size).collect()
     }
 
     /// Leaves the old contents of windows that change their size again as they are, but for those that fade already.
@@ -708,19 +720,17 @@ impl Painter {
     /// Leaves the last picture of a window that was closing below DWM's until that is there, or what came out of a shader
     /// last over it.
     fn bridge(&self, new: &mut Drawn, before: &mut Drawn) -> Result<()> {
-        let (Some(from), Some(content)) = (&before.content, &new.content) else {
-            return Ok(());
-        };
         if new.way() != Way::Dwm || desktop::is_secret(new.window.hwnd) {
             return Ok(());
         }
-        if let Some(last) = before.below.take() {
-            unsafe { from.RemoveVisual(&last.visual)? };
+        if let Some(last) = take_below(before)? {
             let part = hidden(last.size, last.solid);
             let part = part.filter(|_| last.size == new.window.size);
             return part.map_or(Ok(()), |part| self.put_below(new, last, part));
         }
-        let Some(output) = &before.output else {
+        let (Some(from), Some(output), Some(content)) =
+            (&before.content, &before.output, &new.content)
+        else {
             return Ok(());
         };
         unsafe {
@@ -774,7 +784,7 @@ impl Painter {
             let newer = newest.as_ref().filter(|p| p.at != below.at);
             newer.is_none_or(|p| !p.is_opaque())
         };
-        let below = drawn.below.take().filter(is_last);
+        let below = take_below(drawn)?.filter(is_last);
         let below = match (below, &newest) {
             (Some(below), _) => below,
             (None, Some(newest)) => self.below(newest)?,
@@ -785,7 +795,6 @@ impl Painter {
         };
         begin_with_frame(&below.visual, &drawn.window)?;
         unsafe {
-            below.visual.SetClip(None)?;
             content.RemoveAllVisuals()?;
             content.AddVisual(&below.visual, true, None)?;
         }
@@ -819,7 +828,7 @@ impl Painter {
                     let new = self.below(&picture);
                     new.and_then(|new| self.put_below(drawn, new, part)).is_ok()
                 }
-                None => drawn.below.is_some() && clear_below(drawn).is_ok(),
+                None => drawn.below.is_some() && take_below(drawn).is_ok(),
             };
         }
         self.drawn = all;
@@ -842,7 +851,7 @@ impl Painter {
         if let Some(content) = &drawn.content {
             unsafe { content.AddVisual(&new.visual, true, None)? };
         }
-        clear_below(drawn)?;
+        take_below(drawn)?;
         drawn.below = Some(new);
         Ok(())
     }
@@ -971,7 +980,7 @@ impl Painter {
         if before.moves != window.moves {
             self.capture(drawn);
             if !window.moves {
-                clear_below(drawn)?;
+                take_below(drawn)?;
             }
         }
         self.arrange(drawn, monitor)
@@ -1137,7 +1146,7 @@ impl Painter {
         drawn.outer.place(x as f32, y as f32, opacity)?;
         let fits = |b: &Below| b.size == drawn.window.size;
         if !drawn.window.kept && !drawn.below.as_ref().is_none_or(fits) {
-            clear_below(drawn)?;
+            take_below(drawn)?;
         }
         unsafe {
             let m = MARK_WIDTH;
@@ -1410,11 +1419,15 @@ fn hidden((w, h): (i32, i32), solid: RECT) -> Option<D2D_RECT_F> {
     })
 }
 
-fn clear_below(drawn: &mut Drawn) -> Result<()> {
-    match (drawn.below.take(), &drawn.content) {
-        (Some(below), Some(content)) => unsafe { content.RemoveVisual(&below.visual) },
-        _ => Ok(()),
+fn take_below(drawn: &mut Drawn) -> Result<Option<Below>> {
+    let below = drawn.below.take();
+    if let (Some(below), Some(content)) = (&below, &drawn.content) {
+        unsafe {
+            content.RemoveVisual(&below.visual)?;
+            below.visual.SetClip(None)?;
+        }
     }
+    Ok(below)
 }
 
 fn uncover(drawn: &mut Drawn) -> Result<()> {

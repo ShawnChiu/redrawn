@@ -543,6 +543,30 @@ fn pictures_are_taken_only_for_animations() {
     }
 }
 
+/// There can be a newer one by the time that the program hears of the jump.
+#[test]
+fn a_window_is_covered_by_a_picture_from_before_it_jumped() {
+    let _alone = alone();
+    let window = framed();
+    fill(&window, 0x102030);
+    let mut app = app_with(&window);
+    for (i, (w, h)) in [(700, 500), (300, 200)].into_iter().enumerate() {
+        let rests = Instant::now();
+        while rests.elapsed().as_millis() < 900 {
+            app.update();
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let (_, frame) = desktop::rect_and_frame(window.0).unwrap();
+        let flags = SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE;
+        unsafe { SetWindowPos(window.0, None, 0, 0, w, h, flags).unwrap() };
+        fill(&window, 0x102031 + i as u32);
+        std::thread::sleep(Duration::from_millis(300));
+        app.update();
+        let covering = app.painter.as_ref().unwrap().covering();
+        assert_eq!(covering, [overlay::size(&frame)]);
+    }
+}
+
 fn dress(app: &App) -> Option<&dress::Dress> {
     app.painter.as_ref().unwrap().drawn[0].dress.as_ref()
 }
