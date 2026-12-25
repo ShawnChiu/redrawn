@@ -1,5 +1,5 @@
 //! An HLSL file of the user's, through which the picture of a window goes before it is shown.
-use crate::capture::{Capture, Picture};
+use crate::capture::{Capture, EVERY_FRAME, Picture};
 use crate::desktop::{self, Window};
 use crate::events::{CHANGED, Signal};
 use crate::overlay::size;
@@ -40,7 +40,6 @@ void main(uint i : SV_VertexID, out float4 at : SV_Position, out float2 uv : TEX
 
 /// How long a window is held back until its first picture has gone through the shader.
 const PATIENCE: Duration = Duration::from_millis(500);
-const EVERY_FRAME: Duration = Duration::from_millis(1);
 /// How often to see whether the file has changed.
 const LOOK_AT_FILE: Duration = Duration::from_millis(250);
 /// How long to wait for a picture of a window that has grown in which all of it is filled.

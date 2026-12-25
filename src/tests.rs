@@ -1,6 +1,6 @@
 //! The parts that a whole program cannot be brought to do from outside. All windows are cloaked.
 use super::*;
-use capture::{Capture, Picture};
+use capture::{Capture, EVERY_FRAME, Picture};
 use shader::Shader;
 use std::ffi::c_void;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -707,6 +707,30 @@ fn captures_the_last_picture_of_a_window() {
     drop(window);
     std::thread::sleep(Duration::from_millis(300));
     assert_eq!(seen(), last);
+}
+
+/// Of a window that has outgrown its buffers, there is one that is cut off, and often with the old contents.
+#[test]
+fn a_capture_has_only_whole_pictures() {
+    let _alone = alone();
+    for every in [EVERY_FRAME, Duration::from_millis(50)] {
+        let window = Test::window(WINDOW_EX_STYLE(0));
+        let capture = Capture::new(&device(), window.0, every, every != EVERY_FRAME, || ());
+        let sizes = [(300, 200), (800, 600), (300, 200), (300, 700)];
+        let mut seen = vec![];
+        for (i, (w, h)) in sizes.into_iter().enumerate() {
+            let flags = SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE;
+            unsafe { SetWindowPos(window.0, None, 0, 0, w, h, flags).unwrap() };
+            fill(&window, 0x102030 + i as u32);
+            let start = Instant::now();
+            while seen.last() != Some(&[(w, h); 2]) && start.elapsed().as_secs() < 3 {
+                seen.extend(capture.newest().map(|p| [p.size, p.filled]));
+                seen.dedup();
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
+        assert_eq!(seen, sizes.map(|size| [size; 2]), "{every:?}");
+    }
 }
 
 #[test]

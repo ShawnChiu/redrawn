@@ -17,6 +17,9 @@ use windows::core::*;
 /// The alpha of what counts as opaque. Terminals with a blurred background of their own have a little less than 255.
 const OPAQUE: u8 = 250;
 
+/// The time between two pictures if none is to be missing.
+pub const EVERY_FRAME: Duration = Duration::from_millis(1);
+
 /// Ends soon after it is dropped.
 pub struct Capture(Arc<Mutex<State>>);
 
@@ -236,6 +239,8 @@ fn start(
     // One is kept, and Windows needs another one for the next picture.
     let pool = Direct3D11CaptureFramePool::CreateFreeThreaded(&device_for_it, format, 2, room)?;
     let (state, device, again) = (state.clone(), device.clone(), item.clone());
+    // The size that Windows has told last.
+    let told = Mutex::new((size.Width, size.Height));
     // On a thread of Windows.
     let arrived = move |pool: Ref<Direct3D11CaptureFramePool>, _: Ref<_>| {
         while let Ok(frame) = pool.ok()?.TryGetNextFrame() {
@@ -243,31 +248,35 @@ fn start(
                 break;
             };
             let size = frame.ContentSize()?;
-            let all = (size.Width.min(room.Width), size.Height.min(room.Height));
-            let mut new = Picture {
-                frame,
-                size: all,
-                filled: all,
-                solid: RECT::default(),
-                at: Instant::now(),
-            };
-            if alpha {
-                new.solid = new.find_solid(&device).unwrap_or_default();
-            }
-            let mut now = state.lock().unwrap();
-            let is_like = |p: &Picture| alpha && p.solid == new.solid;
-            let is_news = !now.newest.as_ref().is_some_and(is_like);
-            let before = now.newest.as_ref().map_or(all, |p| p.size);
-            new.filled = (all.0.min(before.0), all.1.min(before.1));
-            now.newest = Some(new);
-            let tell = now.tell.clone();
-            drop(now);
-            if is_news {
-                tell();
+            let all = (size.Width, size.Height);
+            let before = std::mem::replace(&mut *told.lock().unwrap(), all);
+            let filled = (all.0.min(before.0), all.1.min(before.1));
+            // A window that has outgrown its buffers is cut off. What it had in them before is still whole, unless
+            // there were other pictures since that are missing.
+            let is_cut = all.0 > room.Width || all.1 > room.Height;
+            if !is_cut || every == EVERY_FRAME {
+                let mut new = Picture {
+                    frame,
+                    size: if is_cut { filled } else { all },
+                    filled,
+                    solid: RECT::default(),
+                    at: Instant::now(),
+                };
+                if alpha {
+                    new.solid = new.find_solid(&device).unwrap_or_default();
+                }
+                let mut now = state.lock().unwrap();
+                let is_like = |p: &Picture| alpha && p.solid == new.solid;
+                let is_news = !now.newest.as_ref().is_some_and(is_like);
+                now.newest = Some(new);
+                let tell = now.tell.clone();
+                drop(now);
+                if is_news {
+                    tell();
+                }
             }
             if self::room(size) != room {
-                // The picture may be only a part of the window. If that stays as it is, there would be no
-                // other one, not even after `Recreate`.
+                // If the window stays as it is, there would be no other picture, not even after `Recreate`.
                 let state_for_it = Arc::downgrade(&state);
                 let new = start(&state_for_it, &device, &again, size, (every, alpha))?;
                 let old = state.lock().unwrap().running.replace(new);
