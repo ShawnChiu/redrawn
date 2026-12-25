@@ -9,6 +9,9 @@ use windows::Win32::Foundation::{HWND, RECT};
 /// A window that has rested this long, in seconds, and then changes has jumped. Any other change is one step of many,
 /// which somebody else animates.
 const REST: f64 = 0.05;
+/// How long a window has to keep its size, in seconds, until its newest picture surely shows what it has painted since.
+/// Some programs take 0.2 s to paint, and a new picture may take a little longer than that.
+const PAINTED: f64 = 0.5;
 
 /// Of the left, top, right and bottom side.
 type Sides = [f32; 4];
@@ -22,9 +25,10 @@ pub struct Motion {
 }
 
 struct Track {
-    /// As it really is, or was last, and when its place or size last changed.
+    /// As it really is, or was last, when its place or size last changed, and when its size did.
     window: Window,
     changed: f64,
+    resized: f64,
     /// Its real size in the last two steps.
     sizes: [(i32, i32); 2],
     /// How far the sides are seen from the real ones, at the beginning and at the end.
@@ -60,6 +64,7 @@ impl Motion {
                 Track {
                     window: *window,
                     changed: now,
+                    resized: now,
                     sizes: [window.size; 2],
                     from: if opens {
                         inwards(window.frame, window.numbers())
@@ -74,6 +79,9 @@ impl Motion {
             });
             // Whoever is on the way already goes on from where and how he is seen.
             let before = std::mem::replace(&mut track.window, *window);
+            if window.size != before.size {
+                track.resized = now;
+            }
             let (away, opacity) = (track.away(now), track.opacity(now));
             if window.kept != before.kept {
                 track.opacity = [opacity, if window.kept { 0.0 } else { 1.0 }];
@@ -131,10 +139,10 @@ impl Motion {
         })
     }
 
-    /// Would a window jump if it changed now?
-    pub fn jumps(&self, hwnd: HWND, now: f64, dragged: HWND) -> bool {
+    /// Can the newest picture of a window cover it if it jumps now?
+    pub fn can_cover(&self, hwnd: HWND, now: f64, dragged: HWND) -> bool {
         let track = self.windows.get(&(hwnd.0 as isize));
-        track.is_some_and(|t| t.jumps(now, hwnd == dragged))
+        track.is_some_and(|t| t.jumps(now, hwnd == dragged) && now - t.resized >= PAINTED)
     }
 
     /// Is a window on its way, or would be if it changed now? If not, it is seen as it is.
@@ -320,6 +328,22 @@ mod tests {
             assert!((a - b).abs() <= 2, "from {before:?} to {after:?}");
         }
         assert_eq!(seen(&mut motion, back, 2.35), ([200, 500, 400, 600], false));
+    }
+
+    #[test]
+    fn a_picture_covers_a_window_that_has_had_the_time_to_paint() {
+        let mut motion = Motion::default();
+        let can_cover = |motion: &Motion, now| motion.can_cover(HWND(7 as _), now, NOBODY);
+        // New, then larger.
+        for (now, w) in [(1.0, 400), (2.0, 800)] {
+            seen(&mut motion, at(0, 0, w, 300), now);
+            assert!(!can_cover(&motion, now + 0.4));
+            assert!(can_cover(&motion, now + 0.6));
+        }
+        // Only elsewhere.
+        seen(&mut motion, at(900, 0, 800, 300), 3.0);
+        assert!(!can_cover(&motion, 3.04));
+        assert!(can_cover(&motion, 3.1));
     }
 
     #[test]

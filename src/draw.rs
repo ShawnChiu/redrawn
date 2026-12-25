@@ -609,12 +609,16 @@ impl Painter {
         done
     }
 
-    /// Covers the windows that jump to another size, for which `jumps` has to be true.
-    pub fn cover_all(&mut self, windows: &[Window], jumps: impl Fn(HWND) -> bool) -> Result<()> {
+    /// Covers the windows that jump to another size, if `can_cover` says that their pictures are good for that.
+    pub fn cover_all(
+        &mut self,
+        windows: &[Window],
+        can_cover: impl Fn(HWND) -> bool,
+    ) -> Result<()> {
         let mut all = std::mem::take(&mut self.drawn);
         let done = all.iter_mut().try_for_each(|drawn| {
             let window = windows.iter().find(|w| same(w, &drawn.window));
-            let window = window.filter(|w| jumps(w.hwnd));
+            let window = window.filter(|w| can_cover(w.hwnd));
             window.map_or(Ok(()), |w| self.cover(drawn, w.size))
         });
         self.drawn = all;
@@ -816,7 +820,7 @@ impl Painter {
         &mut self,
         monitor: &RECT,
         glides: impl Fn(HWND) -> bool,
-        jumps: impl Fn(HWND) -> bool,
+        can_cover: impl Fn(HWND) -> bool,
     ) -> Result<()> {
         let mut all = std::mem::take(&mut self.drawn);
         let mut changed = false;
@@ -828,7 +832,7 @@ impl Painter {
                 let Some(place) = desktop::rect_and_frame(window.hwnd) else {
                     return Ok(());
                 };
-                if jumps(window.hwnd) {
+                if can_cover(window.hwnd) {
                     self.cover(drawn, size(&place.1))?;
                 }
                 if window.limit(place, glides(window.hwnd)) {

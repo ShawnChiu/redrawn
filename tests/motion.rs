@@ -1080,7 +1080,7 @@ fn a_window_can_jump_or_go_while_it_has_two_contents() {
     for wait in [60, 200] {
         for goes in [false, true] {
             let window = settled(&mut camera, small);
-            pump(ON_THE_WAY);
+            pump(ON_THE_WAY * 2);
             window.place(large);
             pump(Duration::from_millis(wait));
             if goes {
@@ -1101,6 +1101,33 @@ fn a_window_can_jump_or_go_while_it_has_two_contents() {
             drop(window);
             camera.expect(&[]);
         }
+    }
+}
+
+/// Some programs show an empty window for a while after each change of its size.
+#[test]
+fn an_empty_window_does_not_cover_its_contents() {
+    let _alone = alone();
+    let program = Program::with_motion(ALL[0]);
+    let mut camera = Camera::on(&program);
+    // Until there is a picture of its new contents.
+    for wait in [20, 70] {
+        let window = settled(&mut camera, (300, 200, 600, 400));
+        pump(ON_THE_WAY);
+        recolour(&window, GREEN);
+        jump(&window, (300, 200, 1100, 800));
+        pump(Duration::from_millis(150));
+        recolour(&window, BLUE);
+        let _ = unsafe { UpdateWindow(window.hwnd) };
+        pump(Duration::from_millis(wait));
+        camera.look();
+        jump(&window, (300, 200, 1000, 700));
+        let film = camera.film(ON_THE_WAY);
+        let red = still_red(&film, (500, 350));
+        println!("{red:.2?}");
+        assert!(red.is_sorted_by(|a, b| a + 0.01 >= *b));
+        drop(window);
+        camera.expect(&[]);
     }
 }
 

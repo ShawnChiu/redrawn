@@ -264,9 +264,9 @@ impl App {
         } else if let (Some(painter), Ok(monitor)) = (&mut self.painter, desktop::monitor()) {
             let (now, dragged) = (painter.next_frame(), events::dragged());
             let glides = |h| self.motion.glides(h, now, dragged);
-            let jumps = |h| self.motion.jumps(h, now, dragged);
+            let can_cover = |h| self.motion.can_cover(h, now, dragged);
             let done = painter.take_off(is_gone);
-            if let Err(e) = done.and_then(|_| painter.shrink(&monitor, glides, jumps)) {
+            if let Err(e) = done.and_then(|_| painter.shrink(&monitor, glides, can_cover)) {
                 self.report(e);
             }
         }
@@ -377,7 +377,7 @@ impl App {
         if self.args.no_motion {
             self.motion = Motion::default();
         } else {
-            painter.cover_all(&windows, |h| self.motion.jumps(h, now, dragged))?;
+            painter.cover_all(&windows, |h| self.motion.can_cover(h, now, dragged))?;
             painter.add_kept(&mut windows, |h| self.motion.kept(h, now));
             // A new one that waits opens when it is seen.
             let waits = |h| waiting.contains(&h) && !self.motion.was_there(h);
