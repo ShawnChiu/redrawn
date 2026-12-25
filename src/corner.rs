@@ -1,5 +1,5 @@
 //! The outlines of windows: rectangles with a curve in each corner.
-use crate::look::State;
+use crate::look::{LOOK, State};
 use windows_numerics::Vector2;
 
 /// The curves of the corners, clockwise from the upper left one. Each goes from the upright side of the window to the
@@ -18,15 +18,25 @@ pub struct Shapes {
 }
 
 impl Shapes {
-    pub fn new(state: State) -> Self {
+    /// Without `paths`, pictures cannot be cut along any curve. Then a circle has to do for most.
+    pub fn new(state: State, paths: bool) -> Self {
         let radius = state.look.radius * state.scale();
-        let outer = Shape::new(radius, state.look.exponent);
+        let corner = match state.look.corner {
+            corner if paths || corner == LOOK.corner || corner.is_infinite() => corner,
+            _ => 2.0,
+        };
+        let outer = Shape::new(radius, corner);
         Self {
             inner: outer.inside(state.border()),
             outer,
             part: 1.0,
             border: state.border(),
         }
+    }
+
+    /// How far the corners of both reach into the window.
+    pub fn reach(&self) -> f32 {
+        self.outer.reach().max(self.border + self.inner.reach())
     }
 
     /// Those of a window of this size.
@@ -73,8 +83,24 @@ impl Shape {
             .fold(0.0, f32::max)
     }
 
+    /// The radii of three elliptical corners that together cut off the same as a circle or a corner of the built-in
+    /// look: for want of the InteropCompositor.
+    pub fn ellipses(&self, corner: f32) -> [(f32, f32); 3] {
+        // As parts of the radius. Their overlap is at most 0.2 % of it off the superellipse.
+        const BUILT_IN: [(f32, f32); 3] = [(0.6469, 0.8984), (0.8984, 0.6469), (0.7984, 0.7984)];
+        const CIRCLE: [(f32, f32); 3] = [(1.0, 1.0), (0.0, 0.0), (0.0, 0.0)];
+        let (parts, corner) = if corner == LOOK.corner {
+            (BUILT_IN, corner)
+        } else {
+            (CIRCLE, 2.0)
+        };
+        // By how much the curve takes from the corner, for inside a border it is a little flatter.
+        let radius = self.depth() / (1.0 - 0.5f32.powf(1.0 / corner));
+        parts.map(|(x, y)| (x * radius, y * radius))
+    }
+
     /// How far from both sides the curve of the upper left corner is where that is the same.
-    pub fn depth(&self) -> f32 {
+    fn depth(&self) -> f32 {
         let ends = self.0[0].windows(2).find(|ends| ends[1].X >= ends[1].Y);
         ends.map_or(0.0, |ends| {
             let [before, after] = [ends[0], ends[1]].map(|p| p.X - p.Y);
@@ -296,6 +322,46 @@ mod tests {
             } else if (far - 8.0).abs() > 0.01 {
                 assert_eq!(seen == 1.0, far < 8.0, "{seen} at {i}");
             }
+        }
+    }
+
+    #[test]
+    fn the_ellipses_overlap_in_the_superellipse() {
+        let ellipses = Shape::new(100.0, LOOK.corner).ellipses(LOOK.corner);
+        let ellipses = ellipses.map(|(x, y)| (x / 100.0, y / 100.0));
+        // From the inner end of the corner outwards, in every direction.
+        for degrees in 1..90 {
+            let (sin, cos) = (degrees as f32).to_radians().sin_cos();
+            let n = LOOK.corner;
+            let wanted = (sin.powf(n) + cos.powf(n)).powf(-1.0 / n);
+            let is_inside = |far: f32| {
+                let (x, y) = (1.0 - far * cos, 1.0 - far * sin);
+                let mut all = ellipses.iter();
+                let into = |at: f32, radius: f32| (1.0 - at / radius).max(0.0).powi(2);
+                x > 0.0
+                    && y > 0.0
+                    && all.all(|&(a, b)| x > a || y > b || into(x, a) + into(y, b) < 1.0)
+            };
+            let steps = (0..3000).map(|i| i as f32 / 2000.0);
+            let found = steps.take_while(|&far| is_inside(far)).last().unwrap();
+            assert!(
+                (found - wanted).abs() < 0.003,
+                "{degrees}: {found} instead of {wanted}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_circle_is_one_ellipse_and_a_right_angle_none() {
+        // Inside a border the circle is smaller by as much as that is wide.
+        for (shape, wanted) in [
+            (Shape::new(20.0, 2.0), 20.0),
+            (Shape::new(20.0, 2.0).inside(3.0), 17.0),
+            (Shape::new(20.0, f32::INFINITY), 0.0),
+        ] {
+            let [(x, y), others @ ..] = shape.ellipses(2.0);
+            assert!((x - wanted).abs() < 0.01 && x == y, "{x} and {y}");
+            assert_eq!(others, [(0.0, 0.0); 2]);
         }
     }
 

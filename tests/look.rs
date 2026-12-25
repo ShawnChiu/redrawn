@@ -171,7 +171,7 @@ fn nothing_lies_under_the_picture() {
         if into < 0.0 {
             2.0
         } else {
-            (1.0 - into / radius).max(0.0).powf(EXPONENT)
+            (1.0 - into / radius).max(0.0).powf(CORNER)
         }
     };
     let all = (0..SIZE.1).flat_map(|y| (0..SIZE.0).map(move |x| (x, y)));

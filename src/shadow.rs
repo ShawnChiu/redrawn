@@ -27,10 +27,9 @@ pub struct Layer {
 pub struct Shadow {
     pub color: [u8; 3],
     pub layers: [Layer; 2], // opacity 0 leaves one out
-    /// DWM blurs a window of this size and stretches the middle of the result to bigger and smaller ones.
-    pub model: [f32; 2],
-    /// How far inside the frame the stretched part begins.
-    pub inset: f32,
+    /// DWM blurs a window of this size and stretches the middle of the result to bigger and smaller ones. That begins
+    /// so far inside the frame. Without it, it is where a side no longer feels the corners.
+    pub model: Option<([f32; 2], f32)>,
     /// How opaque the picture is that covers the hole.
     pub cover: f32,
 }
@@ -57,9 +56,6 @@ impl Shadow {
             x: 0.0,
             y: look.shadow_y * down,
         };
-        // From here on inwards, a side no longer feels the corner, nor that of the hole.
-        let corner = look.radius.max(state.border() / state.scale());
-        let inset = (corner + 3.0 * layer.sigma + layer.y).max(1.0);
         Shadow {
             color: [0; 3],
             layers: [
@@ -69,8 +65,7 @@ impl Shadow {
                     ..layer
                 },
             ],
-            model: [2.0 * inset + 1.0; 2],
-            inset,
+            model: None,
             cover,
         }
     }
@@ -88,8 +83,7 @@ impl Shadow {
             return Shadow {
                 color: [0; 3],
                 layers: [layer(0.14, 16.0 / 3.0, 8.0), layer(0.0, 0.0, 0.0)],
-                model: [16.0, 16.0],
-                inset: 6.4,
+                model: Some(([16.0, 16.0], 6.4)),
                 cover: 1.0,
             };
         }
@@ -103,8 +97,7 @@ impl Shadow {
         Shadow {
             color: [0; 3],
             layers: [near, layer(far, 21.0, 32.0)],
-            model: [63.0, 65.0],
-            inset: 9.6,
+            model: Some(([63.0, 65.0], 9.6)),
             cover: 1.0,
         }
     }
@@ -164,7 +157,7 @@ impl Kind {
     }
 
     /// The outline of the window, and that of the hole in which nothing is drawn.
-    fn shapes(self) -> Shapes {
+    fn shapes(self, paths: bool) -> Shapes {
         match self {
             Kind::Dwm(shadow) => {
                 let radius = if shadow.small { 4.0 } else { 8.0 };
@@ -175,7 +168,7 @@ impl Kind {
                     border: 0.0,
                 }
             }
-            Kind::Look(state) | Kind::Glass(state) => Shapes::new(state),
+            Kind::Look(state) | Kind::Glass(state) => Shapes::new(state, paths),
         }
     }
 }
@@ -191,13 +184,16 @@ struct Look {
 /// Makes shadows. All windows with the same kind share one look.
 pub struct Shadows {
     dcomp: IDCompositionDesktopDevice,
+    /// Whether windows are cut along any curve.
+    paths: bool,
     looks: HashMap<Kind, Look>,
 }
 
 impl Shadows {
-    pub fn new(dcomp: IDCompositionDesktopDevice) -> Self {
+    pub fn new(dcomp: IDCompositionDesktopDevice, paths: bool) -> Self {
         Self {
             dcomp,
+            paths,
             looks: HashMap::new(),
         }
     }
@@ -251,7 +247,7 @@ impl Shadows {
     }
 
     fn draw(&self, kind: Kind) -> Result<Look> {
-        let picture = render(&Shadow::of(kind), &kind.shapes(), kind.scale());
+        let picture = render(&Shadow::of(kind), &kind.shapes(self.paths), kind.scale());
         let [width, height] = picture.size.map(|v| v as u32);
         let format = DXGI_FORMAT_B8G8R8A8_UNORM;
         let surface = unsafe {
@@ -347,8 +343,14 @@ fn render(shadow: &Shadow, shapes: &Shapes, scale: f32) -> Picture {
         })
         .collect();
     let margin = shadow.margin(scale);
-    let cut = (shadow.inset * scale).round();
-    let model = [shadow.model[0] * scale, shadow.model[1] * scale];
+    let (model, cut) = match shadow.model {
+        Some((model, inset)) => (model.map(|v| v * scale), (inset * scale).round()),
+        None => {
+            let far = shapes.reach() + margin.into_iter().fold(0.0, f32::max);
+            let cut = far.max(1.0).ceil();
+            ([2.0 * cut + 1.0; 2], cut)
+        }
+    };
 
     // Per axis: where each column or row of the surface is in the model window, and how long the window is in there.
     let axis = |model: f32, before: f32, after: f32| -> (Vec<f32>, f32) {
@@ -517,7 +519,7 @@ mod tests {
             dpi: 120,
             line: 1,
         };
-        let shapes = Kind::Look(state).shapes();
+        let shapes = Kind::Look(state).shapes(true);
         let opaque = render(&Shadow::of(Kind::Look(state)), &shapes, state.scale());
         let picture = shapes.inner.around(500.0, 500.0);
         for cover in [LOOK.light_opacity, 0.5, 0.0] {

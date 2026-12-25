@@ -12,10 +12,8 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::w;
 
 #[test]
-fn shape_border_and_shadow_go_by_the_file() {
-    let _alone = alone();
-    let window = bare_window(RED, AT, FRAMED, NO_STYLE);
-    let cases = [
+fn corners_go_by_the_file() {
+    expect_files(&[
         ("", BUILT_IN),
         (
             "radius = 0",
@@ -32,20 +30,88 @@ fn shape_border_and_shadow_go_by_the_file() {
             },
         ),
         (
-            "exponent = 2",
+            "corner = 'round'",
             Numbers {
-                exponent: 2.0,
+                corner: 2.0,
                 ..BUILT_IN
             },
         ),
         (
-            "exponent = 6\nradius = 40",
+            "corner = 'square'",
             Numbers {
-                exponent: 6.0,
+                corner: f32::INFINITY,
+                ..BUILT_IN
+            },
+        ),
+        (
+            "corner = 'scoop'",
+            Numbers {
+                corner: 0.5,
+                ..BUILT_IN
+            },
+        ),
+        (
+            "corner = 6\nradius = 40",
+            Numbers {
+                corner: 6.0,
                 radius: 40.0,
                 ..BUILT_IN
             },
         ),
+        // As wide in the corners as beside them, however straight or sharp those are.
+        (
+            "border = 4\nradius = 30\ncorner = 'bevel'",
+            Numbers {
+                border: 4.0,
+                radius: 30.0,
+                corner: 1.0,
+                ..BUILT_IN
+            },
+        ),
+        (
+            "border = 4\nradius = 30\ncorner = 6",
+            Numbers {
+                border: 4.0,
+                radius: 30.0,
+                corner: 6.0,
+                ..BUILT_IN
+            },
+        ),
+        (
+            "border = 4\nradius = 30\ncorner = 'scoop'",
+            Numbers {
+                border: 4.0,
+                radius: 30.0,
+                corner: 0.5,
+                ..BUILT_IN
+            },
+        ),
+        (
+            "border = 4\nradius = 30\ncorner = 'notch'",
+            Numbers {
+                border: 4.0,
+                radius: 30.0,
+                corner: 0.0,
+                ..BUILT_IN
+            },
+        ),
+        // The hole in the shadow reaches further than the notch, and far beyond what the shadow makes softer.
+        (
+            "border = 12\nradius = 8\ncorner = 'notch'\nshadow_size = 2.4\nshadow_y = 0",
+            Numbers {
+                border: 12.0,
+                radius: 8.0,
+                corner: 0.0,
+                shadow: (2.4, 0.0, 0.62),
+                ..BUILT_IN
+            },
+        ),
+    ]);
+}
+
+#[test]
+fn border_and_shadow_go_by_the_file() {
+    expect_files(&[
         (
             "border = 0",
             Numbers {
@@ -57,25 +123,6 @@ fn shape_border_and_shadow_go_by_the_file() {
             "border = 4",
             Numbers {
                 border: 4.0,
-                ..BUILT_IN
-            },
-        ),
-        // As wide in the corners as beside them, however straight or sharp those are.
-        (
-            "border = 4\nradius = 30\nexponent = 1",
-            Numbers {
-                border: 4.0,
-                radius: 30.0,
-                exponent: 1.0,
-                ..BUILT_IN
-            },
-        ),
-        (
-            "border = 4\nradius = 30\nexponent = 6",
-            Numbers {
-                border: 4.0,
-                radius: 30.0,
-                exponent: 6.0,
                 ..BUILT_IN
             },
         ),
@@ -132,15 +179,26 @@ fn shape_border_and_shadow_go_by_the_file() {
                 ..BUILT_IN
             },
         ),
-    ];
-    for (text, look) in cases {
+    ]);
+}
+
+/// The look that each of these settings gives a window.
+fn expect_files(cases: &[(&str, Numbers)]) {
+    let _alone = alone();
+    let window = bare_window(RED, AT, FRAMED, NO_STYLE);
+    for &(text, look) in cases {
         let config = Config::new(&format!("[look]\n{text}"));
         for (way, soft) in WAYS {
-            // The fallback has a circle for other exponents. Its edges are too soft to compare any but the usual corners.
-            if !way.is_empty()
-                && (look.exponent != EXPONENT || look.radius > RADIUS || look.border > 1.0)
-            {
-                continue;
+            let mut look = look;
+            if !way.is_empty() {
+                // Its edges are too soft to compare any but the usual corners.
+                if look.radius > RADIUS || look.border > 1.0 {
+                    continue;
+                }
+                // It has a circle for most others.
+                if look.corner != CORNER && look.corner.is_finite() {
+                    look.corner = 2.0;
+                }
             }
             println!("with {way:?} and {text:?}");
             let program = Program::with_looks(&[way, &["--config", config.path()]].concat());
@@ -149,7 +207,7 @@ fn shape_border_and_shadow_go_by_the_file() {
                 set_look(&window, state.0, state.1);
                 let ideal = Ideal::with(&look, RED, SIZE, state);
                 // DWM makes an edge softer the more it slants.
-                let slanting = if look.exponent == 1.0 { 0.15 } else { soft.0 };
+                let slanting = if look.corner == 1.0 { 0.15 } else { soft.0 };
                 // Without a shadow behind them, soft corners are a little further off.
                 expect_look(&mut camera, &ideal, AT, (slanting, 1.2 * soft.1));
             }
@@ -454,10 +512,10 @@ fn a_saved_file_changes_windows_in_one_step() {
             },
         ),
         (
-            "radius = 30\nexponent = 4\nborder = 4\nborder_active = ['#0000ff', '#0000ff']",
+            "radius = 30\ncorner = 'squircle'\nborder = 4\nborder_active = ['#0000ff', '#0000ff']",
             Numbers {
                 radius: 30.0,
-                exponent: 4.0,
+                corner: 4.0,
                 border: 4.0,
                 colors: Some([(BLUE_OUT, 255); 2]),
                 ..BUILT_IN

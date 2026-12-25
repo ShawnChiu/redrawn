@@ -4,13 +4,14 @@ use windows::Win32::UI::HiDpi::GetDpiForSystem;
 
 /// The description of the look, written down a second time.
 pub const RADIUS: f32 = 13.0;
-pub const EXPONENT: f32 = 2.618;
+pub const CORNER: f32 = 2.618;
 
 /// What a file of settings can change of it.
 #[derive(Clone, Copy)]
 pub struct Numbers {
     pub radius: f32,
-    pub exponent: f32,
+    /// The n of a superellipse. Below 1 it is the mirror image of the one with 1/n.
+    pub corner: f32,
     /// 0 for one that is not drawn, in whose place there is the shadow.
     pub border: f32,
     /// At the top and at the bottom, if they are not those of `border`.
@@ -22,7 +23,7 @@ pub struct Numbers {
 
 pub const BUILT_IN: Numbers = Numbers {
     radius: RADIUS,
-    exponent: EXPONENT,
+    corner: CORNER,
     border: 1.0,
     colors: None,
     shadow: (11.3, 3.3, 0.62),
@@ -67,23 +68,27 @@ pub fn scale() -> f32 {
 pub struct Outline {
     size: (i32, i32),
     radius: f32,
-    exponent: f32,
+    corner: f32,
     /// Points along a corner, from both of its sides.
     curve: Vec<(f32, f32)>,
 }
 
 impl Outline {
-    pub fn new(size: (i32, i32), radius: f32, exponent: f32) -> Self {
+    pub fn new(size: (i32, i32), radius: f32, corner: f32) -> Self {
+        let radius = if corner.is_infinite() { 0.0 } else { radius };
         let radius = radius.min(size.0 as f32 / 2.0).min(size.1 as f32 / 2.0);
         let curve = (0..=300).map(|i| {
             let (sin, cos) = (i as f32 * 0.3).to_radians().sin_cos();
-            let from_side = |v: f32| radius * (1.0 - v.max(0.0).powf(2.0 / exponent));
+            let from_side = |v: f32| match corner < 1.0 {
+                true => radius * v.max(0.0).powf(2.0 * corner),
+                false => radius * (1.0 - v.max(0.0).powf(2.0 / corner)),
+            };
             (from_side(sin), from_side(cos))
         });
         Self {
             size,
             radius,
-            exponent,
+            corner,
             curve: curve.collect(),
         }
     }
@@ -98,8 +103,17 @@ impl Outline {
         if radius <= 0.0 || x > radius + wide || y > radius + wide {
             return 1.0;
         }
-        let into = |from_side: f32| ((radius - from_side).max(0.0) / radius).powf(self.exponent);
+        // Of an upright end of the curve, the sum may be rounded to 1.
+        let is_in = |x: f32, y: f32| match self.corner {
+            _ if x >= radius || y >= radius => true,
+            n if n < 1.0 => (x / radius).powf(1.0 / n) + (y / radius).powf(1.0 / n) > 1.0,
+            n => (1.0 - x / radius).powf(n) + (1.0 - y / radius).powf(n) < 1.0,
+        };
         let is_away = |x: f32, y: f32| {
+            if self.corner == 0.0 {
+                // With a right angle on the inside as well.
+                return x >= radius + wide || y >= radius + wide;
+            }
             let apart = |ends: &[(f32, f32)]| {
                 let ((a, b), (c, d)) = (ends[0], ends[1]);
                 let (along, down) = (c - a, d - b);
@@ -110,16 +124,14 @@ impl Outline {
             };
             wide == 0.0 || self.curve.windows(2).all(apart)
         };
-        // Of an upright end of the curve, the sum may be rounded to 1.
-        let (across, along) = (into(x), into(y));
-        if (across == 0.0 || along == 0.0 || across + along < 1.0) && is_away(x, y) {
+        if is_in(x, y) && is_away(x, y) {
             return 1.0;
         }
         const FINE: i32 = 16;
         let part = |i: i32| (i as f32 + 0.5) / FINE as f32;
         let hits = (0..FINE * FINE).filter(|i| {
             let (x, y) = (x + part(i / FINE), y + part(i % FINE));
-            into(x) + into(y) <= 1.0 && is_away(x, y)
+            is_in(x, y) && is_away(x, y)
         });
         hits.count().min(255) as f32 / (FINE * FINE) as f32
     }
@@ -151,7 +163,7 @@ impl Ideal {
         let (w, h) = size;
         // Even one that is not drawn takes the place of DWM's line.
         let wide = (look.border * scale()).round().max(1.0) as i32;
-        let outline = Outline::new(size, look.radius * scale(), look.exponent);
+        let outline = Outline::new(size, look.radius * scale(), look.corner);
         let (line, from, to) = border(state);
         let [from, to] = match look.colors {
             _ if look.border == 0.0 => [[0.0; 4]; 2],
@@ -219,10 +231,15 @@ impl Ideal {
 
 /// The shadow of a shape, given in rows, by the plain definition of a Gaussian blur.
 fn blurred(shape: &[f32], width: usize, sigma: f32, down: f32) -> Vec<f32> {
-    let reach = (3.5 * sigma) as i32;
+    let reach = (3.5 * sigma) as i32 + 1;
     // One way and then the other: turns rows into columns each time.
     let blur = |from: &[f32], width: usize, shift: f32| {
-        let weight = |d: i32| (-(d as f32 - shift).powi(2) / (2.0 * sigma * sigma)).exp();
+        // All over the pixel.
+        let weight = |d: i32| {
+            let parts = (0..8).map(|i| d as f32 + (i as f32 - 3.5) / 8.0 - shift);
+            let parts = parts.map(|d| (-d.powi(2) / (2.0 * sigma * sigma)).exp());
+            parts.sum::<f32>()
+        };
         let weights: Vec<f32> = (-reach..=reach).map(weight).collect();
         let all: f32 = weights.iter().sum();
         let height = from.len() / width;
@@ -275,9 +292,16 @@ pub fn compare(
     };
     for (i, seen_) in seen.pixels.iter().enumerate() {
         let (x, y) = ((i % seen.width) as i32, (i / seen.width) as i32);
-        let (wanted, edge) = wanted(x, y);
-        if !close(seen_, wanted, if edge { soft * 255.0 } else { flat }) {
-            return Err(format!("{seen_:?} instead of {wanted:?} at {x},{y}"));
+        let (color, edge) = wanted(x, y);
+        // The soft edges of the fallback reach a little into the next pixel.
+        let is_beside = || {
+            let mut near = [(-1, 0), (1, 0), (0, -1), (0, 1)].iter();
+            soft > 0.4 && near.any(|(to_x, to_y)| wanted(x + to_x, y + to_y).1)
+        };
+        if !close(seen_, color, if edge { soft * 255.0 } else { flat })
+            && !(is_beside() && close(seen_, color, 15.0))
+        {
+            return Err(format!("{seen_:?} instead of {color:?} at {x},{y}"));
         }
     }
     let r = (RADIUS * scale()).ceil() as i32;

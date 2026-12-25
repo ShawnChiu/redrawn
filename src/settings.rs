@@ -283,7 +283,7 @@ fn set(look: &mut Look, folder: &Path, key: &Key, value: &Value) -> Result<(), W
     let done = match name {
         "plain" => switch(value).map(|v| look.plain = v),
         "radius" => number(value, 0.0, 100.0).map(|v| look.radius = v),
-        "exponent" => number(value, 1.0, 20.0).map(|v| look.exponent = v),
+        "corner" => corner(value).map(|v| look.corner = v),
         "border" => number(value, 0.0, 20.0).map(|v| look.border = v),
         "border_active" => colors(value).map(|v| (look.dark.active, look.light.active) = (v, v)),
         "border_inactive" => {
@@ -321,6 +321,22 @@ fn number(value: &Value, from: f32, to: f32) -> Result<f32, String> {
     // Neither is anything that is no number.
     let number = number.filter(|v| (from..=to).contains(v));
     number.ok_or_else(|| format!("a number from {from} to {to}"))
+}
+
+/// One of the names that web pages have for them, or the n of any superellipse.
+fn corner(value: &Value) -> Result<f32, String> {
+    let found = match value.get_ref().as_str() {
+        Some("round") => Some(2.0),
+        Some("squircle") => Some(4.0),
+        Some("square") => Some(f32::INFINITY),
+        Some("bevel") => Some(1.0),
+        Some("scoop") => Some(0.5),
+        Some("notch") => Some(0.0),
+        _ => number(value, 0.0, 20.0).ok(),
+    };
+    let wanted =
+        r#""round", "squircle", "square", "bevel", "scoop", "notch" or a number from 0 to 20"#;
+    found.ok_or(wanted.into())
 }
 
 fn switch(value: &Value) -> Result<bool, String> {
@@ -375,7 +391,7 @@ mod tests {
         [look]
         plain = true
         radius = 20
-        exponent = 2
+        corner = 2
         border = 2.5
         border_active = ["#010203", "#04050607"]
         border_inactive = ["#ffffffff", "#00000000"]
@@ -410,7 +426,7 @@ mod tests {
         let wanted = Look {
             plain: true,
             radius: 20.0,
-            exponent: 2.0,
+            corner: 2.0,
             border: 2.5,
             dark: border.clone(),
             light: border,
@@ -430,6 +446,23 @@ mod tests {
             shader: Some("c:/of/some/a.hlsl".into()),
         };
         assert_eq!(for_all(ALL), wanted);
+    }
+
+    #[test]
+    fn a_corner_has_a_name_or_a_number() {
+        for (text, wanted) in [
+            ("'round'", 2.0),
+            ("'squircle'", 4.0),
+            ("'square'", f32::INFINITY),
+            ("'bevel'", 1.0),
+            ("'scoop'", 0.5),
+            ("'notch'", 0.0),
+            ("0", 0.0),
+            ("2.618", 2.618),
+            ("20", 20.0),
+        ] {
+            assert_eq!(for_all(&format!("[look]\ncorner = {text}")).corner, wanted);
+        }
     }
 
     /// It has every setting with its built-in value, but for those that differ for dark and light windows, which are
@@ -557,6 +590,17 @@ mod tests {
                 "[look]\nradius = -1",
                 "2: radius has to be a number from 0 to 100",
             ),
+            (
+                "[look]\ncorner = 'Round'",
+                "2: corner has to be \"round\", \"squircle\", \"square\", \"bevel\", \"scoop\", \"notch\" or a number \
+                 from 0 to 20",
+            ),
+            (
+                "[look]\ncorner = 21",
+                "2: corner has to be \"round\", \"squircle\", \"square\", \"bevel\", \"scoop\", \"notch\" or a number \
+                 from 0 to 20",
+            ),
+            ("[look]\nexponent = 2", "2: there is no setting exponent"),
             (
                 "[look]\nopacity = 92",
                 "2: opacity has to be a number from 0 to 1",

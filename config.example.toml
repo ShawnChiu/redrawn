@@ -3,8 +3,12 @@
 
 # For all windows.
 [look]
-radius = 13                         # of the corners; below 8 those can be seen that Windows gives most windows
-exponent = 2.618                    # the shape of the corners: 2 is a circle, more is squarer
+radius = 13                         # of the corners
+# Their shape, by a name as on web pages: "round", "squircle", "square", "bevel" for one that is cut off straight,
+# "scoop" and "notch" for one that is cut out round or square. Or by a number: 1 is straight, 2 is round, and the more
+# the squarer; less than 1 goes inwards. Windows itself gives most windows round corners with a radius of 8: with
+# squarer or smaller ones than that, a border of 3 hides the gap.
+corner = 2.618
 
 border = 1                          # how wide; 0 for none
 # Colours at the top and at the bottom, the last two digits for the opacity. Without them they are these for dark

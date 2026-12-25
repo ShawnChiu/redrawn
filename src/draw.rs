@@ -255,7 +255,7 @@ impl Painter {
             let compositor = dcomp.cast::<Compositor>().ok();
             let interop = compositor.is_some();
             let glass = compositor.filter(|_| !args.plain && !args.no_glass);
-            let shadows = Shadows::new(dcomp.clone());
+            let shadows = Shadows::new(dcomp.clone(), interop);
             let dresser = Dresser::new(dcomp.clone(), d2d);
 
             let target = dcomp.CreateTargetForHwnd(stage, true)?;

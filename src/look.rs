@@ -11,8 +11,9 @@ pub struct Look {
     pub plain: bool,
     /// How far from a corner its curve begins.
     pub radius: f32,
-    /// Of the superellipse that a corner is part of. 2 is a circle; more is squarer.
-    pub exponent: f32,
+    /// The n of the superellipse |x|^n + |y|^n = 1 that a corner is part of. 2 is a circle, and more is squarer up to
+    /// a right angle, which is infinite; 1 is a straight cut, and less goes inwards.
+    pub corner: f32,
     /// How wide the border is. Rounded to whole pixels, and at least one, but for 0: then nothing is drawn in its place.
     pub border: f32,
     /// The border's colour for dark and for light windows.
@@ -56,15 +57,6 @@ impl Hash for Look {
 }
 
 impl Look {
-    /// For other corners than the built-in ones, those of a circle have to do.
-    pub fn ellipses(&self) -> [(f32, f32); 3] {
-        if self.exponent == LOOK.exponent {
-            ELLIPSES
-        } else {
-            [(1.0, 1.0), (0.0, 0.0), (0.0, 0.0)]
-        }
-    }
-
     /// How much of a change is done after this many seconds.
     pub fn done(&self, after: f32) -> f32 {
         if after >= self.animation {
@@ -84,14 +76,10 @@ pub struct Border {
     pub inactive: [Color; 2],
 }
 
-/// The radii of three elliptical corners, as parts of a corner's radius, whose overlap is at most 0.2 % of it off the
-/// superellipse of the built-in look: for want of the InteropCompositor.
-const ELLIPSES: [(f32, f32); 3] = [(0.6469, 0.8984), (0.8984, 0.6469), (0.7984, 0.7984)];
-
 pub static LOOK: Look = Look {
     plain: false,
     radius: 13.0,
-    exponent: 2.618,
+    corner: 2.618,
     border: 1.0,
     dark: Border {
         active: [[255, 255, 255, 0x25], [255, 255, 255, 0x0e]],
@@ -166,40 +154,6 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_ellipses_overlap_in_the_superellipse() {
-        // From the inner end of the corner outwards, in every direction.
-        for degrees in 1..90 {
-            let (sin, cos) = (degrees as f32).to_radians().sin_cos();
-            let n = LOOK.exponent;
-            let wanted = (sin.powf(n) + cos.powf(n)).powf(-1.0 / n);
-            let is_inside = |far: f32| {
-                let (x, y) = (1.0 - far * cos, 1.0 - far * sin);
-                let mut all = ELLIPSES.iter();
-                let into = |at: f32, radius: f32| (1.0 - at / radius).max(0.0).powi(2);
-                x > 0.0
-                    && y > 0.0
-                    && all.all(|&(a, b)| x > a || y > b || into(x, a) + into(y, b) < 1.0)
-            };
-            let steps = (0..3000).map(|i| i as f32 / 2000.0);
-            let found = steps.take_while(|&far| is_inside(far)).last().unwrap();
-            assert!(
-                (found - wanted).abs() < 0.003,
-                "{degrees}: {found} instead of {wanted}"
-            );
-        }
-    }
-
-    #[test]
-    fn a_circle_is_one_ellipse() {
-        let circle = Look {
-            exponent: 2.0,
-            ..LOOK.clone()
-        };
-        assert_eq!(circle.ellipses()[0], (1.0, 1.0));
-        assert_eq!(LOOK.ellipses(), ELLIPSES);
-    }
 
     #[test]
     fn the_border_is_whole_pixels_and_covers_dwms_line() {

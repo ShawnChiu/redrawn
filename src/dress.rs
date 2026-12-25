@@ -124,8 +124,9 @@ impl Dresser {
             active: false,
             ..state
         };
-        let shapes = self.shapes.entry(any);
-        shapes.or_insert_with(|| Shapes::new(any)).fitting(w, h)
+        let (shapes, paths) = (self.shapes.entry(any), self.paths.is_some());
+        let shapes = shapes.or_insert_with(|| Shapes::new(any, paths));
+        shapes.fitting(w, h)
     }
 
     /// Draws the border from pieces, because a clip as large as the window costs DWM more than all
@@ -147,8 +148,7 @@ impl Dresser {
         let (w, h) = (w.max(1.0), h.max(1.0));
         // Whole pixels. In a window too small for four whole corners each gets half of it. The straight pieces of a
         // curve meet the side at a small angle, which brings the inner one a hundredth of a pixel further.
-        let corner = shapes.outer.reach().max(wide + shapes.inner.reach());
-        let corner = (corner - 0.05).ceil();
+        let corner = (shapes.reach() - 0.05).ceil();
         let (x, y) = (corner.min((w / 2.0).floor()), corner.min((h / 2.0).floor()));
         let colors = state.colors();
         let shades = self.border(colors)?;
@@ -337,10 +337,7 @@ impl Dresser {
             };
             return cut.outer().cast::<Visual>()?.SetClip(&clip);
         }
-        // As much as the curve takes from the corner, for inside a border it is a little flatter.
-        let radius = shape.depth() / Shape::new(1.0, look.exponent).depth();
-        for (visual, (x, y)) in cut.0.iter().zip(look.ellipses()) {
-            let (x, y) = (x * radius, y * radius);
+        for (visual, (x, y)) in cut.0.iter().zip(shape.ellipses(look.corner)) {
             unsafe {
                 let clip = self.dcomp.CreateRectangleClip()?;
                 clip.SetLeft2(0.0)?;
