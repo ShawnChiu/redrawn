@@ -44,6 +44,8 @@ pub struct Picture {
     frame: Direct3D11CaptureFrame,
     /// What is in use of the texture, from its top left corner.
     pub size: (i32, i32),
+    /// Of the window. More than `size` if it has outgrown its buffers.
+    pub all: (i32, i32),
     /// Of a window that has just grown, the rest may still be empty. Windows tells the new size one picture too early.
     pub filled: (i32, i32),
     /// Around its middle, where nothing behind the window shines through, as far as its middle row and its middle column
@@ -258,6 +260,7 @@ fn start(
                 let mut new = Picture {
                     frame,
                     size: if is_cut { filled } else { all },
+                    all,
                     filled,
                     solid: RECT::default(),
                     at: Instant::now(),

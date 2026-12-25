@@ -528,7 +528,7 @@ impl Job {
         {
             // One that has jumped to a larger size may have its new contents already. Until it is drawn in that size,
             // the old ones are to be seen.
-            if now.0.size == size {
+            if now.0.all == size {
                 gpu.draw(canvas, &now.0, now.1)?;
             }
         } else {
