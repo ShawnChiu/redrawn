@@ -83,9 +83,10 @@ impl Dresser {
         }
     }
 
-    /// `frame` is where the window's frame is, in the coordinates of the parent of `all`.
-    pub fn fit(&mut self, dress: &mut Dress, frame: RECT, state: State) -> Result<()> {
-        if dress.fitted == Some((frame, state)) {
+    /// `frame` is where the window's frame is, in the coordinates of the parent of `all`. If it `keeps` its colour, it does
+    /// so even if it is not active.
+    pub fn fit(&mut self, dress: &mut Dress, frame: RECT, state: State, keeps: bool) -> Result<()> {
+        if dress.fitted == Some((frame, state, keeps)) {
             return Ok(());
         }
         let (w, h) = size(&frame);
@@ -98,7 +99,7 @@ impl Dresser {
         self.shape(&dress.picture, inner_w, inner_h, &shapes.inner, state.look)?;
         self.surround(dress, (w, h), &shapes, state)?;
         if self.fades
-            && let Err(e) = self.fade(dress, state)
+            && let Err(e) = self.fade(dress, state, keeps)
         {
             crate::complain(&format!("cannot change colours: {e}"));
             self.fades = false;
@@ -113,7 +114,7 @@ impl Dresser {
                     .SetEffect(None::<&IDCompositionEffect>)?
             };
         }
-        dress.fitted = Some((frame, state));
+        dress.fitted = Some((frame, state, keeps));
         Ok(())
     }
 
@@ -281,11 +282,11 @@ impl Dresser {
         Ok(surface)
     }
 
-    fn fade(&self, dress: &mut Dress, state: State) -> Result<()> {
+    fn fade(&self, dress: &mut Dress, state: State, keeps: bool) -> Result<()> {
         let picture = dress.picture.outer();
         match &mut dress.fade {
-            Some(fade) => fade.turn(&self.dcomp, picture, state)?,
-            none => *none = Some(Fade::new(&self.dcomp, picture, state)?),
+            Some(fade) => fade.turn(&self.dcomp, picture, state, keeps)?,
+            none => *none = Some(Fade::new(&self.dcomp, picture, state, keeps)?),
         }
         Ok(())
     }
@@ -395,8 +396,8 @@ pub struct Dress {
     /// line that DWM draws there.
     pub picture: Cut,
     pub fade: Option<Fade>,
-    /// The frame and state that all of it was made for.
-    fitted: Option<(RECT, State)>,
+    /// See `Dresser::fit`.
+    fitted: Option<(RECT, State, bool)>,
 }
 
 impl Dress {

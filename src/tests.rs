@@ -813,7 +813,7 @@ fn a_window_goes_through_a_shader() {
     let (window, file) = (Test::window(WINDOW_EX_STYLE(0)), File::new());
     let values = shader::Values {
         scale: 1.25,
-        active: true,
+        active: 1.0,
         dark: false,
     };
     fill(&window, 0x0000ff);
@@ -864,7 +864,7 @@ fn a_window_goes_through_a_shader() {
     file.write("float4(Scale / 5, Active, Dark, 1) * (at.x == Size.x - 1.5 && abs(uv.y * Size.y - at.y) < 0.1)");
     expect(Some(((300, 200), [0, 255, 64, 255])));
     shaded.tell(shader::Values {
-        active: false,
+        active: 0.0,
         dark: true,
         ..values
     });

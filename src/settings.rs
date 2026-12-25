@@ -147,7 +147,7 @@ impl Settings {
     }
 
     pub fn shaders(&self) -> impl Iterator<Item = &'static Path> {
-        self.all().filter_map(|look| look.shader.as_deref())
+        self.all().flat_map(|look| look.shaders()).flatten()
     }
 
     /// The files that draw windows whose size changes.
@@ -475,7 +475,7 @@ fn style(look: &mut Look, folder: &Path, name: &str, value: &Value) -> Result<()
             }
             style
         }
-        ("move" | "resize", file) if is_file => {
+        ("move" | "resize" | "focus", file) if is_file => {
             look.stretch &= name != "resize";
             Style::Own(folder.join(file))
         }
@@ -486,7 +486,7 @@ fn style(look: &mut Look, folder: &Path, name: &str, value: &Value) -> Result<()
                 }
                 "move" => r#""glide", "none" or a file, such as "move.hlsl""#,
                 "resize" => r#""crop", "stretch", "none" or a file, such as "resize.hlsl""#,
-                _ => r#""fade" or "none""#,
+                _ => r#""fade", "none" or a file, such as "focus.hlsl""#,
             }
             .into());
         }
@@ -732,6 +732,9 @@ mod tests {
             ..look::THERE
         };
         assert_eq!((look.opening, look.closing), (look::THERE, lower));
+        let look = for_all("[look]\nshader = 'a.hlsl'\nfocus = 'b.hlsl'");
+        let files = ["c:/of/a.hlsl", "c:/of/b.hlsl"].map(|f| Some(Path::new(f)));
+        assert_eq!(look.shaders(), files);
         for name in ["open", "close", "move", "resize", "focus"] {
             let mut look = for_all(&format!("[look]\n{name} = 'none'"));
             assert_eq!(look.named(name).time(), 0.0);
@@ -1042,7 +1045,7 @@ mod tests {
             ),
             (
                 "[look]\nfocus = { style = 'zoom' }",
-                "2: focus.style has to be \"fade\" or \"none\"",
+                "2: focus.style has to be \"fade\", \"none\" or a file, such as \"focus.hlsl\"",
             ),
             (
                 "[look]\nmove = { size = 1 }",

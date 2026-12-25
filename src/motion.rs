@@ -423,7 +423,7 @@ mod tests {
             output: 0,
             kept: false,
             zooms: false,
-            files: [false; 4],
+            files: [false; 5],
             doing: None,
         }
     }
@@ -908,7 +908,7 @@ mod tests {
                 ..LOOK.clone()
             };
             let window = Window {
-                files: [opens, closes, false, false],
+                files: [opens, closes, false, false, false],
                 ..with(look, at(0, 0, 400, 300))
             };
             let mut motion = Motion::default();

@@ -242,6 +242,8 @@ struct Old {
     nudged: bool,
     /// If not, it goes all at once after `LATE`.
     fades: bool,
+    /// Draws into them until then, if they are not old at all.
+    _live: Option<Arc<Shaded>>,
 }
 
 impl Old {
@@ -724,10 +726,11 @@ impl Painter {
         let there = self.drawn.iter();
         let there = there.filter(|d| d.way() != Way::Shader && !d.window.kept);
         let there: Vec<Window> = there.map(|d| d.window).collect();
-        let need_not_wait = |window: &Window| there.iter().any(|t| same(t, window));
-        let mut waiting = self
-            .shaders
-            .choose(windows, monitor, without, need_not_wait);
+        let was_active = |window: &Window| {
+            let known = there.iter().find(|t| same(t, window))?;
+            Some(known.state.is_some_and(|s| s.active))
+        };
+        let mut waiting = self.shaders.choose(windows, monitor, without, was_active);
         if without {
             // A public thumbnail lies above all visuals, so what is above such a window has to be one, too.
             let mut public: Vec<RECT> = vec![];
@@ -1063,6 +1066,7 @@ impl Painter {
             to,
             nudged: is_nudge(seen.size, to),
             fades: true,
+            _live: None,
         });
         self.fit(drawn)
     }
@@ -1110,6 +1114,8 @@ impl Painter {
         }
         if let Some(old) = &mut new.old {
             old.fades = false;
+            // Whoever types would see nothing of it otherwise.
+            old._live = self.shaders.left(&new.window);
         }
         Ok(())
     }
@@ -1825,7 +1831,8 @@ impl Painter {
                 new
             }
         };
-        dresser.fit(dress, inside(&drawn.window), state)
+        let keeps = drawn.window.has_file(Act::Focus);
+        dresser.fit(dress, inside(&drawn.window), state, keeps)
     }
 
     /// Lets what lies behind a program window through, blurred.

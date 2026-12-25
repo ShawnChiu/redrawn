@@ -10,7 +10,8 @@
 //   Size     how wide and high the window is, in pixels
 //   Scale    1.25 at 125 %. Multiply lengths by it, so that they look the same on every screen
 //   Time     seconds since the file was loaded. A window is drawn again and again only if the file uses it
-//   Active   1 for the window that has the focus, otherwise 0
+//   Active   1 for the window that has the focus, otherwise 0. On the way from one to the other it follows `focus` in the
+//            settings
 //   Dark     1 for a window with a dark frame, otherwise 0
 //
 // A colour has red, green, blue and alpha from 0 to 1. Red, green and blue are multiplied by alpha already: half

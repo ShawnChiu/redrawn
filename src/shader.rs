@@ -2,6 +2,7 @@
 use crate::capture::{Capture, EVERY_FRAME, Picture};
 use crate::desktop::{self, Window};
 use crate::events::{CHANGED, Signal};
+use crate::look::Act;
 use crate::overlay::size;
 use crate::{complain, wait_for_frame};
 use std::collections::HashMap;
@@ -78,7 +79,8 @@ pub struct Shaded {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Values {
     pub scale: f32,
-    pub active: bool,
+    /// From 0 to 1, for it goes slowly from one to the other.
+    pub active: f32,
     pub dark: bool,
 }
 
@@ -100,6 +102,8 @@ pub struct Shaders {
     /// Goes through that one.
     wallpaper: Option<Arc<Shaded>>,
     windows: HashMap<(isize, u32), Shown>,
+    /// Those that went through one until now.
+    left: Vec<Arc<Shaded>>,
 }
 
 struct Shown {
@@ -108,6 +112,10 @@ struct Shown {
     next: Option<Arc<Shaded>>,
     /// What was chosen for the present look of the desktop. There may be a newer one by now.
     output: Option<Output>,
+    /// From how active to how active it is on its way, and since when.
+    from: f32,
+    to: f32,
+    begin: Instant,
     /// The real frame, and whether its right and its lower side stayed where they were when it last got another size.
     frame: RECT,
     rests: (bool, bool),
@@ -120,6 +128,7 @@ impl Shaders {
             plain: None,
             wallpaper: None,
             windows: HashMap::new(),
+            left: vec![],
         };
         new.load(files);
         new
@@ -141,16 +150,19 @@ impl Shaders {
     }
 
     /// Decides which output each of `windows` is shown with. Leaves out those that still have to wait for their first
-    /// one, and returns them. If there is another way to draw a window meanwhile, it need not wait. With `every`, those
-    /// without a file go through a shader that changes nothing.
+    /// one, and returns them. Those that are drawn in another way until then need not wait: `was_active` knows whether they
+    /// were active in the last frame. With `every`, those without a file go through a shader that changes nothing, and
+    /// otherwise an active window goes through none that is only for the others: there would be a frame between what is typed
+    /// and what is seen.
     pub fn choose(
         &mut self,
         windows: &mut Vec<Window>,
         monitor: &RECT,
         every: bool,
-        need_not_wait: impl Fn(&Window) -> bool,
+        was_active: impl Fn(&Window) -> Option<bool>,
     ) -> Vec<HWND> {
         let mut waiting = vec![];
+        self.left.clear();
         if !every {
             (self.plain, self.wallpaper) = (None, None);
         } else if self.plain.is_none() {
@@ -168,10 +180,18 @@ impl Shaders {
             now.is_some() || desktop::is_the_same(HWND(known.0 as _), known.1)
         });
         windows.retain_mut(|window| {
-            let file = window.state.and_then(|s| s.look.shader.as_deref());
+            let [always, focus] = window.state.map_or([None; 2], |s| s.look.shaders());
+            let is_for_focus = always.is_none() && focus.is_some();
+            let is_active = window.state.is_some_and(|s| s.active);
+            let to = is_active as u8 as f32;
+            let has_got_there = |s: &Shown| s.to == to && s.active(window) == to;
+            let known = self.windows.get(&id(window));
+            let is_done = is_active && known.is_none_or(has_got_there);
+            let file = always.or(focus.filter(|_| every || !is_done));
             let own = self.all.iter().find(|(f, _)| Some(*f) == file);
             let Some(shader) = own.map(|(_, s)| s).or(self.plain.as_ref()) else {
-                self.windows.remove(&id(window));
+                let left = self.windows.remove(&id(window));
+                self.left.extend(left.map(|shown| shown.window));
                 return true;
             };
             // The capture of a window with such a frame is cut off on its left.
@@ -180,18 +200,32 @@ impl Shaders {
                 self.windows.remove(&id(window));
                 return true;
             }
-            let values = Values {
+            let drawn = was_active(window);
+            // One that was active until now begins as that, when there is something to be seen of it.
+            let first = if is_for_focus && drawn == Some(true) {
+                1.0
+            } else {
+                to
+            };
+            let mut values = Values {
                 scale: window.state.map_or(1.0, |s| s.scale()),
-                active: window.state.is_some_and(|s| s.active),
+                active: known.map_or(first, |s| s.active(window)),
                 dark: window.state.is_some_and(|s| s.dark),
             };
             let shown = self.windows.entry(id(window)).or_insert_with(|| Shown {
                 window: shader.window(window.hwnd, values),
                 next: None,
                 output: None,
+                from: values.active,
+                to: values.active,
+                begin: Instant::now(),
                 frame: window.frame,
                 rests: (false, false),
             });
+            if shown.to != to && shown.output.is_some() {
+                (shown.from, shown.to, shown.begin) = (values.active, to, Instant::now());
+            }
+            values.active = shown.active(window);
             let is_its = |shaded: &Arc<Shaded>| Arc::ptr_eq(&shaded.shader, &shader.0);
             let next = shown.next.take().filter(is_its);
             if !is_its(&shown.window) {
@@ -214,9 +248,14 @@ impl Shaders {
             }
             shown.frame = new;
             shown.output = shown.window.output();
+            if shown.output.is_some() && values.active != to {
+                CHANGED.set(); // Comes round with every frame.
+            }
             window.output = shown.output.as_ref().map_or(0, |o| o.number);
-            let waits =
-                shown.output.is_none() && shown.window.is_coming() && !need_not_wait(window);
+            let is_coming = shown.output.is_none() && shown.window.is_coming();
+            window.files[Act::Focus as usize] =
+                is_for_focus && (is_coming || shown.output.is_some());
+            let waits = is_coming && drawn.is_none();
             if waits {
                 waiting.push(window.hwnd);
             }
@@ -232,7 +271,7 @@ impl Shaders {
         let known = known.filter(|w| w.hwnd == progman.0 as isize);
         let values = Values {
             scale: 1.0,
-            active: false,
+            active: 0.0,
             dark: false,
         };
         let shown = known.unwrap_or_else(|| plain.window(progman, values));
@@ -242,6 +281,12 @@ impl Shaders {
     /// The one that was chosen.
     pub fn output(&self, window: &Window) -> Option<&Output> {
         self.shown(window)?.output.as_ref()
+    }
+
+    /// If the window went through a shader until now, it still does for whoever has this.
+    pub fn left(&self, window: &Window) -> Option<Arc<Shaded>> {
+        let mut all = self.left.iter();
+        all.find(|s| s.hwnd == window.hwnd.0 as isize).cloned()
     }
 
     /// See `Window::fit`.
@@ -262,6 +307,14 @@ impl Shaders {
     pub fn end_all(&mut self) {
         self.windows.clear();
         self.wallpaper = None;
+    }
+}
+
+impl Shown {
+    fn active(&self, window: &Window) -> f32 {
+        let done = &window.numbers().focus;
+        let done = done.faded(self.begin.elapsed().as_secs_f32());
+        self.from + (self.to - self.from) * done
     }
 }
 
@@ -616,7 +669,7 @@ impl Gpu {
             0.0,
             0.0,
             1.0,
-            values.active as u8 as f32,
+            values.active,
             values.dark as u8 as f32,
         ];
         let part = D3D11_BOX {
@@ -926,6 +979,8 @@ mod tests {
             }
         }
         assert_eq!(moving, ["waves.hlsl"]);
+        let dim = include_bytes!("../shaders/focus/dim.hlsl");
+        assert!(Compiled::new(dim, "dim.hlsl", DECLARATIONS).is_ok());
     }
 
     #[test]

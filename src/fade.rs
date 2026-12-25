@@ -17,13 +17,14 @@ pub struct Fade {
 }
 
 impl Fade {
-    /// As it is without any change.
+    /// As it is without any change. `keeps` tells whether something else shows that it is not active.
     pub fn new(
         dcomp: &IDCompositionDesktopDevice,
         picture: &IDCompositionVisual,
         state: State,
+        keeps: bool,
     ) -> Result<Self> {
-        let to = colour(state);
+        let to = colour(state, keeps);
         let mut fade = Self {
             effect: None,
             look: state.look,
@@ -37,15 +38,17 @@ impl Fade {
         Ok(fade)
     }
 
-    /// Starts from the colour that the picture has right now.
+    /// Starts from the colour that the picture has right now. If something else is going to show that it is not active, it
+    /// stays as it is until then.
     pub fn turn(
         &mut self,
         dcomp: &IDCompositionDesktopDevice,
         picture: &IDCompositionVisual,
         state: State,
+        keeps: bool,
     ) -> Result<()> {
-        let to = colour(state);
-        if to == self.to {
+        let to = colour(state, keeps);
+        if to == self.to || keeps && !state.active {
             return Ok(());
         }
         let now = now()?;
@@ -119,8 +122,8 @@ impl Fade {
     }
 }
 
-fn colour(state: State) -> f32 {
-    if state.active {
+fn colour(state: State, keeps: bool) -> f32 {
+    if state.active || keeps {
         1.0
     } else {
         state.look.inactive_saturation
@@ -169,13 +172,13 @@ mod tests {
     #[test]
     fn has_an_effect_only_as_long_as_it_needs_one() {
         let (dcomp, picture) = visual();
-        let mut fade = Fade::new(&dcomp, &picture, state(true)).unwrap();
+        let mut fade = Fade::new(&dcomp, &picture, state(true), false).unwrap();
         assert!(fade.effect.is_none());
-        fade.turn(&dcomp, &picture, state(false)).unwrap();
+        fade.turn(&dcomp, &picture, state(false), false).unwrap();
         assert!(fade.effect.is_some());
         std::thread::sleep(Duration::from_millis(400));
         assert!(!fade.settle(&picture).unwrap());
-        fade.turn(&dcomp, &picture, state(true)).unwrap();
+        fade.turn(&dcomp, &picture, state(true), false).unwrap();
         assert!(!fade.settle(&picture).unwrap());
         assert!(fade.effect.is_some());
         std::thread::sleep(Duration::from_millis(400));
@@ -187,11 +190,11 @@ mod tests {
     #[test]
     fn turns_back_from_where_it_is() {
         let (dcomp, picture) = visual();
-        let mut fade = Fade::new(&dcomp, &picture, state(true)).unwrap();
-        fade.turn(&dcomp, &picture, state(false)).unwrap();
+        let mut fade = Fade::new(&dcomp, &picture, state(true), false).unwrap();
+        fade.turn(&dcomp, &picture, state(false), false).unwrap();
         std::thread::sleep(Duration::from_millis(40));
         let before = fade.at(now().unwrap());
-        fade.turn(&dcomp, &picture, state(true)).unwrap();
+        fade.turn(&dcomp, &picture, state(true), false).unwrap();
         let after = fade.at(now().unwrap());
         assert!(before < 0.95 && before > 0.5, "{before}");
         assert!((before - after).abs() < 0.02, "from {before} to {after}");

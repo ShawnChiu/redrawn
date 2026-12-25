@@ -11,6 +11,8 @@ const LOOKED_AT: Duration = Duration::from_millis(700);
 /// How long the animations take here, in seconds, and how long they are filmed.
 const TIME: f32 = 0.4;
 const FILM: Duration = Duration::from_millis(600);
+/// The same for the focus. The stage looks for it only now and then, for these windows never have it.
+const NOTICED: Duration = Duration::from_millis(900);
 const PLACE: Place = (400, 200, 900, 600);
 
 /// All three animations drawn by one file.
@@ -441,14 +443,22 @@ fn a_file_draws_windows_that_come_from_beyond_the_screen_and_go_there() {
 #[test]
 fn a_new_file_draws_a_window_that_was_there_before() {
     let _alone = alone();
-    let file = ShaderFile::beside_config("own", "return float4(0, 1, 0, 1);");
+    let file = ShaderFile::beside_config("own", "return float4(Active, 1, 0, 1);");
     let config = Config::new("");
     let program = Program::with_motion(&["--no-glass", "--config", config.path()]);
     let mut camera = Camera::on(&program);
     program.expect_shown(true);
     let window = window(RED, PLACE, true);
+    set_look(&window, true, false);
     rest(&mut camera, LOOKED_AT * 2);
     let own = format!("{{ style = '{}', time = {TIME} }}", file.name());
+    // One that has not been active for long does not become so for a moment.
+    config.write(&format!("[look]\nfocus = {own}"));
+    let all = middles(&camera.film(LOOKED_AT * 2));
+    println!("not active: {all:?}");
+    assert!(all.iter().all(|c| *c == (0, 255, 0) || *c == all[0]));
+    assert!(all[all.len() - 1] == (0, 255, 0));
+
     config.write(&format!("[look]\nclose = {own}"));
     rest(&mut camera, LOOKED_AT * 2);
     drop(window);
@@ -520,4 +530,159 @@ fn without_a_good_file_windows_zoom_and_glide() {
     let said = program.finish().1;
     println!("{said}");
     assert!(said.contains(" failed 2, "), "once for each mistake");
+}
+
+/// What is seen in the middle of the window, frame by frame.
+fn middles(film: &[(f32, Picture)]) -> Vec<Rgb> {
+    let at = (PLACE.0 + PLACE.2 / 2 + 5, PLACE.1 + PLACE.3 / 2 + 5);
+    film.iter().map(|(_, seen)| seen.at(at.0, at.1)).collect()
+}
+
+/// How a value goes along a line in so many frames as an animation takes.
+fn is_even(values: &[f32], from: f32, to: f32) -> bool {
+    let inner = |v: &&f32| (**v - from).abs() > 0.01 && (**v - to).abs() > 0.01;
+    let is_there = |v: &f32| (v - to).abs() < 0.01;
+    let many = values.iter().filter(inner).count();
+    let far = values.windows(2).map(|w| (w[0] - w[1]).abs());
+    let sorted = values
+        .windows(2)
+        .all(|w| (w[1] - w[0]) * (to - from) >= -0.001);
+    is_all_of_it(many + 1)
+        && sorted
+        && far.fold(0.0, f32::max) < 0.12
+        && is_there(&values[values.len() - 1])
+}
+
+#[test]
+fn a_file_draws_windows_that_are_not_active() {
+    let _alone = alone();
+    // The red of the window is what is left of it when it is active.
+    let file = ShaderFile::beside_config(
+        "own",
+        "return float4(Picture[at.xy].r * Active, 1 - Active, 0.5, 1);",
+    );
+    let focus = format!(
+        "{{ style = '{}', time = {TIME}, curve = 'linear' }}",
+        file.name()
+    );
+    let config = Config::new(&format!(
+        "[look]\nopacity = 1\ninactive_saturation = 0\nfocus = {focus}"
+    ));
+    let program = Program::with_motion(&["--config", config.path()]);
+    let mut camera = Camera::on(&program);
+    program.expect_shown(true);
+    let window = window(RED, PLACE, true);
+    let is_red = |c: &Rgb| c.0 > 100 && c.2 < 40;
+    assert!(is_red(&middles(&[(0.0, rest(&mut camera, LOOKED_AT))])[0]));
+    for _ in 0..2 {
+        // It loses the focus. Until a first picture has gone through the file, it is as it was.
+        set_look(&window, true, false);
+        let film = middles(&camera.film(NOTICED));
+        println!("loses it: {film:?}");
+        let begin = film.iter().position(|c| !is_red(c)).unwrap();
+        assert!(at_60_hz(begin) <= 8.0);
+        let own = &film[begin..];
+        assert!(
+            own.iter().all(|c| (126..=129).contains(&c.2)),
+            "something else"
+        );
+        let green: Vec<f32> = own.iter().map(|c| c.1 as f32 / 255.0).collect();
+        assert!(is_even(&green, 0.0, 1.0));
+        // It goes on being drawn by the file. What it paints is seen there.
+        assert_eq!(
+            middles(&[(0.0, rest(&mut camera, LOOKED_AT))])[0],
+            (0, 255, 127)
+        );
+
+        set_look(&window, true, true);
+        let film = middles(&camera.film(NOTICED + LOOKED_AT));
+        println!("gets it: {film:?}");
+        let end = film.iter().position(is_red).unwrap();
+        assert!(film[end..].iter().all(is_red));
+        // And then there is the window itself.
+        let own = film[..end].iter().map(|c| c.1 as f32 / 255.0);
+        let green: Vec<f32> = own.chain([0.0]).collect();
+        assert!(is_even(&green, 1.0, 0.0));
+    }
+    says_nothing(program);
+}
+
+/// Who types into a window that has just got the focus sees that at once.
+#[test]
+fn a_window_that_gets_the_focus_is_live_all_the_time() {
+    let _alone = alone();
+    let file = ShaderFile::beside_config(
+        "own",
+        "return float4(Picture[at.xy].rgb * lerp(0.5, 1, Active), 1);",
+    );
+    let focus = format!("{{ style = '{}', time = 0.2 }}", file.name());
+    let config = Config::new(&format!("[look]\nfocus = {focus}"));
+    let program = Program::with_motion(&["--no-glass", "--config", config.path()]);
+    let mut camera = Camera::on(&program);
+    program.expect_shown(true);
+    let window = window(RED, PLACE, true);
+    set_look(&window, true, false);
+    let before = middles(&[(0.0, rest(&mut camera, LOOKED_AT))])[0];
+    assert!((90..=110).contains(&before.0), "no file is used");
+    let step = Duration::from_millis(100);
+    let mut next = 1;
+    let mut changes = vec![];
+    set_look(&window, true, true);
+    let start = std::time::Instant::now();
+    let film = camera.film_while(step * 9, |time| {
+        if time >= step * next {
+            recolour(&window, if next % 2 == 1 { GREEN } else { RED });
+            changes.push(start.elapsed().as_secs_f32());
+            next += 1;
+        }
+    });
+    let is_green = |c: Rgb| c.1 > c.0;
+    let all = middles(&film);
+    let mut seen = vec![];
+    for i in 1..all.len() {
+        if is_green(all[i]) != is_green(all[i - 1]) {
+            seen.push(film[i].0);
+        }
+    }
+    println!("changes {changes:.3?}\nseen    {seen:.3?}\n{all:?}");
+    assert_eq!(seen.len(), changes.len());
+    // In the end there is only DWM's picture.
+    let after = |i: usize| seen[i] - changes[i];
+    let last = after(seen.len() - 1);
+    assert!((0..seen.len()).all(|i| (after(i) - last).abs() < 0.05));
+    says_nothing(program);
+}
+
+/// A file for windows at any time is told the same.
+#[test]
+fn a_shader_is_told_how_active_a_window_is() {
+    let _alone = alone();
+    let file = ShaderFile::beside_config("own", "return float4(0, Active, 0.5, 1);");
+    let config = Config::new("");
+    let set = |focus: &str| {
+        config.write(&format!(
+            "[look]\nshader = '{}'\ninactive_saturation = 1\nfocus = {focus}",
+            file.name()
+        ))
+    };
+    set(&format!("{{ time = {TIME}, curve = 'linear' }}"));
+    let program = Program::with_motion(&["--no-glass", "--config", config.path()]);
+    let mut camera = Camera::on(&program);
+    program.expect_shown(true);
+    let window = window(RED, PLACE, true);
+    let mut go = |active: bool| {
+        rest(&mut camera, LOOKED_AT);
+        set_look(&window, true, active);
+        let film = middles(&camera.film(NOTICED));
+        println!("{active}: {film:?}");
+        assert!(film.iter().all(|c| c.0 == 0 && (126..=129).contains(&c.2)));
+        film.iter().map(|c| c.1 as f32 / 255.0).collect::<Vec<_>>()
+    };
+    assert!(is_even(&go(false), 1.0, 0.0));
+    assert!(is_even(&go(true), 0.0, 1.0));
+    set("'none'");
+    let between = |v: &f32| *v > 0.01 && *v < 0.99;
+    assert!(!go(false).iter().any(between));
+    assert!(!go(true).iter().any(between));
+    says_nothing(program);
 }

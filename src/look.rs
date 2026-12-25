@@ -2,7 +2,7 @@
 
 use crate::curve::Curve;
 use std::hash::{Hash, Hasher};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// What a corner is cut along.
 #[derive(Clone, Debug, PartialEq)]
@@ -32,6 +32,8 @@ pub enum Act {
     /// To another place, in the size that it has.
     Move,
     Resize,
+    /// Gets the focus, or loses it.
+    Focus,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -147,6 +149,7 @@ impl Look {
             Act::Close => &self.close,
             Act::Move => &self.shift,
             Act::Resize => &self.resize,
+            Act::Focus => &self.focus,
         }
     }
 
@@ -159,6 +162,15 @@ impl Look {
             &mut self.resize,
             &mut self.focus,
         ]
+    }
+
+    /// The files that what the program paints goes through: at any time, and unless the window is active.
+    pub fn shaders(&self) -> [Option<&Path>; 2] {
+        let focus = match &self.focus.style {
+            Style::Own(file) => Some(file.as_path()),
+            _ => None,
+        };
+        [self.shader.as_deref(), focus]
     }
 
     /// By its name in the settings.

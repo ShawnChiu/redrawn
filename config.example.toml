@@ -44,9 +44,9 @@ inactive_saturation = 0.5           # how much colour a window keeps that is not
 animation = 0.25
 curve = "smooth"
 
-# What each of them looks like: a name, "none" to leave it out, or, for all but the last one, an HLSL file of your own that
-# draws it, such as "open.hlsl" beside this file. The folders shaders/open, move and resize have some to begin with. What
-# there is for such a file is explained in zoom.hlsl, glide.hlsl and crop.hlsl in there.
+# What each of them looks like: a name, "none" to leave it out, or an HLSL file of your own that draws it, such as
+# "open.hlsl" beside this file. The folders shaders/open, move, resize and focus have some to begin with. What there is for
+# such a file is explained in zoom.hlsl, glide.hlsl, crop.hlsl and dim.hlsl in there.
 #
 # Any can have a time and a curve of its own, and those that open and close more than that: how large the window is at
 # first, how far from its place in x and y, and how opaque. So these are other ways to write them:
@@ -66,8 +66,8 @@ move = "glide"                      # to another place
 resize = "crop"
 focus = "fade"                      # losing its colour when another one is active, and getting it back
 
-# An HLSL file that windows go through at any time, such as "warm.hlsl" beside this file. While they do, no other file draws
-# them: they open, close, move and change their size as if there were none.
+# An HLSL file that windows go through at any time, such as "warm.hlsl" beside this file. While they do, also through one
+# for the focus, no other file draws them: they open, close, move and change their size as if there were none.
 shader = ""
 plain = false                       # true for windows as Windows draws them, with nothing of all this
 
