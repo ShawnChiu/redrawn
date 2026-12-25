@@ -1,6 +1,7 @@
 //! HLSL files of the user's that the stage itself draws with: the pictures of a window are at hand there, and what comes out
 //! is shown in the same frame as all the rest.
 use crate::shader::{Compiled, Fixed, LOOK_AT_FILE, Source};
+use std::hash::{BuildHasher, RandomState};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::{Arc, Mutex};
@@ -26,6 +27,11 @@ static LAST: Mutex<Option<(Version, Instant)>> = Mutex::new(None);
 /// Those that the graphics device was lost with. With such a file, the screen would freeze each time a window changes its
 /// size.
 static BAD: Mutex<Vec<Version>> = Mutex::new(vec![]);
+
+/// From 0 to 1, and another one every time.
+pub fn seed() -> f32 {
+    (RandomState::new().hash_one(0) >> 32) as f32 / u32::MAX as f32
+}
 
 /// What files are for. All of one sort are given the same.
 pub struct Sort {

@@ -1,7 +1,7 @@
 //! An HLSL file of the user's that draws a whole window, with its corners, its border and its shadow and anywhere on the
 //! screen, while it opens, closes or goes to another place.
 use crate::contents::Contents;
-use crate::files::{Sheet, Sort, Tools, surface};
+use crate::files::{Sheet, Sort, Tools, seed, surface};
 use crate::look::{Act, State};
 use crate::overlay::size;
 use crate::shadow;
@@ -43,7 +43,7 @@ cbuffer Numbers : register(b0)
     float Active; float Dark; float Radius; float Saturation;
     float2 Place; float2 Full;
     float4 Edges;
-    float2 BareSize; float Opacity;
+    float2 BareSize; float Opacity; float Seed;
 };
 "
     };
@@ -181,6 +181,7 @@ pub struct Scene {
 /// A window that a file draws.
 pub struct Acting {
     tools: Arc<Tools>,
+    seed: f32,
     screen: (i32, i32),
     /// Its contents, with what Windows had cut off or drawn there filled in, and when that picture came. None for the last
     /// one.
@@ -225,6 +226,7 @@ impl Acting {
         unsafe { visual.SetContent(&surface)? };
         Ok(Self {
             tools,
+            seed: seed(),
             screen,
             bare: None,
             worn: None,
@@ -314,8 +316,8 @@ impl Acting {
         let (Some((bare, at)), Some(window)) = (&self.bare, &mut self.window) else {
             return Err(Error::new(E_FAIL, "there is no picture of it yet"));
         };
-        let (tools, context) = (&self.tools, &self.tools.context);
-        let drawn = window.draw(tools, (bare, *at), scene)?;
+        let (tools, context, seed) = (&self.tools, &self.tools.context, self.seed);
+        let drawn = window.draw(tools, seed, (bare, *at), scene)?;
         drawn.show(context, &self.surface)?;
         if let Some(mask) = &mut self.glass {
             let scene = Scene {
@@ -323,7 +325,7 @@ impl Acting {
                 opacity: 1.0,
                 ..*scene
             };
-            let drawn = mask.layer.draw(tools, (&mask.white, None), &scene)?;
+            let drawn = mask.layer.draw(tools, seed, (&mask.white, None), &scene)?;
             drawn.show_in_brush(context, &mask.surface)?;
         }
         Ok(())
@@ -342,6 +344,7 @@ impl Layer {
     fn draw(
         &mut self,
         tools: &Tools,
+        seed: f32,
         (bare, at): (&Sheet, Option<Instant>),
         scene: &Scene,
     ) -> Result<&Sheet> {
@@ -352,7 +355,8 @@ impl Layer {
             Some((of, sheet)) if of == made => sheet,
             known => self.dress(tools, bare, full, scene, known.map(|(_, sheet)| sheet))?,
         };
-        let numbers = numbers(scene, bare.size, self.suit.edges, self.drawn.size);
+        let mut numbers = numbers(scene, bare.size, self.suit.edges, self.drawn.size);
+        numbers[7][3] = seed;
         let from = [dressed.from.clone(), bare.from.clone()];
         let to = (&self.drawn, self.drawn.size);
         self.dressed = Some((made, dressed));

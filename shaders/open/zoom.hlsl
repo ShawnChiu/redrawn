@@ -20,6 +20,7 @@
 //   Scale         1.25 at 125 %. Multiply lengths by it, so that they look the same on every screen
 //   Active        1 for the window that has the focus, otherwise 0
 //   Dark          1 for a window with a dark frame, otherwise 0
+//   Seed          a number from 0 to 1 that is another one every time, for patterns that are not to be the same again
 //
 // A colour has red, green, blue and alpha from 0 to 1. Red, green and blue are multiplied by alpha already, so half of a
 // window is Window(uv) * 0.5, and light that is added to what is behind has an alpha of 0. What is blurred behind the window

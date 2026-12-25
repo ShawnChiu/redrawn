@@ -20,7 +20,7 @@ float Noise(float2 at)
 
 float4 main(float4 at : SV_Position, float2 uv : TEXCOORD) : SV_Target
 {
-    float2 place = uv * Size / Scale;
+    float2 place = uv * Size / Scale + 999 * Seed;
     float cloud = 0.6 * Noise(place / 90) + 0.3 * Noise(place / 30) + 0.1 * Noise(place / 8);
     // Below 0, the pixel has burnt already.
     float left = lerp(-0.15, 1.15, Progress) - cloud;

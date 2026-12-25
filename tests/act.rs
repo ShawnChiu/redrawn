@@ -244,6 +244,10 @@ fn a_file_is_told_what_happens_to_a_window() {
         ),
         ("return float4(Active, Dark, 0, 1);", same([1.0, 1.0, 0.0])),
         (
+            "return float4(0, 0, Seed, 1);",
+            [[Some(0.0), Some(0.0), None]; 3],
+        ),
+        (
             "return float4(From.xy / 2000, 0, 1);",
             [
                 [Some(part(PLACE.0)), Some(part(PLACE.1)), Some(0.0)],
@@ -279,6 +283,7 @@ fn a_file_is_told_what_happens_to_a_window() {
         drop(window);
         let closes = camera.film(FILM);
         println!("{body}");
+        let mut seeds = vec![];
         for (i, (film, wanted)) in [opens, moves, closes].iter().zip(wanted).enumerate() {
             let told = told(film);
             let begin = told
@@ -297,6 +302,10 @@ fn a_file_is_told_what_happens_to_a_window() {
                 }
             }
             let third: Vec<f32> = all.iter().map(|t| t[2]).collect();
+            if body.contains("Seed") {
+                assert!(third.iter().all(|seed| *seed == third[0]));
+                seeds.push(third[0]);
+            }
             if body.contains("Progress, 1") {
                 // Along a straight line, to 1 or back to 0.
                 let done = |i: usize| i as f32 / all.len() as f32;
@@ -308,6 +317,8 @@ fn a_file_is_told_what_happens_to_a_window() {
                 assert!(third.is_sorted() && all[0][0] == 1.0 && all[all.len() - 1][1] == 1.0);
             }
         }
+        // Another one every time.
+        assert!(seeds.is_empty() || seeds.iter().any(|seed| *seed != seeds[0]));
     }
     says_nothing(program);
 }

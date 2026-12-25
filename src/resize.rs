@@ -1,6 +1,6 @@
 //! An HLSL file of the user's that draws a window while its size changes.
 use crate::contents::Contents;
-use crate::files::{Sheet, Sort, Tools, larger, surface};
+use crate::files::{Sheet, Sort, Tools, larger, seed, surface};
 use crate::look::State;
 use crate::shader::CORNERS;
 use std::sync::Arc;
@@ -22,7 +22,7 @@ Texture2D New : register(t1);
 SamplerState Smooth : register(s0);
 cbuffer Window : register(b0)
 {
-    float Progress; float Scale; float2 Size; float2 OldSize; float2 NewSize; float Active; float Dark;
+    float Progress; float Scale; float2 Size; float2 OldSize; float2 NewSize; float Active; float Dark; float Seed;
 };
 #line 1
 ";
@@ -36,6 +36,7 @@ float4 main(float4 at : SV_Position) : SV_Target { return Old[min(at.xy, OldSize
 /// A window on its way to another size.
 pub struct Resizing {
     tools: Arc<Tools>,
+    seed: f32,
     old: Sheet,
     /// Until there are new contents, the old ones.
     new: Sheet,
@@ -53,7 +54,7 @@ fn draw(
     shader: &ID3D11PixelShader,
     [old, new]: [&Sheet; 2],
     (to, size): (&Sheet, (i32, i32)),
-    (progress, state): (f32, Option<State>),
+    (progress, seed, state): (f32, f32, Option<State>),
 ) -> Result<()> {
     let is = |yes: bool| yes as u8 as f32;
     let numbers = [
@@ -67,6 +68,7 @@ fn draw(
         new.size.1 as f32,
         is(state.is_some_and(|s| s.active)),
         is(state.is_some_and(|s| s.dark)),
+        seed,
     ];
     let from = [old.from.clone(), new.from.clone()];
     tools.draw(shader, &from, (to, size), &numbers)
@@ -75,7 +77,8 @@ fn draw(
 /// The same contents in another size.
 fn spread(tools: &Tools, from: &Sheet, size: (i32, i32)) -> Result<Sheet> {
     let to = Sheet::new(&tools.device, size)?;
-    draw(tools, &tools.before, [from, from], (&to, size), (0.0, None))?;
+    let numbers = (0.0, 0.0, None);
+    draw(tools, &tools.before, [from, from], (&to, size), numbers)?;
     Ok(to)
 }
 
@@ -97,6 +100,7 @@ impl Resizing {
             at: None,
             drawn: Sheet::new(&tools.device, room)?,
             surface: surface(dcomp, room)?,
+            seed: seed(),
             cut,
             tools,
         })
@@ -136,7 +140,7 @@ impl Resizing {
         }
         let from = [&self.old, &self.new];
         let to = (&self.drawn, size);
-        draw(tools, &tools.shader, from, to, (progress, state))?;
+        draw(tools, &tools.shader, from, to, (progress, self.seed, state))?;
         self.drawn.show(&tools.context, &self.surface)?;
         Ok(is_too_small)
     }

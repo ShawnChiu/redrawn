@@ -305,6 +305,7 @@ fn a_file_draws_a_window_on_its_way_in_one_frame_after_the_other() {
             "return float4(all(abs(at.xy / Size - uv) < 0.0005), Size.x / 2000, 1, 1);",
             [255, -1, 255],
         ),
+        ("return float4(0, Seed, 1, 1);", [0, -1, 255]),
     ] {
         file.write(body);
         let program = Program::with_motion(&["--no-glass", "--config", config.path()]);
@@ -329,6 +330,9 @@ fn a_file_draws_a_window_on_its_way_in_one_frame_after_the_other() {
         if body.contains("Progress") {
             let progress: Vec<u8> = colors[begin..end].iter().map(|c| c.0).collect();
             assert!(progress.is_sorted() && progress[0] < 9 && progress[progress.len() - 1] > 240);
+        }
+        if body.contains("Seed") {
+            assert!(colors[begin..end].iter().all(|c| *c == colors[begin]));
         }
         if body.contains(" Size.x") {
             for (_, seen) in &film[begin..end] {
