@@ -122,9 +122,9 @@ pub struct Drawn {
     /// For the moment when the window goes or jumps to another size.
     capture: Option<Capture>,
     /// Its newest picture, below DWM's. That is cut a frame before we hear of it when the window becomes smaller, and some
-    /// programs take their contents away before they hide the window.
+    /// programs take their contents away before they hide the window. Once it has gone, in the place of DWM's.
     below: Option<Below>,
-    /// The size of the picture that is shown since then, in the place of DWM's.
+    /// The size of what is shown of it since then.
     kept: Option<(i32, i32)>,
     /// What it looked like before it jumped to another size or lost its shader, over what it looks like now.
     old: Option<Old>,
@@ -154,6 +154,7 @@ impl Drawn {
 struct Below {
     visual: IDCompositionVisual3,
     size: (i32, i32),
+    solid: RECT,
     opaque: bool,
     at: Instant,
 }
@@ -562,7 +563,7 @@ impl Painter {
             }
             match new {
                 Ok(mut new) => {
-                    if let Some(before) = old.last().filter(|o| same(&o.window, window)) {
+                    if let Some(before) = old.last_mut().filter(|o| same(&o.window, window)) {
                         let _ = self.bridge(&mut new, before);
                     }
                     self.insert(&new, now.get(at))?;
@@ -690,16 +691,24 @@ impl Painter {
         }
     }
 
-    /// Leaves what came out of a shader last over DWM's picture until that is there.
-    fn bridge(&self, new: &mut Drawn, before: &Drawn) -> Result<()> {
-        let (Some(from), Some(output), Some(content)) =
-            (&before.content, &before.output, &new.content)
-        else {
+    /// Leaves the last picture of a window that was closing below DWM's until that is there, or what came out of a shader
+    /// last over it.
+    fn bridge(&self, new: &mut Drawn, before: &mut Drawn) -> Result<()> {
+        let (Some(from), Some(content)) = (&before.content, &new.content) else {
             return Ok(());
         };
         if new.way() != Way::Dwm || desktop::is_secret(new.window.hwnd) {
             return Ok(());
         }
+        if let Some(last) = before.below.take() {
+            unsafe { from.RemoveVisual(&last.visual)? };
+            let part = hidden(last.size, last.solid);
+            let part = part.filter(|_| last.size == new.window.size);
+            return part.map_or(Ok(()), |part| self.put_below(new, last, part));
+        }
+        let Some(output) = &before.output else {
+            return Ok(());
+        };
         unsafe {
             from.RemoveVisual(output)?;
             content.AddVisual(output, false, None)?;
@@ -751,23 +760,24 @@ impl Painter {
             newer.is_none_or(|p| !p.is_opaque())
         };
         let below = drawn.below.take().filter(is_last);
-        let (visual, size) = match (below, &newest) {
-            (Some(below), _) => (below.visual, below.size),
-            (None, Some(newest)) => (self.still(newest)?, newest.size),
+        let below = match (below, &newest) {
+            (Some(below), _) => below,
+            (None, Some(newest)) => self.below(newest)?,
             _ => return Err(E_NOTIMPL.into()),
         };
         let Some(content) = &drawn.content else {
             return Err(E_NOTIMPL.into());
         };
-        begin_with_frame(&visual, &drawn.window)?;
+        begin_with_frame(&below.visual, &drawn.window)?;
         unsafe {
-            visual.SetClip(None)?;
+            below.visual.SetClip(None)?;
             content.RemoveAllVisuals()?;
-            content.AddVisual(&visual, true, None)?;
+            content.AddVisual(&below.visual, true, None)?;
         }
         drawn.old = None;
         drawn.window.kept = true;
-        drawn.kept = Some(size);
+        drawn.kept = Some(below.size);
+        drawn.below = Some(below);
         stretch(drawn)
     }
 
@@ -788,8 +798,12 @@ impl Painter {
             if was_opaque && !stays && picture.at.elapsed() <= SHINING {
                 continue;
             }
-            changed |= match hidden(&picture).filter(|_| fits) {
-                Some(part) => self.put_below(drawn, &picture, part).is_ok(),
+            let part = hidden(picture.size, picture.solid);
+            changed |= match part.filter(|_| fits) {
+                Some(part) => {
+                    let new = self.below(&picture);
+                    new.and_then(|new| self.put_below(drawn, new, part)).is_ok()
+                }
                 None => drawn.below.is_some() && clear_below(drawn).is_ok(),
             };
         }
@@ -797,20 +811,24 @@ impl Painter {
         changed
     }
 
-    fn put_below(&self, drawn: &mut Drawn, picture: &Picture, part: D2D_RECT_F) -> Result<()> {
-        let visual = self.still(picture)?;
-        begin_with_frame(&visual, &drawn.window)?;
-        self.cut_below(&visual, part, &drawn.window)?;
-        if let Some(content) = &drawn.content {
-            unsafe { content.AddVisual(&visual, true, None)? };
-        }
-        clear_below(drawn)?;
-        drawn.below = Some(Below {
-            visual,
+    fn below(&self, picture: &Picture) -> Result<Below> {
+        Ok(Below {
+            visual: self.still(picture)?,
             size: picture.size,
+            solid: picture.solid,
             opaque: picture.is_opaque(),
             at: picture.at,
-        });
+        })
+    }
+
+    fn put_below(&self, drawn: &mut Drawn, new: Below, part: D2D_RECT_F) -> Result<()> {
+        begin_with_frame(&new.visual, &drawn.window)?;
+        self.cut_below(&new.visual, part, &drawn.window)?;
+        if let Some(content) = &drawn.content {
+            unsafe { content.AddVisual(&new.visual, true, None)? };
+        }
+        clear_below(drawn)?;
+        drawn.below = Some(new);
         Ok(())
     }
 
@@ -1101,11 +1119,8 @@ impl Painter {
         let (x, y) = (rect.left - monitor.left, rect.top - monitor.top);
         let opacity = drawn.window.alpha as f32 / 255.0;
         drawn.outer.place(x as f32, y as f32, opacity)?;
-        if drawn
-            .below
-            .as_ref()
-            .is_some_and(|b| b.size != drawn.window.size)
-        {
+        let fits = |b: &Below| b.size == drawn.window.size;
+        if !drawn.window.kept && !drawn.below.as_ref().is_none_or(fits) {
             clear_below(drawn)?;
         }
         unsafe {
@@ -1364,8 +1379,7 @@ fn begin_with_frame(visual: &IDCompositionVisual, window: &Window) -> Result<()>
 }
 
 /// The part of a picture that DWM's picture hides when it lies below that, if it is most of the window.
-fn hidden(picture: &Picture) -> Option<D2D_RECT_F> {
-    let ((w, h), solid) = (picture.size, picture.solid);
+fn hidden((w, h): (i32, i32), solid: RECT) -> Option<D2D_RECT_F> {
     // What is only a part of the window, beside something else, may have round corners.
     let from = |at: i32| if at > 4 { at + 8 } else { at };
     let [left, top] = [solid.left, solid.top].map(from);
