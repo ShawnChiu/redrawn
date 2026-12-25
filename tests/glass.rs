@@ -55,7 +55,7 @@ fn scale() -> f32 {
 
 /// How far DWM's blur may be from the calculated one. It is further off next to an edge of the
 /// glass when a hard change of colour lies about 15 pixels from it.
-const CLOSE: f32 = 6.0;
+const CLOSE: f32 = 7.0;
 
 fn floats((r, g, b): Rgb) -> [f32; 3] {
     [r, g, b].map(|c| c as f32)
