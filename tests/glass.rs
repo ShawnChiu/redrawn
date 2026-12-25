@@ -4,7 +4,7 @@ mod support;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::time::{Duration, Instant};
-use support::ideal::{EXPONENT, covered};
+use support::ideal::{EXPONENT, Outline, RADIUS};
 use support::*;
 use windows::Win32::Foundation::{COLORREF, RECT};
 use windows::Win32::Graphics::Dwm::DWMWCP_ROUND;
@@ -769,19 +769,14 @@ fn xray_has_no_rim() {
     let (_black, over_black) = look_over((0, 0, 0));
     let (_gray, over_gray) = look_over(GRAY);
     // The border has no glass.
-    let line = scale().round().max(1.0) as i32;
+    let line = scale().round().max(1.0);
+    let outline = Outline::new((AT.2, AT.3), RADIUS * scale(), EXPONENT);
     for y in -3..AT.3 + 3 {
         for x in -3..AT.2 + 3 {
             // All that is seen over black is glass, with the same line on it as over gray.
             let at = |p: &Picture| p.at(AT.0 + x, AT.1 + y).0 as f32;
             let seen = at(&over_black) / at(&over_gray);
-            let inside = (AT.2 - 2 * line, AT.3 - 2 * line);
-            let wanted = covered(
-                inside,
-                13.0 * scale() - line as f32,
-                EXPONENT,
-                (x - line, y - line),
-            );
+            let wanted = outline.covered(line, (x, y));
             let off = (seen - wanted).abs();
             assert!(off < 0.12, "{seen} instead of {wanted} at {x},{y}");
         }

@@ -145,9 +145,10 @@ impl Dresser {
         }
         let wide = state.border();
         let (w, h) = (w.max(1.0), h.max(1.0));
-        // Whole pixels. In a window too small for four whole corners each gets half of it.
+        // Whole pixels. In a window too small for four whole corners each gets half of it. The straight pieces of a
+        // curve meet the side at a small angle, which brings the inner one a hundredth of a pixel further.
         let corner = shapes.outer.reach().max(wide + shapes.inner.reach());
-        let corner = corner.ceil();
+        let corner = (corner - 0.05).ceil();
         let (x, y) = (corner.min((w / 2.0).floor()), corner.min((h / 2.0).floor()));
         let colors = state.colors();
         let shades = self.border(colors)?;
@@ -174,7 +175,7 @@ impl Dresser {
         let shades = |from: f32, to: f32| {
             let at = |down: f32| shade(colors, down / h).map(|v| v.round() as u8);
             let ends = [at(from), at(to)];
-            let far = |i: usize| ends[0][i].abs_diff(ends[1][i]) > 6;
+            let far = |i: usize| ends[0][i].abs_diff(ends[1][i]) > 2;
             if (0..4).any(far) {
                 ends
             } else {
@@ -324,9 +325,9 @@ impl Dresser {
 
     /// Cuts all that is in `cut` to a rectangle with such corners.
     fn shape(&self, cut: &Cut, w: f32, h: f32, shape: &Shape, look: &Look) -> Result<()> {
-        let (w, h, radius) = (w.max(0.0), h.max(0.0), shape.reach());
+        let (w, h) = (w.max(0.0), h.max(0.0));
         if let Some((compositor, _)) = &self.paths {
-            let clip: CompositionClip = if radius == 0.0 {
+            let clip: CompositionClip = if shape.reach() == 0.0 {
                 // This costs DWM much less than a path.
                 compositor
                     .CreateRectangleClipWithSides(0.0, 0.0, w, h)?
@@ -336,6 +337,8 @@ impl Dresser {
             };
             return cut.outer().cast::<Visual>()?.SetClip(&clip);
         }
+        // As much as the curve takes from the corner, for inside a border it is a little flatter.
+        let radius = shape.depth() / Shape::new(1.0, look.exponent).depth();
         for (visual, (x, y)) in cut.0.iter().zip(look.ellipses()) {
             let (x, y) = (x * radius, y * radius);
             unsafe {

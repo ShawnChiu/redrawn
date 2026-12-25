@@ -15,24 +15,17 @@ pub struct Shapes {
     /// How large the corners are in a window that has no room for whole ones, or else 1.
     pub part: f32,
     pub border: f32,
-    radius: f32,
-    exponent: f32,
 }
 
 impl Shapes {
     pub fn new(state: State) -> Self {
         let radius = state.look.radius * state.scale();
-        Self::with(radius, state.look.exponent, state.border())
-    }
-
-    pub fn with(radius: f32, exponent: f32, border: f32) -> Self {
+        let outer = Shape::new(radius, state.look.exponent);
         Self {
-            outer: Shape::new(radius, exponent),
-            inner: Shape::new(radius - border, exponent),
+            inner: outer.inside(state.border()),
+            outer,
             part: 1.0,
-            border,
-            radius,
-            exponent,
+            border: state.border(),
         }
     }
 
@@ -42,9 +35,14 @@ impl Shapes {
         if part == 1.0 {
             return self.clone();
         }
+        let outer = self.outer.scaled(part);
+        let inner = outer.inside(self.border);
+        let [w, h] = [w, h].map(|length| length - 2.0 * self.border);
         Self {
+            inner: inner.scaled(inner.room(w, h)),
+            outer,
             part,
-            ..Self::with(self.radius * part, self.exponent, self.border)
+            border: self.border,
         }
     }
 }
@@ -55,14 +53,35 @@ impl Shape {
         if radius > 0.0 {
             corner = curve(exponent);
             corner.iter_mut().for_each(|p| *p = *p * radius);
+            corner = thinned(&corner);
         }
         Self(std::array::from_fn(|_| corner.clone()))
+    }
+
+    fn scaled(&self, by: f32) -> Self {
+        let corners = self.0.each_ref();
+        Self(corners.map(|corner| corner.iter().map(|p| p * by).collect()))
+    }
+
+    /// What is left of it `wide` away from its edge.
+    fn inside(&self, wide: f32) -> Self {
+        Self(self.0.each_ref().map(|corner| inside(corner, wide)))
     }
 
     /// How far the corners reach into the window.
     pub fn reach(&self) -> f32 {
         let all = self.0.iter().flatten();
         all.fold(0.0, |far, p| far.max(p.X).max(p.Y))
+    }
+
+    /// How far from both sides the curve of the upper left corner is where that is the same.
+    pub fn depth(&self) -> f32 {
+        let ends = self.0[0].windows(2).find(|ends| ends[1].X >= ends[1].Y);
+        ends.map_or(0.0, |ends| {
+            let [before, after] = [ends[0], ends[1]].map(|p| p.X - p.Y);
+            let at = ends[0] + (ends[1] - ends[0]) * (before / (before - after));
+            at.X
+        })
     }
 
     /// How much of the corners a rectangle of this size has room for.
@@ -104,6 +123,90 @@ fn curve(exponent: f32) -> Vec<Vector2> {
     let ends = [Vector2::unit_y(), Vector2::unit_x()];
     let [first, last] = ends.map(std::iter::once);
     first.chain(between).chain(last).collect()
+}
+
+/// Without the points in the middle of a straight line, whose edge DWM draws unevenly when it is made of many pieces.
+fn thinned(curve: &[Vector2]) -> Vec<Vector2> {
+    let mut thin = vec![curve[0]];
+    let mut at = 0;
+    while at + 1 < curve.len() {
+        let is_straight = |next: &usize| {
+            let mut between = curve[at + 1..*next].iter();
+            between.all(|p| distance(p, curve[at], curve[*next]) < 0.001)
+        };
+        let far = (at + 1..curve.len()).take_while(is_straight).last();
+        at = far.unwrap_or(at + 1);
+        thin.push(curve[at]);
+    }
+    thin
+}
+
+/// The curve that runs `wide` away from another one, seen from where the sides meet that do so as well.
+fn inside(curve: &[Vector2], wide: f32) -> Vec<Vector2> {
+    // With as much of both sides as the curve may cut off.
+    let (first, last) = (curve[0], curve[curve.len() - 1]);
+    let far = 4.0 * wide;
+    let mut line = vec![Vector2::new(0.0, first.Y + far)];
+    line.extend(curve);
+    line.push(Vector2::new(last.X + far, 0.0));
+    line.dedup_by(|b, a| a.distance(b) < 1e-4);
+    // Inwards from each piece of it.
+    let across: Vec<Vector2> = line
+        .windows(2)
+        .map(|ends| {
+            let along = (ends[1] - ends[0]).normalize();
+            Vector2::new(-along.Y, along.X)
+        })
+        .collect();
+    let mut moved = vec![line[0] + across[0] * wide];
+    for (at, sides) in line[1..].iter().zip(across.windows(2)) {
+        // Where the lines beside both pieces meet, but not too far from a sharp point.
+        let both = 1.0 + sides[0].dot(&sides[1]);
+        if both > 0.5 {
+            moved.push(at + (sides[0] + sides[1]) * (wide / both));
+        } else {
+            moved.extend([sides[0], sides[1]].map(|side| at + side * wide));
+        }
+    }
+    moved.push(line[line.len() - 1] + across[across.len() - 1] * wide);
+    // Where the curve turns more sharply than that, it runs back and forth too near to it.
+    let is_near = |at: &Vector2| {
+        let mut pieces = line.windows(2);
+        pieces.any(|ends| distance(at, ends[0], ends[1]) < wide - 0.005)
+    };
+    let mut kept: Vec<usize> = (0..moved.len()).collect();
+    kept.retain(|&i| !is_near(&moved[i]));
+    let corner = Vector2::new(wide, wide);
+    let mut found = vec![];
+    for (i, &at) in kept.iter().enumerate() {
+        found.push(moved[at] - corner);
+        if let Some(&next) = kept.get(i + 1).filter(|&&next| next > at + 1) {
+            let ends = [moved[at], moved[at + 1], moved[next - 1], moved[next]];
+            found.extend(crossing(ends).map(|at| at - corner));
+        }
+    }
+    // The sides are no part of it.
+    let begin = found.iter().rposition(|p| p.X < 1e-4).unwrap_or(0);
+    found.drain(..begin);
+    let end = found.iter().position(|p| p.Y < 1e-4);
+    found.truncate(end.map_or(found.len(), |end| end + 1));
+    found
+}
+
+/// From a point to a piece of a line.
+fn distance(at: &Vector2, from: Vector2, to: Vector2) -> f32 {
+    let (along, off) = (to - from, at - from);
+    let part = off.dot(&along) / along.length_squared();
+    off.distance(&(along * part.clamp(0.0, 1.0)))
+}
+
+/// Where the first two of these points and the last two are the ends of lines that cross.
+fn crossing([a, b, c, d]: [Vector2; 4]) -> Option<Vector2> {
+    let area = |u: Vector2, v: Vector2| u.X * v.Y - u.Y * v.X;
+    let all = area(b - a, d - c);
+    let (one, other) = (area(c - a, d - c) / all, area(c - a, b - a) / all);
+    let is_on = |part: f32| (-0.001..=1.001).contains(&part);
+    (is_on(one) && is_on(other)).then(|| a + (b - a) * one)
 }
 
 /// Where a level line runs inside an outline.
@@ -168,11 +271,65 @@ mod tests {
 
     #[test]
     fn corners_shrink_with_the_window() {
-        let shapes = Shapes::with(20.0, 2.618, 2.0);
+        let outer = Shape::new(20.0, 2.618);
+        let shapes = Shapes {
+            inner: outer.inside(2.0),
+            outer,
+            part: 1.0,
+            border: 2.0,
+        };
         let whole = shapes.fitting(40.0, 41.0);
         assert_eq!((whole.part, whole.outer.reach()), (1.0, 20.0));
         let small = shapes.fitting(100.0, 10.0);
-        assert_eq!((small.outer.reach(), small.inner.reach()), (5.0, 3.0));
+        assert_eq!((small.part, small.outer.reach()), (0.25, 5.0));
+        assert!((small.inner.reach() - 3.0).abs() < 0.01);
         assert_eq!(shapes.fitting(0.0, 10.0).outer.reach(), 0.0);
+    }
+
+    /// Everything that is further than the border is wide from the edge of the window, and nothing else.
+    #[test]
+    fn a_border_is_as_wide_in_the_corners() {
+        let mut all = 0;
+        for exponent in [1.0, 1.5, 2.0, 2.618, 4.0, 20.0] {
+            for radius in [0.0, 2.0, 16.25, 60.0] {
+                let outer = Shape::new(radius, exponent);
+                let mut edge = vec![Vector2::new(0.0, 200.0)];
+                edge.extend(&outer.0[0]);
+                edge.push(Vector2::new(200.0, 0.0));
+                for wide in [1.0, 3.0, 15.0] {
+                    let inner = outer.inside(wide).around(500.0, 500.0);
+                    let far = (radius + wide) as i32 + 3;
+                    for (x, y) in (0..far * far).map(|i| (i % far, i / far)) {
+                        let at = Vector2::new(x as f32 + 0.37, y as f32 + 0.41);
+                        // Outside, the wrong side of the edge may be as far away.
+                        let within = |outline: &[Vector2], at: Vector2| {
+                            let spans = spans(outline, at.Y);
+                            spans.iter().any(|&[from, to]| from <= at.X && at.X < to)
+                        };
+                        if !within(&outer.around(500.0, 500.0), at) {
+                            continue;
+                        }
+                        let pieces = edge.windows(2).filter(|ends| ends[0] != ends[1]);
+                        let away = pieces.map(|ends| distance(&at, ends[0], ends[1]));
+                        let away = away.fold(f32::MAX, f32::min);
+                        if (away - wide).abs() > 0.02 {
+                            all += 1;
+                            assert_eq!(
+                                within(&inner, at - Vector2::new(wide, wide)),
+                                away > wide,
+                                "{exponent}, {radius} and {wide}: {away} from {at:?}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        assert!(all > 50_000, "{all}");
+    }
+
+    #[test]
+    fn a_wide_border_leaves_no_curve() {
+        let inner = Shape::new(4.0, 2.618).inside(12.0);
+        assert_eq!(inner.reach(), 0.0);
     }
 }

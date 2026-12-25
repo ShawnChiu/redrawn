@@ -168,9 +168,12 @@ impl Kind {
         match self {
             Kind::Dwm(shadow) => {
                 let radius = if shadow.small { 4.0 } else { 8.0 };
-                let mut shapes = Shapes::with(radius * self.scale(), 2.0, 0.0);
-                shapes.inner = Shape::new(0.0, 2.0);
-                shapes
+                Shapes {
+                    outer: Shape::new(radius * self.scale(), 2.0),
+                    inner: Shape::new(0.0, 2.0),
+                    part: 1.0,
+                    border: 0.0,
+                }
             }
             Kind::Look(state) | Kind::Glass(state) => Shapes::new(state),
         }
@@ -516,8 +519,7 @@ mod tests {
         };
         let shapes = Kind::Look(state).shapes();
         let opaque = render(&Shadow::of(Kind::Look(state)), &shapes, state.scale());
-        let side = state.border();
-        let radius = LOOK.radius * state.scale() - side;
+        let picture = shapes.inner.around(500.0, 500.0);
         for cover in [LOOK.light_opacity, 0.5, 0.0] {
             let through = Shadow {
                 cover,
@@ -526,20 +528,15 @@ mod tests {
             let through = render(&through, &shapes, state.scale());
             let [width, _] = through.size;
             // The picture's upper left corner, and a little of what is around it.
-            let from = |margin: f32| (margin + side) as usize;
+            let from = |margin: f32| (margin + state.border()) as usize;
             let (left, top) = (from(through.margin[0]), from(through.margin[1]));
             let mut smooth = 0;
             for (x, y) in (0..400).map(|i| (i % 20, i / 20)) {
-                let out = |at: usize, i: usize| {
-                    let into = at as f32 - 2.0 + (i as f32 + 0.5) / 64.0;
-                    if into < 0.0 {
-                        2.0
-                    } else {
-                        (1.0 - into / radius).max(0.0).powf(LOOK.exponent)
-                    }
-                };
-                let hits = (0..4096).filter(|i| out(x, i / 64) + out(y, i % 64) <= 1.0);
-                let covered = hits.count() as f32 / 4096.0;
+                let at = x as f32 - 2.0;
+                let part = |[from, to]: &[f32; 2]| (to.min(at + 1.0) - from.max(at)).max(0.0);
+                let lines = (0..64).map(|i| y as f32 - 2.0 + (i as f32 + 0.5) / 64.0);
+                let lines = lines.map(|line| spans(&picture, line).iter().map(part).sum::<f32>());
+                let covered = lines.sum::<f32>() / 64.0;
                 smooth += (covered > 0.0 && covered < 1.0) as u32;
                 let at = 4 * ((y + top - 2) * width + x + left - 2) + 3;
                 let [all, seen] = [&opaque, &through].map(|p| p.bgra[at] as f32);

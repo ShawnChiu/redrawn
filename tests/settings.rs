@@ -60,6 +60,25 @@ fn shape_border_and_shadow_go_by_the_file() {
                 ..BUILT_IN
             },
         ),
+        // As wide in the corners as beside them, however straight or sharp those are.
+        (
+            "border = 4\nradius = 30\nexponent = 1",
+            Numbers {
+                border: 4.0,
+                radius: 30.0,
+                exponent: 1.0,
+                ..BUILT_IN
+            },
+        ),
+        (
+            "border = 4\nradius = 30\nexponent = 6",
+            Numbers {
+                border: 4.0,
+                radius: 30.0,
+                exponent: 6.0,
+                ..BUILT_IN
+            },
+        ),
         // Wider than its corners are round.
         (
             "border = 12\nradius = 4",
@@ -129,8 +148,10 @@ fn shape_border_and_shadow_go_by_the_file() {
             for state in [(false, true), (true, false)] {
                 set_look(&window, state.0, state.1);
                 let ideal = Ideal::with(&look, RED, SIZE, state);
+                // DWM makes an edge softer the more it slants.
+                let slanting = if look.exponent == 1.0 { 0.15 } else { soft.0 };
                 // Without a shadow behind them, soft corners are a little further off.
-                expect_look(&mut camera, &ideal, AT, (soft.0, 1.2 * soft.1));
+                expect_look(&mut camera, &ideal, AT, (slanting, 1.2 * soft.1));
             }
         }
     }

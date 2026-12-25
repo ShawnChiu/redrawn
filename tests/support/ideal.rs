@@ -63,28 +63,66 @@ pub fn scale() -> f32 {
     unsafe { GetDpiForSystem() as f32 / 96.0 }
 }
 
-/// How much of a pixel lies in a rectangle at 0,0 whose corners are superellipses. All of it only when that is exactly
-/// so.
-pub fn covered((w, h): (i32, i32), radius: f32, exponent: f32, (x, y): (i32, i32)) -> f32 {
-    let radius = radius.min(w as f32 / 2.0).min(h as f32 / 2.0);
-    // The corners are all the same.
-    let (x, y) = (x.min(w - 1 - x), y.min(h - 1 - y));
-    if x < 0 || y < 0 {
-        return 0.0;
+/// A rectangle at 0,0 whose corners are all the same superellipse.
+pub struct Outline {
+    size: (i32, i32),
+    radius: f32,
+    exponent: f32,
+    /// Points along a corner, from both of its sides.
+    curve: Vec<(f32, f32)>,
+}
+
+impl Outline {
+    pub fn new(size: (i32, i32), radius: f32, exponent: f32) -> Self {
+        let radius = radius.min(size.0 as f32 / 2.0).min(size.1 as f32 / 2.0);
+        let curve = (0..=300).map(|i| {
+            let (sin, cos) = (i as f32 * 0.3).to_radians().sin_cos();
+            let from_side = |v: f32| radius * (1.0 - v.max(0.0).powf(2.0 / exponent));
+            (from_side(sin), from_side(cos))
+        });
+        Self {
+            size,
+            radius,
+            exponent,
+            curve: curve.collect(),
+        }
     }
-    if radius <= 0.0 || x as f32 > radius || y as f32 > radius {
-        return 1.0;
+
+    /// How much of a pixel lies in it and at least `wide` away from its edge. All of it only when that is exactly so.
+    pub fn covered(&self, wide: f32, (x, y): (i32, i32)) -> f32 {
+        let ((w, h), radius) = (self.size, self.radius);
+        let (x, y) = (x.min(w - 1 - x) as f32, y.min(h - 1 - y) as f32);
+        if x < wide || y < wide {
+            return 0.0;
+        }
+        if radius <= 0.0 || x > radius + wide || y > radius + wide {
+            return 1.0;
+        }
+        let into = |from_side: f32| ((radius - from_side).max(0.0) / radius).powf(self.exponent);
+        let is_away = |x: f32, y: f32| {
+            let apart = |ends: &[(f32, f32)]| {
+                let ((a, b), (c, d)) = (ends[0], ends[1]);
+                let (along, down) = (c - a, d - b);
+                let part = (x - a) * along + (y - b) * down;
+                let part = part / (along * along + down * down).max(1e-9);
+                let part = part.clamp(0.0, 1.0);
+                (a + along * part - x).hypot(b + down * part - y) >= wide
+            };
+            wide == 0.0 || self.curve.windows(2).all(apart)
+        };
+        // Of an upright end of the curve, the sum may be rounded to 1.
+        let (across, along) = (into(x), into(y));
+        if (across == 0.0 || along == 0.0 || across + along < 1.0) && is_away(x, y) {
+            return 1.0;
+        }
+        const FINE: i32 = 16;
+        let part = |i: i32| (i as f32 + 0.5) / FINE as f32;
+        let hits = (0..FINE * FINE).filter(|i| {
+            let (x, y) = (x + part(i / FINE), y + part(i % FINE));
+            into(x) + into(y) <= 1.0 && is_away(x, y)
+        });
+        hits.count().min(255) as f32 / (FINE * FINE) as f32
     }
-    let into = |from_side: f32| ((radius - from_side).max(0.0) / radius).powf(exponent);
-    // Of an upright end of the curve, the sum may be rounded to 1.
-    let (across, along) = (into(x as f32), into(y as f32));
-    if across == 0.0 || along == 0.0 || across + along < 1.0 {
-        return 1.0;
-    }
-    const FINE: i32 = 16;
-    let part = |at: i32, i: i32| into(at as f32 + (i as f32 + 0.5) / FINE as f32);
-    let hits = (0..FINE * FINE).filter(|i| part(x, i / FINE) + part(y, i % FINE) <= 1.0);
-    hits.count().min(255) as f32 / (FINE * FINE) as f32
 }
 
 /// With this much of its colour left, by Direct2D's definition.
@@ -113,8 +151,7 @@ impl Ideal {
         let (w, h) = size;
         // Even one that is not drawn takes the place of DWM's line.
         let wide = (look.border * scale()).round().max(1.0) as i32;
-        let (radius, exponent) = (look.radius * scale(), look.exponent);
-        let inner = (w - 2 * wide, h - 2 * wide);
+        let outline = Outline::new(size, look.radius * scale(), look.exponent);
         let (line, from, to) = border(state);
         let [from, to] = match look.colors {
             _ if look.border == 0.0 => [[0.0; 4]; 2],
@@ -129,10 +166,7 @@ impl Ideal {
         let across = w + 2 * AROUND;
         let places =
             (0..across * (h + 2 * AROUND)).map(|i| (i % across - AROUND, i / across - AROUND));
-        let shapes: Vec<f32> = places
-            .clone()
-            .map(|at| covered(size, radius, exponent, at))
-            .collect();
+        let shapes: Vec<f32> = places.clone().map(|at| outline.covered(0.0, at)).collect();
         let (sigma, down, dark) = look.shadow;
         // Half of it, but these two are rounded.
         let (half, half_down) = (5.7 / 11.3, 1.7 / 3.3);
@@ -143,7 +177,7 @@ impl Ideal {
         };
         let shadow = blurred(&shapes, across as usize, sigma * scale(), down * scale());
         let pixel = |((x, y), (shape, shadow)): ((i32, i32), (f32, f32))| {
-            let picture = covered(inner, radius - wide as f32, exponent, (x - wide, y - wide));
+            let picture = outline.covered(wide as f32, (x, y));
             let part = (y as f32 + 0.5) / h as f32;
             let window = [b, g, r, 255.0];
             let [b, g, r, own] = std::array::from_fn(|i| {
@@ -227,8 +261,8 @@ pub fn compare(
     // The corners of a tiny window's shadow are those of a larger one, and so a little too dark.
     // The ellipses of the fallback cut a little further into it.
     let tiny = scene.iter().any(|(i, _)| i.size.0.min(i.size.1) < 80);
-    // Each one is rounded.
-    let flat = if tiny { 20.0 } else { 1.6 * scene.len() as f32 };
+    // Each one is rounded, and a corner of a border has only one shade when that is nearly right.
+    let flat = if tiny { 24.0 } else { 2.0 * scene.len() as f32 };
     let wanted = |x, y| {
         let mut all = ([0.0; 4], false);
         for (ideal, at) in scene {
