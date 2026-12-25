@@ -57,6 +57,11 @@ fn settle(camera: &mut Camera, at: Place) {
     pump(REST);
 }
 
+/// How many frames of a screen with 60 Hz take as long as these.
+fn at_60_hz(frames: usize) -> f32 {
+    frames as f32 * 60.0 / refresh_rate() as f32
+}
+
 /// Repaints at once.
 fn jump(window: &TestWindow, to: Place) {
     window.place(to);
@@ -723,7 +728,7 @@ fn a_window_closes_along_the_curve_in_one_frame_after_the_other() {
             assert!(seen.is_sorted_by(|a, b| a >= b));
             assert_eq!(seen.last(), Some(&0.0));
             let between = seen.iter().filter(|o| (0.02..0.98).contains(*o));
-            assert!((8..=14).contains(&between.count()));
+            assert!((8.0..=14.0).contains(&at_60_hz(between.count())));
             pump(ON_THE_WAY);
         }
     }
@@ -912,7 +917,7 @@ fn a_window_that_loses_its_contents_first_closes_with_them_in_one_frame() {
             assert!(seen.is_sorted_by(|a, b| a >= b));
             assert_eq!(seen.last(), Some(&0.0));
             let between = seen.iter().filter(|o| (0.02..0.98).contains(*o));
-            assert!((8..=14).contains(&between.count()));
+            assert!((8.0..=14.0).contains(&at_60_hz(between.count())));
         }
     }
 }
@@ -990,7 +995,7 @@ fn old_contents_give_way_to_new_ones_in_one_frame_after_the_other() {
             println!("{way:?} busy {busy}: {red:.2?}");
             // The old contents cover all of the new ones at first.
             let covered = red.iter().take_while(|r| **r > 0.99).count();
-            assert!(covered >= 3);
+            assert!(at_60_hz(covered) >= 3.0);
             for (_, seen) in &film[..covered] {
                 let mut above_the_other = seen.pixels[..1000 * seen.width].iter();
                 let is_old = |p: &[u8; 4]| {
