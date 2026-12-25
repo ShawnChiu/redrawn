@@ -3,7 +3,7 @@
 
 # For all windows.
 [look]
-radius = 13                         # of the corners; 0 for none
+radius = 13                         # of the corners; below 8 those can be seen that Windows gives most windows
 exponent = 2.618                    # the shape of the corners: 2 is a circle, more is squarer
 
 border = 1                          # how wide; 0 for none
