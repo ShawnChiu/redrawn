@@ -28,14 +28,41 @@ pub fn corner(path: &str) -> Result<Vec<[f32; 2]>, &'static str> {
     if first.X > last.X {
         return Err(wrong);
     }
-    // Wherever those are, and nothing is outside of the window.
+    // Wherever those are.
     let points = points.iter().map(|p| [p.X - first.X, p.Y - last.Y]);
-    let points: Vec<_> = points.map(|p| p.map(|v| v.max(0.0))).collect();
+    let points = cut(&cut(&points.collect::<Vec<_>>(), 0), 1);
     let far = points.as_flattened().iter().copied().fold(0.0, f32::max);
-    if far == 0.0 || !far.is_finite() {
+    let back: Vec<_> = points.iter().rev().copied().collect();
+    if far < 1e-3 || returns(&points, 0) || returns(&back, 1) {
         return Err(wrong);
     }
     Ok(points.iter().map(|p| p.map(|v| v / far)).collect())
+}
+
+/// Leaves nothing beyond a side of the window. What goes there runs along that side instead.
+fn cut(points: &[[f32; 2]], side: usize) -> Vec<[f32; 2]> {
+    let mut all = vec![points[0]];
+    for ends in points.windows(2) {
+        let [from, to] = [ends[0], ends[1]];
+        if (from[side] < 0.0) != (to[side] < 0.0) {
+            let part = from[side] / (from[side] - to[side]);
+            let mut at = [0, 1].map(|i| from[i] + (to[i] - from[i]) * part);
+            at[side] = 0.0;
+            all.push(at);
+        }
+        all.push(to);
+    }
+    all.iter_mut().for_each(|p| p[side] = p[side].max(0.0));
+    all
+}
+
+/// Whether it comes back to the side of the window where it begins, and that outside of the corner.
+fn returns(points: &[[f32; 2]], side: usize) -> bool {
+    let begin = points.iter().take_while(|p| p[side] == 0.0).count();
+    let (along, others) = points.split_at(begin);
+    let end = along.last().map_or(0.0, |p| p[1 - side]);
+    let mut others = others.iter();
+    others.any(|p| p[side] == 0.0 && p[1 - side] >= end)
 }
 
 /// Every command has its letter, and small ones count from where the last one has ended.
@@ -107,7 +134,8 @@ fn points(path: &str) -> Result<Vec<Vector2>, &'static str> {
             }
             _ => wrong,
         })?;
-        if !new.iter().all(|p| p.X.is_finite() && p.Y.is_finite()) {
+        // Nor if it is no number at all.
+        if !new.iter().all(|p| p.X.abs() < 1e6 && p.Y.abs() < 1e6) {
             return Err(wrong);
         }
         points.extend(new);
@@ -316,9 +344,10 @@ mod tests {
             Ok(vec![[0.0, 1.0], [1.0, 1.0], [1.0, 0.0]])
         );
         // What is outside of the window does not count.
-        let cut = corner("M0,4 L-1,3 1,2 4,-1 2,0");
-        let wanted = [[0.0, 1.0], [0.0, 0.75], [0.25, 0.5], [1.0, 0.0], [0.5, 0.0]];
-        assert_eq!(cut, Ok(wanted.to_vec()));
+        let cut = corner("M0,4 L-1,3 1,2 4,-2 2,0").unwrap();
+        let others = cut.iter().filter(|p| p[0] > 0.0 && p[1] > 0.0);
+        assert!(others.eq(&[[0.25, 0.5]]) && cut.contains(&[0.0, 0.625]));
+        assert!(cut.contains(&[0.625, 0.0]));
     }
 
     #[test]
@@ -340,7 +369,12 @@ mod tests {
             ("M0,1 L-1,0", "a path from the left side"),
             ("M0,1e99 L1,0", "a path such as"),
             ("M0,1 L1e99,1 0.5,0", "a path such as"),
-            ("M0,3e38 L1,-3e38", "a path from the left side"),
+            ("M0,1 Q1,1 1,1e99 L1,0", "a path such as"),
+            ("M0,3e38 L1,-3e38", "a path such as"),
+            ("M0,1e-9 L1e-9,0", "a path from the left side"),
+            // Around its own beginning, and beyond its end between two points of a curve.
+            ("M5,9 L9,3 9,15 0,15 0,0 6,0", "a path from the left side"),
+            ("M0,9 C12,-9 12,4 10,0", "a path from the left side"),
             ("M0,1 L2,1 1,2 1,0", "a path that does not cross itself"),
             ("M0,1 C4,0 0,4 1,0", "a path that does not cross itself"),
             (
