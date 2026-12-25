@@ -1249,6 +1249,31 @@ fn a_window_that_never_rests_is_seen_after_half_a_second_in_one_frame() {
     }
 }
 
+#[test]
+fn without_a_snapshot_new_contents_are_seen_as_they_come_in_one_frame() {
+    let _alone = alone();
+    let config = Config::new("[look]\nsnapshot = false");
+    let shader = ShaderFile::new("same", SAME);
+    let without = ["--no-glass", "--config", config.path()];
+    let through = [&without[..], &["--shader", shader.path()]].concat();
+    for way in [&without[..], &through] {
+        let program = Program::with_motion(way);
+        let mut camera = Camera::on(&program);
+        let window = bare_window(RED, (300, 200, 600, 400), FRAMED, NO_STYLE);
+        set_look(&window, false, true);
+        for to in [(300, 200, 1100, 800), (300, 200, 600, 400)] {
+            red_again(&mut camera, &window);
+            window.place(to);
+            recolour(&window, BLUE);
+            let _ = unsafe { UpdateWindow(window.hwnd) };
+            let red = still_red(&camera.film(ON_THE_WAY), (500, 350));
+            println!("{way:?}: {red:.2?}");
+            assert!(red.iter().all(|r| r.abs() < 0.01 || (r - 1.0).abs() < 0.01));
+            assert!(red.iter().filter(|r| **r > 0.5).count() <= 3);
+        }
+    }
+}
+
 /// The user has to see what he does, even if there still are old contents when he begins.
 #[test]
 fn a_drag_does_not_keep_the_old_contents_in_one_frame() {

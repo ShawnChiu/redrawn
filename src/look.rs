@@ -39,6 +39,8 @@ pub struct Look {
     /// How long a window takes to lose the rest or to get it back, to glide to another place or size, to open or to
     /// close, in seconds.
     pub animation: f32,
+    /// Whether a window that changes its size shows its old contents until it has kept its size for a while.
+    pub snapshot: bool,
     /// How much of its size a window has when it begins to open.
     pub opening: f32,
     /// The two inner points of the Bezier curve that all changes follow.
@@ -104,6 +106,7 @@ pub static LOOK: Look = Look {
     shadow_opacity: 0.62,
     inactive_saturation: 0.5,
     animation: 0.25,
+    snapshot: true,
     opening: 0.944272,
     curve: [0.17, 0.0, 0.11, 1.0],
     dark_opacity: 0.92,

@@ -302,6 +302,7 @@ fn set(look: &mut Look, folder: &Path, key: &Key, value: &Value) -> Result<(), W
         "blur_saturation" => number(value, 0.0, 2.0).map(|v| look.blur_saturation = v),
         "inactive_saturation" => number(value, 0.0, 1.0).map(|v| look.inactive_saturation = v),
         "animation" => number(value, 0.0, 10.0).map(|v| look.animation = v),
+        "snapshot" => switch(value).map(|v| look.snapshot = v),
         "opening" => number(value, 0.0, 1.0).map(|v| look.opening = v),
         "curve" => curve(value).map(|v| look.curve = v),
         "shader" => file(value).map(|v| look.shader = v.map(|v| folder.join(v))),
@@ -423,6 +424,7 @@ mod tests {
         blur_saturation = 1.5
         inactive_saturation = 1.0
         animation = 0
+        snapshot = false
         opening = 0.5
         curve = [0, 0.25, 0.5, 1]
         shader = "some/a.hlsl"
@@ -459,6 +461,7 @@ mod tests {
             blur_saturation: 1.5,
             inactive_saturation: 1.0,
             animation: 0.0,
+            snapshot: false,
             opening: 0.5,
             curve: [0.0, 0.25, 0.5, 1.0],
             shader: Some("c:/of/some/a.hlsl".into()),

@@ -35,6 +35,7 @@ xray = false                        # true lets only the wallpaper through, not 
 inactive_saturation = 0.5           # how much colour a window keeps that is not active; 1 for all of it
 
 animation = 0.25                    # how long windows take to glide, open and close, in seconds; 0 for no time
+snapshot = true                     # shows the old contents while the size of a window changes; false for the new ones
 opening = 0.944272                  # the size with which a window begins to open; 1 for its whole size
 curve = [0.17, 0.0, 0.11, 1.0]      # of all that moves, as in cubic-bezier() on web pages
 

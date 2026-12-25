@@ -643,7 +643,7 @@ impl Painter {
     /// Lays the last picture of a window over it when it has jumped to another size. The new contents have to be
     /// squeezed or drawn out, and may be late.
     fn cover(&self, drawn: &mut Drawn, new: (i32, i32)) -> Result<()> {
-        if new == drawn.window.size {
+        if new == drawn.window.size || !drawn.window.numbers().snapshot {
             return Ok(());
         }
         drawn.jumped = drawn.output.is_some();
