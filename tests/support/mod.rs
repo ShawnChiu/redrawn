@@ -795,9 +795,14 @@ impl Camera {
 }
 
 impl Drop for Camera {
+    /// Closing a session sometimes never returns, above all while its window is being destroyed. So it is done later,
+    /// and by a thread that nobody waits for.
     fn drop(&mut self) {
-        let _ = self.session.Close();
-        let _ = self.pool.Close();
+        let (session, pool) = (self.session.clone(), self.pool.clone());
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(500));
+            let _ = (session.Close(), pool.Close());
+        });
     }
 }
 
