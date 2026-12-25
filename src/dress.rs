@@ -337,21 +337,23 @@ impl Dresser {
             };
             return cut.outer().cast::<Visual>()?.SetClip(&clip);
         }
-        for (visual, (x, y)) in cut.0.iter().zip(shape.ellipses(look.corner)) {
+        let ellipses = shape.ellipses(look.corner);
+        for (i, visual) in cut.0.iter().enumerate() {
+            let [a, b, c, d] = ellipses.map(|all| all[i]);
             unsafe {
                 let clip = self.dcomp.CreateRectangleClip()?;
                 clip.SetLeft2(0.0)?;
                 clip.SetTop2(0.0)?;
                 clip.SetRight2(w)?;
                 clip.SetBottom2(h)?;
-                clip.SetTopLeftRadiusX2(x)?;
-                clip.SetTopLeftRadiusY2(y)?;
-                clip.SetTopRightRadiusX2(x)?;
-                clip.SetTopRightRadiusY2(y)?;
-                clip.SetBottomLeftRadiusX2(x)?;
-                clip.SetBottomLeftRadiusY2(y)?;
-                clip.SetBottomRightRadiusX2(x)?;
-                clip.SetBottomRightRadiusY2(y)?;
+                clip.SetTopLeftRadiusX2(a.0)?;
+                clip.SetTopLeftRadiusY2(a.1)?;
+                clip.SetTopRightRadiusX2(b.0)?;
+                clip.SetTopRightRadiusY2(b.1)?;
+                clip.SetBottomRightRadiusX2(c.0)?;
+                clip.SetBottomRightRadiusY2(c.1)?;
+                clip.SetBottomLeftRadiusX2(d.0)?;
+                clip.SetBottomLeftRadiusY2(d.1)?;
                 visual.SetClip(&clip)?;
             }
         }

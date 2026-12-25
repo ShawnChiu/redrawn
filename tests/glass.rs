@@ -770,7 +770,7 @@ fn xray_has_no_rim() {
     let (_gray, over_gray) = look_over(GRAY);
     // The border has no glass.
     let line = scale().round().max(1.0);
-    let outline = Outline::new((AT.2, AT.3), RADIUS * scale(), CORNER);
+    let outline = Outline::new((AT.2, AT.3), [(RADIUS * scale(), CORNER); 4]);
     for y in -3..AT.3 + 3 {
         for x in -3..AT.2 + 3 {
             // All that is seen over black is glass, with the same line on it as over gray.

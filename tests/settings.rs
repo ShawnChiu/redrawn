@@ -95,6 +95,22 @@ fn corners_go_by_the_file() {
                 ..BUILT_IN
             },
         ),
+        // Clockwise from the upper left one.
+        (
+            "radius = [13, 6, 0, 10]",
+            Numbers {
+                corners: Some([13.0, 6.0, 0.0, 10.0].map(|radius| (radius, CORNER))),
+                ..BUILT_IN
+            },
+        ),
+        (
+            "border = 4\nradius = [30, 14, 40, 20]\ncorner = ['round', 'notch', 3, 'scoop']",
+            Numbers {
+                border: 4.0,
+                corners: Some([(30.0, 2.0), (14.0, 0.0), (40.0, 3.0), (20.0, 0.5)]),
+                ..BUILT_IN
+            },
+        ),
         // The hole in the shadow reaches further than the notch, and far beyond what the shadow makes softer.
         (
             "border = 12\nradius = 8\ncorner = 'notch'\nshadow_size = 2.4\nshadow_y = 0",

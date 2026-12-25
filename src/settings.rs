@@ -282,8 +282,8 @@ fn set(look: &mut Look, folder: &Path, key: &Key, value: &Value) -> Result<(), W
     let name = key.get_ref().as_ref();
     let done = match name {
         "plain" => switch(value).map(|v| look.plain = v),
-        "radius" => number(value, 0.0, 100.0).map(|v| look.radius = v),
-        "corner" => corner(value).map(|v| look.corner = v),
+        "radius" => four(value, |v| number(v, 0.0, 100.0)).map(|v| look.radius = v),
+        "corner" => four(value, corner).map(|v| look.corner = v),
         "border" => number(value, 0.0, 20.0).map(|v| look.border = v),
         "border_active" => colors(value).map(|v| (look.dark.active, look.light.active) = (v, v)),
         "border_inactive" => {
@@ -321,6 +321,21 @@ fn number(value: &Value, from: f32, to: f32) -> Result<f32, String> {
     // Neither is anything that is no number.
     let number = number.filter(|v| (from..=to).contains(v));
     number.ok_or_else(|| format!("a number from {from} to {to}"))
+}
+
+/// One for all corners, or one for each.
+fn four<T: Clone>(
+    value: &Value,
+    of: impl Fn(&Value) -> Result<T, String>,
+) -> Result<[T; 4], String> {
+    let all = match value.get_ref().as_array() {
+        Some(all) => all.iter().map(&of).collect::<Result<Vec<_>, _>>(),
+        None => of(value).map(|v| vec![v; 4]),
+    };
+    let wrong = "one for all corners, or four: upper left, upper right, lower right and lower left";
+    all.map_err(|wanted| format!("{wanted}, or four of these"))?
+        .try_into()
+        .map_err(|_| wrong.to_string())
 }
 
 /// One of the names that web pages have for them, or the n of any superellipse.
@@ -425,8 +440,8 @@ mod tests {
         let border = crate::look::Border { active, inactive };
         let wanted = Look {
             plain: true,
-            radius: 20.0,
-            corner: 2.0,
+            radius: [20.0; 4],
+            corner: [2.0; 4],
             border: 2.5,
             dark: border.clone(),
             light: border,
@@ -461,8 +476,12 @@ mod tests {
             ("2.618", 2.618),
             ("20", 20.0),
         ] {
-            assert_eq!(for_all(&format!("[look]\ncorner = {text}")).corner, wanted);
+            let look = for_all(&format!("[look]\ncorner = {text}"));
+            assert_eq!(look.corner, [wanted; 4]);
         }
+        let look = for_all("[look]\ncorner = ['round', 0.5, 'square', 3]\nradius = [1, 2.5, 0, 4]");
+        assert_eq!(look.corner, [2.0, 0.5, f32::INFINITY, 3.0]);
+        assert_eq!(look.radius, [1.0, 2.5, 0.0, 4.0]);
     }
 
     /// It has every setting with its built-in value, but for those that differ for dark and light windows, which are
@@ -523,7 +542,7 @@ mod tests {
         let c = parse(text).unwrap().apps;
         assert_eq!(
             (c[0].0.as_str(), c[0].1.radius, c[0].1.plain),
-            ("c.exe", 20.0, true)
+            ("c.exe", [20.0; 4], true)
         );
         let text = r#"
             [[app]]
@@ -541,13 +560,13 @@ mod tests {
             radius = 6
         "#;
         let all = Look {
-            radius: 20.0,
+            radius: [20.0; 4],
             dark_opacity: 0.5,
             light_opacity: 0.5,
             ..LOOK.clone()
         };
         let one = Look {
-            radius: 6.0,
+            radius: [6.0; 4],
             blur: 1.0,
             ..all.clone()
         };
@@ -584,21 +603,25 @@ mod tests {
             ("[look]\nradios = 3", "2: there is no setting radios"),
             (
                 "[look]\nborder = 1\nradius = \"13\"",
-                "3: radius has to be a number from 0 to 100",
+                "3: radius has to be a number from 0 to 100, or four of these",
             ),
             (
-                "[look]\nradius = -1",
-                "2: radius has to be a number from 0 to 100",
+                "[look]\nradius = [1, 2, -1, 3]",
+                "2: radius has to be a number from 0 to 100, or four of these",
+            ),
+            (
+                "[look]\nradius = [1, 2]",
+                "2: radius has to be one for all corners, or four: upper left, upper right, lower right and lower left",
             ),
             (
                 "[look]\ncorner = 'Round'",
                 "2: corner has to be \"round\", \"squircle\", \"square\", \"bevel\", \"scoop\", \"notch\" or a number \
-                 from 0 to 20",
+                 from 0 to 20, or four of these",
             ),
             (
                 "[look]\ncorner = 21",
                 "2: corner has to be \"round\", \"squircle\", \"square\", \"bevel\", \"scoop\", \"notch\" or a number \
-                 from 0 to 20",
+                 from 0 to 20, or four of these",
             ),
             ("[look]\nexponent = 2", "2: there is no setting exponent"),
             (

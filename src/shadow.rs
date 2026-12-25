@@ -162,8 +162,8 @@ impl Kind {
             Kind::Dwm(shadow) => {
                 let radius = if shadow.small { 4.0 } else { 8.0 };
                 Shapes {
-                    outer: Shape::new(radius * self.scale(), 2.0),
-                    inner: Shape::new(0.0, 2.0),
+                    outer: Shape::new([(radius * self.scale(), 2.0); 4]),
+                    inner: Shape::new([(0.0, 2.0); 4]),
                     part: 1.0,
                     border: 0.0,
                 }

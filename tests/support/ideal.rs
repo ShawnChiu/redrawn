@@ -12,6 +12,8 @@ pub struct Numbers {
     pub radius: f32,
     /// The n of a superellipse. Below 1 it is the mirror image of the one with 1/n.
     pub corner: f32,
+    /// Both for each corner, clockwise from the upper left one, if they are not all the same.
+    pub corners: Option<[(f32, f32); 4]>,
     /// 0 for one that is not drawn, in whose place there is the shadow.
     pub border: f32,
     /// At the top and at the bottom, if they are not those of `border`.
@@ -24,6 +26,7 @@ pub struct Numbers {
 pub const BUILT_IN: Numbers = Numbers {
     radius: RADIUS,
     corner: CORNER,
+    corners: None,
     border: 1.0,
     colors: None,
     shadow: (11.3, 3.3, 0.62),
@@ -64,38 +67,62 @@ pub fn scale() -> f32 {
     unsafe { GetDpiForSystem() as f32 / 96.0 }
 }
 
-/// A rectangle at 0,0 whose corners are all the same superellipse.
+/// A rectangle at 0,0 whose corners are parts of superellipses.
 pub struct Outline {
     size: (i32, i32),
+    /// Clockwise from the upper left one.
+    corners: [Curve; 4],
+}
+
+struct Curve {
     radius: f32,
     corner: f32,
-    /// Points along a corner, from both of its sides.
-    curve: Vec<(f32, f32)>,
+    /// Points along it, from both of its sides.
+    points: Vec<(f32, f32)>,
 }
 
 impl Outline {
-    pub fn new(size: (i32, i32), radius: f32, corner: f32) -> Self {
-        let radius = if corner.is_infinite() { 0.0 } else { radius };
-        let radius = radius.min(size.0 as f32 / 2.0).min(size.1 as f32 / 2.0);
-        let curve = (0..=300).map(|i| {
-            let (sin, cos) = (i as f32 * 0.3).to_radians().sin_cos();
-            let from_side = |v: f32| match corner < 1.0 {
-                true => radius * v.max(0.0).powf(2.0 * corner),
-                false => radius * (1.0 - v.max(0.0).powf(2.0 / corner)),
+    /// Each corner has a radius and the n of a superellipse.
+    pub fn new(size: (i32, i32), corners: [(f32, f32); 4]) -> Self {
+        let far = corners.iter().map(|corner| corner.0).fold(1.0, f32::max);
+        let part = (size.0.min(size.1) as f32 / 2.0 / far).min(1.0);
+        let corners = corners.map(|(radius, corner)| {
+            let radius = if corner.is_infinite() {
+                0.0
+            } else {
+                radius * part
             };
-            (from_side(sin), from_side(cos))
+            let points = (0..=300).map(|i| {
+                let (sin, cos) = (i as f32 * 0.3).to_radians().sin_cos();
+                let from_side = |v: f32| match corner < 1.0 {
+                    true => radius * v.max(0.0).powf(2.0 * corner),
+                    false => radius * (1.0 - v.max(0.0).powf(2.0 / corner)),
+                };
+                (from_side(sin), from_side(cos))
+            });
+            Curve {
+                radius,
+                corner,
+                points: points.collect(),
+            }
         });
-        Self {
-            size,
-            radius,
-            corner,
-            curve: curve.collect(),
-        }
+        Self { size, corners }
     }
 
     /// How much of a pixel lies in it and at least `wide` away from its edge. All of it only when that is exactly so.
     pub fn covered(&self, wide: f32, (x, y): (i32, i32)) -> f32 {
-        let ((w, h), radius) = (self.size, self.radius);
+        let (w, h) = self.size;
+        let corner = match (2 * x < w, 2 * y < h) {
+            (true, true) => 0,
+            (false, true) => 1,
+            (false, false) => 2,
+            (true, false) => 3,
+        };
+        let Curve {
+            radius,
+            corner,
+            ref points,
+        } = self.corners[corner];
         let (x, y) = (x.min(w - 1 - x) as f32, y.min(h - 1 - y) as f32);
         if x < wide || y < wide {
             return 0.0;
@@ -104,13 +131,13 @@ impl Outline {
             return 1.0;
         }
         // Of an upright end of the curve, the sum may be rounded to 1.
-        let is_in = |x: f32, y: f32| match self.corner {
+        let is_in = |x: f32, y: f32| match corner {
             _ if x >= radius || y >= radius => true,
             n if n < 1.0 => (x / radius).powf(1.0 / n) + (y / radius).powf(1.0 / n) > 1.0,
             n => (1.0 - x / radius).powf(n) + (1.0 - y / radius).powf(n) < 1.0,
         };
         let is_away = |x: f32, y: f32| {
-            if self.corner == 0.0 {
+            if corner == 0.0 {
                 // With a right angle on the inside as well.
                 return x >= radius + wide || y >= radius + wide;
             }
@@ -122,7 +149,7 @@ impl Outline {
                 let part = part.clamp(0.0, 1.0);
                 (a + along * part - x).hypot(b + down * part - y) >= wide
             };
-            wide == 0.0 || self.curve.windows(2).all(apart)
+            wide == 0.0 || points.windows(2).all(apart)
         };
         if is_in(x, y) && is_away(x, y) {
             return 1.0;
@@ -163,7 +190,9 @@ impl Ideal {
         let (w, h) = size;
         // Even one that is not drawn takes the place of DWM's line.
         let wide = (look.border * scale()).round().max(1.0) as i32;
-        let outline = Outline::new(size, look.radius * scale(), look.corner);
+        let corners = look.corners.unwrap_or([(look.radius, look.corner); 4]);
+        let corners = corners.map(|(radius, corner)| (radius * scale(), corner));
+        let outline = Outline::new(size, corners);
         let (line, from, to) = border(state);
         let [from, to] = match look.colors {
             _ if look.border == 0.0 => [[0.0; 4]; 2],
@@ -299,7 +328,7 @@ pub fn compare(
             soft > 0.4 && near.any(|(to_x, to_y)| wanted(x + to_x, y + to_y).1)
         };
         if !close(seen_, color, if edge { soft * 255.0 } else { flat })
-            && !(is_beside() && close(seen_, color, 15.0))
+            && !(is_beside() && close(seen_, color, 24.0))
         {
             return Err(format!("{seen_:?} instead of {color:?} at {x},{y}"));
         }

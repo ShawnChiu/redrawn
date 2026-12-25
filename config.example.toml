@@ -3,7 +3,8 @@
 
 # For all windows.
 [look]
-radius = 13                         # of the corners
+# The corners. Both settings can also be a list of four: upper left, upper right, lower right, lower left.
+radius = 13                         # how large they are
 # Their shape, by a name as on web pages: "round", "squircle", "square", "bevel" for one that is cut off straight,
 # "scoop" and "notch" for one that is cut out round or square. Or by a number: 1 is straight, 2 is round, and the more
 # the squarer; less than 1 goes inwards. Windows itself gives most windows round corners with a radius of 8: with
