@@ -121,8 +121,8 @@ pub struct Drawn {
     edges: Vec<IDCompositionVisual2>,
     /// For the moment when the window goes or jumps to another size.
     capture: Option<Capture>,
-    /// The newest picture of one that shows nothing but a composition, below DWM's. Programs take that away before they
-    /// hide the window.
+    /// Its newest picture, below DWM's. That is cut a frame before we hear of it when the window becomes smaller, and some
+    /// programs take their contents away before they hide the window.
     below: Option<Below>,
     /// The size of the picture that is shown since then, in the place of DWM's.
     kept: Option<(i32, i32)>,
@@ -150,10 +150,11 @@ impl Drawn {
     }
 }
 
-/// Of an opaque window, so that it is not seen while there is DWM's picture above it.
+/// Only what is solid of it can be seen, and that is not seen while there is DWM's picture above it.
 struct Below {
     visual: IDCompositionVisual3,
     size: (i32, i32),
+    opaque: bool,
     at: Instant,
 }
 
@@ -747,7 +748,7 @@ impl Painter {
         // If something shines through a newer one, the contents were already gone.
         let is_last = |below: &Below| {
             let newer = newest.as_ref().filter(|p| p.at != below.at);
-            newer.is_none_or(|p| !p.opaque)
+            newer.is_none_or(|p| !p.is_opaque())
         };
         let below = drawn.below.take().filter(is_last);
         let (visual, size) = match (below, &newest) {
@@ -760,6 +761,7 @@ impl Painter {
         };
         begin_with_frame(&visual, &drawn.window)?;
         unsafe {
+            visual.SetClip(None)?;
             content.RemoveAllVisuals()?;
             content.AddVisual(&visual, true, None)?;
         }
@@ -780,19 +782,25 @@ impl Painter {
             if drawn.below.as_ref().is_some_and(|b| b.at == picture.at) {
                 continue;
             }
-            if picture.opaque && picture.size == drawn.window.size {
-                changed |= self.put_below(drawn, &picture).is_ok();
-            } else if drawn.below.is_some() && picture.at.elapsed() > SHINING {
-                changed |= clear_below(drawn).is_ok();
+            let fits = picture.size == drawn.window.size;
+            let stays = fits && picture.is_opaque();
+            let was_opaque = drawn.below.as_ref().is_some_and(|b| b.opaque);
+            if was_opaque && !stays && picture.at.elapsed() <= SHINING {
+                continue;
             }
+            changed |= match hidden(&picture).filter(|_| fits) {
+                Some(part) => self.put_below(drawn, &picture, part).is_ok(),
+                None => drawn.below.is_some() && clear_below(drawn).is_ok(),
+            };
         }
         self.drawn = all;
         changed
     }
 
-    fn put_below(&self, drawn: &mut Drawn, picture: &Picture) -> Result<()> {
+    fn put_below(&self, drawn: &mut Drawn, picture: &Picture, part: D2D_RECT_F) -> Result<()> {
         let visual = self.still(picture)?;
         begin_with_frame(&visual, &drawn.window)?;
+        self.cut_below(&visual, part, &drawn.window)?;
         if let Some(content) = &drawn.content {
             unsafe { content.AddVisual(&visual, true, None)? };
         }
@@ -800,9 +808,33 @@ impl Painter {
         drawn.below = Some(Below {
             visual,
             size: picture.size,
+            opaque: picture.is_opaque(),
             at: picture.at,
         });
         Ok(())
+    }
+
+    /// Lets only this part of what lies below DWM's picture be seen.
+    fn cut_below(
+        &self,
+        visual: &IDCompositionVisual,
+        part: D2D_RECT_F,
+        window: &Window,
+    ) -> Result<()> {
+        let each = self.dresser.paths.is_none();
+        let Some(state) = window.look.filter(|_| each) else {
+            return unsafe { visual.SetClip2(&part) };
+        };
+        // Without the InteropCompositor, the corners are cut from each of the two. Their edges would be drawn twice.
+        let radius = state.look.radius.iter().copied().fold(0.0, f32::max) * state.scale();
+        let (edge, (w, h)) = (state.border() + 1.0, window.size);
+        let part = D2D_RECT_F {
+            left: part.left.max(edge),
+            top: part.top.max(edge),
+            right: part.right.min(w as f32 - edge),
+            bottom: part.bottom.min(h as f32 - edge),
+        };
+        self.dresser.round(visual, part, [(radius, radius); 4])
     }
 
     /// A copy of a picture as a visual.
@@ -1042,8 +1074,8 @@ impl Painter {
             drawn.capture = None;
         } else if drawn.capture.is_none() {
             let hwnd = drawn.window.hwnd;
-            let alpha = desktop::only_composes(hwnd);
-            drawn.capture = Some(Capture::new(&self.device, hwnd, PICTURES, alpha, || ()));
+            let tell = || CHANGED.set();
+            drawn.capture = Some(Capture::new(&self.device, hwnd, PICTURES, true, tell));
         }
     }
 
@@ -1329,6 +1361,23 @@ fn begin_with_frame(visual: &IDCompositionVisual, window: &Window) -> Result<()>
         visual.SetOffsetX2(left as f32)?;
         visual.SetOffsetY2(top as f32)
     }
+}
+
+/// The part of a picture that DWM's picture hides when it lies below that, if it is most of the window.
+fn hidden(picture: &Picture) -> Option<D2D_RECT_F> {
+    let ((w, h), solid) = (picture.size, picture.solid);
+    // What is only a part of the window, beside something else, may have round corners.
+    let from = |at: i32| if at > 4 { at + 8 } else { at };
+    let [left, top] = [solid.left, solid.top].map(from);
+    let [right, bottom] =
+        [(w, solid.right), (h, solid.bottom)].map(|(all, to)| all - from(all - to));
+    let is_most = 2 * (right - left) > w && 2 * (bottom - top) > h;
+    is_most.then_some(D2D_RECT_F {
+        left: left as f32,
+        top: top as f32,
+        right: right as f32,
+        bottom: bottom as f32,
+    })
 }
 
 fn clear_below(drawn: &mut Drawn) -> Result<()> {

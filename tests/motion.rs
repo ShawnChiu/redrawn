@@ -881,18 +881,61 @@ impl Composed {
     /// Has contents of this opacity from the next frame on.
     fn show(&self, opacity: u8) {
         let (_, _, right, bottom) = place_of(self.window.hwnd);
-        let properties = DWM_THUMBNAIL_PROPERTIES {
-            dwFlags: DWM_TNP_VISIBLE | DWM_TNP_RECTDESTINATION | DWM_TNP_OPACITY,
-            rcDestination: RECT {
-                right,
-                bottom,
-                ..Default::default()
-            },
-            opacity,
-            fVisible: TRUE,
-            ..Default::default()
+        lay(self.picture, [0, 0, right, bottom], opacity);
+    }
+}
+
+/// Shows DWM's picture of a window in this part of the one that it is for.
+fn lay(picture: isize, [left, top, right, bottom]: [i32; 4], opacity: u8) {
+    let properties = DWM_THUMBNAIL_PROPERTIES {
+        dwFlags: DWM_TNP_VISIBLE | DWM_TNP_RECTDESTINATION | DWM_TNP_OPACITY,
+        rcDestination: RECT {
+            left,
+            top,
+            right,
+            bottom,
+        },
+        opacity,
+        fVisible: TRUE,
+        ..Default::default()
+    };
+    unsafe { DwmUpdateThumbnailProperties(picture, &properties).unwrap() };
+}
+
+/// A window that is translucent on its left and at its edges, like a browser with a blurred sidebar. The rest is red.
+struct Browser {
+    window: TestWindow,
+    /// Of two windows that are out of sight, the red one above the other.
+    pictures: [isize; 2],
+    _sources: [TestWindow; 2],
+}
+
+impl Browser {
+    fn new(at: Place, side: i32) -> Self {
+        let window = bare_window(RED, at, FRAMED, WS_EX_NOREDIRECTIONBITMAP);
+        set_look(&window, false, true);
+        // Windows are only painted while they are on the screen.
+        let sources = [GREEN, RED].map(|color| TestWindow::new(color, at));
+        let pictures = sources.each_ref().map(|source| {
+            source.place((0, -3000, at.2, at.3));
+            unsafe { DwmRegisterThumbnail(window.hwnd, source.hwnd).unwrap() }
+        });
+        let new = Self {
+            window,
+            pictures,
+            _sources: sources,
         };
-        unsafe { DwmUpdateThumbnailProperties(self.picture, &properties).unwrap() };
+        new.place(at, side);
+        new
+    }
+
+    /// With a side as wide as that.
+    fn place(&self, at: Place, side: i32) {
+        const EDGE: i32 = 12;
+        self.window.place(at);
+        let (_, _, w, h) = at;
+        lay(self.pictures[0], [0, 0, w, h], 100);
+        lay(self.pictures[1], [side, EDGE, w - EDGE, h - EDGE], 255);
     }
 }
 
@@ -944,6 +987,91 @@ fn nothing_old_shines_through_a_window() {
             println!("{way:?}: {opacity} is seen as {alpha}");
             assert!(alpha.abs_diff(opacity) <= 1);
         }
+    }
+}
+
+/// Neither at its corners, nor where it is always translucent, nor where it has just become so.
+#[test]
+fn nothing_old_shines_through_the_sides_of_a_window() {
+    let _alone = alone();
+    let at = (300, 200, 1000, 600);
+    for way in [ALL[0], ALL[1], &[], &["--no-interop"]] {
+        // The first one has no pictures to lay below windows.
+        let [without, with] = [&["--no-motion"][..], &[]].map(|more| {
+            let program = Program::with_motion(&[way, more].concat());
+            let mut camera = Camera::on(&program);
+            let whole = bare_window(RED, (40, 40, 220, 900), FRAMED, NO_STYLE);
+            set_look(&whole, false, true);
+            let browser = Browser::new(at, 100);
+            [100, 400].map(|side| {
+                browser.place(at, side);
+                camera.film(LOOKED_AT); // Or it would run out of buffers.
+                camera.look().unwrap().clone()
+            })
+        });
+        for (seen, wanted) in with.iter().zip(&without) {
+            save(seen);
+            let same = difference(seen, wanted);
+            assert!(same.is_ok(), "{way:?}: {}", same.unwrap_err());
+        }
+    }
+}
+
+/// DWM shows a window smaller a frame before the program can do anything about it.
+#[test]
+fn a_window_that_becomes_narrower_is_not_cut_in_one_frame() {
+    let _alone = alone();
+    const SIDE: i32 = 150;
+    let place = |i: usize, w: i32| {
+        let i = i as i32;
+        (40 + 940 * (i % 2), 40 + 200 * (i / 2), w, 170)
+    };
+    let (large, small) = (880, 500);
+    for way in ALL {
+        let program = Program::with_motion(way);
+        let mut camera = Camera::on(&program);
+        let whole = [0, 1, 2, 3].map(|i| {
+            let window = bare_window(RED, place(i, large), FRAMED, NO_STYLE);
+            set_look(&window, false, true);
+            window
+        });
+        let browsers = [4, 5, 6, 7].map(|i| Browser::new(place(i, large), SIDE));
+        let to = |i: usize, w: i32| match i {
+            0..4 => jump(&whole[i], place(i, w)),
+            _ => browsers[i - 4].place(place(i, w), SIDE),
+        };
+        camera.film(LOOKED_AT);
+        let mut cut = [vec![], vec![]];
+        for round in 0..4 {
+            for i in 0..8 {
+                // Late in a frame, at any moment.
+                let part = 0.5 + (4 * round + i % 4) as f32 / 32.0;
+                unsafe { DCompositionWaitForCompositorClock(None, 100) };
+                let (begin, late) = (Instant::now(), part / refresh_rate() as f32);
+                while begin.elapsed().as_secs_f32() < late {}
+                to(i, small);
+                let (left, top, w, h) = place(i, large);
+                let is_red = |seen: &Picture, x: i32| {
+                    let (r, g, _) = seen.at(x, top + h / 2);
+                    r > g.saturating_add(60)
+                };
+                let film = camera.film(Duration::from_millis(80));
+                let red = |(_, seen): &(f32, Picture)| {
+                    let row = left..left + w;
+                    row.filter(|&x| is_red(seen, x)).count()
+                };
+                let wide: Vec<usize> = film.iter().map(red).collect();
+                if wide.windows(2).any(|w| w[0] + 20 < w[1]) {
+                    cut[i / 4].push(part);
+                }
+            }
+            for i in 0..8 {
+                to(i, large);
+            }
+            camera.film(LOOKED_AT + ON_THE_WAY);
+        }
+        println!("{way:?}: cut when they changed at these parts of a frame: {cut:.2?}");
+        assert!(cut.iter().all(|all| all.is_empty()), "{cut:.2?}");
     }
 }
 
@@ -1008,7 +1136,11 @@ fn old_contents_give_way_to_new_ones_in_one_frame_after_the_other() {
                     let (more, less) = if swapped { (p[0], p[2]) } else { (p[2], p[0]) };
                     less <= more.saturating_add(2)
                 };
-                assert!(above_the_other.all(is_old));
+                if let Some(at) = above_the_other.position(|p| !is_old(p)) {
+                    save(seen);
+                    let (x, y) = (at % seen.width, at / seen.width);
+                    panic!("{:?} at {x},{y}", seen.pixels[at]);
+                }
             }
             assert!(red.is_sorted_by(|a, b| a + 0.01 >= *b));
             // Two steps of the curve at most.

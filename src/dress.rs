@@ -338,26 +338,40 @@ impl Dresser {
             return cut.outer().cast::<Visual>()?.SetClip(&clip);
         }
         let ellipses = shape.ellipses(&look.corner);
+        let all = D2D_RECT_F {
+            right: w,
+            bottom: h,
+            ..Default::default()
+        };
         for (i, visual) in cut.0.iter().enumerate() {
-            let [a, b, c, d] = ellipses.map(|all| all[i]);
-            unsafe {
-                let clip = self.dcomp.CreateRectangleClip()?;
-                clip.SetLeft2(0.0)?;
-                clip.SetTop2(0.0)?;
-                clip.SetRight2(w)?;
-                clip.SetBottom2(h)?;
-                clip.SetTopLeftRadiusX2(a.0)?;
-                clip.SetTopLeftRadiusY2(a.1)?;
-                clip.SetTopRightRadiusX2(b.0)?;
-                clip.SetTopRightRadiusY2(b.1)?;
-                clip.SetBottomRightRadiusX2(c.0)?;
-                clip.SetBottomRightRadiusY2(c.1)?;
-                clip.SetBottomLeftRadiusX2(d.0)?;
-                clip.SetBottomLeftRadiusY2(d.1)?;
-                visual.SetClip(&clip)?;
-            }
+            self.round(visual, all, ellipses.map(|all| all[i]))?;
         }
         Ok(())
+    }
+
+    /// Cuts a visual to a rectangle with elliptical corners, which takes no InteropCompositor.
+    pub fn round(
+        &self,
+        visual: &IDCompositionVisual,
+        part: D2D_RECT_F,
+        [a, b, c, d]: [(f32, f32); 4],
+    ) -> Result<()> {
+        unsafe {
+            let clip = self.dcomp.CreateRectangleClip()?;
+            clip.SetLeft2(part.left)?;
+            clip.SetTop2(part.top)?;
+            clip.SetRight2(part.right)?;
+            clip.SetBottom2(part.bottom)?;
+            clip.SetTopLeftRadiusX2(a.0)?;
+            clip.SetTopLeftRadiusY2(a.1)?;
+            clip.SetTopRightRadiusX2(b.0)?;
+            clip.SetTopRightRadiusY2(b.1)?;
+            clip.SetBottomRightRadiusX2(c.0)?;
+            clip.SetBottomRightRadiusY2(c.1)?;
+            clip.SetBottomLeftRadiusX2(d.0)?;
+            clip.SetBottomLeftRadiusY2(d.1)?;
+            visual.SetClip(&clip)
+        }
     }
 }
 

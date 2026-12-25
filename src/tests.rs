@@ -1,6 +1,6 @@
 //! The parts that a whole program cannot be brought to do from outside. All windows are cloaked.
 use super::*;
-use capture::Capture;
+use capture::{Capture, Picture};
 use shader::Shader;
 use std::ffi::c_void;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -674,7 +674,7 @@ fn captures_the_last_picture_of_a_window() {
     );
     // The size of the newest picture, and the colour in its last corner. A window that has just grown is not all painted.
     let seen = || {
-        let picture = capture.newest().filter(|picture| picture.opaque)?;
+        let picture = capture.newest().filter(Picture::is_opaque)?;
         let (w, h) = picture.size;
         Some((w, h, pixel(&picture.texture().unwrap(), w - 2, h - 2)))
     };

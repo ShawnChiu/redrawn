@@ -6,7 +6,7 @@ use windows::Graphics::Capture::*;
 use windows::Graphics::DirectX::Direct3D11::IDirect3DDevice;
 use windows::Graphics::DirectX::DirectXPixelFormat;
 use windows::Graphics::SizeInt32;
-use windows::Win32::Foundation::HWND;
+use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC};
 use windows::Win32::Graphics::Dxgi::{DXGI_ERROR_WAS_STILL_DRAWING, IDXGIDevice};
@@ -25,7 +25,8 @@ struct State {
     newest: Option<Picture>,
     /// It could not begin.
     failed: bool,
-    /// Called after each new picture, and when it has failed, on another thread.
+    /// Called on another thread after each new picture, or only after one with another solid part if somebody wants to know
+    /// that, and when it has failed.
     tell: Arc<dyn Fn() + Send + Sync>,
 }
 
@@ -42,15 +43,16 @@ pub struct Picture {
     pub size: (i32, i32),
     /// Of a window that has just grown, the rest may still be empty. Windows tells the new size one picture too early.
     pub filled: (i32, i32),
-    /// Nothing behind the window shines through. False if nobody wanted to know.
-    pub opaque: bool,
+    /// Around its middle, where nothing behind the window shines through, as far as its middle row and its middle column
+    /// tell. Empty if nobody wanted to know.
+    pub solid: RECT,
     /// When it came.
     pub at: Instant,
 }
 
 impl Capture {
     /// With at most one picture in the time `every`. It takes 10 ms to begin, so that is done by another thread. With
-    /// `alpha` it finds out whether they are opaque. A thread of Windows does that, so `device` has to be protected.
+    /// `alpha` it finds out where they are solid. A thread of Windows does that, so `device` has to be protected.
     pub fn new(
         device: &ID3D11Device,
         hwnd: HWND,
@@ -130,12 +132,25 @@ impl Picture {
         unsafe { access.GetInterface() }
     }
 
-    /// Looks at its middle row and its middle column, but for their ends: those may belong to a frame. That takes the
-    /// graphics card a moment.
-    fn is_opaque(&self, device: &ID3D11Device) -> Result<bool> {
+    /// Nothing behind the window shines through, but for its edges: those may belong to a frame.
+    pub fn is_opaque(&self) -> bool {
+        let RECT {
+            left,
+            top,
+            right,
+            bottom,
+        } = self.solid;
+        let is_all = |from, to, length| from <= length / 16 && to >= length - length / 16;
+        is_all(left, right, self.size.0) && is_all(top, bottom, self.size.1)
+    }
+
+    /// That takes the graphics card a moment.
+    fn find_solid(&self, device: &ID3D11Device) -> Result<RECT> {
         let (w, h) = (self.size.0 as u32, self.size.1 as u32);
         let from = self.texture()?;
-        for (x, y, across, down) in [(0, h / 2, w, 1), (w / 2, 0, 1, h)] {
+        let mut found = [(0, 0); 2];
+        let lines = [(0, h / 2, w, 1), (w / 2, 0, 1, h)];
+        for (found, (x, y, across, down)) in found.iter_mut().zip(lines) {
             let line = D3D11_TEXTURE2D_DESC {
                 Width: across,
                 Height: down,
@@ -179,14 +194,20 @@ impl Picture {
                     _ => (down as usize, map.RowPitch as usize),
                 };
                 let alpha = |i: usize| *(map.pData as *const u8).add(i * step + 3);
-                let opaque = (length / 16..length - length / 16).all(|i| alpha(i) >= OPAQUE);
+                let shines = |&i: &usize| alpha(i) < OPAQUE;
+                let begin = (0..length / 2).rev().find(shines).map_or(0, |i| i + 1);
+                let end = (length / 2..length).find(shines).unwrap_or(length);
+                *found = (begin as i32, end as i32);
                 context.Unmap(&to, 0);
-                if !opaque {
-                    return Ok(false);
-                }
             }
         }
-        Ok(true)
+        let [(left, right), (top, bottom)] = found;
+        Ok(RECT {
+            left,
+            top,
+            right,
+            bottom,
+        })
     }
 }
 
@@ -227,17 +248,23 @@ fn start(
                 frame,
                 size: all,
                 filled: all,
-                opaque: false,
+                solid: RECT::default(),
                 at: Instant::now(),
             };
-            new.opaque = alpha && new.is_opaque(&device).unwrap_or(false);
+            if alpha {
+                new.solid = new.find_solid(&device).unwrap_or_default();
+            }
             let mut now = state.lock().unwrap();
+            let is_like = |p: &Picture| alpha && p.solid == new.solid;
+            let is_news = !now.newest.as_ref().is_some_and(is_like);
             let before = now.newest.as_ref().map_or(all, |p| p.size);
             new.filled = (all.0.min(before.0), all.1.min(before.1));
             now.newest = Some(new);
             let tell = now.tell.clone();
             drop(now);
-            tell();
+            if is_news {
+                tell();
+            }
             if self::room(size) != room {
                 // The picture may be only a part of the window. If that stays as it is, there would be no
                 // other one, not even after `Recreate`.
