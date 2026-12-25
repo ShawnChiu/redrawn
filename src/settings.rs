@@ -148,6 +148,14 @@ impl Settings {
     pub fn shaders(&self) -> impl Iterator<Item = &'static Path> {
         self.all().filter_map(|look| look.shader.as_deref())
     }
+
+    /// The files that draw windows whose size changes.
+    pub fn resizers(&self) -> impl Iterator<Item = &'static Path> {
+        self.all().filter_map(|look| match &look.resize {
+            Resize::Own(file) => Some(file.as_path()),
+            _ => None,
+        })
+    }
 }
 
 /// The one that nobody has to name. No test may ever read it.
@@ -302,7 +310,7 @@ fn set(look: &mut Look, folder: &Path, key: &Key, value: &Value) -> Result<(), W
         "blur_saturation" => number(value, 0.0, 2.0).map(|v| look.blur_saturation = v),
         "inactive_saturation" => number(value, 0.0, 1.0).map(|v| look.inactive_saturation = v),
         "animation" => number(value, 0.0, 10.0).map(|v| look.animation = v),
-        "resize" => resize(value).map(|v| look.resize = v),
+        "resize" => resize(value, folder).map(|v| look.resize = v),
         "snapshot" => switch(value).map(|v| look.snapshot = v),
         "opening" => number(value, 0.0, 1.0).map(|v| look.opening = v),
         "curve" => curve(value).map(|v| look.curve = v),
@@ -359,11 +367,13 @@ fn corner(value: &Value) -> Result<Corner, String> {
     found.map(Corner::Power).ok_or(wanted.into())
 }
 
-fn resize(value: &Value) -> Result<Resize, String> {
+/// One of two names, or a file of the user's own, whose name ends as those of such files do.
+fn resize(value: &Value, folder: &Path) -> Result<Resize, String> {
     match value.get_ref().as_str() {
         Some("crop") => Ok(Resize::Crop),
         Some("stretch") => Ok(Resize::Stretch),
-        _ => Err(r#""crop" or "stretch""#.into()),
+        Some(file) if file.to_lowercase().ends_with(".hlsl") => Ok(Resize::Own(folder.join(file))),
+        _ => Err(r#""crop", "stretch" or a file, such as "resize.hlsl""#.into()),
     }
 }
 
@@ -513,8 +523,13 @@ mod tests {
     }
 
     #[test]
-    fn a_change_of_the_size_has_a_name() {
-        for (text, wanted) in [("crop", Resize::Crop), ("stretch", Resize::Stretch)] {
+    fn a_change_of_the_size_has_a_name_or_a_file() {
+        for (text, wanted) in [
+            ("crop", Resize::Crop),
+            ("stretch", Resize::Stretch),
+            ("own/Mine.HLSL", Resize::Own("c:/of/own/Mine.HLSL".into())),
+            ("d:/mine.hlsl", Resize::Own("d:/mine.hlsl".into())),
+        ] {
             let look = for_all(&format!("[look]\nresize = '{text}'"));
             assert_eq!(look.resize, wanted);
         }
@@ -714,11 +729,11 @@ mod tests {
             ),
             (
                 "[look]\nresize = 'Crop'",
-                "2: resize has to be \"crop\" or \"stretch\"",
+                "2: resize has to be \"crop\", \"stretch\" or a file, such as \"resize.hlsl\"",
             ),
             (
                 "[look]\nresize = true",
-                "2: resize has to be \"crop\" or \"stretch\"",
+                "2: resize has to be \"crop\", \"stretch\" or a file, such as \"resize.hlsl\"",
             ),
             (
                 r#"shader = "c:\shaders\warm.hlsl""#,

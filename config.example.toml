@@ -37,7 +37,10 @@ inactive_saturation = 0.5           # how much colour a window keeps that is not
 animation = 0.25                    # how long windows take to glide, open and close, in seconds; 0 for no time
 # What becomes of the contents of a window on the way to another size:
 # - "crop": they keep their own size, only the sides of the window move over them;
-# - "stretch": they are stretched along with the window.
+# - "stretch": they are stretched along with the window;
+# - an HLSL file of your own that draws the window out of its old and its new contents, such as "resize.hlsl" beside this
+#   file. shaders/resize/crop.hlsl is one to begin with. It is not used for windows that have a shader, too, and not
+#   without snapshot: they are cropped.
 resize = "crop"
 snapshot = true                     # the old contents are seen first and fade; false for only the new ones
 opening = 0.944272                  # the size with which a window begins to open; 1 for its whole size

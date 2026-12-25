@@ -22,6 +22,8 @@ pub enum Resize {
     Crop,
     /// They are stretched along with the window.
     Stretch,
+    /// Whatever an HLSL file makes of the old and the new ones.
+    Own(PathBuf),
 }
 
 /// Lengths are in DIPs.

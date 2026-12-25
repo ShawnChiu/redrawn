@@ -13,6 +13,7 @@ mod look;
 mod motion;
 mod overlay;
 mod path;
+mod resize;
 mod settings;
 mod shader;
 mod shadow;

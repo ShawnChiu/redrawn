@@ -487,6 +487,11 @@ impl Source {
         self.file.as_ref().map_or("without a shader".into(), name)
     }
 
+    /// When the file that was read last had been changed.
+    pub fn stamp(&self) -> Option<SystemTime> {
+        self.stamp
+    }
+
     /// None if it is as it was the last time.
     pub fn read(&mut self) -> Option<std::result::Result<Compiled, String>> {
         let stamp = match &self.file {
@@ -900,6 +905,9 @@ mod tests {
         let mut moving = vec![];
         for file in std::fs::read_dir(folder).unwrap() {
             let file = file.unwrap();
+            if file.file_type().unwrap().is_dir() {
+                continue;
+            }
             let name = file.file_name().into_string().unwrap();
             let source = std::fs::read(file.path()).unwrap();
             if Compiled::new(&source, &name, DECLARATIONS)

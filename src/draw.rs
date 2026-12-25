@@ -7,6 +7,7 @@ use crate::events::CHANGED;
 use crate::glass::{Glass, Pane};
 use crate::look::{Look, Resize};
 use crate::overlay::size;
+use crate::resize::{Resizers, Resizing};
 use crate::settings::Settings;
 use crate::shader::{Output, Shaded, Shaders};
 use crate::shadow::{Kind, Shadows, WindowShadow};
@@ -96,6 +97,7 @@ pub struct Painter {
     closing: bool,
     /// Without ordinal 147, all windows go through one.
     pub shaders: Shaders,
+    resizers: Resizers,
     /// Windows are opaque as long as there is none.
     pub wallpaper: Option<Behind>,
     /// The last try to draw it failed, which is said only once.
@@ -195,6 +197,8 @@ struct Old {
     below: IDCompositionVisual2,
     /// What is in each piece of them.
     content: IUnknown,
+    /// Makes that out of the old and the new contents, if the user has a file for it.
+    own: Option<Resizing>,
     pieces: Vec<(Part, IDCompositionVisual3)>,
     seen: Seen,
     /// Where nothing shines through.
@@ -484,6 +488,7 @@ impl Painter {
             dcomp.Commit()?;
             Ok(Self {
                 stage,
+                resizers: Resizers::new(&device, settings.resizers()),
                 device,
                 dcomp,
                 create_visual,
@@ -509,6 +514,7 @@ impl Painter {
     pub fn renew_looks(&mut self, settings: &Settings) {
         self.see_through = settings.see_through();
         self.shaders.load(settings.shaders());
+        self.resizers.load(settings.resizers());
         self.shadows.forget();
         self.dresser.forget();
         if let Some(glass) = &mut self.glass {
@@ -853,7 +859,7 @@ impl Painter {
         if new == size || is_covered || !drawn.window.numbers().snapshot {
             return Ok(());
         }
-        let mut border = drawn.border();
+        let (mut own, mut border) = (None, drawn.border());
         let (content, seen) = if let Some(output) = &drawn.output {
             // For the new size there will be another one. Nothing more is drawn into this one then.
             (output.chain.cast()?, Seen::of_size(size))
@@ -861,22 +867,40 @@ impl Painter {
             // If the newest one came after the jump, it has the new size, even if there are still the old contents in it.
             let newest = drawn.capture.as_ref().and_then(Capture::newest);
             if let Some(picture) = newest.filter(|p| p.size == size) {
-                let Ok(content) = self.copy(&picture, (corner(drawn), border as i32)) else {
+                own = self.own(drawn, &picture, new);
+                let content = match &own {
+                    Some(own) => own.surface.cast(),
+                    None => {
+                        let new = self.copy(&picture, (corner(drawn), border as i32));
+                        new.and_then(|new| new.cast())
+                    }
+                };
+                let Ok(content) = content else {
                     return Ok(());
                 };
                 border = 0.0; // It has been filled in.
-                (content.cast()?, picture.seen())
+                (content, picture.seen())
             } else if let Some(below) = take_below(drawn)? {
                 (below.surface.cast()?, below.seen)
             } else {
                 return Ok(());
             }
         };
-        if self.lay(drawn, content, seen, border, new).is_ok() {
+        if self.lay(drawn, content, own, seen, border, new).is_ok() {
             // At once, for copying a picture for the next one takes its time.
             unsafe { self.dcomp.Commit()? };
         }
         Ok(())
+    }
+
+    /// None if the user has no file for that, or if it is no good.
+    fn own(&self, drawn: &Drawn, last: &Picture, to: (i32, i32)) -> Option<Resizing> {
+        let Resize::Own(file) = &drawn.window.numbers().resize else {
+            return None;
+        };
+        let tools = self.resizers.tools(file)?;
+        let frame = (corner(drawn), drawn.border() as i32);
+        Resizing::new(tools, &self.dcomp, last, to, frame).ok()
     }
 
     /// Lays old contents over a window.
@@ -884,6 +908,7 @@ impl Painter {
         &self,
         drawn: &mut Drawn,
         content: IUnknown,
+        own: Option<Resizing>,
         seen: Seen,
         border: f32,
         to: (i32, i32),
@@ -905,6 +930,7 @@ impl Painter {
             over,
             below,
             content,
+            own,
             pieces: vec![],
             seen,
             solid: hidden(seen),
@@ -938,6 +964,9 @@ impl Painter {
                 old.most = old.opacity(now, look);
                 (old.resized, old.painted, old.to) = (now, None, new);
                 old.nudged &= is_nudge(old.seen.size, new);
+                if old.own.as_mut().is_some_and(|own| own.go_to(new).is_err()) {
+                    old.most = 0.0; // Nothing more is seen of it.
+                }
             }
         }
     }
@@ -956,7 +985,7 @@ impl Painter {
         if let Some(output) = &before.output {
             let seen = Seen::of_size(before.window.size);
             let (content, border) = (output.chain.cast()?, new.border());
-            self.lay(new, content, seen, border, new.window.size)?;
+            self.lay(new, content, None, seen, border, new.window.size)?;
         }
         if let Some(old) = &mut new.old {
             old.fades = false;
@@ -1296,12 +1325,29 @@ impl Painter {
         if let Some(old) = &mut drawn.old {
             let newest = drawn.capture.as_ref().and_then(Capture::newest);
             let newest = newest.filter(|p| p.size == old.to);
-            let is_new = newest.is_some_and(|new| new.seen().is_painted_since(&old.seen));
+            let seen = newest.as_ref().map(Picture::seen);
+            let is_new = seen.is_some_and(|new| new.is_painted_since(&old.seen));
             old.wait(is_new, now, look);
             is_painted = now >= old.end(look);
+            if let (true, Some(own), Some(new)) = (is_painted, &mut old.own, &newest) {
+                own.take(new)?;
+            }
         }
         let opacity = drawn.old.as_ref().map(|old| old.opacity(now, look));
-        if opacity.is_some_and(|opacity| opacity <= 0.0) {
+        let mut is_over = opacity.is_some_and(|opacity| opacity <= 0.0);
+        if let (false, Some(opacity), Some(old)) = (is_over, opacity, &mut drawn.old)
+            && let Some(own) = &mut old.own
+        {
+            match own.draw(&self.dcomp, shown, 1.0 - opacity, drawn.window.state) {
+                Ok(true) => {
+                    old.content = own.surface.cast()?;
+                    old.pieces.clear();
+                }
+                Ok(false) => {}
+                Err(_) => is_over = true,
+            }
+        }
+        if is_over {
             uncover(drawn)?;
         }
         let (Some(content), Some(live)) = (&drawn.content, &drawn.live) else {
@@ -1329,11 +1375,15 @@ impl Painter {
             (left, top)
         };
         let crops = drawn.crops();
+        let is_own = drawn.old.as_ref().is_some_and(|old| old.own.is_some());
         unsafe {
             content.SetTransform2(&Matrix3x2::scale(across, down))?;
             content.SetOffsetX2(x - left * across)?;
             content.SetOffsetY2(y - top * down)?;
-            if crops && (shown != real || drawn.old.is_some()) {
+            if is_own {
+                // Otherwise it would shine through.
+                live.SetClip2(&D2D_RECT_F::default())?;
+            } else if crops && (shown != real || drawn.old.is_some()) {
                 // DWM's line and shadow would be in the middle of a window that becomes smaller.
                 live.SetClip2(&D2D_RECT_F {
                     left: frame.left as f32,
@@ -1348,7 +1398,9 @@ impl Painter {
         let (Some(old), Some(opacity)) = (&mut drawn.old, opacity) else {
             return Ok(());
         };
-        let parts = if crops {
+        let parts = if is_own {
+            vec![Part::WHOLE]
+        } else if crops {
             let without = |(w, h): (i32, i32), border: f32| (w - border as i32, h - border as i32);
             let far = |old: i32, real: i32, shown: i32| old.max(real).max(shown);
             let last = old.seen.size;
