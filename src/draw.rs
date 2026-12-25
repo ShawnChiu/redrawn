@@ -382,6 +382,54 @@ fn cropped(
     parts
 }
 
+/// Windows cuts the corners of the new contents round and draws a line there. In the middle of a window that is still larger,
+/// the old ones are seen in these places. What is as wide as the border at the right and at the bottom is hidden already.
+/// `beyond` is how much further the window itself goes, less how far its own corners reach into it: no such place may lie
+/// there if they are cut from each piece.
+fn corners(
+    old: (i32, i32),
+    new: (i32, i32),
+    beyond: (i32, i32),
+    border: i32,
+    radius: f32,
+) -> Vec<Part> {
+    // How wide such a place is, so many rows from the end of the window.
+    let wide = |row: i32| {
+        let (far, line) = (radius - row as f32 - 0.5, radius - 1.0);
+        (radius - (line * line - far * far).max(0.0).sqrt()).ceil() as i32
+    };
+    let mut parts = vec![];
+    for (is_right, is_below) in [(true, false), (true, true), (false, true)] {
+        let is_free = is_right && beyond.0 >= 0 || is_below && beyond.1 >= 0;
+        if !(is_free && (is_right && new.0 < old.0 || is_below && new.1 < old.1)) {
+            continue;
+        }
+        let (first, rows) = (if is_below { border } else { 0 }, radius.ceil() as i32);
+        // Two rows at once, for each piece takes its time.
+        for row in (first..rows).step_by(2) {
+            let next = (row + 2).min(rows);
+            let (left, right) = match is_right {
+                true => (new.0 - wide(row), new.0 - border),
+                false => (0, wide(row)),
+            };
+            let (top, bottom) = match is_below {
+                true => (new.1 - next, new.1 - row),
+                false => (row, next),
+            };
+            parts.push(Part {
+                of: Some(D2D_RECT_F {
+                    left: left as f32,
+                    top: top as f32,
+                    right: right as f32,
+                    bottom: bottom as f32,
+                }),
+                ..Part::WHOLE
+            });
+        }
+    }
+    parts
+}
+
 impl Part {
     /// All of it as it is.
     const WHOLE: Self = Self {
@@ -1570,6 +1618,13 @@ impl Painter {
         };
         let crops = drawn.crops();
         let is_own = drawn.old.as_ref().is_some_and(|old| old.own.is_some());
+        let radius = ROUND * drawn.window.state.map_or(1.0, |s| s.scale());
+        let own = match drawn.window.state {
+            Some(state) if !self.interop => {
+                (state.look.radius.into_iter().fold(0.0, f32::max) * state.scale()).ceil() as i32
+            }
+            _ => 0,
+        };
         unsafe {
             content.SetTransform2(&Matrix3x2::scale(across, down))?;
             content.SetOffsetX2(x - left * across)?;
@@ -1598,7 +1653,10 @@ impl Painter {
             let without = |(w, h): (i32, i32), border: f32| (w - border as i32, h - border as i32);
             let (before, now) = (without(old.seen.size, old.border), without(real, border));
             let far = larger(real, old.reach());
-            cropped(before, now, far, old.solid, is_painted)
+            let mut parts = cropped(before, now, far, old.solid, is_painted);
+            let beyond = (shown.0 - real.0 - own, shown.1 - real.1 - own);
+            parts.extend(corners(old.seen.size, real, beyond, border as i32, radius));
+            parts
         } else {
             let last = old.seen.size;
             let (across, down) = (part(real.0, last.0), part(real.1, last.1));
@@ -2373,6 +2431,49 @@ mod tests {
         );
         // Of the same size.
         assert_eq!(spans(600, 600, 600), [span(0, 600, (0, 600), true)]);
+    }
+
+    #[test]
+    fn old_contents_fill_the_corners_of_new_ones() {
+        let (old, border) = ((90, 70), 1);
+        for new in [(60, 70), (60, 80), (90, 50), (60, 50), (120, 90)] {
+            let parts = corners(old, new, (0, 0), border, 10.0);
+            for (x, y) in (0..new.0).flat_map(|x| (0..new.1).map(move |y| (x, y))) {
+                let point = (x as f32 + 0.5, y as f32 + 0.5);
+                let is_in = |p: &&Part| {
+                    let of = p.of.unwrap();
+                    (of.left..of.right).contains(&point.0) && (of.top..of.bottom).contains(&point.1)
+                };
+                let there = parts.iter().filter(is_in).count();
+                // From the middle of the circle that its corner is a part of.
+                let far = |at: f32, all: i32| (10.0 - at).max(at - all as f32 + 10.0).max(0.0);
+                let away = far(point.0, new.0).hypot(far(point.1, new.1));
+                let ends = (x >= new.0 - 10, y >= new.1 - 10);
+                let is_inside = ends.0 && new.0 < old.0 || ends.1 && new.1 < old.1;
+                let is_hidden = x >= new.0 - border || y >= new.1 - border && ends.1;
+                match away {
+                    _ if !is_inside || is_hidden => assert_eq!(there, 0, "{new:?}: {x},{y}"),
+                    9.01.. => assert_eq!(there, 1, "{new:?}: {x},{y}"),
+                    ..7.0 => assert_eq!(there, 0, "{new:?}: {x},{y}"),
+                    _ => assert!(there <= 1, "{new:?}: {x},{y}"),
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn old_contents_keep_away_from_the_corners_of_the_window() {
+        let ends = |beyond| {
+            let parts = corners((90, 70), (60, 50), beyond, 1, 10.0);
+            let is_right = |p: &Part| p.of.unwrap().left > 0.0;
+            let is_below = |p: &Part| p.of.unwrap().top > 20.0;
+            let is_there = |ends| parts.iter().any(|p| (is_right(p), is_below(p)) == ends);
+            [(true, false), (true, true), (false, true)].map(is_there)
+        };
+        assert_eq!(ends((0, 0)), [true, true, true]);
+        assert_eq!(ends((0, -1)), [true, true, false]);
+        assert_eq!(ends((-1, 0)), [false, true, true]);
+        assert_eq!(ends((-1, -1)), [false, false, false]);
     }
 
     /// What is seen in each pixel: whether there are old contents over the live ones or below them, and which pixel of them.

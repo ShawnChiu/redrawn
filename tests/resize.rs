@@ -5,6 +5,7 @@ use std::path::Path;
 use std::time::Duration;
 use support::ideal::*;
 use support::*;
+use windows::Win32::Graphics::Dwm::DWMWCP_ROUND;
 use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
 
 const SMALL: Place = (300, 200, 600, 400);
@@ -40,6 +41,13 @@ fn width(seen: &Picture) -> i32 {
     let row = &seen.pixels[INSIDE.1 as usize * seen.width..][..seen.width];
     let last = row.iter().rposition(|p| p[3] == 255);
     last.map_or(0, |at| at as i32 + 1) - SMALL.0
+}
+
+/// How far down it does in that column.
+fn height(seen: &Picture) -> i32 {
+    let mut column = seen.pixels[INSIDE.0 as usize..].iter().step_by(seen.width);
+    let last = column.rposition(|p| p[3] == 255);
+    last.map_or(0, |at| at as i32 + 1) - SMALL.1
 }
 
 /// Whether every line is where it is while the window rests, as far as `to`.
@@ -110,6 +118,7 @@ fn nothing_else_is_seen_between_the_contents_in_one_frame() {
         let program = Program::with_motion(&[way, &["--config", config.path()]].concat());
         let mut camera = Camera::on(&program);
         let window = window(&mut camera, RED, SMALL);
+        prefer_corners(&window, DWMWCP_ROUND);
         // How far a colour is from all that lie between the two.
         let far = |(r, g, b): Rgb| {
             let part = (r as f32 - BLUE.0 as f32) / (RED.0 as f32 - BLUE.0 as f32);
@@ -124,18 +133,25 @@ fn nothing_else_is_seen_between_the_contents_in_one_frame() {
             recolour(&window, color);
             window.place(to);
             for (i, (_, seen)) in camera.film(ON_THE_WAY).iter().enumerate() {
-                let edge = border_width() + 1;
-                let mut row = SMALL.0 + edge..SMALL.0 + width(seen) - edge;
-                if let Some(x) = row.find(|&x| far(seen.at(x, INSIDE.1)) > 6.0) {
-                    others.push((to.2, i, x, seen.at(x, INSIDE.1)));
-                    save(seen);
+                // In the middle, and where Windows cuts the corners of the smaller one, but not those of the window.
+                let (edge, round) = (border_width() + 1, 24);
+                let mut rows = vec![(INSIDE.1, edge, 6.0), (SMALL.1 + edge, round, 30.0)];
+                if height(seen) > SMALL.3 + round {
+                    rows.push((SMALL.1 + SMALL.3 - edge, edge, 30.0));
+                }
+                for (y, edge, most) in rows {
+                    let mut row = SMALL.0 + edge..SMALL.0 + width(seen) - edge;
+                    if let Some(x) = row.find(|&x| far(seen.at(x, y)) > most) {
+                        others.push((to.2, i, x, seen.at(x, y)));
+                        save(seen);
+                    }
                 }
             }
         }
         println!("{way:?} {look}: {others:?}");
         // For one frame, DWM's own line and shadow lie over a window that becomes smaller.
         let known = |(to, i, x, _): &&(i32, usize, i32, Rgb)| {
-            (*to, *i) == (SMALL.2, 0) && (x - SMALL.0 - SMALL.2).abs() < 60
+            (*to, *i) == (SMALL.2, 0) && [0, SMALL.2].iter().any(|at| (x - SMALL.0 - at).abs() < 60)
         };
         assert_eq!(others.iter().filter(known).count(), others.len());
     }
