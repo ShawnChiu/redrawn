@@ -187,8 +187,8 @@ fn inside(curve: &[Vector2], wide: f32) -> Vec<Vector2> {
     line.push(Vector2::new(far, 0.0));
     line.dedup_by(|b, a| a.distance(b) < 1e-4);
     // Inwards from each piece of it.
-    let pieces = line.windows(2);
-    let across: Vec<Vector2> = pieces
+    let across: Vec<Vector2> = line
+        .windows(2)
         .map(|ends| {
             let along = (ends[1] - ends[0]).normalize();
             Vector2::new(-along.Y, along.X)
@@ -215,10 +215,13 @@ fn inside(curve: &[Vector2], wide: f32) -> Vec<Vector2> {
         }
     }
     moved.push(line[line.len() - 1] + across[across.len() - 1] * wide);
-    // Where the curve has no room for that, it crosses itself and runs too near to another piece.
-    let is_near = |at: Vector2| {
-        let mut pieces = line.windows(2);
-        pieces.any(|ends| distance(&at, ends[0], ends[1]) < wide - 0.002)
+    // Where the curve has no room for that, it crosses itself and runs too near to another piece, or beyond a thin one
+    // out of the window.
+    let window = pieces(&[&line[..], &[Vector2::new(far, far)]].concat());
+    let is_free = |at: Vector2| {
+        let mut spans = spans(&window, at.Y).into_iter();
+        let is_far = |ends: &[Vector2]| distance(&at, ends[0], ends[1]) > wide - 0.002;
+        spans.any(|[from, to]| from < at.X && at.X < to) && line.windows(2).all(is_far)
     };
     let corner = Vector2::new(wide, wide);
     let mut found = vec![];
@@ -229,7 +232,7 @@ fn inside(curve: &[Vector2], wide: f32) -> Vec<Vector2> {
         cuts.sort_by(f32::total_cmp);
         let at = |part: f32| ends[0] + (ends[1] - ends[0]) * part;
         for part in cuts.windows(2) {
-            if !is_near(at((part[0] + part[1]) / 2.0)) {
+            if is_free(at((part[0] + part[1]) / 2.0)) {
                 found.extend([part[0], part[1]].map(|part| at(part) - corner));
             }
         }
@@ -455,18 +458,15 @@ mod tests {
             let far = (outer.reach() + 2.0 * wide) as i32 + 3;
             for (x, y) in (0..far * far).map(|i| (i % far, i / far)) {
                 let at = Vector2::new(x as f32 + 0.37, y as f32 + 0.41);
-                // Outside, the wrong side of the edge may be as far away.
-                if !within(&window, at) {
-                    continue;
-                }
                 let sides = edge.windows(2).filter(|ends| ends[0] != ends[1]);
                 let away = sides.map(|ends| distance(&at, ends[0], ends[1]));
                 let away = away.fold(f32::MAX, f32::min);
-                if away < wide - 0.02 || away > wide * limit + 0.02 {
+                let is_out = !within(&window, at);
+                if is_out || away < wide - 0.02 || away > wide * limit + 0.02 {
                     all += 1;
                     assert_eq!(
                         within(&inner, at - Vector2::new(wide, wide)),
-                        away > wide,
+                        !is_out && away > wide,
                         "{wide}: {away} from {at:?} in {outer:?}"
                     );
                 }
@@ -484,13 +484,14 @@ mod tests {
             }
         }
         assert!(all > 100_000, "{all}");
-        // With points that stick out or into the window, touching its side again, going back the way it has come, and
-        // around a room with a door that is too narrow for some borders.
+        // With points that stick out or into the window, touching its side again, going back the way it has come, along
+        // a hair, and around a room with a door that is too narrow for some borders.
         for points in [
             "0,40 30,35 10,25 30,10 22,12 25,0",
             "0,10 10,35 35,10 10,0",
             "0,40 12,30 0,20 15,15 20,0",
             "0,20 15,15 30,30 15,15 20,0",
+            "0,20 10,45 10,10 10.001,11 10.05,45 25,20 25,0",
             "0,40 25,26 4,24 4,4 24,4 25,22 40,0",
         ] {
             let number = |v: &str| v.parse().unwrap();
