@@ -124,7 +124,7 @@ impl Outline {
         Self { size, corners }
     }
 
-    /// How much of a pixel lies in it and at least `wide` away from its edge. All of it only when that is exactly so.
+    /// How much of a pixel lies in it and at least `wide` away from its edge. All or nothing only when that is exactly so.
     pub fn covered(&self, wide: f32, (x, y): (i32, i32)) -> f32 {
         let (w, h) = self.size;
         let corner = match (2 * x < w, 2 * y < h) {
@@ -175,7 +175,14 @@ impl Outline {
             let (x, y) = (x + part(i / FINE), y + part(i % FINE));
             is_in(x, y) && is_away(x, y)
         });
-        hits.count().min(255) as f32 / (FINE * FINE) as f32
+        let part = hits.count().min(255) as f32 / (FINE * FINE) as f32;
+        // Often it is only the innermost tip of the pixel.
+        let (x, y) = (x + 0.999, y + 0.999);
+        part.max(if is_in(x, y) && is_away(x, y) {
+            1e-6
+        } else {
+            0.0
+        })
     }
 }
 
