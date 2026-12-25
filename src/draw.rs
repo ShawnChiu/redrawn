@@ -49,6 +49,9 @@ const HOLD: f32 = 0.2;
 /// How long one of DWM's pictures lasts after it was taken off the stage. It is still seen until that is committed and
 /// the next frame begins, and would be empty.
 const LEAVING: Duration = Duration::from_millis(500);
+/// How long after a new one of them was put there it can be relied on, in seconds. When the computer is busy, there is
+/// nothing to see of it for a quarter of a second at worst.
+const LATE: f32 = 0.3;
 
 /// dwmapi ordinal 147, `DwmpCreateSharedThumbnailVisual`.
 pub type CreateVisual = unsafe extern "system" fn(
@@ -118,7 +121,7 @@ pub struct Drawn {
     below: Option<Below>,
     /// The size of the picture that is shown since then, in the place of DWM's.
     kept: Option<(i32, i32)>,
-    /// What it looked like before it jumped to another size, over what it looks like now.
+    /// What it looked like before it jumped to another size or lost its shader, over what it looks like now.
     old: Option<Old>,
 }
 
@@ -153,6 +156,8 @@ struct Old {
     visual: IDCompositionVisual3,
     size: (i32, i32),
     begin: f64,
+    /// If not, it goes all at once after `LATE`.
+    fades: bool,
 }
 
 /// The wallpaper, below all windows, for what is blurred behind them.
@@ -540,7 +545,10 @@ impl Painter {
                 new = self.create(window, monitor);
             }
             match new {
-                Ok(new) => {
+                Ok(mut new) => {
+                    if let Some(before) = old.last().filter(|o| same(&o.window, window)) {
+                        let _ = self.bridge(&mut new, before);
+                    }
                     self.insert(&new, now.get(at))?;
                     now.insert(at, new);
                     at += 1;
@@ -641,8 +649,32 @@ impl Painter {
             visual,
             size: picture.size,
             begin: self.next_frame(),
+            fades: true,
         });
         stretch(drawn)
+    }
+
+    /// Leaves what came out of a shader last over DWM's picture until that is there.
+    fn bridge(&self, new: &mut Drawn, before: &Drawn) -> Result<()> {
+        let (Some(from), Some(output), Some(content)) =
+            (&before.content, &before.output, &new.content)
+        else {
+            return Ok(());
+        };
+        if new.way() != Way::Dwm || desktop::is_secret(new.window.hwnd) {
+            return Ok(());
+        }
+        unsafe {
+            from.RemoveVisual(output)?;
+            content.AddVisual(output, false, None)?;
+        }
+        new.old = Some(Old {
+            visual: output.cast()?,
+            size: before.window.size,
+            begin: self.next_frame(),
+            fades: false,
+        });
+        stretch(new)
     }
 
     /// Is there a window that is covered by its old contents?
@@ -663,7 +695,11 @@ impl Painter {
     }
 
     fn opacity(&self, old: &Old, look: &Look) -> f32 {
-        let time = (self.next_frame() - old.begin) as f32 - HOLD * look.animation;
+        let time = (self.next_frame() - old.begin) as f32;
+        if !old.fades {
+            return if time < LATE { 1.0 } else { 0.0 };
+        }
+        let time = time - HOLD * look.animation;
         1.0 - look.done(time.max(0.0) / (1.0 - HOLD))
     }
 
@@ -862,6 +898,7 @@ impl Painter {
             visual: old,
             size: before,
             begin: self.next_frame(),
+            fades: true,
         });
         Ok(())
     }
