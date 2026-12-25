@@ -138,7 +138,8 @@ impl Shape {
 
 /// Along the superellipse |x|^n + |y|^n = 1. Below 1 it goes inwards: along the mirror image of that with 1/n.
 fn curve(exponent: f32) -> Vec<Vector2> {
-    const STEPS: usize = 64;
+    // The longer the pieces of a curve are, the more uneven DWM draws its edge.
+    const STEPS: usize = 256;
     let between = (1..STEPS).map(|i| {
         let (sin, cos) = (std::f32::consts::FRAC_PI_2 * i as f32 / STEPS as f32).sin_cos();
         let [x, y] = if exponent < 1.0 {
@@ -156,10 +157,15 @@ fn curve(exponent: f32) -> Vec<Vector2> {
 /// Without what lies on the sides of the window, and without the points in the middle of a straight line, whose edge
 /// DWM draws unevenly when it is made of many pieces.
 fn tidied(mut curve: Vec<Vector2>) -> Vec<Vector2> {
+    // What is almost on a side belongs on it, or that would slant.
+    let to_side = |v: f32| if v < 1e-4 { 0.0 } else { v };
+    for p in &mut curve {
+        *p = Vector2::new(to_side(p.X), to_side(p.Y));
+    }
     curve.dedup_by(|b, a| a.distance(b) < 1e-4);
-    let upright = curve.iter().take_while(|p| p.X < 1e-4).count();
+    let upright = curve.iter().take_while(|p| p.X == 0.0).count();
     curve.drain(..upright.saturating_sub(1));
-    let level = curve.iter().rev().take_while(|p| p.Y < 1e-4).count();
+    let level = curve.iter().rev().take_while(|p| p.Y == 0.0).count();
     curve.truncate(curve.len() - level.saturating_sub(1));
     let mut thin = vec![curve[0]];
     let mut at = 0;
@@ -515,7 +521,12 @@ mod tests {
 
     #[test]
     fn a_curve_may_leave_nothing_or_be_none() {
-        assert_eq!(even(4.0, 2.618).inside(12.0).reach(), 0.0);
+        for (radius, wide) in [(4.0, 12.0), (6.0, 18.0), (8.0, 24.0), (13.0, 60.0)] {
+            for exponent in [1.0, 2.0, 2.618, 6.0] {
+                let left = even(radius, exponent).inside(wide).reach();
+                assert_eq!(left, 0.0, "{radius}, {exponent} and {wide}");
+            }
+        }
         let none = even(0.0, 2.618);
         assert_eq!(none.0[0], [Vector2::zero()]);
         assert_eq!(none.inside(0.0), none);

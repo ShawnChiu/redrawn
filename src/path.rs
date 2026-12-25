@@ -2,8 +2,8 @@
 use crate::corner::crossing;
 use windows_numerics::Vector2;
 
-/// How many pieces a curve becomes.
-const STEPS: usize = 32;
+/// How many pieces a curve becomes. DWM draws the edge of longer ones unevenly.
+const STEPS: usize = 128;
 /// Many times what a corner takes. More would only take longer.
 const MOST: usize = 20 * STEPS;
 
