@@ -67,6 +67,11 @@ pub fn scale() -> f32 {
     unsafe { GetDpiForSystem() as f32 / 96.0 }
 }
 
+/// How many pixels wide the border of the built-in look is.
+pub fn border_width() -> i32 {
+    (BUILT_IN.border * scale()).round().max(1.0) as i32
+}
+
 /// A rectangle at 0,0 whose corners are parts of superellipses.
 pub struct Outline {
     size: (i32, i32),
@@ -342,7 +347,8 @@ pub fn compare(
                 let both = seen.iter().zip(wanted(x, y).0);
                 both.map(|(a, b)| (*a as f32 - b).abs()).fold(0.0, f32::max) / 255.0
             });
-            let off: f32 = off.sum();
+            // A larger corner has more pixels on its edge. The limits are those for 125 %.
+            let off = off.sum::<f32>() * 1.25 / scale();
             if off > corner {
                 return Err(format!("the corner at {x},{y} is off by {off} pixels"));
             }

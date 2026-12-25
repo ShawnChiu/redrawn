@@ -827,7 +827,7 @@ impl Drop for Camera {
 }
 
 impl Picture {
-    /// The place of the only window of this colour, which has a border of its own one pixel wide.
+    /// The place of the only window of this colour, which has the border of the built-in look.
     /// None when the middle of it cannot be seen.
     pub fn place_of(&self, color: Rgb) -> Option<Place> {
         let is_it = |pixel: &[u8; 4]| {
@@ -845,7 +845,9 @@ impl Picture {
         let (left, right) = all(row.iter().map(is_it).collect())?;
         let middle = self.pixels[(left + right) as usize / 2..].iter();
         let (top, bottom) = all(middle.step_by(self.width).map(is_it).collect())?;
-        Some((left - 1, top - 1, right - left + 3, bottom - top + 3))
+        let wide = ideal::border_width();
+        let [w, h] = [right - left, bottom - top].map(|length| length + 1 + 2 * wide);
+        Some((left - wide, top - wide, w, h))
     }
 
     pub fn at(&self, x: i32, y: i32) -> Rgb {

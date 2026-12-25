@@ -406,8 +406,8 @@ fn picture_and_frame_change_size_in_one_frame() {
             while let Some(seen) = camera.next() {
                 let row = &seen.pixels[350 * seen.width..][..seen.width];
                 let end = row.iter().rposition(|p| p[2] > p[1].saturating_add(60));
-                // Next comes the border, which is one pixel wide.
-                let next = end.map_or(0, |end| row[end + 2][3]);
+                // Next comes the border.
+                let next = end.map_or(0, |end| row[end + 1 + border_width() as usize][3]);
                 frames += 1;
                 wrong += ((next as f32 - beside).abs() > 15.0) as u32;
             }

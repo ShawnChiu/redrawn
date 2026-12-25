@@ -234,6 +234,7 @@ fn picture_and_shadow_stay_together_on_the_way_in_one_frame() {
     let window = settled(&mut camera, small);
     let ideal = Ideal::new(RED, SIZE, (false, true));
     let (x, y) = (SIZE.0 / 2, SIZE.1 / 2);
+    let wide = border_width() as usize;
     let beside = [(-1, y), (x, -1), (SIZE.0, y), (x, SIZE.1)].map(|(x, y)| ideal.at(x, y).0[3]);
     for (from, to, name) in [(small, large, "larger"), (large, small, "smaller")] {
         let (mut frames, mut wrong) = (0, 0);
@@ -257,8 +258,8 @@ fn picture_and_shadow_stay_together_on_the_way_in_one_frame() {
                         return (0, 0); // It fills only a corner.
                     };
                     let last = line.iter().rposition(|p| red(*p)).unwrap();
-                    // Next comes the border, which is one pixel wide.
-                    (line[first - 2][3], line[last + 2][3])
+                    // Next comes the border.
+                    (line[first - 1 - wide][3], line[last + 1 + wide][3])
                 };
                 let ((left, right), (top, bottom)) = (ends(&across), ends(&down));
                 let sides = [left, top, right, bottom];
@@ -547,7 +548,9 @@ fn translucent(seen: &Picture, (x, y): (i32, i32)) -> Option<(f32, Place)> {
     let w = (left..right).take_while(|&x| same(x, y)).count() as i32;
     let h = (top..bottom).take_while(|&y| same(x, y)).count() as i32;
     // Without the border.
-    (middle > 5).then_some((middle as f32 / 255.0, (left - 1, top - 1, w + 2, h + 2)))
+    let wide = border_width();
+    let place = (left - wide, top - wide, w + 2 * wide, h + 2 * wide);
+    (middle > 5).then_some((middle as f32 / 255.0, place))
 }
 
 /// The stage looks at the desktop at the beginning of each frame, and that takes a while.
