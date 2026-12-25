@@ -5,9 +5,9 @@ use crate::desktop::{self, Window, overlap};
 use crate::dress::{Dress, Dresser};
 use crate::events::CHANGED;
 use crate::glass::{Glass, Pane};
-use crate::look::{Look, Resize};
+use crate::look::{Look, Style};
 use crate::overlay::size;
-use crate::resize::{Resizers, Resizing};
+use crate::resize::{Resizers, Resizing, larger};
 use crate::settings::Settings;
 use crate::shader::{Output, Shaded, Shaders};
 use crate::shadow::{Kind, Shadows, WindowShadow};
@@ -166,13 +166,23 @@ impl Drawn {
     /// Whether its contents keep their size on the way to another one.
     fn crops(&self) -> bool {
         let Window { kept, zooms, .. } = self.window;
-        !kept && !zooms && self.window.numbers().resize != Resize::Stretch
+        !kept && !zooms && !self.window.numbers().stretch
     }
 
-    /// The same in one direction, of which so much is shown and so much is real. Without old contents, nothing would be left
-    /// where there are no new ones.
-    fn keeps(&self, shown: i32, real: i32) -> bool {
-        self.crops() && (shown <= real || self.old.is_some())
+    /// How much of its contents is seen where its frame is as large as `shown`. If that is not the same, they are stretched:
+    /// without it, there would be nothing where a window is seen larger than it ever was.
+    fn part(&self, shown: (i32, i32)) -> (i32, i32) {
+        let real = self.kept.unwrap_or(self.window.size);
+        if !self.crops() {
+            return real;
+        }
+        let old = self.old.as_ref();
+        if old.is_some_and(|old| old.own.is_some()) {
+            return shown; // It is drawn for that size.
+        }
+        // DWM's picture of it grows a little later.
+        let most = old.map_or(real, |old| larger(real, old.reach()));
+        (shown.0.min(most.0), shown.1.min(most.1))
     }
 }
 
@@ -221,6 +231,11 @@ struct Old {
 }
 
 impl Old {
+    /// How much of the frame there are contents for, with the new ones that there will be.
+    fn reach(&self) -> (i32, i32) {
+        larger(self.seen.size, self.to)
+    }
+
     fn opacity(&self, now: f64, look: &Look) -> f32 {
         if !self.fades {
             let time = (now - self.begin) as f32;
@@ -229,7 +244,7 @@ impl Old {
         let (begin, time) = (self.end(look), self.time(look));
         let end = (self.resized + time).max(begin + FADE * time);
         let part = (now - begin) / (end - begin);
-        self.most * (1.0 - look.done(part.max(0.0) as f32 * look.animation))
+        self.most * (1.0 - look.resize.curve.faded(part as f32))
     }
 
     /// When they begin to fade.
@@ -254,7 +269,7 @@ impl Old {
 
     /// How long all of that takes.
     fn time(&self, look: &Look) -> f64 {
-        look.animation as f64 * if self.nudged { 0.4 } else { 1.0 }
+        look.resize.time() as f64 * if self.nudged { 0.4 } else { 1.0 }
     }
 }
 
@@ -812,14 +827,16 @@ impl Painter {
             if drawn.window.kept || !is_gone(drawn.window.hwnd) {
                 return true;
             }
+            let closes = drawn.window.numbers().close.time() > 0.0;
+            let closes = closes && self.closing && drawn.window.moves;
             let kept = if drawn.output.is_some() {
                 let _ = uncover(drawn);
                 self.shaders.end(&drawn.window);
                 drawn.window.kept = true;
                 drawn.kept = Some(drawn.window.size);
-                self.closing && drawn.window.moves
+                closes
             } else {
-                self.keep(drawn).is_ok()
+                closes && self.keep(drawn).is_ok()
             };
             if !kept && let Err(e) = self.tree.remove(&drawn.outer) {
                 done = Err(e);
@@ -895,7 +912,7 @@ impl Painter {
 
     /// None if the user has no file for that, or if it is no good.
     fn own(&self, drawn: &Drawn, last: &Picture, to: (i32, i32)) -> Option<Resizing> {
-        let Resize::Own(file) = &drawn.window.numbers().resize else {
+        let Style::Own(file) = &drawn.window.numbers().resize.style else {
             return None;
         };
         let tools = self.resizers.tools(file)?;
@@ -1197,9 +1214,9 @@ impl Painter {
             unsafe { shown.visual.SetContent(&output.chain)? };
             shown.chain = output.chain.clone();
         }
-        if before.moves != window.moves {
+        if !window.kept && self.has_captures(drawn) != drawn.capture.is_some() {
             self.capture(drawn);
-            if !window.moves {
+            if drawn.capture.is_none() {
                 take_below(drawn)?;
             }
         }
@@ -1304,10 +1321,14 @@ impl Painter {
         }
     }
 
-    /// Has pictures taken of a window for as long as it is to be seen closing.
+    fn has_captures(&self, drawn: &Drawn) -> bool {
+        let needs = drawn.window.moves && drawn.window.numbers().needs_pictures();
+        self.closing && needs && drawn.way() == Way::Dwm
+    }
+
+    /// Has pictures taken of a window for as long as its last one may be needed.
     fn capture(&self, drawn: &mut Drawn) {
-        let wanted = self.closing && drawn.window.moves && drawn.way() == Way::Dwm;
-        if !wanted {
+        if !self.has_captures(drawn) {
             drawn.capture = None;
         } else if drawn.capture.is_none() {
             let hwnd = drawn.window.hwnd;
@@ -1353,7 +1374,7 @@ impl Painter {
         let (Some(content), Some(live)) = (&drawn.content, &drawn.live) else {
             return Ok(());
         };
-        let real = drawn.kept.unwrap_or(drawn.window.size);
+        let (real, seen) = (drawn.kept.unwrap_or(drawn.window.size), drawn.part(shown));
         // From middle to middle of the outermost pixels inside the border, or DWM's line below that would shine into them.
         let border = drawn.border();
         let edge = border + 0.5;
@@ -1361,11 +1382,7 @@ impl Painter {
             let inside = |length: i32| (length as f32 - 2.0 * edge).max(1.0);
             inside(shown) / inside(real)
         };
-        let scale = |shown: i32, real: i32| match drawn.keeps(shown, real) {
-            true => 1.0,
-            false => part(shown, real),
-        };
-        let (across, down) = (scale(shown.0, real.0), scale(shown.1, real.1));
+        let (across, down) = (part(shown.0, seen.0), part(shown.1, seen.1));
         let frame = inside(&drawn.window);
         let (left, top) = (frame.left as f32 + edge, frame.top as f32 + edge);
         // Where that begins: at the origin of what cuts it, or where it is without that.
@@ -1402,10 +1419,8 @@ impl Painter {
             vec![Part::WHOLE]
         } else if crops {
             let without = |(w, h): (i32, i32), border: f32| (w - border as i32, h - border as i32);
-            let far = |old: i32, real: i32, shown: i32| old.max(real).max(shown);
-            let last = old.seen.size;
-            let far = (far(last.0, real.0, shown.0), far(last.1, real.1, shown.1));
-            let (before, now) = (without(last, old.border), without(real, border));
+            let (before, now) = (without(old.seen.size, old.border), without(real, border));
+            let far = larger(real, old.reach());
             cropped(before, now, far, old.solid, is_painted)
         } else {
             let last = old.seen.size;
@@ -1757,22 +1772,10 @@ fn uncover(drawn: &mut Drawn) -> Result<()> {
     }
 }
 
-/// `content` is what `Painter::fit` has brought into the frame. Where that has stretched it, it still has the size of the real
-/// window.
+/// `content` is what `Painter::fit` has brought into the frame. Where that has stretched it, it still has its own size here.
 fn cut_to_frame(content: &IDCompositionVisual, drawn: &Drawn) -> Result<()> {
     let RECT { left, top, .. } = inside(&drawn.window);
-    let (shown, real) = (
-        size(&drawn.window.frame),
-        drawn.kept.unwrap_or(drawn.window.size),
-    );
-    let length = |shown: i32, real: i32| {
-        if drawn.keeps(shown, real) {
-            shown
-        } else {
-            real
-        }
-    };
-    let (w, h) = (length(shown.0, real.0), length(shown.1, real.1));
+    let (w, h) = drawn.part(size(&drawn.window.frame));
     let clip = D2D_RECT_F {
         left: left as f32,
         top: top as f32,

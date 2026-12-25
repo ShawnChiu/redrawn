@@ -105,6 +105,7 @@ fn nothing_else_is_seen_between_the_contents_in_one_frame() {
         (&["--no-glass"][..], &built_in),
         (&["--no-glass", "--no-interop"], &built_in),
         (&["--no-glass"], &example),
+        (&["--no-glass"], &"[look]\nresize.curve = 'spring'".into()),
     ] {
         let config = Config::new(look);
         let program = Program::with_motion(&[way, &["--config", config.path()]].concat());
@@ -138,6 +139,50 @@ fn nothing_else_is_seen_between_the_contents_in_one_frame() {
             (*to, *i) == (SMALL.2, 0) && (x - SMALL.0 - SMALL.2).abs() < 60
         };
         assert_eq!(others.iter().filter(known).count(), others.len());
+    }
+}
+
+/// It is larger for a while than it will be. There are no contents for that, so they are stretched a little.
+#[test]
+fn a_window_takes_its_contents_along_beyond_its_size_in_one_frame_after_the_other() {
+    let _alone = alone();
+    let shader = ShaderFile::new("same", SAME);
+    let config = Config::new("[look]\nresize = { time = 0.5, curve = 'overshoot' }");
+    for more in [&[][..], &["--no-interop"], &["--shader", shader.path()]] {
+        let args = [&["--no-glass", "--config", config.path()], more].concat();
+        let program = Program::with_motion(&args);
+        let mut camera = Camera::on(&program);
+        let window = window(&mut camera, RED, SMALL);
+        for (to, color) in [(LARGE, BLUE), (SMALL, RED), (LARGE, BLUE)] {
+            draw_lines(&window, color);
+            pump(LOOKED_AT);
+            window.place(to);
+            let film = camera.film(Duration::from_millis(700));
+            let all: Vec<i32> = film.iter().map(|(_, seen)| width(seen)).collect();
+            println!("{more:?} to {}: {all:?}", to.2);
+            let beyond = |w: &&i32| if to == LARGE { **w > 1120 } else { **w < 580 };
+            assert!(at_60_hz(all.iter().filter(beyond).count()) >= 5.0);
+            assert!((all[all.len() - 1] - to.2).abs() <= 1);
+            for (i, (_, seen)) in film.iter().enumerate() {
+                let w = width(seen);
+                let stretched = (w as f32 / LARGE.2 as f32).max(1.0);
+                let green = |x: i32| seen.at(SMALL.0 + x, INSIDE.1).1 as i32;
+                // The old ones still end here, and new ones are still to come.
+                let lines = 1..(w.min(SMALL.2) - 40) / LINES;
+                let is_there = lines.clone().all(|line| {
+                    let x = (line * LINES) as f32 * stretched;
+                    let near = x as i32 - 2..x as i32 + 5;
+                    near.map(green).min().unwrap() + 12 < green(x as i32 + 20)
+                });
+                // For one frame, DWM's own line and shadow lie over a window that becomes smaller.
+                if !is_there && (to == LARGE || i > 0) {
+                    save(seen);
+                    panic!("not all of the lines {lines:?} are there in frame {i} of {w}");
+                }
+            }
+        }
+        program.quit();
+        assert_eq!(program.finish().1.lines().count(), 1, "it complains");
     }
 }
 

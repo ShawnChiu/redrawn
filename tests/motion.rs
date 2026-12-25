@@ -788,6 +788,137 @@ fn a_window_closes_from_where_it_glides() {
     camera.expect(&[]);
 }
 
+#[test]
+fn each_animation_goes_by_its_own_settings_in_one_frame_after_the_other() {
+    let _alone = alone();
+    let config = Config::new(
+        r#"
+        [look]
+        curve = "linear"
+        open = { style = "slide", time = 0.4, y = 100 }
+        close = { time = 0.3, size = 1, x = 200, opacity = 1 }
+        move.time = 0.5
+        resize = "none"
+    "#,
+    );
+    let (at, middle) = ((300, 200, 1000, 500), (800, 450));
+    let frames = |seconds: f32| (seconds * refresh_rate() as f32) as i32;
+    let near = |a: i32, b: f32| (a as f32 - b).abs() <= 2.0;
+    for way in ALL {
+        let program = Program::with_motion(&[way, &["--config", config.path()]].concat());
+        let mut camera = Camera::on(&program);
+        program.expect_shown(true);
+        pump(REST);
+        let window = bare_window(RED, at, FRAMED, NO_STYLE);
+        set_look(&window, false, true);
+        let film = camera.film(Duration::from_millis(600));
+        let seen = film.iter().filter_map(|(_, p)| translucent(p, middle));
+        let seen: Vec<(f32, Place)> = seen.collect();
+        println!("{way:?} opening: {seen:.2?}");
+        for (opacity, (x, y, w, h)) in &seen {
+            let below = 100.0 * scale() * (1.0 - opacity);
+            // The edge cannot be found exactly while it is hardly there.
+            let is_there = near(*y, 200.0 + below) || *opacity < 0.1;
+            assert!(is_there && near(*x, 300.0), "{opacity}: {x},{y}");
+            assert!(*opacity < 0.1 || (*w, *h) == (1000, 500));
+        }
+        let between = seen.iter().filter(|(o, _)| (0.05..0.95).contains(o));
+        assert!((between.count() as i32 - frames(0.36)).abs() <= 3);
+        assert_eq!(seen.last(), Some(&(1.0, at)));
+
+        settle(&mut camera, at);
+        jump(&window, (800, 200, 1000, 500));
+        let seen = places(&camera.film(Duration::from_millis(700)));
+        println!("{way:?} moving: {seen:?}");
+        let (first, last) = (seen[1], seen[seen.len() - 1]);
+        for (time, (x, y, w, h)) in &seen[1..seen.len() - 1] {
+            let done = first.1.0 as f32 + (time - first.0) * 1000.0;
+            assert!((*x as f32 - done).abs() < 4.0, "{x} after {time} s");
+            assert_eq!((*y, *w, *h), (200, 1000, 500));
+        }
+        assert!((frames(last.0 - first.0) - frames(0.5)).abs() <= 3);
+        assert_eq!(last.1, (800, 200, 1000, 500));
+
+        pump(REST);
+        window.place((600, 100, 700, 800));
+        let film = camera.film(ON_THE_WAY);
+        let red = |p: &Picture| (0..1900).filter(|x| p.at(*x, 450).0 > 100).count();
+        let mut seen: Vec<_> = film.iter().map(|(_, p)| red(p)).collect();
+        seen.dedup();
+        println!("{way:?} another size: {seen:?}");
+        // DWM is a frame ahead of it.
+        assert!(seen.len() <= 3);
+        settle(&mut camera, (600, 100, 700, 800));
+
+        pump(Duration::from_millis(600));
+        camera.look();
+        drop(window);
+        let film = camera.film(Duration::from_millis(500));
+        let seen = film.iter().map(|(_, p)| p.place_of(RED));
+        let seen: Vec<Option<Place>> = seen.collect();
+        println!("{way:?} closing: {seen:?}");
+        let there = seen.iter().position(Option::is_none).unwrap();
+        assert!((there as i32 - frames(0.3)).abs() <= 3);
+        assert!(seen[there..].iter().all(Option::is_none));
+        let across = 200.0 * scale();
+        for (i, place) in seen[..there].iter().enumerate() {
+            let (x, y, w, h) = place.unwrap();
+            let done = i as f32 / there as f32;
+            assert_eq!((y, w, h), (100, 700, 800));
+            assert!((x as f32 - 600.0 - across * done).abs() < across * 0.15);
+        }
+        program.quit();
+        assert_eq!(program.finish().1.lines().count(), 1, "it complains");
+    }
+}
+
+#[test]
+fn a_window_without_an_animation_comes_and_goes_at_once() {
+    let _alone = alone();
+    let config = Config::new("[look]\nopen = 'none'\nclose = 'none'\nmove = 'none'");
+    let at = (300, 200, 1000, 600);
+    for way in ALL {
+        let program = Program::with_motion(&[way, &["--config", config.path()]].concat());
+        let mut camera = Camera::on(&program);
+        program.expect_shown(true);
+        pump(REST);
+        let mut seen = |change: &mut dyn FnMut()| {
+            camera.look();
+            change();
+            let film = camera.film(Duration::from_millis(300));
+            let mut seen: Vec<_> = film
+                .iter()
+                .map(|(_, p)| translucent(p, (800, 500)))
+                .collect();
+            seen.dedup();
+            println!("{way:?} {seen:.2?}");
+            pump(Duration::from_millis(500));
+            seen
+        };
+        let mut window = None;
+        let come = seen(&mut || {
+            let new = bare_window(RED, at, FRAMED, NO_STYLE);
+            set_look(&new, false, true);
+            window = Some(new);
+        });
+        let there = |at| Some((1.0, at));
+        // What it is like until it is painted does not count.
+        assert_eq!(come.last(), Some(&there(at)));
+        assert!(
+            come.iter()
+                .flatten()
+                .all(|(o, place)| (*o, *place) == (1.0, at))
+        );
+        let away = (500, 250, 1000, 600);
+        let gone = seen(&mut || window.as_ref().unwrap().place(away));
+        assert!(gone.iter().all(|s| *s == there(at) || *s == there(away)));
+        assert_eq!(gone.last(), Some(&there(away)));
+        let gone = seen(&mut || drop(window.take()));
+        assert!(gone.iter().all(|s| *s == there(away) || s.is_none()));
+        assert_eq!(gone.last(), Some(&None));
+    }
+}
+
 /// Between the same windows as before, whatever these do.
 #[test]
 fn a_closing_window_keeps_its_place_in_the_order() {
@@ -1400,7 +1531,7 @@ fn a_window_that_never_rests_is_seen_after_half_a_second_in_one_frame() {
 #[test]
 fn without_a_snapshot_new_contents_are_seen_as_they_come_in_one_frame() {
     let _alone = alone();
-    let config = Config::new("[look]\nsnapshot = false");
+    let config = Config::new("[look]\nresize = { snapshot = false }");
     let shader = ShaderFile::new("same", SAME);
     let without = ["--no-glass", "--config", config.path()];
     let through = [&without[..], &["--shader", shader.path()]].concat();

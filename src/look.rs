@@ -1,6 +1,6 @@
 //! The look that program windows are drawn with. All of the built-in numbers are here and nowhere else.
 
-use crate::fade::eased;
+use crate::curve::Curve;
 use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
 
@@ -15,15 +15,72 @@ pub enum Corner {
     Drawn(Vec<[f32; 2]>),
 }
 
-/// What becomes of the contents of a window while its size changes.
+/// How it is shown that a window changes in one way.
 #[derive(Clone, Debug, PartialEq)]
-pub enum Resize {
-    /// They keep their own size, and the sides of the window go over them.
-    Crop,
-    /// They are stretched along with the window.
-    Stretch,
-    /// Whatever an HLSL file makes of the old and the new ones.
+pub struct Change {
+    pub style: Style,
+    /// How long that takes, in seconds, if the curve does not say so.
+    pub time: f32,
+    pub curve: Curve,
+}
+
+/// The ways in which a window can change that it is seen going through.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Act {
+    Open,
+    Close,
+    /// To another place, in the size that it has.
+    Move,
+    Resize,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Style {
+    /// Not at all: it is as it will be at once.
+    None,
+    BuiltIn,
+    /// An HLSL file draws it.
     Own(PathBuf),
+}
+
+impl Change {
+    /// In seconds. 0 if there is nothing to be seen on the way.
+    pub fn time(&self) -> f32 {
+        if self.style == Style::None || self.time == 0.0 {
+            return 0.0;
+        }
+        self.curve.time.unwrap_or(self.time)
+    }
+
+    /// How much of it is done after so many seconds.
+    pub fn done(&self, after: f32) -> f32 {
+        self.curve.at(self.part(after))
+    }
+
+    /// The same for how much can be seen of something.
+    pub fn faded(&self, after: f32) -> f32 {
+        self.curve.faded(self.part(after))
+    }
+
+    /// How much is left after that of what may only become less.
+    pub fn left(&self, after: f32) -> f32 {
+        self.curve.left(self.part(after))
+    }
+
+    fn part(&self, after: f32) -> f32 {
+        let time = self.time();
+        if after < time { after / time } else { 1.0 }
+    }
+}
+
+/// What a window is like when it begins to open, or has closed.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Far {
+    /// As a part of its size.
+    pub size: f32,
+    /// How far from its place it is, to the right and down.
+    pub away: [f32; 2],
+    pub opacity: f32,
 }
 
 /// Lengths are in DIPs.
@@ -47,16 +104,20 @@ pub struct Look {
     pub shadow_opacity: f32,
     /// How much colour the picture of a window that is not active keeps, from 0 to 1.
     pub inactive_saturation: f32,
-    /// How long a window takes to lose the rest or to get it back, to glide to another place or size, to open or to
-    /// close, in seconds.
-    pub animation: f32,
-    /// Whether a window that changes its size shows its old contents until it has kept its size for a while.
+    /// How it loses the rest, and gets it back.
+    pub focus: Change,
+    pub open: Change,
+    pub opening: Far,
+    pub close: Change,
+    pub closing: Far,
+    /// To another place, and to another size, wherever that is.
+    pub shift: Change,
+    pub resize: Change,
+    /// Whether its contents are stretched along with a window whose size changes. If not, they keep their own size, and
+    /// the sides of the window go over them.
+    pub stretch: bool,
+    /// Whether the old ones are seen until there are new ones.
     pub snapshot: bool,
-    pub resize: Resize,
-    /// How much of its size a window has when it begins to open.
-    pub opening: f32,
-    /// The two inner points of the Bezier curve that all changes follow.
-    pub curve: [f32; 4],
     /// How opaque DWM's picture of a dark and of a light window is drawn, so that what lies behind
     /// it shows through.
     pub dark_opacity: f32,
@@ -80,12 +141,46 @@ impl Hash for Look {
 }
 
 impl Look {
-    /// How much of a change is done after this many seconds.
-    pub fn done(&self, after: f32) -> f32 {
-        if after >= self.animation {
-            return 1.0;
+    pub fn change(&self, act: Act) -> &Change {
+        match act {
+            Act::Open => &self.open,
+            Act::Close => &self.close,
+            Act::Move => &self.shift,
+            Act::Resize => &self.resize,
         }
-        eased(self.curve, after / self.animation)
+    }
+
+    /// All of them, for what is to be the same for each.
+    pub fn changes(&mut self) -> [&mut Change; 5] {
+        [
+            &mut self.open,
+            &mut self.close,
+            &mut self.shift,
+            &mut self.resize,
+            &mut self.focus,
+        ]
+    }
+
+    /// By its name in the settings.
+    pub fn named(&mut self, name: &str) -> &mut Change {
+        match name {
+            "open" => &mut self.open,
+            "close" => &mut self.close,
+            "move" => &mut self.shift,
+            "resize" => &mut self.resize,
+            _ => &mut self.focus,
+        }
+    }
+
+    /// Whether a window is seen anywhere else than where it is, or when it is not there.
+    pub fn moves(&self) -> bool {
+        let all = [Act::Open, Act::Close, Act::Move, Act::Resize];
+        all.iter().any(|act| self.change(*act).time() > 0.0)
+    }
+
+    /// Whether the last picture of a window is needed when it goes, or changes its size.
+    pub fn needs_pictures(&self) -> bool {
+        self.close.time() > 0.0 || self.resize.time() > 0.0 && self.snapshot
     }
 }
 
@@ -98,6 +193,24 @@ pub struct Border {
     pub active: [Color; 2],
     pub inactive: [Color; 2],
 }
+
+const CHANGE: Change = Change {
+    style: Style::BuiltIn,
+    time: 0.25,
+    curve: Curve::bezier([0.17, 0.0, 0.11, 1.0]),
+};
+
+/// Those with a name: `ZOOM` becomes smaller, `FADE` is only seen less, and `SLIDE` comes from below.
+pub const ZOOM: Far = Far {
+    size: 0.944272,
+    away: [0.0; 2],
+    opacity: 0.0,
+};
+pub const FADE: Far = Far { size: 1.0, ..ZOOM };
+pub const SLIDE: Far = Far {
+    away: [0.0, 60.0],
+    ..FADE
+};
 
 pub static LOOK: Look = Look {
     plain: false,
@@ -117,11 +230,15 @@ pub static LOOK: Look = Look {
     shadow_y: 3.3,
     shadow_opacity: 0.62,
     inactive_saturation: 0.5,
-    animation: 0.25,
+    focus: CHANGE,
+    open: CHANGE,
+    opening: ZOOM,
+    close: CHANGE,
+    closing: ZOOM,
+    shift: CHANGE,
+    resize: CHANGE,
+    stretch: false,
     snapshot: true,
-    resize: Resize::Crop,
-    opening: 0.944272,
-    curve: [0.17, 0.0, 0.11, 1.0],
     dark_opacity: 0.92,
     light_opacity: 0.95,
     xray: false,

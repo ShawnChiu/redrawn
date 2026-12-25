@@ -536,6 +536,10 @@ fn pictures_are_taken_only_for_animations() {
         ("[look]\nanimation = 0", 0),
         ("", 1),
         ("[look]\nplain = true", 0),
+        ("[look]\nclose = 'none'", 1),
+        ("[look]\nclose = 'none'\nresize = 'none'", 0),
+        ("[look]\nclose.time = 0\nresize.snapshot = false", 0),
+        ("[look]\nresize = 'none'", 1),
     ] {
         app.settings = Settings::of(text);
         assert!(is_shown(&mut app));

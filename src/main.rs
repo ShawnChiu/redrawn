@@ -3,6 +3,7 @@
 mod args;
 mod capture;
 mod corner;
+mod curve;
 mod desktop;
 mod draw;
 mod dress;

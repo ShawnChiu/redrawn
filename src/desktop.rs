@@ -258,7 +258,7 @@ fn visible(
         alpha,
         shadow,
         look,
-        moves: state.is_some_and(|state| state.look.animation > 0.0),
+        moves: state.is_some_and(|state| state.look.moves()),
         state,
         output: 0,
         kept: false,

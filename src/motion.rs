@@ -1,7 +1,7 @@
 //! Where windows are shown: a window that jumps to another place or size is seen gliding there, a new one opens, and
 //! one that goes closes.
 use crate::desktop::Window;
-use crate::look::Look;
+use crate::look::{Act, Far};
 use crate::overlay::size;
 use std::collections::{HashMap, HashSet};
 use windows::Win32::Foundation::{HWND, RECT};
@@ -24,6 +24,14 @@ pub struct Motion {
     there: Option<HashSet<isize>>,
 }
 
+/// From where to where something is on its way, since when, and which of the animations that is.
+struct Way<T> {
+    act: Act,
+    begin: f64,
+    from: T,
+    to: T,
+}
+
 struct Track {
     /// As it really is, or was last, when its place or size last changed, and when its size did.
     window: Window,
@@ -31,15 +39,14 @@ struct Track {
     resized: f64,
     /// Its real size in the last two steps.
     sizes: [(i32, i32); 2],
-    /// How far the sides are seen from the real ones, at the beginning and at the end.
-    from: Sides,
-    to: Sides,
-    begin: f64,
+    /// How far the sides are seen from the real ones.
+    sides: Way<Sides>,
+    /// How much more or less that is since then, because the real ones went on.
+    more: (Sides, f64),
     /// How far they were in the last step.
     last: Sides,
-    /// How much of it is seen, likewise.
-    opacity: [f32; 2],
-    fade: f64,
+    /// How much of it is seen.
+    opacity: Way<f32>,
     /// It has opened or gone since it was last seen as it is.
     zooms: bool,
 }
@@ -66,23 +73,7 @@ impl Motion {
                 .filter(|t| t.window.thread == window.thread);
             let mut track = known.unwrap_or_else(|| {
                 let opens = there_before.as_ref().is_some_and(|t| !t.contains(&id));
-                Track {
-                    window: *window,
-                    changed: now,
-                    resized: now,
-                    sizes: [window.size; 2],
-                    from: if opens {
-                        inwards(window.frame, window.numbers())
-                    } else {
-                        [0.0; 4]
-                    },
-                    to: [0.0; 4],
-                    begin: now,
-                    last: [0.0; 4],
-                    opacity: [if opens { 0.0 } else { 1.0 }, 1.0],
-                    fade: now,
-                    zooms: opens,
-                }
+                Track::new(*window, opens, now)
             });
             // Whoever is on the way already goes on from where and how he is seen.
             let before = std::mem::replace(&mut track.window, *window);
@@ -91,28 +82,43 @@ impl Motion {
             }
             let (away, opacity) = (track.away(now), track.opacity(now));
             if window.kept != before.kept {
-                track.opacity = [opacity, if window.kept { 0.0 } else { 1.0 }];
-                track.fade = now;
+                let (act, to) = match window.kept {
+                    true => (Act::Close, window.numbers().closing.opacity),
+                    false => (Act::Open, 1.0),
+                };
+                track.opacity = Way {
+                    act,
+                    begin: now,
+                    from: opacity,
+                    to,
+                };
                 track.zooms = true;
             }
             if window.kept && !before.kept {
                 let mut seen = *window;
                 show(&mut seen, away);
-                let inwards = inwards(seen.frame, seen.numbers());
-                track.from = away;
-                track.to = std::array::from_fn(|i| away[i] + inwards[i]);
-                track.begin = now;
+                let far = far(&seen, &window.numbers().closing);
+                track.go(Act::Close, now, away, added(away, far));
             } else if before.kept && !window.kept || before.frame != window.frame {
                 let is_dragged = window.hwnd == dragged;
                 let (old, new) = (sides(before.frame), sides(window.frame));
                 let moved: Sides = std::array::from_fn(|i| (new[i] - old[i]) as f32);
-                let to_go = 1.0 - track.done(track.begin, now);
                 if before.kept || track.jumps(now, is_dragged) {
-                    track.from = std::array::from_fn(|i| away[i] - moved[i]);
-                    track.to = [0.0; 4];
-                    track.begin = now;
-                } else if to_go > 0.0 {
-                    track.from = wait(track.last, away, moved).map(|v| v / to_go);
+                    let from = added(away, moved.map(|v| -v));
+                    let [left, top, right, bottom] = from;
+                    let act = if before.kept {
+                        Act::Open
+                    } else if (right - left).abs() >= 0.5 || (bottom - top).abs() >= 0.5 {
+                        Act::Resize
+                    } else {
+                        Act::Move
+                    };
+                    track.go(act, now, from, [0.0; 4]);
+                } else if !track.is_over(&track.sides, now) {
+                    let away = wait(track.last, away, moved);
+                    track.more = ([0.0; 4], now);
+                    let alone = track.away(now).map(|v| -v);
+                    track.more = (added(away, alone), now);
                 }
                 // Once it is let go, it jumps if a window manager puts it into its place.
                 track.changed = if is_dragged { f64::NEG_INFINITY } else { now };
@@ -120,12 +126,13 @@ impl Motion {
             let sizes = track.sizes;
             track.sizes = [sizes[1], window.size];
             let (left, opacity) = (track.away(now), track.opacity(now));
+            let goes = window.kept || !track.is_over(&track.sides, now);
             track.last = left;
-            track.zooms &= window.kept || left != [0.0; 4];
+            track.zooms &= goes;
             window.zooms = track.zooms;
             window.alpha = (window.alpha as f32 * opacity).round() as u8;
-            on_the_way |= window.kept || left != [0.0; 4] || opacity < 1.0;
-            if left != [0.0; 4] {
+            on_the_way |= goes || !track.is_over(&track.opacity, now);
+            if goes {
                 // When a window has grown, DWM's picture of it does so with the next frame, or with the one after
                 // that when the computer is busy. Taken for a large one too early, it would fill only a corner.
                 for (w, h) in sizes {
@@ -147,7 +154,10 @@ impl Motion {
     /// What is to be drawn of a window that has gone, until it has closed.
     pub fn kept(&self, hwnd: HWND, now: f64) -> Option<Window> {
         let track = self.windows.get(&(hwnd.0 as isize))?;
-        let closed = track.window.kept && track.done(track.begin, now) >= 1.0;
+        let closed = match track.window.kept {
+            true => track.is_over(&track.sides, now),
+            false => !track.takes_time(Act::Close),
+        };
         (!closed).then_some(Window {
             kept: true,
             ..track.window
@@ -157,7 +167,7 @@ impl Motion {
     /// Can the newest picture of a window cover it if it jumps now?
     pub fn can_cover(&self, hwnd: HWND, now: f64, dragged: HWND) -> bool {
         let track = self.windows.get(&(hwnd.0 as isize));
-        track.is_some_and(|t| t.jumps(now, hwnd == dragged) && now - t.resized >= PAINTED)
+        track.is_some_and(|t| t.resizes(now, hwnd == dragged) && now - t.resized >= PAINTED)
     }
 
     /// The size that it got in the step at the time `now`, if there was another one before, and not from the user.
@@ -166,34 +176,103 @@ impl Motion {
         (track.resized == now && hwnd != dragged).then_some(track.window.size)
     }
 
-    /// Is a window on its way, or would be if it changed now? If not, it is seen as it is.
+    /// Is a window on its way, or would be if its size changed now? If not, it is seen as it is.
     pub fn glides(&self, hwnd: HWND, now: f64, dragged: HWND) -> bool {
         let track = self.windows.get(&(hwnd.0 as isize));
-        track.is_some_and(|t| t.away(now) != [0.0; 4] || t.jumps(now, hwnd == dragged))
+        track.is_some_and(|t| !t.is_over(&t.sides, now) || t.resizes(now, hwnd == dragged))
     }
 }
 
 impl Track {
+    /// Of a window that is first seen now.
+    fn new(window: Window, opens: bool, now: f64) -> Self {
+        let opening = &window.numbers().opening;
+        // What does not open has done so long ago.
+        let begin = if opens { now } else { f64::NEG_INFINITY };
+        Self {
+            window,
+            changed: now,
+            resized: now,
+            sizes: [window.size; 2],
+            sides: Way {
+                act: Act::Open,
+                begin,
+                from: far(&window, opening),
+                to: [0.0; 4],
+            },
+            more: ([0.0; 4], begin),
+            last: [0.0; 4],
+            opacity: Way {
+                act: Act::Open,
+                begin,
+                from: opening.opacity,
+                to: 1.0,
+            },
+            zooms: opens,
+        }
+    }
+
+    fn go(&mut self, act: Act, begin: f64, from: Sides, to: Sides) {
+        self.sides = Way {
+            act,
+            begin,
+            from,
+            to,
+        };
+        self.more = ([0.0; 4], begin);
+    }
+
     /// Is a change now a jump?
     fn jumps(&self, now: f64, dragged: bool) -> bool {
         now - self.changed >= REST && !dragged
     }
 
+    /// Would its size be seen changing now?
+    fn resizes(&self, now: f64, dragged: bool) -> bool {
+        self.jumps(now, dragged) && self.takes_time(Act::Resize)
+    }
+
+    fn takes_time(&self, act: Act) -> bool {
+        self.window.numbers().change(act).time() > 0.0
+    }
+
+    fn is_over<T>(&self, way: &Way<T>, now: f64) -> bool {
+        (now - way.begin) as f32 >= self.window.numbers().change(way.act).time()
+    }
+
     fn away(&self, now: f64) -> Sides {
-        let done = self.done(self.begin, now);
-        // Exactly there at the end.
-        std::array::from_fn(|i| self.from[i] * (1.0 - done) + self.to[i] * done)
+        let Way {
+            act,
+            begin,
+            from,
+            to,
+        } = self.sides;
+        if self.is_over(&self.sides, now) {
+            return to; // Exactly there.
+        }
+        let change = self.window.numbers().change(act);
+        let done = change.done((now - begin) as f32);
+        let left = |at: f64| change.left((at - begin) as f32).max(f32::MIN_POSITIVE);
+        let (more, since) = self.more;
+        let part = left(now) / left(since);
+        std::array::from_fn(|i| from[i] * (1.0 - done) + to[i] * done + more[i] * part)
     }
 
     fn opacity(&self, now: f64) -> f32 {
-        let ([from, to], done) = (self.opacity, self.done(self.fade, now));
+        let Way {
+            act,
+            begin,
+            from,
+            to,
+        } = self.opacity;
+        let done = self.window.numbers().change(act);
+        let done = done.faded((now - begin) as f32);
         from * (1.0 - done) + to * done
     }
+}
 
-    /// How much is done of what began then.
-    fn done(&self, begin: f64, now: f64) -> f32 {
-        self.window.numbers().done((now - begin) as f32)
-    }
+fn added(a: Sides, b: Sides) -> Sides {
+    std::array::from_fn(|i| a[i] + b[i])
 }
 
 /// How far the sides are seen from the real ones after those have moved. They were seen `last` far away, and the glide alone
@@ -215,11 +294,13 @@ fn wait(last: Sides, away: Sides, moved: Sides) -> Sides {
     [x - w, y - h, x + w, y + h]
 }
 
-/// How far the sides of a window go in when it closes.
-fn inwards(frame: RECT, look: &Look) -> Sides {
-    let (w, h) = size(&frame);
-    let [x, y] = [w, h].map(|length| length as f32 * (1.0 - look.opening) / 2.0);
-    [x, y, -x, -y]
+/// Where the sides of a window are when it begins to open, or has closed, as seen from where they are in between.
+fn far(window: &Window, far: &Far) -> Sides {
+    let (w, h) = size(&window.frame);
+    let [x, y] = [w, h].map(|length| length as f32 * (1.0 - far.size) / 2.0);
+    let scale = window.state.map_or(1.0, |state| state.scale());
+    let [across, down] = far.away.map(|v| v * scale);
+    [across + x, down + y, across - x, down - y]
 }
 
 fn sides(r: RECT) -> [i32; 4] {
@@ -248,7 +329,8 @@ fn show(window: &mut Window, away: Sides) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::look::LOOK;
+    use crate::curve::Curve;
+    use crate::look::{Change, LOOK, Look, State, Style};
 
     const NOBODY: HWND = HWND(std::ptr::null_mut());
 
@@ -531,6 +613,168 @@ mod tests {
         assert!(zooms(large, 4.12) && !zooms(large, 4.5));
     }
 
+    /// One whose changes are as `look` says.
+    fn with(look: Look, window: Window) -> Window {
+        let state = State {
+            look: Box::leak(Box::new(look)),
+            dark: false,
+            active: false,
+            dpi: 192,
+            line: 1,
+        };
+        Window {
+            state: Some(state),
+            ..window
+        }
+    }
+
+    fn change(time: f32, curve: &str) -> Change {
+        Change {
+            style: Style::BuiltIn,
+            time,
+            curve: Curve::named(curve).unwrap(),
+        }
+    }
+
+    #[test]
+    fn each_change_has_a_time_and_a_curve_of_its_own() {
+        let look = Look {
+            open: change(0.8, "linear"),
+            opening: Far {
+                size: 1.0,
+                away: [0.0, 50.0],
+                opacity: 0.5,
+            },
+            shift: change(0.4, "linear"),
+            resize: change(0.2, "ease-in"),
+            close: change(0.1, "linear"),
+            closing: Far {
+                size: 2.0,
+                away: [-10.0, 0.0],
+                opacity: 0.2,
+            },
+            ..LOOK.clone()
+        };
+        let place = |left, w| with(look.clone(), at(left, 0, w, 300));
+        let mut motion = Motion::default();
+        motion.step(&mut [], HashSet::new(), 1.0, NOBODY);
+        // From below, and twice as far on a screen with twice as many pixels.
+        for (after, top, alpha) in [(0.0, 100, 128), (0.2, 75, 159), (0.6, 25, 223)] {
+            let seen = opening(&mut motion, place(0, 400), 2.0 + after);
+            assert_eq!(seen, ([0, top, 400, 300], alpha, true), "after {after}");
+        }
+        let there = |left, w| ([left, 0, w, 300], 255, false);
+        assert_eq!(opening(&mut motion, place(0, 400), 2.8), there(0, 400));
+        for (after, left) in [(0.0, 0), (0.1, 200), (0.3, 600)] {
+            let (seen, _, goes) = opening(&mut motion, place(800, 400), 3.0 + after);
+            assert_eq!((seen, goes), ([left, 0, 400, 300], true), "after {after}");
+        }
+        assert_eq!(opening(&mut motion, place(800, 400), 3.4), there(800, 400));
+        // In the time of the size, even if it goes elsewhere too.
+        let (seen, _, goes) = opening(&mut motion, place(0, 800), 4.0);
+        assert_eq!((seen, goes), ([800, 0, 400, 300], true));
+        let ([left, _, w, _], ..) = opening(&mut motion, place(0, 800), 4.1);
+        assert!((547..=549).contains(&left) && (525..=527).contains(&w));
+        assert_eq!(opening(&mut motion, place(0, 800), 4.2), there(0, 800));
+        let gone = motion.kept(HWND(7 as _), 5.0).unwrap();
+        opening(&mut motion, gone, 5.0);
+        let seen = opening(&mut motion, gone, 5.05);
+        assert_eq!(seen, ([-210, -75, 1200, 450], 153, true));
+        assert!(motion.kept(HWND(7 as _), 5.09).is_some());
+        assert_eq!(motion.kept(HWND(7 as _), 5.1), None);
+    }
+
+    #[test]
+    fn what_has_no_style_is_done_at_once() {
+        let none = Change {
+            style: Style::None,
+            ..LOOK.open.clone()
+        };
+        let look = Look {
+            open: none.clone(),
+            close: none.clone(),
+            shift: none.clone(),
+            ..LOOK.clone()
+        };
+        let place = |left, w| with(look.clone(), at(left, 0, w, 300));
+        let there = |left, w| ([left, 0, w, 300], 255, false);
+        let mut motion = Motion::default();
+        motion.step(&mut [], HashSet::new(), 1.0, NOBODY);
+        assert_eq!(opening(&mut motion, place(0, 400), 2.0), there(0, 400));
+        assert_eq!(opening(&mut motion, place(900, 400), 3.0), there(900, 400));
+        // Only this one is left.
+        assert!(motion.glides(HWND(7 as _), 4.0, NOBODY));
+        let (seen, _, goes) = opening(&mut motion, place(900, 800), 4.0);
+        assert_eq!((seen, goes), ([900, 0, 400, 300], true));
+        assert_eq!(motion.kept(HWND(7 as _), 5.0), None);
+        let look = Look {
+            resize: none,
+            ..LOOK.clone()
+        };
+        let place = |left, w| with(look.clone(), at(left, 0, w, 300));
+        let mut motion = Motion::default();
+        opening(&mut motion, place(0, 400), 1.0);
+        for at in [1.5, 2.0] {
+            assert!(!motion.glides(HWND(7 as _), at, NOBODY));
+            assert!(!motion.can_cover(HWND(7 as _), at, NOBODY));
+        }
+        assert_eq!(opening(&mut motion, place(0, 800), 2.0), there(0, 800));
+        assert!(opening(&mut motion, place(900, 800), 3.0).2);
+    }
+
+    #[test]
+    fn a_window_may_go_beyond_its_place_and_come_back() {
+        for (curve, most) in [("overshoot", 1.098), ("spring", 1.163)] {
+            let look = Look {
+                shift: change(1.0, curve),
+                resize: change(1.0, curve),
+                ..LOOK.clone()
+            };
+            let mut motion = Motion::default();
+            seen(&mut motion, with(look.clone(), at(0, 0, 400, 300)), 1.0);
+            let all: Vec<_> = (0..200)
+                .map(|i| {
+                    let window = with(look.clone(), at(1000, 0, 800, 300));
+                    let (place, goes) = seen(&mut motion, window, 2.0 + i as f64 / 200.0);
+                    // It is still on its way when it comes by.
+                    assert!(goes, "{curve}: {place:?} in step {i}");
+                    place
+                })
+                .collect();
+            let far = all.iter().map(|place| place[0]).max().unwrap();
+            let wide = all.iter().map(|place| place[2]).max().unwrap();
+            assert!((far as f32 - 1000.0 * most).abs() < 5.0, "{curve}: {far}");
+            let wanted = 400.0 + 400.0 * most;
+            assert!((wide as f32 - wanted).abs() < 5.0, "{curve}: {wide}");
+            let there = ([1000, 0, 800, 300], false);
+            let window = with(look, at(1000, 0, 800, 300));
+            assert_eq!(seen(&mut motion, window, 3.0), there);
+        }
+    }
+
+    #[test]
+    fn a_window_with_any_curve_is_followed_while_somebody_else_moves_it() {
+        for curve in ["smooth", "linear", "overshoot", "spring", "bounce"] {
+            let look = Look {
+                shift: change(0.5, curve),
+                ..LOOK.clone()
+            };
+            let mut motion = Motion::default();
+            seen(&mut motion, with(look.clone(), at(0, 0, 400, 300)), 1.0);
+            for step in 1..90 {
+                let now = 2.0 + step as f64 / 60.0;
+                let left = (step * 20).min(1000);
+                let window = with(look.clone(), at(left, 0, 400, 300));
+                let ([x, _, w, _], goes) = seen(&mut motion, window, now);
+                assert!(
+                    (x - left).abs() <= 20 && w == 400,
+                    "{curve}: {x}, not {left}"
+                );
+                assert_eq!(goes, step <= 30, "{curve}: step {step}");
+            }
+        }
+    }
+
     #[test]
     fn what_was_there_does_not_open() {
         let there = ([0, 0, 400, 300], 255, false);
@@ -586,7 +830,7 @@ mod tests {
             (x1 - x - (w - w1) / 2).abs() <= 1,
             "{x} and {w}, then {x1} and {w1}"
         );
-        assert!((w1 as f32 / w as f32 - LOOK.opening).abs() < 0.003);
+        assert!((w1 as f32 / w as f32 - LOOK.closing.size).abs() < 0.003);
     }
 
     #[test]

@@ -1,18 +1,20 @@
-//! The path of an SVG picture, as drawing programs write it, for a corner that somebody has drawn.
+//! The path of an SVG picture, as drawing programs write it, for a corner or for the curve of an animation that
+//! somebody has drawn.
 use crate::corner::crossing;
 use windows_numerics::Vector2;
 
 /// How many pieces a curve becomes. DWM draws the edge of longer ones unevenly.
 const STEPS: usize = 128;
-/// Many times what a corner takes. More would only take longer.
+/// Many times what either takes. More would only take longer.
 const MOST: usize = 20 * STEPS;
+const TOO_MANY: &str = "a path with less than 20 curves";
 
 /// The points of a line between the left side of the window and its top, seen from its upper left corner and in parts
 /// of how far it goes along the sides. Or what it has to be instead.
 pub fn corner(path: &str) -> Result<Vec<[f32; 2]>, &'static str> {
     let mut points = points(path)?;
     if points.len() > MOST {
-        return Err("a path with less than 20 curves");
+        return Err(TOO_MANY);
     }
     let pieces: Vec<_> = points.windows(2).collect();
     let mut others = (0..pieces.len()).map(|i| (pieces[i], pieces.iter().skip(i + 2)));
@@ -37,6 +39,35 @@ pub fn corner(path: &str) -> Result<Vec<[f32; 2]>, &'static str> {
         return Err(wrong);
     }
     Ok(points.iter().map(|p| p.map(|v| v / far)).collect())
+}
+
+/// The points of a line that never goes back to the left: the time, and what is done by then. Wherever it begins and ends,
+/// that is from 0 to 1 for both.
+pub fn curve(path: &str) -> Result<Vec<[f32; 2]>, &'static str> {
+    let mut points = points(path)?;
+    if points.len() > MOST {
+        return Err(TOO_MANY);
+    }
+    let wrong = "a path from the lower left to the upper right that never goes back to the left";
+    if points[0].X > points[points.len() - 1].X {
+        points.reverse();
+    }
+    let (first, all) = (points[0], points[points.len() - 1] - points[0]);
+    if all.X < 1e-3 || all.Y.abs() < 1e-3 {
+        return Err(wrong);
+    }
+    let points = points.iter().map(|p| *p - first);
+    let mut points: Vec<_> = points.map(|p| [p.X / all.X, p.Y / all.Y]).collect();
+    let mut last = 0.0;
+    for [time, done] in &mut points {
+        // It may only seem to do so, for a number has no more than seven digits.
+        if *time < last - 1e-4 || done.abs() > 10.0 {
+            return Err(wrong);
+        }
+        *time = time.clamp(last, 1.0);
+        last = *time;
+    }
+    Ok(points)
 }
 
 /// Leaves nothing beyond a side of the window. What goes there runs along that side instead.
@@ -107,7 +138,7 @@ fn points(path: &str) -> Result<Vec<Vector2>, &'static str> {
                     };
                     let (b, to) = (rest.point(base)?, rest.point(base)?);
                     last = Some((b, true));
-                    curve([from, a, b, to])
+                    bezier([from, a, b, to])
                 }
                 kind @ ('Q' | 'T') => {
                     let by = match kind {
@@ -117,7 +148,7 @@ fn points(path: &str) -> Result<Vec<Vector2>, &'static str> {
                     let to = rest.point(base)?;
                     last = Some((by, false));
                     let [a, b] = [from, to].map(|end| end + (by - end) * (2.0 / 3.0));
-                    curve([from, a, b, to])
+                    bezier([from, a, b, to])
                 }
                 'A' => {
                     let (radii, turned) = (rest.point(Vector2::zero())?, rest.number()?);
@@ -190,7 +221,7 @@ impl Rest<'_> {
 }
 
 /// A Bezier curve without its first point.
-fn curve([a, b, c, d]: [Vector2; 4]) -> Vec<Vector2> {
+fn bezier([a, b, c, d]: [Vector2; 4]) -> Vec<Vector2> {
     let points = (1..=STEPS).map(|i| {
         let t = i as f32 / STEPS as f32;
         let u = 1.0 - t;
@@ -383,6 +414,40 @@ mod tests {
             ),
         ] {
             let said = corner(path).unwrap_err();
+            assert!(said.starts_with(wanted), "{path}: {said}");
+        }
+    }
+
+    #[test]
+    fn a_curve_goes_from_its_beginning_to_its_end() {
+        let line = Ok(vec![[0.0, 0.0], [0.1, 1.5], [0.1, 0.5], [1.0, 1.0]]);
+        // In any place and size, with either side up, and from either end.
+        for path in [
+            "M0,0 L1,3 V1 L10,2",
+            "M10,20 l1,-3 v2 l9,-1",
+            "M0,40 L4,-20 4,20 40,0",
+            "M40,0 L4,20 4,-20 0,40",
+        ] {
+            assert_eq!(curve(path), line, "{path}");
+        }
+        let smooth = curve("M0,0 C5,0 5,1 10,1").unwrap();
+        assert_eq!((smooth.len(), smooth[STEPS / 2]), (STEPS + 1, [0.5, 0.5]));
+        let back = "a path from the lower left to the upper right";
+        for (path, wanted) in [
+            ("M0,0 L5,5 4,6 10,10", back),
+            ("M0,0 C20,0 -10,10 10,10", back),
+            ("M0,0 L10,0", back),
+            ("M0,0 V10", back),
+            ("M0,0", back),
+            ("M0,0 L5,101 10,10", back),
+            ("M0,0 L10", "a path such as"),
+            ("M0,0 L10,10 Z", "a path of one open line"),
+            (
+                &format!("M0,0 {}", "S9,9 9,9".repeat(20)),
+                "a path with less than",
+            ),
+        ] {
+            let said = curve(path).unwrap_err();
             assert!(said.starts_with(wanted), "{path}: {said}");
         }
     }

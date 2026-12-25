@@ -4,9 +4,6 @@ use windows::Win32::Graphics::DirectComposition::*;
 use windows::Win32::System::Performance::*;
 use windows::core::{Interface, Result};
 
-/// How many cubic pieces the curve is made of.
-const PIECES: usize = 8;
-
 /// The colour of one window's picture, from 0 for grey to 1 for all of it.
 pub struct Fade {
     /// None while the picture has all of its colour: an effect costs GPU time even when it does nothing.
@@ -53,7 +50,7 @@ impl Fade {
         }
         let now = now()?;
         let from = self.at(now);
-        let (long, curve) = (state.look.animation, state.look.curve);
+        let (long, curve) = (state.look.focus.time(), &state.look.focus.curve);
         self.look = state.look;
         (self.from, self.to, self.begin) = (from, to, now);
         if long == 0.0 {
@@ -62,21 +59,12 @@ impl Fade {
         unsafe {
             let change = dcomp.CreateAnimation()?;
             change.SetAbsoluteBeginTime(now)?;
-            for piece in 0..PIECES {
-                let ((t0, y0, slope0), (t1, y1, slope1)) =
-                    (knot(curve, piece), knot(curve, piece + 1));
-                // The cubic through both ends with the right slope at each.
-                let part = t1 - t0;
-                let rise = (y1 - y0) / part;
-                // Where the curve is upright, it would swing.
-                let [slope0, slope1] = [slope0, slope1].map(|slope| slope.min(3.0 * rise));
-                let square = (3.0 * rise - 2.0 * slope0 - slope1) / part;
-                let cube = (slope0 + slope1 - 2.0 * rise) / (part * part);
-                let all = to - from;
+            for piece in curve.pieces() {
+                let ([done, line, square, cube], all) = (piece.of, to - from);
                 change.AddCubic(
-                    (t0 * long) as f64,
-                    from + all * y0,
-                    all * slope0 / long,
+                    (piece.begin * long) as f64,
+                    from + all * done,
+                    all * line / long,
                     all * square / long.powi(2),
                     all * cube / long.powi(3),
                 )?;
@@ -90,7 +78,9 @@ impl Fade {
     pub fn settle(&mut self, picture: &IDCompositionVisual) -> Result<bool> {
         // A little later, so that DWM has drawn the end of it.
         let over = |fade: &Self| {
-            Ok::<_, windows::core::Error>(seconds(fade.begin, now()?) > fade.look.animation + 0.1)
+            Ok::<_, windows::core::Error>(
+                seconds(fade.begin, now()?) > fade.look.focus.time() + 0.1,
+            )
         };
         if self.effect.is_none() || self.to < 1.0 || !over(self)? {
             return Ok(false);
@@ -119,7 +109,8 @@ impl Fade {
     }
 
     fn at(&self, time: i64) -> f32 {
-        self.from + (self.to - self.from) * self.look.done(seconds(self.begin, time))
+        let done = self.look.focus.faded(seconds(self.begin, time));
+        self.from + (self.to - self.from) * done
     }
 }
 
@@ -141,32 +132,6 @@ fn seconds(from: i64, to: i64) -> f32 {
     let mut a_second = 1;
     let _ = unsafe { QueryPerformanceFrequency(&mut a_second) };
     ((to - from) as f64 / a_second as f64) as f32
-}
-
-/// A point of the Bezier curve with these two inner points: how much of the time has passed, how much of the change is done, and how steep it is there.
-fn curve([x1, y1, x2, y2]: [f32; 4], s: f32) -> (f32, f32, f32) {
-    let r = 1.0 - s;
-    let at = |a: f32, b: f32| 3.0 * r * r * s * a + 3.0 * r * s * s * b + s * s * s;
-    let slope = |a: f32, b: f32| 3.0 * r * r * a + 6.0 * r * s * (b - a) + 3.0 * s * s * (1.0 - b);
-    (at(x1, x2), at(y1, y2), slope(y1, y2) / slope(x1, x2))
-}
-
-fn knot(points: [f32; 4], piece: usize) -> (f32, f32, f32) {
-    curve(points, piece as f32 / PIECES as f32)
-}
-
-/// How much of the change is done after this part of the time.
-pub fn eased(points: [f32; 4], t: f32) -> f32 {
-    let (mut low, mut high) = (0.0, 1.0);
-    for _ in 0..20 {
-        let middle = (low + high) / 2.0;
-        if curve(points, middle).0 < t {
-            low = middle
-        } else {
-            high = middle
-        }
-    }
-    curve(points, low).1
 }
 
 #[cfg(test)]
@@ -194,26 +159,6 @@ mod tests {
             let visual = dcomp.CreateVisual().unwrap();
             (dcomp, visual.cast().unwrap())
         }
-    }
-
-    #[test]
-    fn follows_the_curve() {
-        let eased = |t: f32| LOOK.done(t * LOOK.animation);
-        // Points of cubic-bezier(0.17, 0, 0.11, 1), calculated elsewhere.
-        for (t, y) in [
-            (0.1, 0.1481),
-            (0.2, 0.4318),
-            (0.3, 0.6287),
-            (0.5, 0.8497),
-            (0.8, 0.981),
-        ] {
-            assert!(
-                (eased(t) - y).abs() < 0.002,
-                "{t}: {} instead of {y}",
-                eased(t)
-            );
-        }
-        assert_eq!((eased(0.0), eased(1.0), eased(7.0)), (0.0, 1.0, 1.0));
     }
 
     #[test]

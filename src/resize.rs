@@ -347,7 +347,8 @@ impl Sheet {
     }
 }
 
-fn larger(a: (i32, i32), b: (i32, i32)) -> (i32, i32) {
+/// What both fit into.
+pub fn larger(a: (i32, i32), b: (i32, i32)) -> (i32, i32) {
     (a.0.max(b.0), a.1.max(b.1))
 }
 
