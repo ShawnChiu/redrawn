@@ -49,8 +49,13 @@ fn settled(camera: &mut Camera, at: Place) -> TestWindow {
 
 /// Waits until the window is seen in its place.
 fn settle(camera: &mut Camera, at: Place) {
+    settle_as(camera, RED, at);
+}
+
+/// The same for one that is seen in another colour.
+fn settle_as(camera: &mut Camera, color: Rgb, at: Place) {
     wait_for(|| {
-        let seen = camera.look().ok_or("no picture arrived")?.place_of(RED);
+        let seen = camera.look().ok_or("no picture arrived")?.place_of(color);
         let there = seen == Some(at);
         there.then_some(()).ok_or(format!("{seen:?}, not {at:?}"))
     });
@@ -983,6 +988,7 @@ fn old_contents_give_way_to_new_ones_in_one_frame_after_the_other() {
         let _other = busy.then(Restless::start);
         let window = bare_window(RED, small, FRAMED, NO_STYLE);
         set_look(&window, false, true);
+        settle_as(&mut camera, colors[0], small);
         for to in [large, small, large, small] {
             recolour(&window, RED);
             pump(Duration::from_millis(700));
@@ -1175,8 +1181,7 @@ fn an_empty_window_is_not_seen_while_its_size_changes_in_one_frame() {
     for way in [ALL[0], ALL[1], &through] {
         let program = Program::with_motion(way);
         let mut camera = Camera::on(&program);
-        let window = bare_window(RED, (100, 200, 900, 600), FRAMED, NO_STYLE);
-        set_look(&window, false, true);
+        let window = settled(&mut camera, (100, 200, 900, 600));
         for (from, to) in [(900, 1300), (1300, 900)] {
             red_again(&mut camera, &window);
             let (mut step, mut painted) = (0, false);
@@ -1245,10 +1250,10 @@ fn a_window_that_never_rests_is_seen_after_half_a_second_in_one_frame() {
     for way in [ALL[0], ALL[1], &through] {
         let program = Program::with_motion(way);
         let mut camera = Camera::on(&program);
-        let window = bare_window(RED, (300, 200, 700, 600), FRAMED, NO_STYLE);
-        set_look(&window, false, true);
+        let window = settled(&mut camera, (300, 200, 700, 600));
         // In the second case, each change is a jump of its own.
         for every in [17, 70] {
+            window.place((300, 200, 700, 600));
             red_again(&mut camera, &window);
             println!("{way:?}");
             let (all, some) = old_ones(&mut camera, &window, every);
@@ -1267,8 +1272,7 @@ fn without_a_snapshot_new_contents_are_seen_as_they_come_in_one_frame() {
     for way in [&without[..], &through] {
         let program = Program::with_motion(way);
         let mut camera = Camera::on(&program);
-        let window = bare_window(RED, (300, 200, 600, 400), FRAMED, NO_STYLE);
-        set_look(&window, false, true);
+        let window = settled(&mut camera, (300, 200, 600, 400));
         for to in [(300, 200, 1100, 800), (300, 200, 600, 400)] {
             red_again(&mut camera, &window);
             window.place(to);
@@ -1288,8 +1292,7 @@ fn a_drag_does_not_keep_the_old_contents_in_one_frame() {
     let _alone = alone();
     let program = Program::with_motion(ALL[0]);
     let mut camera = Camera::on(&program);
-    let window = bare_window(RED, (300, 200, 1100, 600), FRAMED, NO_STYLE);
-    set_look(&window, false, true);
+    let window = settled(&mut camera, (300, 200, 1100, 600));
     red_again(&mut camera, &window);
     window.place((300, 200, 700, 600));
     recolour(&window, BLUE);
