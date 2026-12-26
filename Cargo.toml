@@ -39,6 +39,8 @@ windows = { version = "0.62", features = [
   "Win32_UI_Input_KeyboardAndMouse",
   "Win32_UI_WindowsAndMessaging",
 ] }
+# For the names of what can change in an effect.
+windows-collections = "0.3"
 # What `implement` expands to names it.
 windows-core = "0.62"
 windows-numerics = "0.3"

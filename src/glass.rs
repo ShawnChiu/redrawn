@@ -21,11 +21,15 @@ use windows::Win32::Graphics::DirectComposition::IDCompositionVisual;
 use windows::Win32::System::WinRT::Composition::ICompositorInterop;
 use windows::Win32::System::WinRT::Graphics::Direct2D::*;
 use windows::core::*;
+use windows_collections::IIterable;
 use windows_numerics::{Vector2, Vector3};
 
 /// The names under which the effect knows its input, and what says where that is seen.
 const BEHIND: &str = "behind";
 const MASK: &str = "mask";
+/// Those of its two numbers, by which each brush can be given others at any time.
+const BLUR: &str = "blur.BlurAmount";
+const SATURATION: &str = "saturation.Saturation";
 /// So many masks are kept.
 const MOST: usize = 64;
 /// The surface of a window grows by so many pixels at a time.
@@ -34,7 +38,8 @@ const ROOM: u32 = 128;
 pub struct Glass {
     compositor: Compositor,
     device: ID3D11Device,
-    effects: Vec<(Kind, CompositionEffectFactory)>,
+    /// The effect without a mask and with one. Making it takes long.
+    effects: [Option<CompositionEffectFactory>; 2],
     /// What masks are drawn with.
     drawing: Option<CompositionGraphicsDevice>,
     /// Opaque where the contents of a window are, by its form and by those of its sides that have no room for whole corners.
@@ -43,8 +48,8 @@ pub struct Glass {
     shared: Vec<Weak<Shared>>,
 }
 
-/// The blur, in pixels, and the saturation that an effect is for, and whether it has a mask.
-type Kind = ([f32; 2], bool);
+/// The blur, in pixels, and the saturation.
+type Kind = [f32; 2];
 
 /// The wallpaper as all windows see it that let nothing else through.
 pub struct Shared {
@@ -90,7 +95,7 @@ impl Glass {
         Self {
             compositor,
             device,
-            effects: vec![],
+            effects: [None, None],
             drawing: None,
             corners: HashMap::new(),
             shared: vec![],
@@ -99,7 +104,6 @@ impl Glass {
 
     /// Lets go of what windows may no longer look like.
     pub fn forget(&mut self) {
-        self.effects.clear();
         self.corners.clear();
     }
 
@@ -131,7 +135,7 @@ impl Glass {
         let inside = wallpaper.visual.cast::<Visual>()?;
         layer.Children()?.InsertAtTop(&inside)?;
         // It gives the brush what is in it.
-        layer.SetEffect(&self.brush(kind(state))?)?;
+        layer.SetEffect(&self.brush(false, kind(state))?)?;
         let surface = self.compositor.CreateVisualSurface()?;
         surface.SetSourceVisual(&layer)?;
         surface.SetSourceSize(all)?;
@@ -388,7 +392,7 @@ impl Glass {
         state: State,
         mask: Option<CompositionBrush>,
     ) -> Result<()> {
-        let kind = ((kind(state).0, mask.is_some()), mask);
+        let kind = (kind(state), mask);
         if pane.kind.as_ref() == Some(&kind) {
             return Ok(());
         }
@@ -401,7 +405,7 @@ impl Glass {
                 brush.cast()?
             }
             (None, mask) => {
-                let brush = self.brush(kind.0)?;
+                let brush = self.brush(mask.is_some(), kind.0)?;
                 let behind = self.compositor.CreateBackdropBrush()?;
                 brush.SetSourceParameter(&BEHIND.into(), &behind)?;
                 if let Some(mask) = mask {
@@ -415,15 +419,19 @@ impl Glass {
         Ok(())
     }
 
-    fn brush(&mut self, kind: Kind) -> Result<CompositionEffectBrush> {
-        if let Some((_, factory)) = self.effects.iter().find(|(of, _)| *of == kind) {
-            return factory.CreateBrush();
-        }
-        let effect = effect(kind)?;
-        let factory = self.compositor.CreateEffectFactory(&effect)?;
-        let brush = factory.CreateBrush();
-        self.effects.push((kind, factory));
-        brush
+    fn brush(&mut self, has_mask: bool, kind: Kind) -> Result<CompositionEffectBrush> {
+        let factory = match &mut self.effects[has_mask as usize] {
+            Some(factory) => factory,
+            none => {
+                let numbers = [BLUR, SATURATION].map(HSTRING::from).to_vec();
+                let (effect, numbers) = (effect(has_mask)?, IIterable::from(numbers));
+                let compositor = &self.compositor;
+                none.insert(compositor.CreateEffectFactoryWithProperties(&effect, &numbers)?)
+            }
+        };
+        let brush = factory.CreateBrush()?;
+        set(&brush, kind)?;
+        Ok(brush)
     }
 }
 
@@ -431,7 +439,13 @@ impl Glass {
 fn kind(state: State) -> Kind {
     // Direct2D knows no wider blur.
     let blur = (state.choice.look.blur * state.scale()).min(250.0);
-    ([blur, state.choice.look.blur_saturation], false)
+    [blur, state.choice.look.blur_saturation]
+}
+
+fn set(brush: &CompositionEffectBrush, [blur, saturation]: Kind) -> Result<()> {
+    let numbers = brush.Properties()?;
+    numbers.InsertScalar(&BLUR.into(), blur)?;
+    numbers.InsertScalar(&SATURATION.into(), saturation)
 }
 
 impl Pane {
@@ -487,14 +501,16 @@ impl Front {
     }
 }
 
-fn effect(([blur, saturation], has_mask): Kind) -> Result<IGraphicsEffect> {
+/// Its numbers are those of each brush.
+fn effect(has_mask: bool) -> Result<IGraphicsEffect> {
     let source = CompositionEffectSourceParameter::Create(&BEHIND.into())?;
     let blurred: IGraphicsEffect = Effect {
         name: "blur",
         id: CLSID_D2D1GaussianBlur,
         sources: vec![source.cast()?],
+        first: "BlurAmount",
         properties: vec![
-            PropertyValue::CreateSingle(blur)?.cast()?,
+            PropertyValue::CreateSingle(0.0)?.cast()?,
             PropertyValue::CreateUInt32(D2D1_GAUSSIANBLUR_OPTIMIZATION_BALANCED.0 as u32)?
                 .cast()?,
             PropertyValue::CreateUInt32(D2D1_BORDER_MODE_HARD.0 as u32)?.cast()?,
@@ -505,7 +521,8 @@ fn effect(([blur, saturation], has_mask): Kind) -> Result<IGraphicsEffect> {
         name: "saturation",
         id: CLSID_D2D1Saturation,
         sources: vec![blurred.cast()?],
-        properties: vec![PropertyValue::CreateSingle(saturation)?.cast()?],
+        first: "Saturation",
+        properties: vec![PropertyValue::CreateSingle(1.0)?.cast()?],
     }
     .into();
     if !has_mask {
@@ -516,6 +533,7 @@ fn effect(([blur, saturation], has_mask): Kind) -> Result<IGraphicsEffect> {
         name: "masked",
         id: CLSID_D2D1AlphaMask,
         sources: vec![saturated.cast()?, mask.cast()?],
+        first: "",
         properties: vec![],
     };
     Ok(masked.into())
@@ -528,6 +546,8 @@ struct Effect {
     name: &'static str,
     id: GUID,
     sources: Vec<IGraphicsEffectSource>,
+    /// What the first property is called, the only one that can be changed later.
+    first: &'static str,
     /// In the order of Direct2D's indices.
     properties: Vec<IPropertyValue>,
 }
@@ -551,11 +571,18 @@ impl IGraphicsEffectD2D1Interop_Impl for Effect_Impl {
 
     fn GetNamedPropertyMapping(
         &self,
-        _: &PCWSTR,
-        _: *mut u32,
-        _: *mut GRAPHICS_EFFECT_PROPERTY_MAPPING,
+        name: &PCWSTR,
+        index: *mut u32,
+        mapping: *mut GRAPHICS_EFFECT_PROPERTY_MAPPING,
     ) -> Result<()> {
-        Err(E_INVALIDARG.into())
+        if unsafe { name.to_string() }? != self.first {
+            return Err(E_INVALIDARG.into());
+        }
+        unsafe {
+            index.write(0);
+            mapping.write(GRAPHICS_EFFECT_PROPERTY_MAPPING_DIRECT);
+        }
+        Ok(())
     }
 
     fn GetPropertyCount(&self) -> Result<u32> {

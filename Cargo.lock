@@ -9,6 +9,7 @@ dependencies = [
  "regex-lite",
  "toml",
  "windows",
+ "windows-collections",
  "windows-core",
  "windows-numerics",
 ]
