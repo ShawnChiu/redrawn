@@ -55,10 +55,9 @@ pub const AT: Place = (300, 200, 400, 300);
 pub const SIZE: (i32, i32) = (400, 300);
 pub const NO_STYLE: WINDOW_EX_STYLE = WINDOW_EX_STYLE(0);
 
-/// The usual way and the fallback for corners, with how far a pixel on their edge may be off. In the
-/// fallback three soft edges lie on top of each other, which makes it a little too soft, and
-/// more so while an effect is on.
-pub const WAYS: [(&[&str], Soft); 2] = [(&[], (0.09, 1.5)), (&["--no-interop"], (0.45, 3.8))];
+/// The usual way and the fallback for corners, with how far a pixel on their edge may be off. In both, DWM makes most of
+/// them of up to three polygons with a few sides, one on top of the other.
+pub const WAYS: [(&[&str], Soft); 2] = [(&[], (0.22, 2.6)), (&["--no-interop"], (0.22, 2.6))];
 
 /// How far off a pixel on a smooth edge may be, and how far all of a corner together.
 pub type Soft = (f32, f32);
@@ -326,7 +325,7 @@ pub fn compare(
     (soft, corner): Soft,
 ) -> std::result::Result<(), String> {
     // The corners of a tiny window's shadow are those of a larger one, and so a little too dark.
-    // The ellipses of the fallback cut a little further into it.
+    // The ellipses cut a little further into it.
     let tiny = scene.iter().any(|(i, _)| i.size.0.min(i.size.1) < 80);
     // Each one is rounded, and a corner of a border has only one shade when that is nearly right.
     let flat = if tiny { 24.0 } else { 2.0 * scene.len() as f32 };

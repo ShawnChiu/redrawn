@@ -37,6 +37,15 @@ fn corners_go_by_the_file() {
             },
         ),
         (
+            "border = 4\nradius = 30\ncorner = 'round'",
+            Numbers {
+                border: 4.0,
+                radius: 30.0,
+                corner: 2.0,
+                ..BUILT_IN
+            },
+        ),
+        (
             "corner = 'square'",
             Numbers {
                 corner: f32::INFINITY,
@@ -108,6 +117,14 @@ fn corners_go_by_the_file() {
             Numbers {
                 border: 4.0,
                 corners: Some([(30.0, 2.0), (14.0, 0.0), (40.0, 3.0), (20.0, 0.5)]),
+                ..BUILT_IN
+            },
+        ),
+        (
+            "border = 2\nradius = [30, 14, 40, 8]\ncorner = ['round', 'square', 2.618, 2]",
+            Numbers {
+                border: 2.0,
+                corners: Some([(30.0, 2.0), (0.0, 2.0), (40.0, CORNER), (8.0, 2.0)]),
                 ..BUILT_IN
             },
         ),
@@ -225,7 +242,7 @@ fn expect_files(cases: &[(&str, Numbers)]) {
         for (way, soft) in WAYS {
             let mut look = look;
             if !way.is_empty() {
-                // Its edges are too soft to compare any but the usual corners.
+                // Larger ones are cut as in the usual way.
                 if look.radius > RADIUS || look.border > 1.0 {
                     continue;
                 }
@@ -240,15 +257,16 @@ fn expect_files(cases: &[(&str, Numbers)]) {
             for state in [(false, true), (true, false)] {
                 set_look(&window, state.0, state.1);
                 let ideal = Ideal::with(&look, RED, SIZE, state);
-                // DWM makes an edge softer the more it slants.
                 let all = look.corners.unwrap_or([(look.radius, look.corner); 4]);
-                let slanting = if all.iter().any(|c| c.1 == 1.0) {
-                    0.15
+                let any = |is: fn(f32) -> bool| all.iter().any(|c| is(c.1));
+                let soft = if any(|n| n == 1.0) {
+                    (0.15, 1.8) // DWM makes an edge softer the more it slants.
+                } else if any(|n| n != 2.0 && n != CORNER && n.is_finite()) {
+                    (0.09, 1.8) // Along a path.
                 } else {
-                    soft.0
+                    soft
                 };
-                // Without a shadow behind them, soft corners are a little further off.
-                expect_look(&mut camera, &ideal, AT, (slanting, 1.2 * soft.1));
+                expect_look(&mut camera, &ideal, AT, soft);
             }
         }
     }

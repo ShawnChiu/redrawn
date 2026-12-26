@@ -108,8 +108,8 @@ impl Shape {
             .fold(0.0, f32::max)
     }
 
-    /// For each corner the radii of three elliptical ones that together cut off the same, as far as it is a circle or
-    /// that of the built-in look: for want of the InteropCompositor.
+    /// For each corner the radii of three elliptical ones that together cut off the same, if it is one of those of
+    /// `Look::is_elliptical`. For want of the InteropCompositor, a circle has to do for any other.
     pub fn ellipses(&self, corners: &[Corner; 4]) -> [[(f32, f32); 3]; 4] {
         // As parts of the radius. Their overlap is at most 0.2 % of it off the superellipse.
         const BUILT_IN: [(f32, f32); 3] = [(0.6469, 0.8984), (0.8984, 0.6469), (0.7984, 0.7984)];

@@ -669,6 +669,34 @@ mod tests {
         assert_eq!(for_all(ALL), wanted);
     }
 
+    /// All others are cut along a path.
+    #[test]
+    fn some_corners_are_parts_of_ellipses() {
+        for (text, wanted) in [
+            ("", true),
+            ("corner = 'round'", true),
+            ("corner = 'square'", true),
+            (
+                "corner = [2, 2.618, 'square', 'round']\nradius = [1, 30, 0, 100]",
+                true,
+            ),
+            ("corner = 'squircle'", false),
+            ("corner = 'bevel'", false),
+            ("corner = 'scoop'", false),
+            ("corner = 'notch'", false),
+            ("corner = 2.6", false),
+            ("corner = 'M0,1 A1,1 0 0 1 1,0'", false),
+            ("corner = ['round', 'round', 'round', 'bevel']", false),
+            (
+                "corner = ['round', 'round', 'round', 'bevel']\nradius = [9, 9, 9, 0]",
+                true,
+            ),
+        ] {
+            let look = for_all(&format!("[look]\n{text}"));
+            assert_eq!(look.is_elliptical(), wanted, "{text}");
+        }
+    }
+
     #[test]
     fn a_corner_has_a_name_or_a_number() {
         for (text, wanted) in [

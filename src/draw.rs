@@ -1060,7 +1060,7 @@ impl Painter {
 
     /// Lays the last picture of a window over it when it has jumped to another size. The new contents may be late, and are
     /// not for the size that is seen.
-    fn cover(&self, drawn: &mut Drawn, new: (i32, i32)) -> Result<()> {
+    fn cover(&mut self, drawn: &mut Drawn, new: (i32, i32)) -> Result<()> {
         let size = drawn.window.size;
         let is_covered = drawn.old.as_ref().is_some_and(|o| o.seen.size == size);
         if new == size || is_covered || !drawn.window.numbers().snapshot {
@@ -1120,7 +1120,7 @@ impl Painter {
 
     /// Lays old contents over a window.
     fn lay(
-        &self,
+        &mut self,
         drawn: &mut Drawn,
         content: IUnknown,
         own: Option<Resizing>,
@@ -1206,7 +1206,7 @@ impl Painter {
 
     /// Leaves the last picture of a window that was closing below DWM's until that is there, or what came out of a shader
     /// last over it.
-    fn bridge(&self, new: &mut Drawn, before: &mut Drawn) -> Result<()> {
+    fn bridge(&mut self, new: &mut Drawn, before: &mut Drawn) -> Result<()> {
         if new.way() != Way::Dwm || desktop::is_secret(new.window.hwnd) {
             return Ok(());
         }
@@ -1234,7 +1234,7 @@ impl Painter {
     }
 
     /// Puts the last picture of a window in the place of DWM's.
-    fn keep(&self, drawn: &mut Drawn) -> Result<()> {
+    fn keep(&mut self, drawn: &mut Drawn) -> Result<()> {
         let newest = drawn.capture.as_ref().and_then(Capture::newest);
         // If something shines through a newer one, the contents were already gone.
         let is_last = |below: &Below| {
@@ -1335,13 +1335,15 @@ impl Painter {
         part: D2D_RECT_F,
         window: &Window,
     ) -> Result<()> {
-        let each = self.dresser.paths.is_none();
-        let Some(state) = window.look.filter(|_| each) else {
+        let look = window.look;
+        let Some(state) = look.filter(|s| !self.dresser.takes_path(s.look, false)) else {
             return unsafe { visual.SetClip2(&part) };
         };
-        // Without the InteropCompositor, the corners are cut from each of the two. Their edges would be drawn twice.
+        // The corners are cut from each of the two. Their edges would be drawn twice if these were not a little further in.
+        let (edge, (w, h)) = (state.border(), window.size);
         let radius = state.look.radius.iter().copied().fold(0.0, f32::max) * state.scale();
-        let (edge, (w, h)) = (state.border() + 1.0, window.size);
+        let radius = (radius - edge).max(0.0);
+        let radius = radius + (radius / 2.0).sqrt();
         let part = D2D_RECT_F {
             left: part.left.max(edge),
             top: part.top.max(edge),
@@ -1442,6 +1444,9 @@ impl Painter {
         {
             unsafe { shown.visual.SetContent(&output.chain)? };
             (shown.chain, shown.lent) = (output.chain.clone(), output.lent.clone());
+        }
+        if !window.kept && before.look.map(|s| s.look) != window.look.map(|s| s.look) {
+            take_below(drawn)?; // It may have to be cut in another way.
         }
         if !window.kept && self.has_captures(drawn) != drawn.capture.is_some() {
             self.capture(drawn);
@@ -1587,8 +1592,8 @@ impl Painter {
     }
 
     /// Brings the picture of a window, which has the size of the real one, into the frame that is shown, and lets go of its old
-    /// contents bit by bit.
-    fn fit(&self, drawn: &mut Drawn) -> Result<()> {
+    /// contents bit by bit. Its look depends on whether there still are any.
+    fn fit(&mut self, drawn: &mut Drawn) -> Result<()> {
         let (now, look) = (self.next_frame(), drawn.window.numbers());
         let shown = size(&drawn.window.frame);
         let mut is_painted = true;
@@ -1621,6 +1626,11 @@ impl Painter {
         }
         if is_over {
             uncover(drawn)?;
+        }
+        // A window is better drawn without a part of its look than not at all.
+        if let Err(e) = self.dress(drawn) {
+            self.lacks(drawn, "look", &e);
+            undress(drawn)?;
         }
         let (Some(content), Some(live)) = (&drawn.content, &drawn.live) else {
             return Ok(());
@@ -1799,11 +1809,6 @@ impl Painter {
         if file.is_none() {
             unact(drawn)?;
         }
-        // A window is better drawn without a part of its look than not at all.
-        if let Err(e) = self.dress(drawn) {
-            self.lacks(drawn, "look", &e);
-            undress(drawn)?;
-        }
         self.fit(drawn)?;
         if let Err(e) = self.glaze(drawn, monitor) {
             self.lacks(drawn, "blur", &e);
@@ -1958,7 +1963,9 @@ impl Painter {
             }
         };
         let keeps = drawn.window.has_file(Act::Focus);
-        dresser.fit(dress, inside(&drawn.window), state, keeps)
+        // What lies below DWM's picture ends where the window will.
+        let layered = drawn.old.is_some() || size(&drawn.window.frame) != drawn.window.size;
+        dresser.fit(dress, inside(&drawn.window), state, keeps, layered)
     }
 
     /// Lets what lies behind a program window through, blurred.

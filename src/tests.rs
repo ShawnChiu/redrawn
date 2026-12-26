@@ -643,16 +643,21 @@ fn a_window_is_drawn_without_a_look_that_fails() {
     let _alone = alone();
     let window = framed();
     let mut app = app_with(&window);
-    assert!(dress(&app).is_some());
     let paths = &mut app.painter.as_mut().unwrap().dresser.paths;
     // Nothing of one compositor can be used in the tree of another.
     paths.as_mut().unwrap().0 = windows::UI::Composition::Compositor::new().unwrap();
     let before = FAILURES.load(Relaxed);
-    activate(&window, true);
-    assert!(is_shown(&mut app));
-    assert_eq!(drawn(&app), 1);
-    assert!(dress(&app).is_none());
-    assert_eq!(FAILURES.load(Relaxed), before + 1);
+    // DWM's own corners need nothing of it.
+    for (text, fails) in [
+        ("[look]\nradius = 30", false),
+        ("[look]\ncorner = 'bevel'", true),
+    ] {
+        app.settings = Settings::of(text);
+        assert!(is_shown(&mut app));
+        assert_eq!(drawn(&app), 1);
+        assert_eq!(dress(&app).is_none(), fails);
+        assert_eq!(FAILURES.load(Relaxed), before + fails as u32);
+    }
 }
 
 fn device() -> ID3D11Device {

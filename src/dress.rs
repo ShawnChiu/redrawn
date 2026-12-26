@@ -7,9 +7,7 @@ use crate::overlay::size;
 use crate::shadow::upload;
 use std::collections::HashMap;
 use windows::Graphics::{IGeometrySource2D, IGeometrySource2D_Impl};
-use windows::UI::Composition::{
-    CompositionClip, CompositionGeometricClip, CompositionPath, Compositor, Visual,
-};
+use windows::UI::Composition::{CompositionGeometricClip, CompositionPath, Compositor, Visual};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Direct2D::Common::*;
 use windows::Win32::Graphics::Direct2D::*;
@@ -94,9 +92,16 @@ impl Dresser {
     }
 
     /// `frame` is where the window's frame is, in the coordinates of the parent of `all`. If it `keeps` its colour, it does
-    /// so even if it is not active.
-    pub fn fit(&mut self, dress: &mut Dress, frame: RECT, state: State, keeps: bool) -> Result<()> {
-        if dress.fitted == Some((frame, state, keeps)) {
+    /// so even if it is not active. For `layered`, see `takes_path`.
+    pub fn fit(
+        &mut self,
+        dress: &mut Dress,
+        frame: RECT,
+        state: State,
+        keeps: bool,
+        layered: bool,
+    ) -> Result<()> {
+        if dress.fitted == Some((frame, state, keeps, layered)) {
             return Ok(());
         }
         let (w, h) = size(&frame);
@@ -106,7 +111,8 @@ impl Dresser {
         place(&dress.all, left, top)?;
         place(dress.picture.outer(), wide, wide)?;
         let (inner_w, inner_h) = (w - 2.0 * wide, h - 2.0 * wide);
-        self.shape(&dress.picture, inner_w, inner_h, &shapes.inner, state.look)?;
+        let (cut, shape) = (&dress.picture, &shapes.inner);
+        self.shape(cut, inner_w, inner_h, shape, state.look, layered)?;
         let on = State {
             active: true,
             ..state
@@ -135,7 +141,7 @@ impl Dresser {
                     .SetEffect(None::<&IDCompositionEffect>)?
             };
         }
-        dress.fitted = Some((frame, state, keeps));
+        dress.fitted = Some((frame, state, keeps, layered));
         Ok(())
     }
 
@@ -151,7 +157,7 @@ impl Dresser {
         shapes.fitting(w, h)
     }
 
-    /// Draws the border from pieces, because a clip as large as the window costs DWM more than all
+    /// Draws the border from pieces, because a path as large as the window costs DWM more than all
     /// the rest of the look when it has to draw the window in every frame.
     fn surround(
         &mut self,
@@ -327,19 +333,23 @@ impl Dresser {
     }
 
     fn cut(&self) -> Result<Cut> {
-        let count = if self.paths.is_some() { 1 } else { 3 };
-        let mut nested: Vec<IDCompositionVisual> = vec![];
-        for _ in 0..count {
-            unsafe {
-                let visual = self.dcomp.CreateVisual()?;
-                visual.SetBorderMode(DCOMPOSITION_BORDER_MODE_SOFT)?;
-                if let Some(outer) = nested.last() {
-                    outer.AddVisual(&visual, true, None)?;
-                }
-                nested.push(visual.cast()?);
-            }
+        let visual = || unsafe {
+            let visual = self.dcomp.CreateVisual()?;
+            visual.SetBorderMode(DCOMPOSITION_BORDER_MODE_SOFT)?;
+            visual.cast::<IDCompositionVisual>()
+        };
+        let nested = [visual()?, visual()?, visual()?, visual()?];
+        for both in nested.windows(2) {
+            unsafe { both[0].AddVisual(&both[1], true, None)? };
         }
         Ok(Cut(nested))
+    }
+
+    /// Whether a window with this look is cut along a path, which costs DWM more than all the rest of it. Its own corners
+    /// cost next to nothing, but cut each thing in the window by itself. If the window is `layered`, several of them have
+    /// their edges in the same place, and all of these would be seen.
+    pub fn takes_path(&self, look: &Look, layered: bool) -> bool {
+        self.paths.is_some() && (layered || !look.is_elliptical())
     }
 
     /// What the picture of a window of this size is cut to, which takes the InteropCompositor.
@@ -355,18 +365,22 @@ impl Dresser {
     }
 
     /// Cuts all that is in `cut` to a rectangle with such corners.
-    fn shape(&self, cut: &Cut, w: f32, h: f32, shape: &Shape, look: &Look) -> Result<()> {
+    fn shape(
+        &self,
+        cut: &Cut,
+        w: f32,
+        h: f32,
+        shape: &Shape,
+        look: &Look,
+        layered: bool,
+    ) -> Result<()> {
         let (w, h) = (w.max(0.0), h.max(0.0));
-        if let Some((compositor, _)) = &self.paths {
-            let clip: CompositionClip = if shape.reach() == 0.0 {
-                // This costs DWM much less than a path.
-                compositor
-                    .CreateRectangleClipWithSides(0.0, 0.0, w, h)?
-                    .cast()?
-            } else {
-                self.path(shape, w, h)?.cast()?
-            };
-            return cut.outer().cast::<Visual>()?.SetClip(&clip);
+        let [_, first, others @ ..] = &cut.0;
+        if self.takes_path(look, layered) && shape.reach() > 0.0 {
+            for visual in others {
+                unsafe { visual.SetClip(None::<&IDCompositionClip>)? };
+            }
+            return first.cast::<Visual>()?.SetClip(&self.path(shape, w, h)?);
         }
         let ellipses = shape.ellipses(&look.corner);
         let all = D2D_RECT_F {
@@ -374,7 +388,7 @@ impl Dresser {
             bottom: h,
             ..Default::default()
         };
-        for (i, visual) in cut.0.iter().enumerate() {
+        for (i, visual) in cut.0[1..].iter().enumerate() {
             self.round(visual, all, ellipses.map(|all| all[i]))?;
         }
         Ok(())
@@ -421,7 +435,7 @@ pub struct Dress {
     pub picture: Cut,
     pub fade: Option<Fade>,
     /// See `Dresser::fit`.
-    fitted: Option<(RECT, State, bool)>,
+    fitted: Option<(RECT, State, bool, bool)>,
 }
 
 /// Leaves out what is below the picture: that may let something through.
@@ -463,8 +477,9 @@ struct Corners {
     shades: [[Color; 2]; 2],
 }
 
-/// Visuals one in the other that together cut what is in the innermost.
-pub struct Cut(Vec<IDCompositionVisual>);
+/// Visuals one in the other that together cut what is in the innermost. The outermost cuts nothing. An effect belongs
+/// there: together with DWM's own corners on one visual, it makes these as expensive as a path.
+pub struct Cut([IDCompositionVisual; 4]);
 
 impl Cut {
     pub fn outer(&self) -> &IDCompositionVisual {
@@ -472,7 +487,7 @@ impl Cut {
     }
 
     pub fn inner(&self) -> &IDCompositionVisual {
-        &self.0[self.0.len() - 1]
+        &self.0[3]
     }
 
     pub fn set_opacity(&self, opacity: f32) -> Result<()> {
