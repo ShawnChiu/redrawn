@@ -1614,8 +1614,8 @@ fn a_window_that_never_rests_is_seen_after_half_a_second_in_one_frame() {
             red_again(&mut camera, &window);
             println!("{way:?}");
             let (all, some) = old_ones(&mut camera, &window, every);
-            // It takes some frames until anything is seen.
-            let late = 4.0 / refresh_rate() as f32;
+            // It takes some frames until anything is seen, and one more with a shader.
+            let late = 6.0 / refresh_rate() as f32;
             assert!((0.42..0.5 + late).contains(&all) && some < 0.7 + late);
         }
     }
