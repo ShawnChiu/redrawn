@@ -186,6 +186,39 @@ fn glass_comes_back_with_147() {
     assert_eq!((drawn(&app), glazed(&app)), (1, 1));
 }
 
+/// For all windows that show nothing else, and not any longer than there is one.
+#[test]
+fn the_wallpaper_is_blurred_once() {
+    let _alone = alone();
+    let windows = [framed(), framed(), framed()];
+    let mut app = app_with(&windows[0]);
+    let count = |app: &App| {
+        let painter = app.painter.as_ref().unwrap();
+        (painter.glazed(), painter.blurred())
+    };
+    for (text, wanted) in [
+        ("", (3, 0)),
+        ("[look]\nxray = true", (3, 1)),
+        ("[look]\nxray = true\nblur = 5", (3, 1)),
+        ("[look]\nxray = true\nopacity = 1", (0, 0)),
+        ("[look]\nxray = true\nopacity = 0.5", (3, 1)),
+        ("[look]\nopacity = 0.5", (3, 0)),
+        // Without a picture that stays for a while when a window closes.
+        ("[look]\nxray = true\nanimation = 0", (3, 1)),
+    ] {
+        app.settings = Settings::of(text);
+        assert!(is_shown(&mut app));
+        assert_eq!(count(&app), wanted, "{text}");
+    }
+    let [last, others @ ..] = windows;
+    drop(others);
+    assert!(is_shown(&mut app));
+    assert_eq!(count(&app), (1, 1));
+    drop(last);
+    app.update();
+    assert_eq!(count(&app), (0, 0));
+}
+
 #[test]
 fn the_hotkey_can_be_taken_only_once() {
     // The first one may fail too, when a stage is running right now.

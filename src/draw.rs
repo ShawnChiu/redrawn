@@ -37,7 +37,7 @@ use windows::Win32::System::Performance::*;
 use windows::Win32::System::WinRT::*;
 use windows::Win32::UI::WindowsAndMessaging::IsWindowVisible;
 use windows::core::*;
-use windows_numerics::{Matrix3x2, Vector2};
+use windows_numerics::Matrix3x2;
 
 const MARK: D2D1_COLOR_F = D2D1_COLOR_F {
     r: 1.0,
@@ -495,6 +495,12 @@ impl Behind {
         self.captured.as_ref().map_or(0, |o| o.number)
     }
 
+    /// Whether it shows the same in the same place.
+    pub fn is_like(&self, other: &Self) -> bool {
+        let of = |b: &Self| (b.progman, b.place, b.number());
+        of(self) == of(other)
+    }
+
     /// Puts it where it belongs, for a parent that is at this point of the stage.
     pub fn seen_from(&self, x: i32, y: i32) -> Result<()> {
         unsafe {
@@ -639,6 +645,12 @@ impl Painter {
         self.drawn.iter().filter(|d| d.pane.is_some()).count()
     }
 
+    /// How often the wallpaper is blurred for those that show nothing else.
+    #[cfg(test)]
+    pub fn blurred(&self) -> usize {
+        self.glass.as_ref().map_or(0, Glass::count)
+    }
+
     /// Windows of which pictures are taken for the moment when they go.
     #[cfg(test)]
     pub fn captured(&self) -> usize {
@@ -724,8 +736,8 @@ impl Painter {
         unsafe { self.tree.floor.AddVisual(&new.visual, false, None)? };
         // Kept until the new one is there, so that nothing flashes.
         let old = self.wallpaper.replace(new);
-        let has_own = |d: &Drawn| d.pane.as_ref().is_some_and(|p| p.wallpaper.is_some());
-        if old.is_none() || self.drawn.iter().any(has_own) {
+        let has_it = |d: &Drawn| d.pane.as_ref().is_some_and(|p| !p.shows(None));
+        if old.is_none() || self.drawn.iter().any(has_it) {
             self.forget_looks();
         }
         unsafe {
@@ -1885,17 +1897,16 @@ impl Painter {
             saturation: fade.map_or(1.0, Fade::now),
             opacity: glass.map_or(1.0, |state| state.opacity()),
         })?;
-        let x = (monitor.left - window.rect.left) as f32;
-        let y = (monitor.top - window.rect.top) as f32;
+        let x = monitor.left - window.rect.left;
+        let y = monitor.top - window.rect.top;
         unsafe {
-            acting.visual.SetOffsetX2(x)?;
-            acting.visual.SetOffsetY2(y)?;
+            acting.visual.SetOffsetX2(x as f32)?;
+            acting.visual.SetOffsetY2(y as f32)?;
         }
         if let (Some(state), Some(pane)) = (glass, &mut drawn.pane)
             && let (Some(glass), Some(mask)) = (&mut self.glass, acting.mask())
         {
-            let screen = Vector2::new(screen.0 as f32, screen.1 as f32);
-            glass.mask(pane, mask, (Vector2::new(x, y), screen), state)?;
+            glass.mask(pane, mask, ((x, y), screen), state)?;
         }
         Ok(())
     }
@@ -1959,16 +1970,26 @@ impl Painter {
         if state.opacity() >= 1.0 {
             return unglaze(drawn);
         }
-        let kind = |w: &Behind| (w.progman, w.place, w.number());
-        let own = drawn.pane.as_ref().map(|p| p.wallpaper.as_ref().map(kind));
-        let xray = state.look.xray;
-        if own.is_some_and(|own| own != xray.then(|| kind(wallpaper))) {
+        let shared = if state.look.xray {
+            let (screen, captured) = (size(monitor), wallpaper.captured.clone());
+            let glass = self.glass.as_mut();
+            let known = glass.and_then(|g| g.known(wallpaper, screen, state));
+            if known.is_none() {
+                let own = self.behind(wallpaper.progman, wallpaper.place, captured)?;
+                let glass = self.glass.as_mut();
+                glass.map(|g| g.share(own, screen, state)).transpose()?
+            } else {
+                known
+            }
+        } else {
+            None
+        };
+        if drawn
+            .pane
+            .as_ref()
+            .is_some_and(|p| !p.shows(shared.as_ref()))
+        {
             unglaze(drawn)?; // For one with the new wallpaper, or of the other sort.
-        }
-        let mut own = None;
-        if xray && drawn.pane.is_none() {
-            let captured = wallpaper.captured.clone();
-            own = Some(self.behind(wallpaper.progman, wallpaper.place, captured)?);
         }
         let (Some(glass), dresser, Some(dress)) =
             (&mut self.glass, &mut self.dresser, &drawn.dress)
@@ -1977,7 +1998,7 @@ impl Painter {
         };
         let pane = match &mut drawn.pane {
             Some(pane) => pane,
-            none => none.insert(glass.pane(&drawn.outer, own)?),
+            none => none.insert(glass.pane(&drawn.outer, shared)?),
         };
         if drawn.acting.is_some() {
             return Ok(()); // The file says where it is seen.
@@ -1990,10 +2011,8 @@ impl Painter {
             bottom: frame.bottom.min(monitor.bottom) - rect.top,
         };
         glass.fit(pane, dresser, inside(&drawn.window), seen, state)?;
-        if let Some(wallpaper) = &pane.wallpaper {
-            let (x, y) = (rect.left - monitor.left, rect.top - monitor.top);
-            wallpaper.seen_from(x + seen.left, y + seen.top)?;
-        }
+        let (x, y) = (rect.left - monitor.left, rect.top - monitor.top);
+        pane.seen_from(x, y)?;
         dress.picture.set_opacity(state.opacity())
     }
 

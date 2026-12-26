@@ -67,41 +67,59 @@ fn with_colour([r, g, b]: [f32; 3], left: f32) -> [f32; 3] {
     [r, g, b].map(|c| gray + (c - gray) * left)
 }
 
-/// What a rectangle of `behind` looks like through the glass, row by row in RGB. Beyond its edges
-/// it is taken to go on mirrored.
-fn through(behind: &Picture, (left, top, w, h): Place) -> Vec<[f32; 3]> {
+/// What a rectangle of `behind` looks like through the glass, row by row in RGB.
+fn through(behind: &Picture, at: Place) -> Vec<[f32; 3]> {
+    blurred(behind, at, at)
+}
+
+/// The same with xray: the whole wallpaper is blurred, whatever the window covers.
+fn through_xray(behind: &Picture, at: Place) -> Vec<[f32; 3]> {
+    blurred(
+        behind,
+        at,
+        (0, 0, behind.width as i32, behind.height as i32),
+    )
+}
+
+/// Only what is in `all` counts. Beyond its edges it is taken to go on mirrored.
+fn blurred(behind: &Picture, (left, top, w, h): Place, all: Place) -> Vec<[f32; 3]> {
     let sigma = BLUR * scale();
     let reach = (4.0 * sigma) as i32;
     let weight = |d: i32| (-(d * d) as f32 / (2.0 * sigma * sigma)).exp();
     let weights: Vec<f32> = (-reach..=reach).map(weight).collect();
     let sum: f32 = weights.iter().sum();
-    let mirrored = |at: i32, size: i32| {
-        let at = at.rem_euclid(2 * size);
-        at.min(2 * size - 1 - at)
+    let mirrored = |at: i32, from: i32, size: i32| {
+        let at = (at - from).rem_euclid(2 * size);
+        from + at.min(2 * size - 1 - at)
     };
-    let mut now = Vec::with_capacity((w * h) as usize);
-    for y in top..top + h {
+    let mix = |pixel: &dyn Fn(i32) -> [f32; 3]| {
+        let mut mixed = [0.0; 3];
+        for (weight, d) in weights.iter().zip(-reach..) {
+            for (to, from) in mixed.iter_mut().zip(pixel(d)) {
+                *to += from * weight / sum;
+            }
+        }
+        mixed
+    };
+    // Across first, for all rows that the ones wanted are mixed from.
+    let (first, last) = (
+        (top - reach).max(all.1),
+        (top + h + reach).min(all.1 + all.3),
+    );
+    let mut rows = Vec::with_capacity((w * (last - first)) as usize);
+    for y in first..last {
         for x in left..left + w {
-            let (r, g, b) = behind.at(x, y);
-            now.push([r as f32, g as f32, b as f32]);
+            rows.push(mix(&|d| {
+                floats(behind.at(mirrored(x + d, all.0, all.2), y))
+            }));
         }
     }
-    for across in [true, false] {
-        let from = now.clone();
-        for (i, to) in now.iter_mut().enumerate() {
-            let (x, y) = (i as i32 % w, i as i32 / w);
-            *to = [0.0; 3];
-            for (weight, d) in weights.iter().zip(-reach..) {
-                let (x, y) = if across {
-                    (mirrored(x + d, w), y)
-                } else {
-                    (x, mirrored(y + d, h))
-                };
-                let pixel = from[(y * w + x) as usize];
-                for (to, from) in to.iter_mut().zip(pixel) {
-                    *to += from * weight / sum;
-                }
-            }
+    let mut now = Vec::with_capacity((w * h) as usize);
+    for y in top..top + h {
+        for x in 0..w {
+            now.push(mix(&|d| {
+                rows[((mirrored(y + d, all.1, all.3) - first) * w + x) as usize]
+            }));
         }
     }
     for pixel in &mut now {
@@ -161,6 +179,13 @@ fn picture_of(camera: &mut Camera, program: &Program, scene: &[(&TestWindow, Pla
 
 /// Waits until a hollow window shows `behind` through its glass.
 fn expect_glass(camera: &mut Camera, behind: &Picture, at: Place) {
+    expect_through(through, camera, behind, at);
+}
+
+/// What the glass makes of what is behind a window.
+type Through = fn(&Picture, Place) -> Vec<[f32; 3]>;
+
+fn expect_through(through: Through, camera: &mut Camera, behind: &Picture, at: Place) {
     let (left, top) = (at.0.max(0), at.1.max(0));
     let right = (at.0 + at.2).min(behind.width as i32);
     let bottom = (at.1 + at.3).min(behind.height as i32);
@@ -449,8 +474,15 @@ fn glass_follows_the_order_of_windows() {
     expect_glass(&mut camera, &behind, upper);
 }
 
-fn way(xray: bool) -> &'static [&'static str] {
-    if xray { &["--xray"] } else { &[] }
+/// How to start the program, and what glass makes of a row that is like those above and below it.
+fn way(xray: bool) -> (&'static [&'static str], Through) {
+    if xray {
+        (&["--xray"], |behind, at| {
+            blurred(behind, at, (0, at.1, behind.width as i32, at.3))
+        })
+    } else {
+        (&[], through)
+    }
 }
 
 /// Where the left side of the moving window begins, so that its shadow is on the screen.
@@ -459,7 +491,8 @@ const LEFTMOST: i32 = 30;
 /// Looks at every frame while a hollow window goes over stripes: glass and border have to be in the
 /// same place, and the stripes in the glass where the stripes are.
 fn never_apart(xray: bool, place: fn(i32) -> Place) {
-    let program = Program::with_glass(way(xray));
+    let (args, through) = way(xray);
+    let program = Program::with_glass(args);
     let mut camera = Camera::on(&program);
     let (_stripes, behind, around) = stripes(&mut camera, &program, xray);
     let (go, stop) = (
@@ -561,7 +594,8 @@ fn glass_glides_with_its_window() {
 }
 
 fn never_apart_gliding(xray: bool) {
-    let program = Program::with_motion(way(xray));
+    let (args, through) = way(xray);
+    let program = Program::with_motion(args);
     let mut camera = Camera::on(&program);
     let (_stripes, behind, around) = stripes(&mut camera, &program, xray);
     let place = |x, y, w| (x, y, w, 200);
@@ -678,16 +712,18 @@ fn shows_only_the_wallpaper(way: &[&str]) {
     let behind = camera.look().unwrap().clone();
     let between = TestWindow::new(RED, (250, 150, 300, 300));
     let window = hollow(AT);
-    expect_glass(&mut camera, &behind, AT);
+    let expect = |camera: &mut Camera, behind: &Picture, at: Place| {
+        expect_through(through_xray, camera, behind, at);
+    };
+    expect(&mut camera, &behind, AT);
     let line = (AT.0, 380, AT.2, 1);
-    let glass = through(&behind, AT);
-    let glass = &glass[((line.1 - AT.1) * AT.2) as usize..][..AT.2 as usize];
+    let glass = through_xray(&behind, line);
     let mut seen = 0;
     for step in 0..60 {
         between.place((250 + 7 * step, 150, 300, 300));
         pump(Duration::from_millis(16));
         while let Some(picture) = camera.next() {
-            difference_inside(picture, AT, glass, line, CLOSE, |glass, _, _| glass).unwrap();
+            difference_inside(picture, AT, &glass, line, CLOSE, |glass, _, _| glass).unwrap();
             seen += 1;
         }
     }
@@ -695,7 +731,7 @@ fn shows_only_the_wallpaper(way: &[&str]) {
     assert!(seen > 4, "seen only {seen} times");
     for at in [(420, 260, 500, 200), (-150, 300, 400, 300)] {
         window.place(at);
-        expect_glass(&mut camera, &behind, at);
+        expect(&mut camera, &behind, at);
     }
     window.place(AT);
     // The desktop reaches over another monitor to the left.
@@ -704,19 +740,19 @@ fn shows_only_the_wallpaper(way: &[&str]) {
     for (color, (x, y, w, h)) in PATCHES {
         paint(&program.desk, color, (x + 200, y, w, h));
     }
-    expect_glass(&mut camera, &behind, AT);
+    expect(&mut camera, &behind, AT);
     // Explorer starts again.
     program.desk = Program::new_desk(GREEN);
     let mut plain = behind.clone();
     plain.pixels.fill([GREEN.2, GREEN.1, GREEN.0, 255]);
-    expect_glass(&mut camera, &plain, AT);
+    expect(&mut camera, &plain, AT);
     // And leaves a while in which there is no wallpaper.
     program.desk.show(SW_HIDE);
     program.expect_shown(false);
     program.desk = Program::new_desk(GRAY);
     program.expect_shown(true);
     plain.pixels.fill([GRAY.2, GRAY.1, GRAY.0, 255]);
-    expect_glass(&mut camera, &plain, AT);
+    expect(&mut camera, &plain, AT);
 }
 
 /// Below the border there is what is really behind the window, and sharp.
@@ -724,7 +760,7 @@ fn shows_only_the_wallpaper(way: &[&str]) {
 fn glass_ends_at_the_border() {
     let _alone = alone();
     for xray in [false, true] {
-        let program = Program::with_glass(way(xray));
+        let program = Program::with_glass(way(xray).0);
         let mut camera = Camera::on(&program);
         expect_pixel(&mut camera, (400, 350), GRAY);
         // Its right side is below the middle of the other one.
@@ -836,9 +872,9 @@ fn xray_holds_while_a_window_opens_and_closes() {
     let mut camera = Camera::on(&program);
     let (_stripes, behind, around) = stripes(&mut camera, &program, true);
     window.put_below(HWND_TOP);
-    // Far from its sides, for there the blur depends on them.
+    // Far from its sides, for they are not where they will be while it is smaller.
     let line = (400, 440, 600, 1);
-    let glass = through(&behind, (0, line.1, behind.width as i32, 1));
+    let glass = through_xray(&behind, (0, line.1, behind.width as i32, 1));
     for how in [SW_SHOWNOACTIVATE, SW_HIDE].repeat(2) {
         window.show(how);
         let film = camera.film(Duration::from_millis(500));
@@ -877,7 +913,7 @@ fn xray_holds_while_a_window_opens_and_closes() {
 fn glass_is_never_behind_the_wallpaper() {
     let _alone = alone();
     for xray in [false, true] {
-        let program = Program::with_glass(way(xray));
+        let program = Program::with_glass(way(xray).0);
         let mut camera = Camera::on(&program);
         let _between = xray.then(|| TestWindow::new(RED, (250, 150, 300, 400)));
         let _window = hollow(AT);

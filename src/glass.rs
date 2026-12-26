@@ -1,10 +1,11 @@
 //! What a program window lets through: all that lies below it on the stage, or only the wallpaper,
-//! blurred and with its colours made stronger.
+//! blurred and with its colours made stronger. The wallpaper is blurred once for all windows.
 use crate::draw::Behind;
 use crate::dress::Dresser;
 use crate::look::State;
 use crate::overlay::size;
 use crate::tree::Outer;
+use std::rc::{Rc, Weak};
 use windows::Foundation::{IPropertyValue, PropertyValue, Size};
 use windows::Graphics::DirectX::{DirectXAlphaMode, DirectXPixelFormat};
 use windows::Graphics::Effects::*;
@@ -27,18 +28,32 @@ pub struct Glass {
     effects: Vec<(Kind, CompositionEffectFactory)>,
     /// What masks are drawn with.
     drawing: Option<CompositionGraphicsDevice>,
+    shared: Vec<Weak<Shared>>,
 }
 
 /// The blur, in pixels, and the saturation that an effect is for, and whether it has a mask.
 type Kind = ([f32; 2], bool);
 
+/// The wallpaper as all windows see it that let nothing else through.
+pub struct Shared {
+    kind: Kind,
+    /// How much of the wallpaper is in it, from the upper left corner of the stage.
+    screen: (i32, i32),
+    wallpaper: Behind,
+    /// Blurs what is in it.
+    _layer: LayerVisual,
+    surface: CompositionVisualSurface,
+}
+
 /// The glass of one window.
 pub struct Pane {
-    /// A sprite whose brush sees what was drawn before it: neither the window itself nor its
-    /// shadow, as long as it is the lowest in its box. Or a layer that blurs what is in it.
-    visual: Visual,
-    /// What is in the layer: a picture of the wallpaper for this window alone.
-    pub wallpaper: Option<Behind>,
+    /// Its brush sees what was drawn before it: neither the window itself nor its shadow, as long as it is the lowest in its
+    /// box.
+    visual: SpriteVisual,
+    /// Or this one shows only the wallpaper.
+    wallpaper: Option<(Rc<Shared>, CompositionSurfaceBrush)>,
+    /// Where it is in the box.
+    at: (i32, i32),
     /// Those of its effect.
     kind: Option<Kind>,
     /// The frame, the part of it on the screen, and the state that it was made for.
@@ -51,6 +66,7 @@ impl Glass {
             compositor,
             effects: vec![],
             drawing: None,
+            shared: vec![],
         }
     }
 
@@ -59,23 +75,78 @@ impl Glass {
         self.effects.clear();
     }
 
-    pub fn pane(&self, outer: &Outer, wallpaper: Option<Behind>) -> Result<Pane> {
+    /// The wallpaper as windows like this one see it, if there is one that does so already.
+    pub fn known(
+        &mut self,
+        wallpaper: &Behind,
+        screen: (i32, i32),
+        state: State,
+    ) -> Option<Rc<Shared>> {
+        self.shared.retain(|shared| shared.strong_count() > 0);
+        let kind = kind(state);
+        let is_it =
+            |s: &Rc<Shared>| s.kind == kind && s.screen == screen && s.wallpaper.is_like(wallpaper);
+        self.shared.iter().filter_map(Weak::upgrade).find(is_it)
+    }
+
+    /// The same for the first one. `wallpaper` is for this alone.
+    pub fn share(
+        &mut self,
+        wallpaper: Behind,
+        screen: (i32, i32),
+        state: State,
+    ) -> Result<Rc<Shared>> {
+        let all = Vector2::new(screen.0 as f32, screen.1 as f32);
+        let layer = self.compositor.CreateLayerVisual()?;
+        layer.SetSize(all)?;
+        wallpaper.seen_from(0, 0)?;
+        let inside = wallpaper.visual.cast::<Visual>()?;
+        layer.Children()?.InsertAtTop(&inside)?;
+        // It gives the brush what is in it.
+        layer.SetEffect(&self.brush(kind(state))?)?;
+        let surface = self.compositor.CreateVisualSurface()?;
+        surface.SetSourceVisual(&layer)?;
+        surface.SetSourceSize(all)?;
+        let new = Rc::new(Shared {
+            kind: kind(state),
+            screen,
+            wallpaper,
+            _layer: layer,
+            surface,
+        });
+        self.shared.push(Rc::downgrade(&new));
+        Ok(new)
+    }
+
+    /// How often the wallpaper is blurred.
+    #[cfg(test)]
+    pub fn count(&self) -> usize {
+        self.shared.iter().filter(|s| s.strong_count() > 0).count()
+    }
+
+    /// `wallpaper` is what it shows if it is not to be all that is below it.
+    pub fn pane(&self, outer: &Outer, wallpaper: Option<Rc<Shared>>) -> Result<Pane> {
         let Outer::Box(outer) = outer else {
             return Err(E_NOTIMPL.into());
         };
-        let visual: Visual = if let Some(wallpaper) = &wallpaper {
-            let layer = self.compositor.CreateLayerVisual()?;
-            let inside = wallpaper.visual.cast::<Visual>()?;
-            layer.Children()?.InsertAtTop(&inside)?;
-            layer.cast()?
-        } else {
-            self.compositor.CreateSpriteVisual()?.cast()?
+        let visual = self.compositor.CreateSpriteVisual()?;
+        let wallpaper = match wallpaper {
+            Some(shared) => {
+                let surface = &shared.surface;
+                let brush = self.compositor.CreateSurfaceBrushWithSurface(surface)?;
+                brush.SetStretch(CompositionStretch::None)?;
+                brush.SetHorizontalAlignmentRatio(0.0)?;
+                brush.SetVerticalAlignmentRatio(0.0)?;
+                Some((shared, brush))
+            }
+            None => None,
         };
         visual.SetBorderMode(CompositionBorderMode::Soft)?;
         outer.Children()?.InsertAtBottom(&visual)?;
         Ok(Pane {
             visual,
             wallpaper,
+            at: (0, 0),
             kind: None,
             fitted: None,
         })
@@ -95,16 +166,23 @@ impl Glass {
             return Ok(());
         }
         self.paint(pane, state, None)?;
+        let known = (frame, seen, state);
         // Beyond the screen there is nothing to be seen, which would show in the blur. And it
         // may not be larger than the window in order to see more: DWM does not draw it again
-        // when only something beside the window changes.
+        // when only something beside the window changes. The wallpaper is blurred already.
+        let seen = if pane.wallpaper.is_some() {
+            frame
+        } else {
+            seen
+        };
         let (left, top) = (seen.left as f32, seen.top as f32);
         let (w, h) = size(&seen);
         let seen_size = Vector2::new(w.max(0) as f32, h.max(0) as f32);
         pane.visual.SetOffset(Vector3::new(left, top, 0.0))?;
         pane.visual.SetSize(seen_size)?;
-        let (w, h) = size(&frame);
+        pane.at = (seen.left, seen.top);
         // Only below the picture: the border lies on what is really behind the window.
+        let (w, h) = size(&frame);
         let edge = state.border();
         let clip = dresser.clip(w as f32, h as f32, state)?;
         clip.SetOffset(Vector2::new(
@@ -112,7 +190,7 @@ impl Glass {
             frame.top as f32 + edge - top,
         ))?;
         pane.visual.SetClip(&clip)?;
-        pane.fitted = Some((frame, seen, state));
+        pane.fitted = Some(known);
         Ok(())
     }
 
@@ -141,18 +219,17 @@ impl Glass {
         &mut self,
         pane: &mut Pane,
         mask: &CompositionDrawingSurface,
-        (at, screen): (Vector2, Vector2),
+        (at, (w, h)): ((i32, i32), (i32, i32)),
         state: State,
     ) -> Result<()> {
         self.paint(pane, state, Some(mask))?;
-        pane.visual.SetOffset(Vector3::new(at.X, at.Y, 0.0))?;
-        pane.visual.SetSize(screen)?;
+        let offset = Vector3::new(at.0 as f32, at.1 as f32, 0.0);
+        pane.visual.SetOffset(offset)?;
+        pane.visual.SetSize(Vector2::new(w as f32, h as f32))?;
         pane.visual.SetClip(None)?;
+        pane.at = at;
         pane.fitted = None;
-        if let Some(wallpaper) = &pane.wallpaper {
-            wallpaper.seen_from(0, 0)?;
-        }
-        Ok(())
+        pane.seen_from(-at.0, -at.1)
     }
 
     fn paint(
@@ -161,27 +238,37 @@ impl Glass {
         state: State,
         mask: Option<&CompositionDrawingSurface>,
     ) -> Result<()> {
-        let look = state.look;
-        // Direct2D knows no wider blur.
-        let blur = (look.blur * state.scale()).min(250.0);
-        let kind = ([blur, look.blur_saturation], mask.is_some());
+        let kind = (kind(state).0, mask.is_some());
         if pane.kind == Some(kind) {
             return Ok(());
         }
-        let brush = self.brush(kind)?;
-        if let Some(mask) = mask {
-            let mask = self.compositor.CreateSurfaceBrushWithSurface(mask)?;
-            mask.SetStretch(CompositionStretch::None)?;
-            brush.SetSourceParameter(&MASK.into(), &mask)?;
-        }
-        if pane.wallpaper.is_some() {
-            // It gives the brush what is in it.
-            pane.visual.cast::<LayerVisual>()?.SetEffect(&brush)?;
-        } else {
-            let behind = self.compositor.CreateBackdropBrush()?;
-            brush.SetSourceParameter(&BEHIND.into(), &behind)?;
-            pane.visual.cast::<SpriteVisual>()?.SetBrush(&brush)?;
-        }
+        let mask = match mask {
+            Some(surface) => {
+                let mask = self.compositor.CreateSurfaceBrushWithSurface(surface)?;
+                mask.SetStretch(CompositionStretch::None)?;
+                Some(mask)
+            }
+            None => None,
+        };
+        let brush: CompositionBrush = match (&pane.wallpaper, mask) {
+            (Some((_, wallpaper)), None) => wallpaper.cast()?,
+            (Some((_, wallpaper)), Some(mask)) => {
+                let brush = self.compositor.CreateMaskBrush()?;
+                brush.SetSource(wallpaper)?;
+                brush.SetMask(&mask)?;
+                brush.cast()?
+            }
+            (None, mask) => {
+                let brush = self.brush(kind)?;
+                let behind = self.compositor.CreateBackdropBrush()?;
+                brush.SetSourceParameter(&BEHIND.into(), &behind)?;
+                if let Some(mask) = &mask {
+                    brush.SetSourceParameter(&MASK.into(), mask)?;
+                }
+                brush.cast()?
+            }
+        };
+        pane.visual.SetBrush(&brush)?;
         pane.kind = Some(kind);
         Ok(())
     }
@@ -198,7 +285,32 @@ impl Glass {
     }
 }
 
+/// How the glass of a window blurs what lies below it.
+fn kind(state: State) -> Kind {
+    // Direct2D knows no wider blur.
+    let blur = (state.look.blur * state.scale()).min(250.0);
+    ([blur, state.look.blur_saturation], false)
+}
+
 impl Pane {
+    /// Whether it shows that, or all that is below it.
+    pub fn shows(&self, wallpaper: Option<&Rc<Shared>>) -> bool {
+        match (&self.wallpaper, wallpaper) {
+            (Some((known, _)), Some(wallpaper)) => Rc::ptr_eq(known, wallpaper),
+            (None, None) => true,
+            _ => false,
+        }
+    }
+
+    /// Puts the wallpaper in it where it belongs, for a box that is at this point of the stage.
+    pub fn seen_from(&self, x: i32, y: i32) -> Result<()> {
+        let (x, y) = ((x + self.at.0) as f32, (y + self.at.1) as f32);
+        match &self.wallpaper {
+            Some((_, brush)) => brush.SetOffset(Vector2::new(-x, -y)),
+            None => Ok(()),
+        }
+    }
+
     /// If it has a mask, it has it no longer, and is to be fitted again.
     pub fn unmask(&mut self) {
         if self.kind.is_some_and(|(_, has_mask)| has_mask) {
