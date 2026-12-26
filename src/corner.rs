@@ -1,5 +1,5 @@
 //! The outlines of windows: rectangles with a curve in each corner.
-use crate::look::{Corner, LOOK, Line, State};
+use crate::look::{Corner, Form, LOOK, Line};
 use windows_numerics::Vector2;
 
 /// How many pieces a curve is made of. The longer they are, the more uneven DWM draws its edge.
@@ -22,21 +22,20 @@ pub struct Shapes {
 
 impl Shapes {
     /// Without `paths`, pictures cannot be cut along any curve. Then a circle has to do for most.
-    pub fn new(state: State, paths: bool) -> Self {
-        let look = state.look;
+    pub fn new(form: Form, paths: bool) -> Self {
         let outer = Shape::new(std::array::from_fn(|i| {
-            let corner = match &look.corner[i] {
+            let corner = match &form.corner[i] {
                 corner if paths || *corner == LOOK.corner[i] => corner,
                 Corner::Power(f32::INFINITY) => &Corner::Power(f32::INFINITY),
                 _ => &Corner::Power(2.0),
             };
-            (look.radius[i] * state.scale(), corner)
+            (form.radius[i], corner)
         }));
         Self {
-            inner: outer.inside(state.border()),
+            inner: outer.inside(form.border),
             outer,
             part: 1.0,
-            border: state.border(),
+            border: form.border,
         }
     }
 

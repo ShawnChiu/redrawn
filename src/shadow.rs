@@ -135,6 +135,8 @@ struct Own {
     /// The shape that the window has now, and how opaque its picture is, in its bits.
     form: Form,
     cover: u32,
+    /// In its bits, too.
+    scale: u32,
     /// Says how large the shadow is, how far down and how dark. While it fades out, the window has another look already.
     look: &'static look::Look,
 }
@@ -161,6 +163,7 @@ impl Kind {
             Source::Look(Own {
                 form: state.form(),
                 cover: cover.to_bits(),
+                scale: state.scale().to_bits(),
                 look: state.with_focus(active),
             })
         });
@@ -190,7 +193,7 @@ impl Source {
     fn scale(self) -> f32 {
         match self {
             Source::Dwm(shadow) => shadow.dpi as f32 / 96.0,
-            Source::Look(own) => own.form.0.scale(),
+            Source::Look(own) => f32::from_bits(own.scale),
         }
     }
 
@@ -206,7 +209,7 @@ impl Source {
                     border: 0.0,
                 }
             }
-            Source::Look(own) => Shapes::new(own.form.0, paths),
+            Source::Look(own) => Shapes::new(own.form, paths),
         }
     }
 }

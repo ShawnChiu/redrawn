@@ -517,7 +517,11 @@ impl State {
     }
 
     pub fn form(&self) -> Form {
-        Form(*self)
+        Form {
+            radius: self.look.radius.map(|radius| radius * self.scale()),
+            corner: self.look.corner,
+            border: self.border(),
+        }
     }
 
     /// In pixels. Never less than DWM's line, whose place it takes.
@@ -548,30 +552,27 @@ impl State {
     }
 }
 
-/// What the outline of a window goes by, and that of its contents. Looks that differ in something else have the same.
-#[derive(Clone, Copy, Debug)]
-pub struct Form(pub State);
-
-impl Form {
-    fn parts(&self) -> ([f32; 4], &[Corner; 4], f32, u32, u32) {
-        let State {
-            look, dpi, line, ..
-        } = self.0;
-        (look.radius, &look.corner, look.border, dpi, line)
-    }
+/// All that the outline of a window goes by, and that of its contents. In pixels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Form {
+    pub radius: [f32; 4],
+    pub corner: [Corner; 4],
+    pub border: f32,
 }
 
-impl PartialEq for Form {
-    fn eq(&self, other: &Self) -> bool {
-        self.parts() == other.parts()
-    }
-}
-
+/// No number is ever NaN.
 impl Eq for Form {}
 
 impl Hash for Form {
     fn hash<H: Hasher>(&self, state: &mut H) {
-        (self.0.dpi, self.0.line).hash(state);
+        (self.largest() as u32, self.border as u32).hash(state);
+    }
+}
+
+impl Form {
+    /// Of its radii.
+    pub fn largest(&self) -> f32 {
+        self.radius.into_iter().fold(0.0, f32::max)
     }
 }
 
@@ -778,5 +779,16 @@ mod tests {
             ..LOOK.clone()
         };
         assert!(of(wide) != of(LOOK.clone()) && of(square) != of(LOOK.clone()));
+        // Only pixels count.
+        let double = Look {
+            radius: [26.0; 4],
+            border: 2.0,
+            ..LOOK.clone()
+        };
+        let large = State {
+            dpi: 192,
+            ..State::of(LOOK.clone())
+        };
+        assert_eq!(large.form(), of(double));
     }
 }

@@ -2,7 +2,7 @@
 //! border along the same curve, and less colour while it is not active.
 use crate::corner::{Shape, Shapes, coverage};
 use crate::fade::{Fade, Pair};
-use crate::look::{Color, Form, Look, State};
+use crate::look::{Color, Form, State};
 use crate::overlay::size;
 use crate::shadow::upload;
 use std::collections::HashMap;
@@ -107,7 +107,13 @@ impl Dresser {
         place(dress.picture.outer(), wide, wide)?;
         if self.paths.is_none() {
             let (inner_w, inner_h) = (w - 2.0 * wide, h - 2.0 * wide);
-            self.shape(&dress.picture, inner_w, inner_h, &shapes.inner, state.look)?;
+            self.shape(
+                &dress.picture,
+                inner_w,
+                inner_h,
+                &shapes.inner,
+                &state.form(),
+            )?;
         }
         let colors = |active| state.with_focus(active).border_color;
         let [top, bottom] = colors(true).map(|color| color[3] as f32 / 255.0);
@@ -141,8 +147,9 @@ impl Dresser {
 
     /// Those of a window of this size.
     fn shapes(&mut self, state: State, w: f32, h: f32) -> Shapes {
-        let (shapes, paths) = (self.shapes.entry(state.form()), self.paths.is_some());
-        let shapes = shapes.or_insert_with(|| Shapes::new(state, paths));
+        let (form, paths) = (state.form(), self.paths.is_some());
+        let shapes = self.shapes.entry(form);
+        let shapes = shapes.or_insert_with(|| Shapes::new(form, paths));
         shapes.fitting(w, h)
     }
 
@@ -356,8 +363,8 @@ impl Dresser {
 
     /// Cuts all that is in `cut` to a rectangle with such corners, for want of the InteropCompositor. DWM does so with each
     /// thing in it by itself.
-    fn shape(&self, cut: &Cut, w: f32, h: f32, shape: &Shape, look: &Look) -> Result<()> {
-        let ellipses = shape.ellipses(&look.corner);
+    fn shape(&self, cut: &Cut, w: f32, h: f32, shape: &Shape, form: &Form) -> Result<()> {
+        let ellipses = shape.ellipses(&form.corner);
         let all = D2D_RECT_F {
             right: w.max(0.0),
             bottom: h.max(0.0),
@@ -577,7 +584,7 @@ mod tests {
                         ..State::of(look.clone())
                     };
                     let [w, h] = sides.map(|side| side as f32);
-                    let shapes = Shapes::new(state, true).fitting(w, h);
+                    let shapes = Shapes::new(state.form(), true).fitting(w, h);
                     let wide = state.border();
                     let mask = Mask::new(&shapes, wide, sides);
                     let (w, h) = mask.size;

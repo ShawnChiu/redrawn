@@ -1345,9 +1345,9 @@ impl Painter {
             return unsafe { visual.SetClip2(&part) };
         };
         // The corners are cut from each of the two. Their edges would be drawn twice if these were not a little further in.
-        let (edge, (w, h)) = (state.border(), window.size);
-        let radius = state.look.radius.iter().copied().fold(0.0, f32::max) * state.scale();
-        let radius = (radius - edge).max(0.0);
+        let (form, (w, h)) = (state.form(), window.size);
+        let edge = form.border;
+        let radius = (form.largest() - edge).max(0.0);
         let radius = radius + (radius / 2.0).sqrt();
         let part = D2D_RECT_F {
             left: part.left.max(edge),
@@ -1663,9 +1663,7 @@ impl Painter {
         let is_own = drawn.old.as_ref().is_some_and(|old| old.own.is_some());
         let scale = drawn.window.state.map_or(1.0, |s| s.scale());
         let own = match drawn.window.state {
-            Some(state) if !self.interop => {
-                (state.look.radius.into_iter().fold(0.0, f32::max) * scale).ceil() as i32
-            }
+            Some(state) if !self.interop => state.form().largest().ceil() as i32,
             _ => 0,
         };
         unsafe {
@@ -1885,9 +1883,9 @@ impl Painter {
         let glass = window.look.filter(|_| drawn.pane.is_some());
         let side = window.look.map_or(0, |state| {
             let (w, h) = size(&doing.to);
-            let radius = state.look.radius.into_iter().fold(0.0, f32::max) * state.scale();
+            let form = state.form();
             w.min(h)
-                .min(2 * (radius + 2.0 * state.border()).ceil() as i32 + 2)
+                .min(2 * (form.largest() + 2.0 * form.border).ceil() as i32 + 2)
         });
         let worn = (window.look, kind, glass.is_some(), side);
         if acting.needs(&worn) {
