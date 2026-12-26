@@ -503,20 +503,6 @@ impl Behind {
     fn number(&self) -> u32 {
         self.captured.as_ref().map_or(0, |o| o.number)
     }
-
-    /// Whether it shows the same in the same place.
-    pub fn is_like(&self, other: &Self) -> bool {
-        let of = |b: &Self| (b.progman, b.place, b.number());
-        of(self) == of(other)
-    }
-
-    /// Puts it where it belongs, for a parent that is at this point of the stage.
-    pub fn seen_from(&self, x: i32, y: i32) -> Result<()> {
-        unsafe {
-            self.visual.SetOffsetX2((self.place.left - x) as f32)?;
-            self.visual.SetOffsetY2((self.place.top - y) as f32)
-        }
-    }
 }
 
 /// Unregisters itself.
@@ -743,11 +729,14 @@ impl Painter {
     ) -> Result<()> {
         // A new picture for a new size too: it is rare, and the area may have to grow.
         let new = self.behind(progman, place, captured)?;
-        new.seen_from(0, 0)?;
-        unsafe { self.tree.floor.AddVisual(&new.visual, false, None)? };
+        unsafe {
+            new.visual.SetOffsetX2(place.left as f32)?;
+            new.visual.SetOffsetY2(place.top as f32)?;
+            self.tree.floor.AddVisual(&new.visual, false, None)?;
+        }
         // Kept until the new one is there, so that nothing flashes.
         let old = self.wallpaper.replace(new);
-        let has_it = |d: &Drawn| d.pane.as_ref().is_some_and(|p| !p.shows(None));
+        let has_it = |d: &Drawn| d.pane.as_ref().is_some_and(Pane::has_wallpaper);
         if old.is_none() || self.drawn.iter().any(has_it) {
             self.forget_looks();
         }
@@ -1917,10 +1906,10 @@ impl Painter {
             acting.visual.SetOffsetX2(x as f32)?;
             acting.visual.SetOffsetY2(y as f32)?;
         }
-        if let (Some(state), Some(pane)) = (glass, &mut drawn.pane)
+        if let Some(pane) = &mut drawn.pane
             && let (Some(glass), Some(mask)) = (&mut self.glass, acting.mask())
         {
-            glass.mask(pane, mask, ((x, y), screen), state)?;
+            glass.mask(pane, mask, ((x, y), screen))?;
         }
         Ok(())
     }
@@ -2006,44 +1995,23 @@ impl Painter {
 
     /// Lets what lies behind a program window through, blurred.
     fn glaze(&mut self, drawn: &mut Drawn, monitor: &RECT) -> Result<()> {
-        let (Some(_), Some(state), Some(wallpaper)) =
-            (&drawn.dress, drawn.window.look, &self.wallpaper)
+        let (Some(_), Some(state), Some(_)) = (&drawn.dress, drawn.window.look, &self.wallpaper)
         else {
             return unglaze(drawn);
         };
-        if state.choice.look.opacity >= 1.0 {
+        let (now, later) = (state.numbers.opacity, state.choice.numbers.opacity);
+        // One that is about to let something through has it from the beginning.
+        if now >= 1.0 && later >= 1.0 {
             return unglaze(drawn);
-        }
-        let shared = if state.choice.look.xray {
-            let (screen, captured) = (size(monitor), wallpaper.captured.clone());
-            let glass = self.glass.as_mut();
-            let known = glass.and_then(|g| g.known(wallpaper, screen, state));
-            if known.is_none() {
-                let own = self.behind(wallpaper.progman, wallpaper.place, captured)?;
-                let glass = self.glass.as_mut();
-                glass.map(|g| g.share(own, screen, state)).transpose()?
-            } else {
-                known
-            }
-        } else {
-            None
-        };
-        if drawn
-            .pane
-            .as_ref()
-            .is_some_and(|p| !p.shows(shared.as_ref()))
-        {
-            unglaze(drawn)?; // For one with the new wallpaper, or of the other sort.
         }
         let (Some(glass), dresser, Some(front)) =
             (&mut self.glass, &mut self.dresser, &drawn.front)
         else {
             return Ok(()); // There is no wallpaper without them.
         };
-        let pane = match &mut drawn.pane {
-            Some(pane) => pane,
-            none => none.insert(glass.pane(&drawn.outer, shared)?),
-        };
+        let pane = drawn.pane.get_or_insert_default();
+        let floor = self.tree.floor.cast()?;
+        glass.furnish(pane, &drawn.outer, &floor, size(monitor), state)?;
         if drawn.acting.is_some() {
             return Ok(()); // The file says where it is seen.
         }
@@ -2057,7 +2025,7 @@ impl Painter {
         glass.fit(pane, dresser, inside(&drawn.window), seen, state)?;
         let (x, y) = (rect.left - monitor.left, rect.top - monitor.top);
         pane.seen_from(x, y)?;
-        front.set_opacity(state.choice.look.opacity)
+        front.set_opacity(now)
     }
 
     /// Puts our shadow under a window that is to have one and cuts its picture to the frame, or

@@ -952,6 +952,84 @@ fn what_is_new_in_a_window_is_not_late() {
     }
 }
 
+/// From one look to the other and back, frame by frame: nothing jumps, nothing is missing, and in the end all is as if it had
+/// always been so.
+#[test]
+fn glass_goes_from_one_look_to_another() {
+    let _alone = alone();
+    const TIME: f32 = 0.5;
+    for (with, without, is_hollow) in [
+        ("", "blur = 4\nblur_saturation = 1", true),
+        ("xray = true", "blur = 4\nblur_saturation = 1", true),
+        ("", "xray = true", true),
+        ("", "xray = true\nblur = 4\nopacity = 0.6", false),
+        ("opacity = 1", "opacity = 0.4", false),
+        ("opacity = 1\nxray = true", "opacity = 0.4\nblur = 4", false),
+    ] {
+        println!("from {with:?} to {without:?}");
+        let config = Config::new(&format!(
+            "[look]\nsaturation = 1\ntransition = {{ time = {TIME}, curve = 'linear' }}\n{with}\n\
+             [[rule]]\nmatch = {{ focused = false }}\n{without}"
+        ));
+        let window = match is_hollow {
+            true => hollow(AT),
+            false => bare_window(BLUE, AT, FRAMED, NO_STYLE),
+        };
+        // Both what is on the wallpaper alone and what hides that, far from the border.
+        let lines = |seen: &Picture| -> Vec<[f32; 3]> {
+            let at = |y: i32| (AT.0 + 30..AT.0 + AT.2 - 30).map(move |x| (x, y));
+            let all = [240, 400].into_iter().flat_map(at);
+            all.map(|(x, y)| floats(seen.at(x, y))).collect()
+        };
+        let apart = |a: &[[f32; 3]], b: &[[f32; 3]]| {
+            let all = a.as_flattened().iter().zip(b.as_flattened());
+            all.map(|(a, b)| (a - b).abs()).fold(0.0, f32::max)
+        };
+        let begin = |active: bool| {
+            set_look(&window, false, active);
+            let program = Program::with_glass(&["--config", config.path()]);
+            let mut camera = Camera::on(&program);
+            window.show(SW_HIDE);
+            let between = stripes(&mut camera, &program, true).0;
+            window.show(SW_SHOWNOACTIVATE);
+            window.put_below(HWND_TOP);
+            pump(Duration::from_millis(900));
+            let there = lines(camera.look().unwrap());
+            (program, camera, between, there)
+        };
+        let there = begin(true).3;
+        let (_program, mut camera, _between, here) = begin(false);
+        assert!(apart(&here, &there) > 20.0, "nothing to be seen");
+        for (active, wanted) in [(true, &there), (false, &here)].repeat(2) {
+            set_look(&window, false, active);
+            // Only these lines of each frame, for whole ones would take too much memory.
+            let (mut last, start) = (None::<(Instant, Vec<_>)>, Instant::now());
+            let (mut most, mut changes) = (0.0, 0);
+            while start.elapsed() < Duration::from_secs_f32(TIME + 0.4) {
+                while let Some(seen) = camera.next() {
+                    let now = (Instant::now(), lines(seen));
+                    if let Some(last) = &last {
+                        let (time, step) = ((now.0 - last.0).as_secs_f32(), apart(&last.1, &now.1));
+                        let allowed = 12.0 + 2.0 * 255.0 * time / TIME;
+                        if step > allowed {
+                            save(seen);
+                        }
+                        assert!(step <= allowed, "{step} within {time} s, active: {active}");
+                        changes += (step > 0.0) as u32;
+                        most = step.max(most);
+                    }
+                    last = Some(now);
+                }
+                pump(Duration::from_millis(1));
+            }
+            let off = apart(&last.unwrap().1, wanted);
+            println!("{changes} steps of {most} at most, {off} off in the end");
+            assert!(changes > 5, "only {changes} steps");
+            assert!(off <= 1.0, "{off} off in the end");
+        }
+    }
+}
+
 /// Glass and wallpaper change in the same frame.
 #[test]
 fn glass_is_never_behind_the_wallpaper() {

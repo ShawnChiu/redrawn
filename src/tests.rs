@@ -220,6 +220,37 @@ fn the_wallpaper_is_blurred_once() {
     assert_eq!(count(&app), (0, 0));
 }
 
+/// Also while they are on their way to another blur.
+#[test]
+fn the_wallpaper_is_blurred_once_for_windows_that_change_together() {
+    let _alone = alone();
+    let windows = [framed(), framed(), framed()];
+    let mut app = app_with(&windows[0]);
+    app.settings = Settings::of(
+        "
+        [look]
+        xray = true
+        transition.time = 0.3
+        [[rule]]
+        match = { focused = true }
+        blur = 4
+        blur_saturation = 1
+    ",
+    );
+    assert!(is_shown(&mut app));
+    for active in [true, false] {
+        for window in &windows {
+            activate(window, active);
+        }
+        for _ in 0..40 {
+            app.update();
+            let painter = app.painter.as_ref().unwrap();
+            assert_eq!((painter.glazed(), painter.blurred()), (3, 1));
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+}
+
 #[test]
 fn the_hotkey_can_be_taken_only_once() {
     // The first one may fail too, when a stage is running right now.

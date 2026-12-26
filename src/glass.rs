@@ -1,7 +1,6 @@
 //! What a program window lets through: all that lies below it on the stage, or only the wallpaper,
 //! blurred and with its colours made stronger. The wallpaper is blurred once for all windows. And
 //! what is in the window itself, for both are seen through the same mask.
-use crate::draw::Behind;
 use crate::dress::{Dresser, Mask};
 use crate::files::Sheet;
 use crate::look::{Form, State};
@@ -52,31 +51,40 @@ pub struct Glass {
 type Kind = [f32; 2];
 
 /// The wallpaper as all windows see it that let nothing else through.
-pub struct Shared {
+struct Shared {
     kind: Kind,
     /// How much of the wallpaper is in it, from the upper left corner of the stage.
     screen: (i32, i32),
-    wallpaper: Behind,
-    /// Blurs what is in it.
-    _layer: LayerVisual,
+    /// Still sharp. The same for each blur, for DWM may have nothing to show of another one at first.
+    sharp: CompositionVisualSurface,
     surface: CompositionVisualSurface,
 }
 
-/// The glass of one window.
+/// The glass of one window. On its way from one sort to the other it has both.
+#[derive(Default)]
 pub struct Pane {
-    /// Its brush sees what was drawn before it: neither the window itself nor its shadow, as long as it is the lowest in its
-    /// box.
+    behind: Option<Side>,
+    /// Lies over that one, and hides so much of it.
+    wallpaper: Option<Side>,
+    /// Where it is seen, if a file has drawn that.
+    drawn: Option<CompositionBrush>,
+}
+
+struct Side {
     visual: SpriteVisual,
-    /// Or this one shows only the wallpaper.
-    wallpaper: Option<(Rc<Shared>, CompositionSurfaceBrush)>,
+    shows: Shows,
     /// Where it is in the box.
     at: (i32, i32),
-    /// Those of its effect, and where it is seen.
-    kind: Option<(Kind, Option<CompositionBrush>)>,
-    /// As a file has drawn that.
-    drawn: Option<CompositionBrush>,
-    /// The frame, the part of it on the screen, and the state that it was made for.
-    fitted: Option<(RECT, RECT, State)>,
+    /// What says where it is seen, once it has a brush.
+    mask: Option<Option<CompositionBrush>>,
+    /// The frame, the part of it on the screen, and the form that it was made for.
+    fitted: Option<(RECT, RECT, Form)>,
+}
+
+enum Shows {
+    /// What was drawn before it: neither the window itself nor its shadow, as long as it is the lowest in its box.
+    Behind(Kind, Option<CompositionEffectBrush>),
+    Wallpaper(Rc<Shared>, CompositionSurfaceBrush),
 }
 
 /// What is in one window. DWM draws that only when something in it changes, and then shows it as one picture: all else that
@@ -107,82 +115,114 @@ impl Glass {
         self.corners.clear();
     }
 
-    /// The wallpaper as windows like this one see it, if there is one that does so already.
-    pub fn known(
+    /// Gives a window the sorts of glass that it is to have now. The wallpaper is in `floor`.
+    pub fn furnish(
         &mut self,
-        wallpaper: &Behind,
+        pane: &mut Pane,
+        outer: &Outer,
+        floor: &Visual,
         screen: (i32, i32),
         state: State,
-    ) -> Option<Rc<Shared>> {
-        self.shared.retain(|shared| shared.strong_count() > 0);
-        let kind = kind(state);
-        let is_it =
-            |s: &Rc<Shared>| s.kind == kind && s.screen == screen && s.wallpaper.is_like(wallpaper);
-        self.shared.iter().filter_map(Weak::upgrade).find(is_it)
+    ) -> Result<()> {
+        let Outer::Box(outer) = outer else {
+            return Err(E_NOTIMPL.into());
+        };
+        let all = outer.Children()?;
+        // Each is there a little before anything is seen of it.
+        let (now, later) = (state.numbers.xray, state.choice.numbers.xray);
+        if now < 1.0 || later < 1.0 {
+            match &mut pane.behind {
+                Some(behind) => behind.blur(kind(state))?,
+                none => {
+                    let new = self.side(Shows::Behind(kind(state), None))?;
+                    all.InsertAtBottom(&new.visual)?;
+                    *none = Some(new);
+                }
+            }
+        } else if let Some(old) = pane.behind.take() {
+            all.Remove(&old.visual)?;
+        }
+        if now > 0.0 || later > 0.0 {
+            let shared = self.share(floor, screen, kind(state))?;
+            let side = match &mut pane.wallpaper {
+                Some(known) => known,
+                none => {
+                    let brush = self.surface_brush(&shared.surface)?;
+                    let new = self.side(Shows::Wallpaper(shared.clone(), brush))?;
+                    match &pane.behind {
+                        Some(behind) => all.InsertAbove(&new.visual, &behind.visual)?,
+                        None => all.InsertAtBottom(&new.visual)?,
+                    }
+                    none.insert(new)
+                }
+            };
+            side.show(shared)?;
+            side.visual.SetOpacity(now)?;
+        } else if let Some(old) = pane.wallpaper.take() {
+            all.Remove(&old.visual)?;
+        }
+        Ok(())
     }
 
-    /// The same for the first one. `wallpaper` is for this alone.
-    pub fn share(
-        &mut self,
-        wallpaper: Behind,
-        screen: (i32, i32),
-        state: State,
-    ) -> Result<Rc<Shared>> {
-        let all = Vector2::new(screen.0 as f32, screen.1 as f32);
-        let layer = self.compositor.CreateLayerVisual()?;
-        layer.SetSize(all)?;
-        wallpaper.seen_from(0, 0)?;
-        let inside = wallpaper.visual.cast::<Visual>()?;
-        layer.Children()?.InsertAtTop(&inside)?;
-        // It gives the brush what is in it.
-        layer.SetEffect(&self.brush(false, kind(state))?)?;
-        let surface = self.compositor.CreateVisualSurface()?;
-        surface.SetSourceVisual(&layer)?;
-        surface.SetSourceSize(all)?;
+    fn side(&self, shows: Shows) -> Result<Side> {
+        let visual = self.compositor.CreateSpriteVisual()?;
+        visual.SetBorderMode(CompositionBorderMode::Soft)?;
+        Ok(Side {
+            visual,
+            shows,
+            at: (0, 0),
+            mask: None,
+            fitted: None,
+        })
+    }
+
+    /// The wallpaper with such a blur, which may be there already.
+    fn share(&mut self, floor: &Visual, screen: (i32, i32), kind: Kind) -> Result<Rc<Shared>> {
+        self.shared.retain(|shared| shared.strong_count() > 0);
+        // In steps that are too small to be seen, so that windows on their way have the same one, too.
+        let kind = [(kind[0], 2.0), (kind[1], 32.0)].map(|(v, steps)| (v * steps).round() / steps);
+        let all = self.shared.iter().filter_map(Weak::upgrade);
+        let all: Vec<_> = all.filter(|shared| shared.screen == screen).collect();
+        if let Some(known) = all.iter().find(|shared| shared.kind == kind) {
+            return Ok(known.clone());
+        }
+        let sharp = match all.first() {
+            Some(other) => other.sharp.clone(),
+            None => self.picture(floor, screen)?,
+        };
+        let brush = self.brush(false, kind)?;
+        brush.SetSourceParameter(&BEHIND.into(), &self.surface_brush(&sharp)?)?;
+        let blurred = self.compositor.CreateSpriteVisual()?;
+        blurred.SetSize(Vector2::new(screen.0 as f32, screen.1 as f32))?;
+        blurred.SetBrush(&brush)?;
         let new = Rc::new(Shared {
-            kind: kind(state),
+            kind,
             screen,
-            wallpaper,
-            _layer: layer,
-            surface,
+            sharp,
+            surface: self.picture(&blurred.cast()?, screen)?,
         });
         self.shared.push(Rc::downgrade(&new));
         Ok(new)
     }
 
-    /// How often the wallpaper is blurred.
-    #[cfg(test)]
-    pub fn count(&self) -> usize {
-        self.shared.iter().filter(|s| s.strong_count() > 0).count()
+    /// What is in a visual, from its upper left corner on.
+    fn picture(&self, of: &Visual, (w, h): (i32, i32)) -> Result<CompositionVisualSurface> {
+        let surface = self.compositor.CreateVisualSurface()?;
+        surface.SetSourceVisual(of)?;
+        surface.SetSourceSize(Vector2::new(w as f32, h as f32))?;
+        Ok(surface)
     }
 
-    /// `wallpaper` is what it shows if it is not to be all that is below it.
-    pub fn pane(&self, outer: &Outer, wallpaper: Option<Rc<Shared>>) -> Result<Pane> {
-        let Outer::Box(outer) = outer else {
-            return Err(E_NOTIMPL.into());
-        };
-        let visual = self.compositor.CreateSpriteVisual()?;
-        let wallpaper = match wallpaper {
-            Some(shared) => {
-                let surface = &shared.surface;
-                let brush = self.compositor.CreateSurfaceBrushWithSurface(surface)?;
-                brush.SetStretch(CompositionStretch::None)?;
-                brush.SetHorizontalAlignmentRatio(0.0)?;
-                brush.SetVerticalAlignmentRatio(0.0)?;
-                Some((shared, brush))
-            }
-            None => None,
-        };
-        visual.SetBorderMode(CompositionBorderMode::Soft)?;
-        outer.Children()?.InsertAtBottom(&visual)?;
-        Ok(Pane {
-            visual,
-            wallpaper,
-            at: (0, 0),
-            kind: None,
-            drawn: None,
-            fitted: None,
-        })
+    /// Shows it in its own size, from the upper left corner on.
+    fn surface_brush<T>(&self, surface: &T) -> Result<CompositionSurfaceBrush>
+    where
+        for<'a> &'a T: Param<ICompositionSurface>,
+    {
+        let brush = self.compositor.CreateSurfaceBrushWithSurface(surface)?;
+        brush.SetStretch(CompositionStretch::None)?;
+        brush.SetHorizontalAlignmentRatio(0.0)?;
+        brush.SetVerticalAlignmentRatio(0.0)?;
+        Ok(brush)
     }
 
     /// Takes `contents` out of the tree. They are seen above `below`, which is in `outer`.
@@ -199,13 +239,9 @@ impl Glass {
         holds.Children()?.InsertAtTop(&contents.cast::<Visual>()?)?;
         let surface = self.compositor.CreateVisualSurface()?;
         surface.SetSourceVisual(&holds)?;
-        // Always read evenly, for so is the mask then.
-        let picture = self.compositor.CreateSurfaceBrushWithSurface(&surface)?;
-        picture.SetStretch(CompositionStretch::None)?;
-        picture.SetHorizontalAlignmentRatio(0.0)?;
-        picture.SetVerticalAlignmentRatio(0.0)?;
         let brush = self.compositor.CreateMaskBrush()?;
-        brush.SetSource(&picture)?;
+        // Always read evenly, for so is the mask then.
+        brush.SetSource(&self.surface_brush(&surface)?)?;
         let visual = self.compositor.CreateSpriteVisual()?;
         visual.SetBrush(&brush)?;
         outer.Children()?.InsertAbove(&visual, below)?;
@@ -246,6 +282,12 @@ impl Glass {
         Ok(())
     }
 
+    /// How often the wallpaper is blurred.
+    #[cfg(test)]
+    pub fn count(&self) -> usize {
+        self.shared.iter().filter(|s| s.strong_count() > 0).count()
+    }
+
     /// `frame` is where the window's frame is and `seen` the part of it on the screen, both in the
     /// coordinates of the box.
     pub fn fit(
@@ -256,32 +298,43 @@ impl Glass {
         seen: RECT,
         state: State,
     ) -> Result<()> {
-        if pane.fitted == Some((frame, seen, state)) {
-            return Ok(());
-        }
-        let known = (frame, seen, state);
         // Beyond the screen there is nothing to be seen, which would show in the blur. And it
         // may not be larger than the window in order to see more: DWM does not draw it again
         // when only something beside the window changes. The wallpaper is blurred already.
-        let seen = if pane.wallpaper.is_some() {
-            frame
-        } else {
-            seen
-        };
+        for (side, seen) in [(&mut pane.behind, seen), (&mut pane.wallpaper, frame)] {
+            if let Some(side) = side {
+                self.fit_side(side, dresser, frame, seen, state)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn fit_side(
+        &mut self,
+        side: &mut Side,
+        dresser: &mut Dresser,
+        frame: RECT,
+        seen: RECT,
+        state: State,
+    ) -> Result<()> {
+        let wanted = Some((frame, seen, state.form()));
+        if side.fitted == wanted {
+            return Ok(());
+        }
         let (left, top) = (seen.left as f32, seen.top as f32);
         let (w, h) = size(&seen);
         let seen_size = Vector2::new(w.max(0) as f32, h.max(0) as f32);
-        pane.visual.SetOffset(Vector3::new(left, top, 0.0))?;
-        pane.visual.SetSize(seen_size)?;
-        pane.at = (seen.left, seen.top);
+        side.visual.SetOffset(Vector3::new(left, top, 0.0))?;
+        side.visual.SetSize(seen_size)?;
+        side.at = (seen.left, seen.top);
         // Only below the picture: the border lies on what is really behind the window.
         if seen == frame {
             let corners = self.corners(dresser, state, (w, h))?;
-            self.paint(pane, state, Some(corners))?;
-            pane.visual.SetClip(None)?;
+            self.paint(side, Some(corners))?;
+            side.visual.SetClip(None)?;
         } else {
             // This costs DWM much more: another picture as large as the window.
-            self.paint(pane, state, None)?;
+            self.paint(side, None)?;
             let (w, h) = size(&frame);
             let edge = state.border();
             let clip = dresser.clip(w as f32, h as f32, state)?;
@@ -289,9 +342,9 @@ impl Glass {
                 frame.left as f32 + edge - left,
                 frame.top as f32 + edge - top,
             ))?;
-            pane.visual.SetClip(&clip)?;
+            side.visual.SetClip(&clip)?;
         }
-        pane.fitted = Some(known);
+        side.fitted = wanted;
         Ok(())
     }
 
@@ -366,56 +419,46 @@ impl Glass {
         pane: &mut Pane,
         mask: &CompositionDrawingSurface,
         (at, (w, h)): ((i32, i32), (i32, i32)),
-        state: State,
     ) -> Result<()> {
         let drawn = match &pane.drawn {
             Some(drawn) => drawn.clone(),
-            None => {
-                let new = self.compositor.CreateSurfaceBrushWithSurface(mask)?;
-                new.SetStretch(CompositionStretch::None)?;
-                pane.drawn.insert(new.cast()?).clone()
-            }
+            None => pane.drawn.insert(self.surface_brush(mask)?.cast()?).clone(),
         };
-        self.paint(pane, state, Some(drawn))?;
-        let offset = Vector3::new(at.0 as f32, at.1 as f32, 0.0);
-        pane.visual.SetOffset(offset)?;
-        pane.visual.SetSize(Vector2::new(w as f32, h as f32))?;
-        pane.visual.SetClip(None)?;
-        pane.at = at;
-        pane.fitted = None;
+        for side in pane.sides_mut() {
+            self.paint(side, Some(drawn.clone()))?;
+            let offset = Vector3::new(at.0 as f32, at.1 as f32, 0.0);
+            side.visual.SetOffset(offset)?;
+            side.visual.SetSize(Vector2::new(w as f32, h as f32))?;
+            side.visual.SetClip(None)?;
+            (side.at, side.fitted) = (at, None);
+        }
         pane.seen_from(-at.0, -at.1)
     }
 
-    fn paint(
-        &mut self,
-        pane: &mut Pane,
-        state: State,
-        mask: Option<CompositionBrush>,
-    ) -> Result<()> {
-        let kind = (kind(state), mask);
-        if pane.kind.as_ref() == Some(&kind) {
+    fn paint(&mut self, side: &mut Side, mask: Option<CompositionBrush>) -> Result<()> {
+        if side.mask.as_ref() == Some(&mask) {
             return Ok(());
         }
-        let brush: CompositionBrush = match (&pane.wallpaper, &kind.1) {
-            (Some((_, wallpaper)), None) => wallpaper.cast()?,
-            (Some((_, wallpaper)), Some(mask)) => {
+        let brush: CompositionBrush = match (&mut side.shows, &mask) {
+            (Shows::Wallpaper(_, wallpaper), None) => wallpaper.cast()?,
+            (Shows::Wallpaper(_, wallpaper), Some(mask)) => {
                 let brush = self.compositor.CreateMaskBrush()?;
-                brush.SetSource(wallpaper)?;
+                brush.SetSource(&*wallpaper)?;
                 brush.SetMask(mask)?;
                 brush.cast()?
             }
-            (None, mask) => {
-                let brush = self.brush(mask.is_some(), kind.0)?;
+            (Shows::Behind(kind, last), mask) => {
+                let brush = self.brush(mask.is_some(), *kind)?;
                 let behind = self.compositor.CreateBackdropBrush()?;
                 brush.SetSourceParameter(&BEHIND.into(), &behind)?;
                 if let Some(mask) = mask {
                     brush.SetSourceParameter(&MASK.into(), mask)?;
                 }
-                brush.cast()?
+                last.insert(brush).cast()?
             }
         };
-        pane.visual.SetBrush(&brush)?;
-        pane.kind = Some(kind);
+        side.visual.SetBrush(&brush)?;
+        side.mask = Some(mask);
         Ok(())
     }
 
@@ -438,8 +481,8 @@ impl Glass {
 /// How the glass of a window blurs what lies below it.
 fn kind(state: State) -> Kind {
     // Direct2D knows no wider blur.
-    let blur = (state.choice.look.blur * state.scale()).min(250.0);
-    [blur, state.choice.look.blur_saturation]
+    let blur = (state.numbers.blur * state.scale()).min(250.0);
+    [blur, state.numbers.blur_saturation]
 }
 
 fn set(brush: &CompositionEffectBrush, [blur, saturation]: Kind) -> Result<()> {
@@ -449,35 +492,67 @@ fn set(brush: &CompositionEffectBrush, [blur, saturation]: Kind) -> Result<()> {
 }
 
 impl Pane {
-    /// Whether it shows that, or all that is below it.
-    pub fn shows(&self, wallpaper: Option<&Rc<Shared>>) -> bool {
-        match (&self.wallpaper, wallpaper) {
-            (Some((known, _)), Some(wallpaper)) => Rc::ptr_eq(known, wallpaper),
-            (None, None) => true,
-            _ => false,
-        }
+    fn sides(&self) -> impl Iterator<Item = &Side> {
+        self.behind.iter().chain(&self.wallpaper)
+    }
+
+    fn sides_mut(&mut self) -> impl Iterator<Item = &mut Side> {
+        self.behind.iter_mut().chain(&mut self.wallpaper)
+    }
+
+    pub fn has_wallpaper(&self) -> bool {
+        self.wallpaper.is_some()
     }
 
     /// Puts the wallpaper in it where it belongs, for a box that is at this point of the stage.
     pub fn seen_from(&self, x: i32, y: i32) -> Result<()> {
-        let (x, y) = ((x + self.at.0) as f32, (y + self.at.1) as f32);
-        match &self.wallpaper {
-            Some((_, brush)) => brush.SetOffset(Vector2::new(-x, -y)),
-            None => Ok(()),
+        for side in self.sides() {
+            if let Shows::Wallpaper(_, brush) = &side.shows {
+                let (x, y) = ((x + side.at.0) as f32, (y + side.at.1) as f32);
+                brush.SetOffset(Vector2::new(-x, -y))?;
+            }
         }
+        Ok(())
     }
 
     /// If a file has said where it is seen, that no longer counts, and it is to be fitted again.
     pub fn unmask(&mut self) {
         if self.drawn.take().is_some() {
-            (self.kind, self.fitted) = (None, None);
+            for side in self.sides_mut() {
+                (side.mask, side.fitted) = (None, None);
+            }
         }
     }
 
     pub fn remove(self, outer: &Outer) -> Result<()> {
-        match outer {
-            Outer::Box(outer) => outer.Children()?.Remove(&self.visual),
-            Outer::Plain(_) => Ok(()),
+        if let Outer::Box(outer) = outer {
+            for side in self.sides() {
+                outer.Children()?.Remove(&side.visual)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Side {
+    fn blur(&mut self, new: Kind) -> Result<()> {
+        match &mut self.shows {
+            Shows::Behind(kind, brush) if *kind != new => {
+                *kind = new;
+                brush.as_ref().map_or(Ok(()), |brush| set(brush, new))
+            }
+            _ => Ok(()),
+        }
+    }
+
+    fn show(&mut self, new: Rc<Shared>) -> Result<()> {
+        match &mut self.shows {
+            Shows::Wallpaper(shared, brush) if !Rc::ptr_eq(shared, &new) => {
+                brush.SetSurface(&new.surface)?;
+                *shared = new;
+                Ok(())
+            }
+            _ => Ok(()),
         }
     }
 }
