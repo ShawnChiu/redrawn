@@ -385,8 +385,11 @@ impl Dresser {
         &self,
         visual: &IDCompositionVisual,
         part: D2D_RECT_F,
-        [a, b, c, d]: [(f32, f32); 4],
+        corners: [(f32, f32); 4],
     ) -> Result<()> {
+        // DWM makes each a polygon of a few sides, whose ends are on the ellipse. With this much less, it cuts off no more
+        // than that would, whatever the size.
+        let [a, b, c, d] = corners.map(|(x, y)| ((x - 0.5).max(0.0), (y - 0.5).max(0.0)));
         unsafe {
             let clip = self.dcomp.CreateRectangleClip()?;
             clip.SetLeft2(part.left)?;
