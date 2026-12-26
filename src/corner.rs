@@ -363,7 +363,7 @@ mod tests {
     /// All corners are drawn as the upper left one.
     #[test]
     fn the_other_corners_are_mirror_images() {
-        let line = Corner::Drawn(vec![[0.0, 1.0], [0.2, 0.3], [0.5, 0.0]]);
+        let line = Corner::Drawn(&[[0.0, 1.0], [0.2, 0.3], [0.5, 0.0]]);
         let shape = Shape::new([(10.0, &line); 4]);
         let wanted = [
             [(0.0, 10.0), (2.0, 3.0), (5.0, 0.0)],

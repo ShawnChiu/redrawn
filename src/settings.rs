@@ -555,7 +555,7 @@ fn corner(value: &Value) -> Result<Corner, String> {
         Some("scoop") => Some(0.5),
         Some("notch") => Some(0.0),
         Some(path) if path.trim_start().starts_with(['M', 'm']) => {
-            return Ok(Corner::Drawn(path::corner(path)?));
+            return Ok(Corner::Drawn(path::corner(path)?.leak()));
         }
         _ => number(value, 0.0, 20.0).ok(),
     };
@@ -795,7 +795,7 @@ mod tests {
         let wanted = Look {
             plain: true,
             radius: [20.0; 4],
-            corner: [const { Corner::Power(2.0) }; 4],
+            corner: [Corner::Power(2.0); 4],
             border: 2.5,
             border_color: [[1, 2, 3, 255], [4, 5, 6, 7]],
             shadow: false,
@@ -943,14 +943,8 @@ mod tests {
         assert_eq!(look.radius, [1.0, 2.5, 0.0, 4.0]);
         let look = for_all("[look]\ncorner = ['M0,2 L1,1 2,0', 1, 1, ' m 0 4 h 4 v -4']");
         let [line, _, _, notch] = look.corner;
-        assert_eq!(
-            line,
-            Corner::Drawn(vec![[0.0, 1.0], [0.5, 0.5], [1.0, 0.0]])
-        );
-        assert_eq!(
-            notch,
-            Corner::Drawn(vec![[0.0, 1.0], [1.0, 1.0], [1.0, 0.0]])
-        );
+        assert_eq!(line, Corner::Drawn(&[[0.0, 1.0], [0.5, 0.5], [1.0, 0.0]]));
+        assert_eq!(notch, Corner::Drawn(&[[0.0, 1.0], [1.0, 1.0], [1.0, 0.0]]));
     }
 
     #[test]

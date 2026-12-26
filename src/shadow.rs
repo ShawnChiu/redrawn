@@ -771,14 +771,9 @@ mod tests {
     #[test]
     fn a_picture_is_as_the_plain_way_draws_it() {
         let [round, square, notched] = [2.0, f32::INFINITY, 0.0].map(Corner::Power);
-        let drawn = Corner::Drawn(vec![[0.0, 1.0], [0.6, 0.7], [0.3, 0.2], [1.0, 0.0]]);
-        let all = |corner: &Corner| std::array::from_fn(|_| corner.clone());
-        let mixed = [
-            round.clone(),
-            square.clone(),
-            notched.clone(),
-            drawn.clone(),
-        ];
+        let drawn = Corner::Drawn(&[[0.0, 1.0], [0.6, 0.7], [0.3, 0.2], [1.0, 0.0]]);
+        let all = |corner: &Corner| [*corner; 4];
+        let mixed = [round, square, notched, drawn];
         // Corners, their radius, and of the shadow the size, how far to the right and down, and what covers its hole.
         let cases = [
             (all(&round), [13.0; 4], 11.3, 0.0, 4.0, 1.0),
@@ -788,7 +783,7 @@ mod tests {
             (all(&notched), [13.0; 4], 5.0, 0.0, 4.0, 1.0),
             (all(&drawn), [20.0; 4], 4.0, 0.0, 4.0, 0.8),
             (all(&drawn), [2.0; 4], 20.0, -5.0, 0.0, 1.0),
-            (mixed.clone(), [16.0; 4], 6.0, 0.0, 4.0, 1.0),
+            (mixed, [16.0; 4], 6.0, 0.0, 4.0, 1.0),
             (mixed, [30.0, 0.0, 7.0, 18.0], 1.0, 3.0, 2.0, 0.9),
             (all(&round), [24.0, 24.0, 6.0, 6.0], 10.0, 0.0, 4.0, 1.0),
             (all(&round), [24.0, 6.0, 6.0, 24.0], 10.0, 0.0, 4.0, 1.0),

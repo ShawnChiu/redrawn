@@ -5,14 +5,14 @@ use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 
 /// What a corner is cut along.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Corner {
     /// The n of a superellipse |x|^n + |y|^n = 1. 2 is a circle, and more is squarer up to a right angle, which is
     /// infinite; 1 is a straight cut, and less goes inwards.
     Power(f32),
     /// Points of any other curve in the upper left corner, from the upright side of the window to the level one and in
-    /// parts of the radius.
-    Drawn(Vec<[f32; 2]>),
+    /// parts of the radius. They are kept for good, as looks are.
+    Drawn(&'static [[f32; 2]]),
 }
 
 /// How it is shown that a window changes in one way.
@@ -235,7 +235,7 @@ pub const THERE: Far = Far {
 pub static LOOK: Look = Look {
     plain: false,
     radius: [13.0; 4],
-    corner: [const { Corner::Power(2.618) }; 4],
+    corner: [Corner::Power(2.618); 4],
     border: 1.0,
     border_color: [[255, 255, 255, 0x25], [255, 255, 255, 0x0e]],
     shadow: true,
