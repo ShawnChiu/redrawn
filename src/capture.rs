@@ -25,6 +25,9 @@ const SOME: usize = 8;
 const FRAME: usize = 4;
 /// By how much a window has to grow for something to be in what is new of it. A scroll bar is this wide.
 const MORE: i32 = 32;
+/// So far beyond their end there may be something of the old contents, too: the buffers of some programs are as large as
+/// their window with the part of its frame that nobody sees.
+const BEYOND: i32 = 16;
 
 /// The time between two pictures if none is to be missing.
 pub const EVERY_FRAME: Duration = Duration::from_millis(1);
@@ -115,8 +118,11 @@ impl Seen {
         let mut grown = grown.into_iter().filter(|(new, old, _)| new - old > MORE);
         // Old contents with nothing beside them end with an edge there, unless that nothing looks like the rest.
         let goes_on = |(_, old, last): (i32, i32, i32)| last < old - 2 * FRAME as i32;
-        let has_more = grown.clone().any(|(_, old, last)| last > old + 1) || grown.all(goes_on);
-        !self.early && is_full && has_more && (!was_solid || (0..4).all(is_as_far))
+        let is_beyond =
+            |(new, old, last): (i32, i32, i32)| last > old + BEYOND.min((new - old) / 4);
+        let has_more = grown.clone().any(is_beyond) || grown.all(goes_on);
+        let is_whole = !was_solid || (0..4).all(is_as_far);
+        !self.early && is_full && has_more && is_whole
     }
 }
 
@@ -514,6 +520,9 @@ mod tests {
             ((1200, 800), (10, 500), true),
             ((1200, 800), (700, 400), true),
             ((630, 400), (600, 380), true),
+            ((640, 400), (611, 380), true),
+            // The old one, which goes on for a few pixels.
+            ((1200, 800), (611, 411), false),
             // Nothing in the new part, but nor does the old one end anywhere.
             ((1200, 800), (300, 200), true),
             ((1200, 800), (300, 400), false),

@@ -1486,6 +1486,59 @@ fn an_empty_window_is_not_seen_while_its_size_changes_in_one_frame() {
     }
 }
 
+/// A window that gets another size as a browser does: at first there still are the old contents, with a few pixels more
+/// beside them, then there is nothing, and only then it is painted.
+fn painted_late(
+    camera: &mut Camera,
+    window: &TestWindow,
+    (from, to): (Place, Place),
+    paint: impl Fn(),
+) -> Vec<(f32, Picture)> {
+    draw_lines(window, RED);
+    pump(LOOKED_AT);
+    camera.look();
+    let (empty, mut step) = (GREEN, 0);
+    camera.film_while(ON_THE_WAY * 2, |now| {
+        if now.as_millis() < step * 30 {
+            return;
+        }
+        match step {
+            0 => {
+                stop_painting(window);
+                window.place(to);
+                window.paint(empty, (from.2, 0, to.2 - from.2, to.3));
+                window.paint(dark(RED), (from.2, 0, 6 * scale() as i32, to.3));
+            }
+            1 => window.paint(empty, (0, 0, to.2, to.3)),
+            2 => paint(),
+            _ => {}
+        }
+        step += 1;
+    })
+}
+
+#[test]
+fn what_is_new_in_a_window_does_not_go_again_in_one_frame() {
+    let _alone = alone();
+    for way in ALL {
+        let program = Program::with_motion(way);
+        let mut camera = Camera::on(&program);
+        let (small, large) = ((300, 200, 700, 600), (300, 200, 1100, 600));
+        let window = settled(&mut camera, small);
+        let film = painted_late(&mut camera, &window, (small, large), || {
+            draw_lines(&window, BLUE);
+            let _ = unsafe { UpdateWindow(window.hwnd) };
+        });
+        // Between two lines, where there was nothing of it before.
+        let film: Vec<_> = film.iter().map(|(_, seen)| seen.at(1030, 510)).collect();
+        println!("{way:?}: {film:?}");
+        assert!(film.iter().all(|c| c.1 < 100), "it is seen empty");
+        let is_new = |c: &Rgb| c.2 > 150;
+        let begin = film.iter().position(is_new).expect("it does not come");
+        assert!(film[begin..].iter().all(is_new), "it goes again");
+    }
+}
+
 /// How long all of the old contents are seen, and any of them, of a window that turns blue and gets another size every
 /// so many milliseconds.
 fn old_ones(camera: &mut Camera, window: &TestWindow, every: u128) -> (f32, f32) {
