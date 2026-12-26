@@ -95,18 +95,17 @@ pub struct Look {
     pub corner: [Corner; 4],
     /// How wide the border is. Rounded to whole pixels, and at least one, but for 0: then nothing is drawn in its place.
     pub border: f32,
-    /// The border's colour for dark and for light windows.
-    pub dark: Border,
-    pub light: Border,
-    /// Of a blurred copy of the active window's shape in black, lying below all but the picture: the standard deviation
-    /// of its blur, how far down it is, and how dark. Those of other windows are about half as large and half as far down.
+    /// Its colours at the top and at the bottom, with an even change in between.
+    pub border_color: [Color; 2],
+    /// Of a blurred copy of the window's shape in black, lying below all but the picture: the standard deviation of its
+    /// blur, how far down it is, and how dark.
     pub shadow: bool,
     pub shadow_size: f32,
     pub shadow_y: f32,
     pub shadow_opacity: f32,
-    /// How much colour the picture of a window that is not active keeps, from 0 to 1.
-    pub inactive_saturation: f32,
-    /// How it loses the rest, and gets it back.
+    /// How much colour the picture of the window keeps, from 0 to 1.
+    pub saturation: f32,
+    /// How that changes with the focus, and the border and the shadow with it.
     pub focus: Change,
     pub open: Change,
     pub opening: Far,
@@ -120,10 +119,8 @@ pub struct Look {
     pub stretch: bool,
     /// Whether the old ones are seen until there are new ones.
     pub snapshot: bool,
-    /// How opaque DWM's picture of a dark and of a light window is drawn, so that what lies behind
-    /// it shows through.
-    pub dark_opacity: f32,
-    pub light_opacity: f32,
+    /// How opaque DWM's picture of the window is drawn, so that what lies behind it shows through.
+    pub opacity: f32,
     /// Whether only the wallpaper shows through, as if there were no windows in between.
     pub xray: bool,
     /// The standard deviation of the blur of what lies behind.
@@ -211,13 +208,6 @@ impl Look {
 /// Red, green, blue and opacity.
 pub type Color = [u8; 4];
 
-/// The colours at the top and at the bottom, with an even change in between.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Border {
-    pub active: [Color; 2],
-    pub inactive: [Color; 2],
-}
-
 const CHANGE: Change = Change {
     style: Style::BuiltIn,
     time: 0.25,
@@ -241,24 +231,18 @@ pub const THERE: Far = Far {
     ..FADE
 };
 
+/// Of a dark window that has the focus.
 pub static LOOK: Look = Look {
     plain: false,
     radius: [13.0; 4],
     corner: [const { Corner::Power(2.618) }; 4],
     border: 1.0,
-    dark: Border {
-        active: [[255, 255, 255, 0x25], [255, 255, 255, 0x0e]],
-        inactive: [[255, 255, 255, 0x17], [255, 255, 255, 0x05]],
-    },
-    light: Border {
-        active: [[0, 0, 0, 0x33], [0, 0, 0, 0x1a]],
-        inactive: [[0, 0, 0, 0x14], [0, 0, 0, 0x08]],
-    },
+    border_color: [[255, 255, 255, 0x25], [255, 255, 255, 0x0e]],
     shadow: true,
     shadow_size: 11.3,
     shadow_y: 3.3,
     shadow_opacity: 0.62,
-    inactive_saturation: 0.5,
+    saturation: 1.0,
     focus: CHANGE,
     open: CHANGE,
     opening: ZOOM,
@@ -268,13 +252,31 @@ pub static LOOK: Look = Look {
     resize: CHANGE,
     stretch: false,
     snapshot: true,
-    dark_opacity: 0.92,
-    light_opacity: 0.95,
+    opacity: 0.92,
     xray: false,
     blur: 20.0,
     blur_saturation: 1.8,
     shader: None,
 };
+
+/// In what the others differ from it, as in a file of settings.
+pub const RULES: &str = r##"
+[[rule]]
+match = { focused = false }
+saturation = 0.5
+border_color = ["#ffffff17", "#ffffff05"]
+shadow_size = 5.7
+shadow_y = 1.7
+
+[[rule]]
+match = { dark = false }
+opacity = 0.95
+border_color = ["#00000033", "#0000001a"]
+
+[[rule]]
+match = { dark = false, focused = false }
+border_color = ["#00000014", "#00000008"]
+"##;
 
 /// What a program window is like right now, as far as its look depends on it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -295,31 +297,12 @@ impl State {
         self.dpi as f32 / 96.0
     }
 
-    pub fn opacity(&self) -> f32 {
-        if self.dark {
-            self.look.dark_opacity
-        } else {
-            self.look.light_opacity
-        }
-    }
-
     /// Its look with the focus, or without it.
     pub fn with_focus(&self, active: bool) -> &'static Look {
         if active == self.active {
             self.look
         } else {
             self.other
-        }
-    }
-
-    /// Those that its border has with the focus, or without it, at the top and at the bottom.
-    pub fn colors(&self, active: bool) -> [Color; 2] {
-        let look = self.with_focus(active);
-        let border = if self.dark { &look.dark } else { &look.light };
-        if active {
-            border.active
-        } else {
-            border.inactive
         }
     }
 
@@ -333,7 +316,7 @@ impl State {
     }
 }
 
-/// What the outline of a window goes by, and that of its contents. Looks that differ only in something else have the same.
+/// What the outline of a window goes by, and that of its contents. Looks that differ in something else have the same.
 #[derive(Clone, Copy, Debug)]
 pub struct Form(pub State);
 

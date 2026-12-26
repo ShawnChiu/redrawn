@@ -244,11 +244,7 @@ impl Going {
 }
 
 fn colour(state: State, keeps: bool) -> f32 {
-    if state.active || keeps {
-        1.0
-    } else {
-        state.look.inactive_saturation
-    }
+    state.with_focus(state.active || keeps).saturation
 }
 
 fn now() -> Result<i64> {
@@ -272,9 +268,18 @@ mod tests {
     use windows::core::IUnknown;
 
     fn state(active: bool) -> State {
+        let grey = Look {
+            saturation: 0.5,
+            ..LOOK.clone()
+        };
+        let mut looks = [Box::leak(grey.into()), &LOOK];
+        if active {
+            looks.reverse();
+        }
+        let [look, other] = looks;
         State {
-            look: &LOOK,
-            other: &LOOK,
+            look,
+            other,
             dark: false,
             active,
             dpi: 96,

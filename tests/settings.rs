@@ -153,7 +153,7 @@ fn corners_go_by_the_file() {
                 border: 12.0,
                 radius: 8.0,
                 corner: 0.0,
-                shadow: (2.4, 0.0, 0.62),
+                shadow: Some((2.4, 0.0, 0.62)),
                 ..BUILT_IN
             },
         ),
@@ -195,7 +195,7 @@ fn border_and_shadow_go_by_the_file() {
             },
         ),
         (
-            "border = 3\nborder_active = [\"#ff0000\", \"#0000ff80\"]\nborder_inactive = [\"#ff0000\", \"#0000ff80\"]",
+            "border = 3\nborder_color = [\"#ff0000\", \"#0000ff80\"]",
             Numbers {
                 border: 3.0,
                 colors: Some([((255, 0, 0), 255), ((0, 0, 255), 128)]),
@@ -205,26 +205,26 @@ fn border_and_shadow_go_by_the_file() {
         (
             "shadow = false",
             Numbers {
-                shadow: (1.0, 0.0, 0.0),
+                shadow: Some((1.0, 0.0, 0.0)),
                 ..BUILT_IN
             },
         ),
         (
             "shadow_size = 14\nshadow_y = 6\nshadow_opacity = 0.9",
             Numbers {
-                shadow: (14.0, 6.0, 0.9),
+                shadow: Some((14.0, 6.0, 0.9)),
                 ..BUILT_IN
             },
         ),
         (
-            "inactive_saturation = 1",
+            "saturation = 1",
             Numbers {
                 inactive_colour: 1.0,
                 ..BUILT_IN
             },
         ),
         (
-            "inactive_saturation = 0",
+            "[[rule]]\nmatch.focused = false\nsaturation = 0",
             Numbers {
                 inactive_colour: 0.0,
                 ..BUILT_IN
@@ -315,6 +315,68 @@ fn a_program_can_have_a_look_of_its_own() {
                 expect_look(&mut camera, &ideal, AT, WAYS[0].1);
             }
             None => camera.expect(&[(&window, AT)]),
+        }
+    }
+}
+
+/// Colours and shadow change slowly, and everything else at once. Then nothing may be left of the other shape: the corner
+/// of the window is full or empty, and never in between.
+#[test]
+fn a_rule_can_go_by_the_focus() {
+    let _alone = alone();
+    let window = bare_window(RED, AT, FRAMED, NO_STYLE);
+    let config = Config::new(
+        "[look]
+        radius = 0
+        border = 4
+        border_color = '#0000ff'
+        focus = { time = 0.4, curve = 'linear' }
+        [[rule]]
+        match = 'focused && !dark'
+        radius = 30
+        border = 2
+        border_color = '#00ff00'",
+    );
+    let without = Numbers {
+        radius: 0.0,
+        border: 4.0,
+        colors: Some([(BLUE_OUT, 255); 2]),
+        ..BUILT_IN
+    };
+    let with = Numbers {
+        radius: 30.0,
+        border: 2.0,
+        colors: Some([((0, 255, 0), 255); 2]),
+        ..BUILT_IN
+    };
+    for (way, soft) in WAYS {
+        println!("with {way:?}");
+        set_look(&window, false, true);
+        let program = Program::with_looks(&[way, &["--config", config.path()]].concat());
+        let mut camera = Camera::on(&program);
+        program.expect_shown(true);
+        // The edges of the other way are too soft for such corners.
+        let is_exact = way.is_empty();
+        if is_exact {
+            let ideal = Ideal::with(&with, RED, SIZE, (false, true));
+            expect_look(&mut camera, &ideal, AT, soft);
+        }
+        for (on, look) in [(false, &without), (true, &with)] {
+            pump(Duration::from_millis(500));
+            camera.look();
+            set_look(&window, false, on);
+            let film = camera.film(Duration::from_millis(1200));
+            let at = |p: &Picture| p.pixels[(AT.1 as usize + 1) * p.width + AT.0 as usize + 1][3];
+            let corner: Vec<u8> = film.iter().map(|(_, p)| at(p)).collect();
+            println!("focused {on}: {corner:?}");
+            let is_full: Vec<bool> = corner.iter().map(|a| *a >= 253).collect();
+            assert!(corner.iter().all(|a| *a >= 253 || *a < 200));
+            assert!(is_full.windows(2).all(|v| v[0] == v[1] || v[1] != on));
+            assert_eq!(is_full.last(), Some(&!on));
+            if is_exact {
+                let ideal = Ideal::with(look, RED, SIZE, (false, on));
+                expect_look(&mut camera, &ideal, AT, soft);
+            }
         }
     }
 }
@@ -569,7 +631,7 @@ fn a_saved_file_changes_windows_in_one_step() {
             },
         ),
         (
-            "radius = 30\ncorner = 'squircle'\nborder = 4\nborder_active = ['#0000ff', '#0000ff']",
+            "radius = 30\ncorner = 'squircle'\nborder = 4\nborder_color = '#0000ff'",
             Numbers {
                 radius: 30.0,
                 corner: 4.0,
@@ -582,14 +644,14 @@ fn a_saved_file_changes_windows_in_one_step() {
             "border = 0\nshadow = false",
             Numbers {
                 border: 0.0,
-                shadow: (1.0, 0.0, 0.0),
+                shadow: Some((1.0, 0.0, 0.0)),
                 ..BUILT_IN
             },
         ),
         (
             "shadow_size = 14",
             Numbers {
-                shadow: (14.0, 3.3, 0.62),
+                shadow: Some((14.0, 3.3, 0.62)),
                 ..BUILT_IN
             },
         ),

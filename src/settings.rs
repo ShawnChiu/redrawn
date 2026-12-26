@@ -4,7 +4,7 @@ use crate::complain;
 use crate::condition::{Condition, Facts};
 use crate::curve::Curve;
 use crate::desktop;
-use crate::look::{self, Color, Corner, Far, LOOK, Look, Style};
+use crate::look::{self, Color, Corner, Far, LOOK, Look, RULES, Style};
 use crate::path;
 use std::borrow::Cow;
 use std::cell::RefCell;
@@ -44,7 +44,7 @@ struct Looks {
     start: Look,
     /// Each counts more than those before it.
     rules: Vec<Rule>,
-    /// Whether any of them may ask for the program, and whether one asks for the title.
+    /// Whether there are any that may ask for the program, and one that asks for the title.
     needs_exe: bool,
     needs_title: bool,
     /// Whatever is set in the look of any window is so in one of these. None if all windows are plain.
@@ -190,7 +190,7 @@ impl Settings {
     /// Does any window let through what lies behind it?
     pub fn see_through(&self) -> bool {
         let mut all = self.looks.parts.iter();
-        all.any(|look| look.dark_opacity.min(look.light_opacity) < 1.0)
+        all.any(|look| look.opacity < 1.0)
     }
 
     pub fn shaders(&self) -> impl Iterator<Item = &'static Path> {
@@ -224,7 +224,8 @@ impl Settings {
 }
 
 impl Looks {
-    fn new(args: &Args, rules: Vec<Rule>) -> Self {
+    /// The first ones of `rules` are built in, so many.
+    fn new(args: &Args, rules: Vec<Rule>, built_in: usize) -> Self {
         let mut all = args.shaders.iter().rev();
         let shader = all.find(|(program, _)| program.is_none());
         let start = Look {
@@ -249,7 +250,7 @@ impl Looks {
         }
         let whens = || rules.iter().filter_map(|rule| rule.when.as_ref());
         Self {
-            needs_exe: whens().next().is_some(),
+            needs_exe: whens().count() > built_in,
             needs_title: whens().any(Condition::needs_title),
             start,
             rules,
@@ -383,14 +384,16 @@ fn tell(text: &str, (at, what): Wrong) -> String {
 fn parse(text: &str, folder: &Path, args: &Args) -> Result<Looks, Wrong> {
     // Some kilobytes for each time that the user saves it.
     let (look, own) = read_rules(Box::leak(text.into()), folder)?;
-    let mut rules = Vec::from_iter(look);
+    let (_, mut rules) = read_rules(RULES, Path::new(""))?;
+    let built_in = rules.len();
+    rules.extend(look);
     for (program, file) in &args.shaders {
         if let Some(program) = program {
             rules.push(Rule::of_program(program, file)?);
         }
     }
     rules.extend(own);
-    Ok(Looks::new(args, rules))
+    Ok(Looks::new(args, rules, built_in))
 }
 
 /// [look], if there is one, and every [[rule]].
@@ -470,21 +473,16 @@ fn set(look: &mut Look, folder: &Path, key: &Key, value: &Value) -> Result<(), W
         "radius" => four(value, |v| number(v, 0.0, 100.0)).map(|v| look.radius = v),
         "corner" => four(value, corner).map(|v| look.corner = v),
         "border" => number(value, 0.0, 20.0).map(|v| look.border = v),
-        "border_active" => colors(value).map(|v| (look.dark.active, look.light.active) = (v, v)),
-        "border_inactive" => {
-            colors(value).map(|v| (look.dark.inactive, look.light.inactive) = (v, v))
-        }
+        "border_color" => colors(value).map(|v| look.border_color = v),
         "shadow" => switch(value).map(|v| look.shadow = v),
         "shadow_size" => number(value, 0.0, 50.0).map(|v| look.shadow_size = v),
         "shadow_y" => number(value, 0.0, 50.0).map(|v| look.shadow_y = v),
         "shadow_opacity" => number(value, 0.0, 1.0).map(|v| look.shadow_opacity = v),
-        "opacity" => {
-            number(value, 0.0, 1.0).map(|v| (look.dark_opacity, look.light_opacity) = (v, v))
-        }
+        "opacity" => number(value, 0.0, 1.0).map(|v| look.opacity = v),
         "xray" => switch(value).map(|v| look.xray = v),
         "blur" => number(value, 0.0, 100.0).map(|v| look.blur = v),
         "blur_saturation" => number(value, 0.0, 2.0).map(|v| look.blur_saturation = v),
-        "inactive_saturation" => number(value, 0.0, 1.0).map(|v| look.inactive_saturation = v),
+        "saturation" => number(value, 0.0, 1.0).map(|v| look.saturation = v),
         "animation" => number(value, 0.0, 10.0).map(|v| {
             for change in look.changes() {
                 change.time = v;
@@ -499,6 +497,16 @@ fn set(look: &mut Look, folder: &Path, key: &Key, value: &Value) -> Result<(), W
             return animation(look, folder, name, value);
         }
         "shader" => file(value).map(|v| look.shader = v.map(|v| folder.join(v))),
+        "border_active" | "border_inactive" | "inactive_saturation" => {
+            let (new, focused) = match name {
+                "border_active" => ("border_color", true),
+                "border_inactive" => ("border_color", false),
+                _ => ("saturation", false),
+            };
+            let rule = format!("[[rule]] with match = {{ focused = {focused} }}");
+            let what = format!("{name} is now {new}, below a {rule}");
+            return Err((key.span().start, what));
+        }
         "match" => return Err((key.span().start, "match has to be below [[rule]]".into())),
         "exe" => {
             let what = r#"exe has to be in the match of a [[rule]], such as match = { exe = "notepad.exe" }"#;
@@ -698,11 +706,12 @@ fn curve(value: &Value) -> Result<Curve, String> {
 }
 
 fn colors(value: &Value) -> Result<[Color; 2], String> {
-    let all = value.get_ref().as_array();
-    let all = all.map(|all| all.iter().map(color).collect());
-    let all: Option<Vec<Color>> = all.and_then(|all: Option<_>| all);
+    let all: Option<Vec<Color>> = match value.get_ref().as_array() {
+        Some(all) => all.iter().map(color).collect(),
+        None => color(value).map(|color| vec![color; 2]),
+    };
     let all = all.and_then(|all| all.try_into().ok());
-    all.ok_or(r##"two colours, such as ["#ffffff25", "#ffffff0e"]"##.into())
+    all.ok_or(r##"a colour, such as "#ffffff25", or two, for the top and the bottom"##.into())
 }
 
 /// Like #ff8000, or with an opacity #ff800080.
@@ -731,8 +740,7 @@ mod tests {
         radius = 20
         corner = 2
         border = 2.5
-        border_active = ["#010203", "#04050607"]
-        border_inactive = ["#ffffffff", "#00000000"]
+        border_color = ["#010203", "#04050607"]
         shadow = false
         shadow_size = 1
         shadow_y = 2
@@ -741,7 +749,7 @@ mod tests {
         xray = true
         blur = 0
         blur_saturation = 1.5
-        inactive_saturation = 1.0
+        saturation = 0.25
         animation = 0
         curve = [0, 0.25, 0.5, 1]
         open = "fade"
@@ -779,8 +787,6 @@ mod tests {
     fn a_file_changes_what_it_names() {
         assert_eq!(for_all(""), LOOK);
         assert_eq!(for_all("\u{feff}# Nothing.\r\n[look]\r\n"), LOOK);
-        let (active, inactive) = ([[1, 2, 3, 255], [4, 5, 6, 7]], [[255; 4], [0; 4]]);
-        let border = crate::look::Border { active, inactive };
         let change = look::Change {
             style: Style::BuiltIn,
             time: 0.0,
@@ -791,18 +797,16 @@ mod tests {
             radius: [20.0; 4],
             corner: [const { Corner::Power(2.0) }; 4],
             border: 2.5,
-            dark: border.clone(),
-            light: border,
+            border_color: [[1, 2, 3, 255], [4, 5, 6, 7]],
             shadow: false,
             shadow_size: 1.0,
             shadow_y: 2.0,
             shadow_opacity: 0.3,
-            dark_opacity: 1.0,
-            light_opacity: 1.0,
+            opacity: 1.0,
             xray: true,
             blur: 0.0,
             blur_saturation: 1.5,
-            inactive_saturation: 1.0,
+            saturation: 0.25,
             focus: look::Change {
                 curve: Curve::named("linear").unwrap(),
                 ..change.clone()
@@ -828,6 +832,65 @@ mod tests {
             shader: Some("c:/of/some/a.hlsl".into()),
         };
         assert_eq!(for_all(ALL), wanted);
+        let one = for_all("[look]\nborder_color = '#01020304'");
+        assert_eq!(one.border_color, [[1, 2, 3, 4]; 2]);
+    }
+
+    /// Dark or not, with the focus or not.
+    const CASES: [(bool, bool); 4] = [(true, true), (true, false), (false, true), (false, false)];
+
+    /// The looks of windows of a program that there are no rules for, at noon.
+    fn of_all_cases(looks: &Looks) -> [Look; 4] {
+        CASES.map(|(dark, focused)| {
+            let facts = Facts {
+                dark,
+                focused,
+                hour: 12,
+                ..Facts::default()
+            };
+            look(looks, &facts)
+        })
+    }
+
+    #[test]
+    fn without_a_file_windows_look_as_their_frame_and_the_focus_say() {
+        let looks = built_in(&Args::default());
+        // The program need not be known for that.
+        assert!(!looks.needs_exe && !looks.needs_title);
+        let all = of_all_cases(&looks);
+        assert_eq!(all[0], LOOK);
+        let (white, black) = (|a| [255, 255, 255, a], |a| [0, 0, 0, a]);
+        for (look, (border_color, opacity, saturation, shadow_size, shadow_y)) in all.iter().zip([
+            ([white(0x25), white(0x0e)], 0.92, 1.0, 11.3, 3.3),
+            ([white(0x17), white(0x05)], 0.92, 0.5, 5.7, 1.7),
+            ([black(0x33), black(0x1a)], 0.95, 1.0, 11.3, 3.3),
+            ([black(0x14), black(0x08)], 0.95, 0.5, 5.7, 1.7),
+        ]) {
+            let wanted = Look {
+                border_color,
+                opacity,
+                saturation,
+                shadow_size,
+                shadow_y,
+                ..LOOK.clone()
+            };
+            assert_eq!(*look, wanted);
+        }
+    }
+
+    #[test]
+    fn a_file_counts_more_than_what_is_built_in() {
+        let text = "[look]\nopacity = 0.5\nborder_color = '#ff0000'\nshadow_size = 9\n\
+                    [[rule]]\nmatch.focused = false\nshadow_size = 3";
+        let all = of_all_cases(&parse(text).unwrap());
+        assert!(all.iter().all(|look| look.opacity == 0.5));
+        assert!(
+            all.iter()
+                .all(|look| look.border_color == [[255, 0, 0, 255]; 2])
+        );
+        assert_eq!(all.each_ref().map(|l| l.shadow_size), [9.0, 3.0, 9.0, 3.0]);
+        // What it does not name is as before.
+        assert_eq!(all.map(|look| look.saturation), [1.0, 0.5, 1.0, 0.5]);
     }
 
     /// All others are cut along a path.
@@ -1007,12 +1070,13 @@ mod tests {
         assert_eq!(of("{ damping = 0.6, stiffness = 300 }"), spring);
     }
 
-    /// It has every setting with its built-in value, but for those that differ for dark and light windows, which are
-    /// commented out, as are the programs.
+    /// It has every setting with its built-in value. Those that are not the same for all windows are commented out, and so
+    /// are all rules.
     #[test]
     fn the_example_says_what_is_built_in() {
         let text = include_str!("../config.example.toml");
-        assert_eq!(for_all(text), LOOK);
+        let built_in = built_in(&Args::default());
+        assert_eq!(of_all_cases(&parse(text).unwrap()), of_all_cases(&built_in));
         let is_name = |text: &str| text.bytes().all(|b| b.is_ascii_lowercase() || b == b'_');
         let is_setting = |line: &str| {
             let name = line.split_once(" = ").map(|(name, _)| name);
@@ -1024,14 +1088,17 @@ mod tests {
         });
         let all = all.collect::<Vec<_>>().join("\n");
         let looks = parse(&all).unwrap();
-        let look = look(&looks, &facts());
-        let wanted = Look {
-            light: LOOK.dark.clone(),
-            light_opacity: LOOK.dark_opacity,
-            ..LOOK.clone()
-        };
-        assert_eq!(look, wanted);
-        assert_eq!(looks.rules.len(), 3);
+        let (known, own) = looks.rules.split_at(built_in.rules.len());
+        assert_eq!(known, built_in.rules);
+        let mut all_windows = LOOK.clone();
+        own[0].set(&mut all_windows);
+        assert!(own[0].when.is_none() && all_windows == LOOK);
+        // The built-in ones are the last ones, after some that are only examples.
+        let (examples, last) = own[1..].split_at(own.len() - 1 - known.len());
+        assert!(examples.len() > 2);
+        for (rule, known) in last.iter().zip(known) {
+            assert!(rule.when == known.when && are_same(&rule.what, &known.what));
+        }
         let settings = |text: &str| {
             let file = DeTable::parse(text).unwrap();
             let look = file.get_ref()["look"].get_ref().as_table().unwrap().keys();
@@ -1043,9 +1110,14 @@ mod tests {
         let more = text.lines().filter_map(|line| line.strip_prefix("#   "));
         let more: Vec<_> = more.filter(|line| line.contains(" = ")).collect();
         for line in &more {
-            parse(&format!("[look]\n{line}")).expect(line);
+            let below = if line.starts_with("match") {
+                "[[rule]]"
+            } else {
+                "[look]"
+            };
+            parse(&format!("{below}\n{line}")).expect(line);
         }
-        assert!(more.len() > 4);
+        assert!(more.len() > 8);
     }
 
     #[test]
@@ -1175,6 +1247,8 @@ mod tests {
         };
         let of = |shaders: &str, through| (shaders.to_string(), through);
         assert_eq!(brings(""), of("", true));
+        // Those that say so for all windows.
+        assert_eq!(brings("[look]\nopacity = 1\nshader = 'a'"), of("a", false));
         let text = "[[rule]]\nmatch = 'dark'\nshader = 'a'\n[[rule]]\nmatch = '!dark'\nfocus = 'b.hlsl'\nopen = 'c.hlsl'";
         assert_eq!(brings(text), of("a b.hlsl", true));
         // What holds for all takes the place of what is built in.
@@ -1262,8 +1336,24 @@ mod tests {
                 "2: curve has to be a path from the lower left to the upper right that never goes back to the left",
             ),
             (
-                "[look]\nborder_active = \"#ffffff\"",
-                "2: border_active has to be two colours, such as [\"#ffffff25\", \"#ffffff0e\"]",
+                "[look]\nborder_color = [\"#ffffff\"]",
+                "2: border_color has to be a colour, such as \"#ffffff25\", or two, for the top and the bottom",
+            ),
+            (
+                "[look]\nborder_color = \"red\"",
+                "2: border_color has to be a colour, such as \"#ffffff25\", or two, for the top and the bottom",
+            ),
+            (
+                "[look]\nborder_active = [\"#ffffff\", \"#ffffff\"]",
+                "2: border_active is now border_color, below a [[rule]] with match = { focused = true }",
+            ),
+            (
+                "[look]\nborder_inactive = [\"#ffffff\", \"#ffffff\"]",
+                "2: border_inactive is now border_color, below a [[rule]] with match = { focused = false }",
+            ),
+            (
+                "[look]\ninactive_saturation = 1",
+                "2: inactive_saturation is now saturation, below a [[rule]] with match = { focused = false }",
             ),
             (
                 "# My settings\nradius = 3",

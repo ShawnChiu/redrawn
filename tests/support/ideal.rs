@@ -18,8 +18,8 @@ pub struct Numbers {
     pub border: f32,
     /// At the top and at the bottom, if they are not those of `border`.
     pub colors: Option<[(Rgb, u8); 2]>,
-    /// Of an active window: its size, how far down it is, and how dark.
-    pub shadow: (f32, f32, f32),
+    /// Its size, how far down it is, and how dark, if they are not those of `shadow`.
+    pub shadow: Option<(f32, f32, f32)>,
     pub inactive_colour: f32,
 }
 
@@ -29,7 +29,7 @@ pub const BUILT_IN: Numbers = Numbers {
     corners: None,
     border: 1.0,
     colors: None,
-    shadow: (11.3, 3.3, 0.62),
+    shadow: None,
     inactive_colour: INACTIVE_COLOUR,
 };
 
@@ -40,6 +40,15 @@ pub fn border((dark, active): State) -> (f32, f32, f32) {
         (true, false) => (255.0, 23.0, 5.0),
         (false, true) => (0.0, 51.0, 26.0),
         (false, false) => (0.0, 20.0, 8.0),
+    }
+}
+
+/// The size of the shadow, how far down it is, and how dark.
+fn shadow((_, active): State) -> (f32, f32, f32) {
+    if active {
+        (11.3, 3.3, 0.62)
+    } else {
+        (5.7, 1.7, 0.62)
     }
 }
 
@@ -228,14 +237,7 @@ impl Ideal {
         let places =
             (0..across * (h + 2 * AROUND)).map(|i| (i % across - AROUND, i / across - AROUND));
         let shapes: Vec<f32> = places.clone().map(|at| outline.covered(0.0, at)).collect();
-        let (sigma, down, dark) = look.shadow;
-        // Half of it, but these two are rounded.
-        let (half, half_down) = (5.7 / 11.3, 1.7 / 3.3);
-        let (sigma, down) = if state.1 {
-            (sigma, down)
-        } else {
-            (sigma * half, down * half_down)
-        };
+        let (sigma, down, dark) = look.shadow.unwrap_or(shadow(state));
         let shadow = blurred(&shapes, across as usize, sigma * scale(), down * scale());
         let pixel = |((x, y), (shape, shadow)): ((i32, i32), (f32, f32))| {
             let picture = outline.covered(wide as f32, (x, y));

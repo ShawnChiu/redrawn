@@ -45,16 +45,11 @@ impl Shadow {
 
     fn look(own: Own) -> Self {
         let look = own.look;
-        let (size, down) = if own.active {
-            (1.0, 1.0)
-        } else {
-            (5.7 / 11.3, 1.7 / 3.3)
-        };
         let layer = Layer {
             opacity: look.shadow_opacity,
-            sigma: look.shadow_size * size,
+            sigma: look.shadow_size,
             x: 0.0,
-            y: look.shadow_y * down,
+            y: look.shadow_y,
         };
         Shadow {
             color: [0; 3],
@@ -139,9 +134,8 @@ struct Own {
     /// The shape that the window has now, and how opaque its picture is, in its bits.
     form: Form,
     cover: u32,
-    /// Says how large the shadow is, how far down and how dark. While that fades out, the window has another look already.
+    /// Says how large the shadow is, how far down and how dark. While it fades out, the window has another look already.
     look: &'static look::Look,
-    active: bool,
 }
 
 /// Which of DWM's shadows a window has.
@@ -160,14 +154,13 @@ impl Kind {
         let (state, cover) = match self {
             Kind::Dwm(shadow) => return ([Source::Dwm(shadow); 2], None),
             Kind::Look(state) => (state, 1.0f32),
-            Kind::Glass(state) => (state, state.opacity()),
+            Kind::Glass(state) => (state, state.look.opacity),
         };
         let both = [false, true].map(|active| {
             Source::Look(Own {
                 form: Form(state),
                 cover: cover.to_bits(),
                 look: state.with_focus(active),
-                active,
             })
         });
         (both, Some(state))
@@ -620,7 +613,7 @@ mod tests {
         let shapes = source.shapes(true);
         let opaque = render(&Shadow::of(source), &shapes, state.scale());
         let picture = pieces(&shapes.inner.around(500.0, 500.0));
-        for cover in [LOOK.light_opacity, 0.5, 0.0] {
+        for cover in [LOOK.opacity, 0.5, 0.0] {
             let through = Shadow {
                 cover,
                 ..Shadow::of(source)
@@ -650,6 +643,6 @@ mod tests {
             assert!(smooth > 10);
         }
         let glass = Shadow::of(Kind::Glass(state).now());
-        assert_eq!(glass.cover, LOOK.light_opacity);
+        assert_eq!(glass.cover, LOOK.opacity);
     }
 }

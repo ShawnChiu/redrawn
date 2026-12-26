@@ -113,13 +113,14 @@ impl Dresser {
         let (inner_w, inner_h) = (w - 2.0 * wide, h - 2.0 * wide);
         let (cut, shape) = (&dress.picture, &shapes.inner);
         self.shape(cut, inner_w, inner_h, shape, state.look, layered)?;
-        let [top, bottom] = state.colors(true).map(|color| color[3] as f32 / 255.0);
+        let colors = |active| state.with_focus(active).border_color;
+        let [top, bottom] = colors(true).map(|color| color[3] as f32 / 255.0);
         dress.turn.turn(&self.dcomp, state, (top + bottom) / 2.0)?;
         // The one that goes has only its colours from before, for the window has another shape already.
         for (active, is_seen) in [false, true].into_iter().zip(dress.turn.seen()) {
             if is_seen {
                 let border = &dress.borders[active as usize];
-                self.surround(border, (w, h), &shapes, state, state.colors(active))?;
+                self.surround(border, (w, h), &shapes, state, colors(active))?;
             }
         }
         if self.fades

@@ -577,7 +577,7 @@ fn a_file_draws_windows_that_are_not_active() {
         file.name()
     );
     let config = Config::new(&format!(
-        "[look]\nopacity = 1\ninactive_saturation = 0\nfocus = {focus}"
+        "[look]\nopacity = 1\nfocus = {focus}\n[[rule]]\nmatch.focused = false\nsaturation = 0"
     ));
     let program = Program::with_motion(&["--config", config.path()]);
     let mut camera = Camera::on(&program);
@@ -672,7 +672,7 @@ fn a_shader_is_told_how_active_a_window_is() {
     let config = Config::new("");
     let set = |focus: &str| {
         config.write(&format!(
-            "[look]\nshader = '{}'\ninactive_saturation = 1\nfocus = {focus}",
+            "[look]\nshader = '{}'\nsaturation = 1\nfocus = {focus}",
             file.name()
         ))
     };
@@ -712,8 +712,7 @@ fn a_window_that_goes_through_a_shader_can_be_drawn_by_other_files() {
         "{{ style = '{}', time = {TIME}, curve = 'linear' }}",
         own.name()
     );
-    let all =
-        format!("open = {own}\nclose = {own}\nmove = {own}\ninactive_saturation = 1\nopacity = 1");
+    let all = format!("open = {own}\nclose = {own}\nmove = {own}\nsaturation = 1\nopacity = 1");
     let always = format!("[look]\nshader = '{}'\n{all}", shader.name());
     let focus = format!("[look]\nfocus = '{}'\n{all}", shader.name());
     let without = format!("[look]\n{all}");

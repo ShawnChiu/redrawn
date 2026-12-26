@@ -177,7 +177,8 @@ fn dwm_attribute<T: Default>(hwnd: HWND, which: DWMWINDOWATTRIBUTE) -> Option<T>
 }
 
 /// The windows to draw, top to bottom, from those in `below`. Some may be off the screen. `look` says how a program window
-/// is to look, if not as DWM draws it, when it is dark or not and active or not, and how if it were active or not instead.
+/// is to look, if not as DWM draws it. It is told whether that is dark and whether it is active, and also says how it is
+/// to look when it is the other way round with the latter.
 pub fn to_draw(
     below: &[HWND],
     progman: HWND,

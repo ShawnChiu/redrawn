@@ -1,5 +1,9 @@
 # How desktop-stage draws windows. Copy this file to %APPDATA%\desktop-stage\config.toml, or name another one with
 # --config. Windows change as soon as it is saved. What is not mentioned is as here: these are the built-in values.
+#
+# Settings that stand behind a # are not the same for all windows, for they go by the focus or by whether the window is
+# dark. Here they are as for a dark window with the focus, and at the end of this file are the rules for the others.
+# Without the # such a setting is for all windows.
 
 # For all windows.
 [look]
@@ -16,24 +20,21 @@ radius = 13                         # how large they are
 corner = 2.618
 
 border = 1                          # how wide; 0 for none
-# Colours at the top and at the bottom, the last two digits for the opacity. Without them they are these for dark
-# windows and others for light ones; with them they are for both.
-# border_active = ["#ffffff25", "#ffffff0e"]
-# border_inactive = ["#ffffff17", "#ffffff05"]
+# Its colour, with the last two digits for the opacity: one, or two for the top and the bottom.
+# border_color = ["#ffffff25", "#ffffff0e"]
 
 shadow = true                       # false for none
-shadow_size = 11.3                  # of the active window; others have about half of it
-shadow_y = 3.3                      # how far down it is
+# shadow_size = 11.3
+# shadow_y = 3.3                    # how far down it is
 shadow_opacity = 0.62               # how dark it is, from 0 to 1
 
-# How opaque windows are; 1 lets nothing through. Without it 0.92 for dark and 0.95 for light windows.
-# opacity = 0.92
+# opacity = 0.92                    # how opaque windows are; 1 lets nothing through
 blur = 20                           # of what shows through; 0 for none
 blur_saturation = 1.8               # how strong its colours are; 1 leaves them as they are
 xray = false                        # true lets only the wallpaper through, not the windows in between. That is blurred
                                     # once for all, which is much less work for the graphics card when windows overlap
 
-inactive_saturation = 0.5           # how much colour a window keeps that is not active; 1 for all of it
+# saturation = 1                    # how much colour windows keep, from 0 for none to 1 for all of it
 
 # How everything moves: how long it takes, in seconds, 0 for no time, and how it goes on. That can be
 # - a name: "smooth", "linear", "ease", "ease-in", "ease-out", "ease-in-out", "overshoot", "bounce" or "spring";
@@ -70,13 +71,67 @@ focus = "fade"                      # when another one becomes active: how the c
 shader = ""                         # an HLSL file that windows go through at any time, such as "warm.hlsl" beside this file
 plain = false                       # true for windows as Windows draws them, with nothing of all this
 
-# For some windows only. Each rule can have all of the settings above; what it does not mention is as for all windows.
-
-# [[rule]]
-# match = { exe = "WindowsTerminal.exe" }
-# opacity = 0.8
+# Rules are for some windows only, or for some time of the day. Each begins with [[rule]]. Its match says which windows
+# it is for, and below that it can have all of the settings above. It changes only what it names. There can be any number
+# of them: if several are for the same window, the later ones win, and all of them win over [look].
 
 # [[rule]]
 # match = { exe = "Photoshop.exe" }
 # opacity = 1
-# inactive_saturation = 1
+# saturation = 1
+
+# If there is more than one thing in match, all of it has to be so. Of a list, one is enough. This is for the windows of
+# both programs, but not while they have the focus:
+
+# [[rule]]
+# match = { exe = ["zen.exe", "chrome.exe"], focused = false }
+# opacity = 0.8
+# blur = 40
+
+# A rule can ask for
+#   exe       the file name of the program, such as "zen.exe", in capital letters or small ones
+#   title     the title of the window, exactly as it is
+#   focused   true for the window that has the focus, and false for all others
+#   dark      true for a window with a dark frame, and false for one with a light one
+#   hour      the hour of the day, from 0 to 23
+# What changes while a window is there, such as its title, is noticed after a quarter of a second at most.
+#
+# For everything that a table cannot say, match can also be an expression, which stands in quotes as a whole:
+
+# [[rule]]
+# match = 'focused && !(exe == "zen.exe" || title.contains("YouTube"))'
+# shader = "warm.hlsl"
+
+# [[rule]]
+# match = 'hour >= 21 || hour < 6'
+# shader = "warm.hlsl"
+
+# In there
+# - && is and, || is or, ! is not, and parentheses say what belongs together;
+# - == is for two things that are the same, and != for two that are not. Numbers also have <, <=, > and >=;
+# - in stands before a list, of which one has to be the same;
+# - text has .contains(), .startsWith() and .endsWith(), and .matches() for a regular expression, which may fit anywhere
+#   in it.
+# So these are some more:
+#   match = 'dark && !focused'
+#   match = 'exe in ["zen.exe", "chrome.exe"] && hour != 12'
+#   match = 'title.startsWith("Inbox") || title.endsWith(".pdf")'
+#   match = 'title.matches(r"^\(\d+\) ")'    # with an r before it, a \ in text is nothing special
+
+# And these are built in. They count before [look] and before all rules of yours.
+
+# [[rule]]
+# match = { focused = false }
+# saturation = 0.5
+# border_color = ["#ffffff17", "#ffffff05"]
+# shadow_size = 5.7
+# shadow_y = 1.7
+
+# [[rule]]
+# match = { dark = false }
+# opacity = 0.95
+# border_color = ["#00000033", "#0000001a"]
+
+# [[rule]]
+# match = { dark = false, focused = false }
+# border_color = ["#00000014", "#00000008"]

@@ -1901,7 +1901,7 @@ impl Painter {
             monitor: *monitor,
             state: window.state,
             saturation: fade.map_or(1.0, Fade::now),
-            opacity: glass.map_or(1.0, |state| state.opacity()),
+            opacity: glass.map_or(1.0, |state| state.look.opacity),
         })?;
         let x = monitor.left - window.rect.left;
         let y = monitor.top - window.rect.top;
@@ -1923,7 +1923,7 @@ impl Painter {
         if let Some(state) = *look {
             corners = self.dresser.corners(state, (*side, *side));
             if state.look.border > 0.0 {
-                let of = state.colors(state.active);
+                let of = state.look.border_color;
                 colors = [0.0, 1.0].map(|down| shade(of, down).map(|v| v / 255.0));
             }
         }
@@ -1945,7 +1945,7 @@ impl Painter {
     /// Is there something to be seen through this window? Then DWM needs a surface of its own for it as soon as there are two
     /// pictures in it, and a path adds nothing to that.
     fn shines_through(&self, window: &Window) -> bool {
-        self.wallpaper.is_some() && window.look.is_some_and(|s| s.opacity() < 1.0)
+        self.wallpaper.is_some() && window.look.is_some_and(|s| s.look.opacity < 1.0)
     }
 
     /// Gives a program window its look, or takes it away again.
@@ -1984,7 +1984,7 @@ impl Painter {
         else {
             return unglaze(drawn);
         };
-        if state.opacity() >= 1.0 {
+        if state.look.opacity >= 1.0 {
             return unglaze(drawn);
         }
         let shared = if state.look.xray {
@@ -2030,7 +2030,7 @@ impl Painter {
         glass.fit(pane, dresser, inside(&drawn.window), seen, state)?;
         let (x, y) = (rect.left - monitor.left, rect.top - monitor.top);
         pane.seen_from(x, y)?;
-        dress.picture.set_opacity(state.opacity())
+        dress.picture.set_opacity(state.look.opacity)
     }
 
     /// Puts our shadow under a window that is to have one and cuts its picture to the frame, or

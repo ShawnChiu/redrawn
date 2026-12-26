@@ -521,10 +521,13 @@ fn border_and_shadow_change_slowly() {
         let config = Config::new(&format!(
             "[look]
             border = 8
-            border_active = ['#00ff00ff', '#00ff00ff']
-            border_inactive = ['#ff0000ff', '#ff0000ff']
+            border_color = '#00ff00ff'
             shadow_size = 30
-            focus = {{ style = '{style}', time = 0.4, curve = 'linear' }}"
+            focus = {{ style = '{style}', time = 0.4, curve = 'linear' }}
+            [[rule]]
+            match = {{ focused = false }}
+            border_color = '#ff0000ff'
+            shadow_size = 15"
         ));
         set_look(&window, false, true);
         let program = Program::with_looks(&[way, &["--config", config.path()]].concat());
