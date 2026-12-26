@@ -25,6 +25,8 @@ mod shadow;
 #[cfg(test)]
 mod tests;
 mod tree;
+#[allow(dead_code)] // Nothing is drawn with it yet.
+mod turn;
 
 use args::Args;
 use desktop::Dwm;

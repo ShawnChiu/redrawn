@@ -154,7 +154,6 @@ impl Hash for Look {
 }
 
 impl Look {
-    #[allow(dead_code)] // Nothing is drawn with it yet.
     pub fn numbers(&self) -> Numbers {
         let much = |is_there: bool| is_there as u8 as f32;
         let color = |color: Color| {
@@ -267,7 +266,6 @@ pub struct Numbers {
 }
 
 /// One of the `Numbers`.
-#[allow(dead_code)] // Nothing is drawn with it yet.
 pub struct Setting {
     /// In a file.
     pub name: &'static str,

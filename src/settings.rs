@@ -40,7 +40,6 @@ pub struct Choice {
     looks: &'static Looks,
     holding: Vec<bool>,
     pub look: Look,
-    #[allow(dead_code)] // Nothing is drawn with it yet.
     pub numbers: Numbers,
 }
 
@@ -262,7 +261,6 @@ impl Settings {
     }
 }
 
-#[allow(dead_code)] // Nothing is drawn with it yet.
 impl Choice {
     /// Whether a window goes slowly from this one to another. Not after another file has been read, nor to or from what
     /// DWM draws.
