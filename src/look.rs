@@ -1,6 +1,7 @@
 //! The look that program windows are drawn with. All of the built-in numbers are here and nowhere else.
 
 use crate::curve::Curve;
+use crate::mixture::Mixture;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 
@@ -143,6 +144,8 @@ pub struct Look {
     pub blur_saturation: f32,
     /// An HLSL file that the picture of the window goes through.
     pub shader: Option<PathBuf>,
+    /// What becomes of its colours without one. Only one of both changes anything.
+    pub mixture: Mixture,
 }
 
 /// No number is ever NaN.
@@ -175,6 +178,7 @@ impl Look {
             blur: self.blur,
             blur_saturation: self.blur_saturation,
             saturation: self.saturation,
+            shader: self.mixture,
         }
     }
 
@@ -243,8 +247,8 @@ impl Look {
     }
 }
 
-/// All that is drawn of a look, as numbers, so that there is something in between any two of it. Lengths are in DIPs, and
-/// whatever is not explained here is as in `Look`.
+/// All that is drawn of a look, as numbers, so that there is something in between any two of it. Lengths are in DIPs,
+/// and whatever is not explained here is as in `Look`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Numbers {
     pub radius: [f32; 4],
@@ -263,6 +267,16 @@ pub struct Numbers {
     pub blur: f32,
     pub blur_saturation: f32,
     pub saturation: f32,
+    /// The mixture of the look. What a file does has no numbers.
+    pub shader: Mixture,
+}
+
+impl Numbers {
+    /// All that becomes of the colours of the window: that of `shader`, and then that of `saturation`.
+    #[allow(dead_code)] // Nothing is drawn with it yet.
+    pub fn colours(&self) -> Mixture {
+        self.shader.then(Mixture::saturation(self.saturation))
+    }
 }
 
 /// One of the `Numbers`.
@@ -306,6 +320,7 @@ pub const SETTINGS: &[Setting] = &[
     setting!(blur, EVENLY),
     setting!(blur_saturation, EVENLY),
     setting!(saturation, EVENLY),
+    setting!(shader, EVENLY),
 ];
 
 /// What has something in between any two of it. From either side that is exactly the same, so that both can use one
@@ -327,6 +342,12 @@ impl<T: Between, const N: usize> Between for [T; N] {
             true => to[i],
             false => self[i].between(to[i], part),
         })
+    }
+}
+
+impl Between for Mixture {
+    fn between(self, to: Self, part: f32) -> Self {
+        Mixture(self.0.between(to.0, part))
     }
 }
 
@@ -448,6 +469,7 @@ pub static LOOK: Look = Look {
     blur: 20.0,
     blur_saturation: 1.8,
     shader: None,
+    mixture: Mixture::SAME,
 };
 
 /// In what the others differ from it, as in a file of settings.
@@ -590,6 +612,7 @@ mod tests {
             blur: 100.0,
             blur_saturation: 0.0,
             saturation: 0.5,
+            mixture: Mixture::named("invert").unwrap(),
             ..LOOK.clone()
         };
         look.numbers()
@@ -625,6 +648,8 @@ mod tests {
         assert_eq!(middle.radius, [6.5, 9.0, 13.25, 56.5]);
         assert_eq!((middle.shadow, middle.xray, middle.border), (0.5, 0.5, 4.0));
         assert_eq!((middle.blur, middle.saturation), (60.0, 0.75));
+        // Halfway to the negative, all is the same grey.
+        assert_eq!(middle.shader.of([0.1, 0.7, 1.0]), [0.5; 3]);
     }
 
     #[test]
@@ -654,6 +679,26 @@ mod tests {
         let half = between(&of([255, 0, 0, 255]), &of([0, 0, 255, 51]), 0.5);
         let [r, _, b, opacity] = half.border_color[0];
         assert!((r / b - 5.0).abs() < 1e-4 && (opacity - 0.6).abs() < 1e-6);
+    }
+
+    #[test]
+    fn colours_are_mixed_first_and_lose_their_strength_then() {
+        let of = |mixture, saturation| {
+            let look = Look {
+                mixture,
+                saturation,
+                ..LOOK.clone()
+            };
+            look.numbers().colours()
+        };
+        // Which is no change at all when neither is one.
+        assert_eq!(of(Mixture::SAME, 1.0), Mixture::SAME);
+        let warm = Mixture::named("warm").unwrap();
+        assert_eq!(of(warm, 1.0), warm);
+        assert_eq!(of(Mixture::SAME, 0.0), Mixture::named("gray").unwrap());
+        // White is grey in the end, and not warm.
+        let [r, g, b] = of(warm, 0.0).of([1.0; 3]);
+        assert!((r - g).abs() < 1e-6 && (g - b).abs() < 1e-6 && r < 0.9);
     }
 
     #[test]

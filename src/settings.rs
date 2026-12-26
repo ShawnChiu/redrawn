@@ -7,6 +7,7 @@ use crate::desktop;
 use crate::look::{
     self, CHANGE, Change, Color, Corner, Far, LOOK, Look, Numbers, RULES, SETTINGS, Style,
 };
+use crate::mixture::Mixture;
 use crate::path;
 use std::borrow::Cow;
 use std::cell::RefCell;
@@ -69,6 +70,8 @@ struct Rule {
     what: DeTable<'static>,
     /// Where the files are that they name.
     folder: PathBuf,
+    /// What an argument names as a shader, whose name may end in any way.
+    shader: Option<PathBuf>,
     /// What `what` says about how windows go from one look to another. Each counts more than those before it.
     said: Vec<Said>,
 }
@@ -381,6 +384,7 @@ impl Rule {
             when,
             what,
             folder: folder.into(),
+            shader: None,
             said,
         })
     }
@@ -413,8 +417,10 @@ impl Rule {
         };
         let program = DeValue::Table(table("exe", program));
         let when = Condition::read(&Spanned::new(0..0, program))?;
-        let what = table("shader", &file.to_string_lossy());
-        Self::new(Some(when), what, Path::new(""))
+        Ok(Self {
+            shader: Some(file.into()),
+            ..Self::new(Some(when), table("shader", ""), Path::new(""))?
+        })
     }
 
     /// Whether its `transition` is for whatever changes in the windows that it is for, and not only for what it changes
@@ -427,13 +433,17 @@ impl Rule {
 
     fn set(&self, look: &mut Look) {
         let _ = set_all(look, &self.folder, in_order(&self.what)); // See `new`.
+        if self.shader.is_some() {
+            look.shader = self.shader.clone();
+        }
     }
 }
 
 /// Another place in the file is no difference, nor is what stands beside it.
 impl PartialEq for Rule {
     fn eq(&self, other: &Self) -> bool {
-        self.when == other.when && self.folder == other.folder && are_same(&self.what, &other.what)
+        (&self.when, &self.folder, &self.shader) == (&other.when, &other.folder, &other.shader)
+            && are_same(&self.what, &other.what)
     }
 }
 
@@ -613,7 +623,10 @@ fn set(look: &mut Look, folder: &Path, key: &Key, value: &Value) -> Result<(), W
             return animation(look, folder, name, value);
         }
         "transition" => return Ok(()), // `transitions` reads it.
-        "shader" => file(value).map(|v| look.shader = v.map(|v| folder.join(v))),
+        "shader" => shader(value).map(|(file, mixture)| {
+            look.shader = file.map(|file| folder.join(file));
+            look.mixture = mixture;
+        }),
         "border_active" | "border_inactive" | "inactive_saturation" => {
             let (new, focused) = match name {
                 "border_active" => ("border_color", true),
@@ -634,7 +647,7 @@ fn set(look: &mut Look, folder: &Path, key: &Key, value: &Value) -> Result<(), W
     done.map_err(|wanted| (value.span().start, format!("{name} has to be {wanted}")))
 }
 
-fn number(value: &Value, from: f32, to: f32) -> Result<f32, String> {
+pub fn number(value: &Value, from: f32, to: f32) -> Result<f32, String> {
     let number = match value.get_ref() {
         DeValue::Integer(v) => i64::from_str_radix(v.as_str(), v.radix())
             .ok()
@@ -726,9 +739,9 @@ fn time(table: &DeTable, value: &Value) -> Result<f32, String> {
     number(value, 0.0, 10.0)
 }
 
-/// Everything that can go slowly from one look to another. What a file draws has no numbers.
+/// Everything that can go slowly from one look to another.
 fn drawn() -> impl Iterator<Item = &'static str> {
-    SETTINGS.iter().map(|s| s.name).chain(["shader"])
+    SETTINGS.iter().map(|s| s.name)
 }
 
 /// All that `table` says about how windows go from one look to another, what is more general first.
@@ -880,11 +893,24 @@ fn switch(value: &Value) -> Result<bool, String> {
     on.ok_or("true or false".into())
 }
 
-/// None for "", to have none where all others have one.
-fn file(value: &Value) -> Result<Option<String>, String> {
-    let name = value.get_ref().as_str();
-    let name = name.ok_or(r#"a file, such as "warm.hlsl", or "" for none"#)?;
-    Ok(Some(name.to_string()).filter(|name| !name.is_empty()))
+/// A file, or how the colours are mixed: by a name or by numbers. Whichever it is, there is nothing of the other. With
+/// "", there is nothing of both where all others have one.
+fn shader(value: &Value) -> Result<(Option<String>, Mixture), String> {
+    match value.get_ref() {
+        DeValue::Array(_) => return Ok((None, Mixture::read(value)?)),
+        DeValue::String(name) if name.is_empty() => return Ok((None, Mixture::SAME)),
+        DeValue::String(name) if is_file(name) => {
+            return Ok((Some(name.to_string()), Mixture::SAME));
+        }
+        DeValue::String(name) if let Some(mixture) = Mixture::named(name) => {
+            return Ok((None, mixture));
+        }
+        _ => {}
+    }
+    let names = Mixture::NAMES.map(|name| format!("{name:?}")).join(", ");
+    let others =
+        r#"numbers, such as [1.0, 0.92, 0.8], a file, such as "mine.hlsl", or "" for none"#;
+    Err(format!("{names}, {others}"))
 }
 
 /// A name, the numbers that cubic-bezier() has on web pages, a spring, or a curve that the user has drawn.
@@ -1053,6 +1079,7 @@ mod tests {
             stretch: true,
             snapshot: false,
             shader: Some("c:/of/some/a.hlsl".into()),
+            mixture: Mixture::SAME,
         };
         assert_eq!(for_all(ALL), wanted);
         let one = for_all("[look]\nborder_color = '#01020304'");
@@ -1168,6 +1195,49 @@ mod tests {
         let [line, _, _, notch] = look.corner;
         assert_eq!(line, Corner::Drawn(&[[0.0, 1.0], [0.5, 0.5], [1.0, 0.0]]));
         assert_eq!(notch, Corner::Drawn(&[[0.0, 1.0], [1.0, 1.0], [1.0, 0.0]]));
+    }
+
+    #[test]
+    fn a_shader_has_a_name_or_numbers_or_is_a_file() {
+        let of = |text: &str| {
+            let look = for_all(&format!("[look]\nshader = {text}"));
+            (look.shader, look.mixture)
+        };
+        for name in Mixture::NAMES {
+            let mixture = Mixture::named(name).unwrap();
+            assert_eq!(of(&format!("'{name}'")), (None, mixture));
+        }
+        let mixture = Mixture([
+            [1.0, 0.0, 0.0, 0.0],
+            [0.0, 0.92, 0.0, 0.0],
+            [0.0, 0.0, 0.8, 0.0],
+        ]);
+        assert_eq!(of("[1, 0.92, 0.8]"), (None, mixture));
+        let rows = "[[1, 0, 0], [0, 0.92, 0, 0], [0, 0, 0.8]]";
+        assert_eq!(of(rows), (None, mixture));
+        assert_eq!(of("''"), (None, Mixture::SAME));
+        // As for the animations, a file is what ends like one.
+        for file in ["warm.hlsl", "own/Mine.HLSL"] {
+            let wanted = Some(Path::new("c:/of").join(file));
+            assert_eq!(of(&format!("'{file}'")), (wanted, Mixture::SAME));
+        }
+    }
+
+    #[test]
+    fn a_file_and_colours_take_the_place_of_each_other() {
+        let of = |first: &str, second: &str| {
+            let look = for_all(&format!(
+                "[look]\nshader = {first}\n[[rule]]\nmatch.focused = true\nshader = {second}"
+            ));
+            (look.shader, look.mixture)
+        };
+        let warm = Mixture::named("warm").unwrap();
+        let file: PathBuf = "c:/of/a.hlsl".into();
+        assert_eq!(of("'a.hlsl'", "'warm'"), (None, warm));
+        assert_eq!(of("'warm'", "'a.hlsl'"), (Some(file), Mixture::SAME));
+        for first in ["'warm'", "'a.hlsl'"] {
+            assert_eq!(of(first, "''"), (None, Mixture::SAME));
+        }
     }
 
     #[test]
@@ -1498,8 +1568,8 @@ mod tests {
                 assert_eq!(times(&text, &facts, all), wanted, "{text}");
             }
         }
-        // One with nothing but that counts as long as it holds: when the window has lost the focus, not when it gets it.
-        // How it opens is no change either.
+        // One with nothing but that counts as long as it holds: when the window has lost the focus, not when it gets
+        // it. How it opens is no change either.
         for more in ["", "open = 'fade'\n"] {
             let text = format!("{rule}[[rule]]\nmatch.focused = false\n{more}transition = 2");
             let of = |facts: [bool; 2]| {
@@ -1659,8 +1729,8 @@ mod tests {
             ..Args::default()
         };
         let text =
-            "[look]\nradius = 1\nshader = 'd:/3'\n[[rule]]\nmatch.exe = 'b.exe'\nshader = ''";
-        for (text, wanted) in [("", ["1", "2"]), (text, ["d:/3", "2"])] {
+            "[look]\nradius = 1\nshader = 'd:/3.hlsl'\n[[rule]]\nmatch.exe = 'b.exe'\nshader = ''";
+        for (text, wanted) in [("", ["1", "2"]), (text, ["d:/3.hlsl", "2"])] {
             let looks = super::parse(text, Path::new("c:/of"), &args).unwrap();
             let (all, own) = (look(&looks, &facts()), of_program(&looks, "a.exe"));
             let shaders = [&all, &own].map(|l| l.shader.clone().unwrap());
@@ -1670,10 +1740,15 @@ mod tests {
             assert_eq!(b.shader, all.shader.filter(|_| text.is_empty()));
         }
         // For everything that a program has to load.
-        let text = "[[rule]]\nmatch.exe = 'a.exe'\nshader = 'd:/3'";
+        let text = "[[rule]]\nmatch.exe = 'a.exe'\nshader = 'd:/3.hlsl'";
         let looks = super::parse(text, Path::new(""), &args).unwrap();
         let a = of_program(&looks, "a.exe");
-        assert_eq!(a.shader, Some("d:/3".into()));
+        assert_eq!(a.shader, Some("d:/3.hlsl".into()));
+        // A name takes the place of what an argument says, too.
+        let text = "[[rule]]\nmatch.exe = 'a.exe'\nshader = 'dim'";
+        let looks = super::parse(text, Path::new(""), &args).unwrap();
+        let a = of_program(&looks, "a.exe");
+        assert_eq!((a.shader, Some(a.mixture)), (None, Mixture::named("dim")));
     }
 
     #[test]
@@ -1778,18 +1853,21 @@ mod tests {
         let of = |shaders: &str, through| (shaders.to_string(), through);
         assert_eq!(brings(""), of("", true));
         // Those that say so for all windows.
-        assert_eq!(brings("[look]\nopacity = 1\nshader = 'a'"), of("a", false));
-        let text = "[[rule]]\nmatch = 'dark'\nshader = 'a'\n[[rule]]\nmatch = '!dark'\nfocus = 'b.hlsl'\nopen = 'c.hlsl'";
-        assert_eq!(brings(text), of("a b.hlsl", true));
+        let shader = "[look]\nopacity = 1\nshader = 'a.hlsl'";
+        assert_eq!(brings(shader), of("a.hlsl", false));
+        // Colours alone need no file.
+        assert_eq!(brings("[look]\nshader = 'warm'"), of("", true));
+        let text = "[[rule]]\nmatch = 'dark'\nshader = 'a.hlsl'\n[[rule]]\nmatch = '!dark'\nfocus = 'b.hlsl'\nopen = 'c.hlsl'";
+        assert_eq!(brings(text), of("a.hlsl b.hlsl", true));
         // What holds for all takes the place of what is built in.
         assert_eq!(brings("[look]\nopacity = 1"), of("", false));
         let one = "[look]\nopacity = 1\n[[rule]]\nmatch = 'dark'\nopacity = 0.5";
         assert_eq!(brings(one), of("", true));
         // Windows as Windows draws them need nothing.
-        let plain = "[look]\nplain = true\nshader = 'a'\n";
+        let plain = "[look]\nplain = true\nshader = 'a.hlsl'\n";
         assert_eq!(brings(plain), of("", false));
         let but = format!("{plain}[[rule]]\nmatch = 'dark'\nplain = false");
-        assert_eq!(brings(&but), of("a", true));
+        assert_eq!(brings(&but), of("a.hlsl", true));
     }
 
     #[test]
@@ -1816,6 +1894,10 @@ mod tests {
         const CURVE: &str = "2: curve has to be \"smooth\", \"linear\", \"ease\", \"ease-in\", \"ease-out\", \
              \"ease-in-out\", \"overshoot\", \"bounce\", \"spring\", four numbers, such as [0.17, 0.0, 0.11, 1.0], \
              a spring, such as { stiffness = 800, damping = 1 }, or a path";
+        const SHADER: &str = "2: shader has to be \"warm\", \"dim\", \"invert\", \"gray\", numbers, such as \
+             [1.0, 0.92, 0.8], a file, such as \"mine.hlsl\", or \"\" for none";
+        const ROWS: &str = "2: shader has to be three numbers, or three rows of three or four numbers, each from \
+             -10 to 10";
         for (text, wanted) in [
             ("[look]\nradios = 3", "2: there is no setting radios"),
             (
@@ -1924,10 +2006,14 @@ mod tests {
                 "[[rule]]\nmatch = {}\n[[rule]]\nmatch = { exe = \"a.exe\" }\nblurr = 1",
                 "5: there is no setting blurr",
             ),
-            (
-                "[look]\nshader = true",
-                "2: shader has to be a file, such as \"warm.hlsl\", or \"\" for none",
-            ),
+            ("[look]\nshader = true", SHADER),
+            // Neither a name nor a file.
+            ("[look]\nshader = 'Warm'", SHADER),
+            ("[look]\nshader = 'mine.fx'", SHADER),
+            ("[look]\nshader = 0.5", SHADER),
+            ("[look]\nshader = [1, 1]", ROWS),
+            ("[look]\nshader = [1, 1, 11]", ROWS),
+            ("[look]\nshader = [[1, 0, 0], [0, 1, 0], [0, 0]]", ROWS),
             (
                 "[look]\nresize = 'Crop'",
                 "2: resize has to be \"crop\", \"stretch\", \"none\" or a file, such as \"resize.hlsl\", or more \

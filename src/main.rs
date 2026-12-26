@@ -15,6 +15,7 @@ mod fade;
 mod files;
 mod glass;
 mod look;
+mod mixture;
 mod motion;
 mod overlay;
 mod path;

@@ -1,5 +1,5 @@
-//! What is seen of windows that go from one look to another: for each window, where each setting comes from, where it goes
-//! to, since when and how.
+//! What is seen of windows that go from one look to another: for each window, where each setting comes from, where it
+//! goes to, since when and how.
 use crate::look::{Change, Numbers, SETTINGS};
 use crate::settings::Choice;
 use std::collections::HashMap;
@@ -28,8 +28,8 @@ struct Way {
 }
 
 impl Turns {
-    /// Finds out what is seen at the time `now`, in seconds, from what each window is to look like. These have to be all
-    /// windows that there are: one that was not among them before is as it is to be at once, and so is every one after
+    /// Finds out what is seen at the time `now`, in seconds, from what each window is to look like. These have to be
+    /// all windows that there are: one that was not among them before is as it is to be at once, and so is every one after
     /// another file has been read. True as long as anything is on its way.
     pub fn step(
         &mut self,
@@ -116,8 +116,8 @@ impl Way {
 /// pictures than are worth it.
 fn stepped(done: f32, time: f32) -> f32 {
     let steps = (time * 60.0).round().clamp(16.0, 64.0);
-    // What is left of 1 has to be exactly a step as well, for whoever comes from the other side. No part of a power of two
-    // is rounded when it is taken from 1.
+    // What is left of 1 has to be exactly a step as well, for whoever comes from the other side. No part of a power of
+    // two is rounded when it is taken from 1.
     const FINE: f32 = 65536.0;
     ((done * steps).round() / steps * FINE).round() / FINE
 }
@@ -127,6 +127,7 @@ mod tests {
     use super::*;
     use crate::condition::Facts;
     use crate::look::Corner;
+    use crate::mixture::Mixture;
     use crate::settings::Settings;
 
     const ID: Id = (1, 1);
@@ -169,6 +170,7 @@ mod tests {
         shadow = false
         transition.blur = 2
         blur = 100
+        shader = [0, 1, 0.5]
     ";
 
     #[test]
@@ -188,6 +190,7 @@ mod tests {
         assert!(goes && (half.opacity - 0.52).abs() < 1e-6);
         assert_eq!(half.radius, [8.0, 13.0, 13.0, 13.0]);
         assert_eq!((half.shadow, half.saturation), (0.5, 0.75));
+        assert_eq!(half.shader.of([1.0; 3]), [0.5, 1.0, 0.75]);
         // Each takes its own time.
         assert_eq!(half.blur, 30.0);
         let (goes, almost) = at(without, 11.0);
@@ -312,6 +315,7 @@ mod tests {
             blur: 0.0,
             blur_saturation: 0.0,
             saturation: 0.0,
+            shader: Mixture::SAME,
             ..*now
         }
     }
