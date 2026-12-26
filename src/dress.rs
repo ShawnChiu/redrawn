@@ -1,8 +1,9 @@
 //! What the look puts around DWM's picture of a window: corners cut along a curve, a
-//! border along the same curve, and less colour while it is not active.
+//! border along the same curve, and other colours.
 use crate::corner::{Shape, Shapes, coverage};
-use crate::fade::{Fade, Pair};
+use crate::fade::Pair;
 use crate::look::{Color, Form, State};
+use crate::mixture::Mixture;
 use crate::overlay::size;
 use crate::shadow::upload;
 use std::collections::HashMap;
@@ -31,8 +32,6 @@ pub struct Dresser {
     borders: HashMap<[Color; 2], IDCompositionSurface>,
     /// The border's four corners, side by side as in a tiny window.
     corners: HashMap<Corners, IDCompositionSurface>,
-    /// Off once that has failed. Windows then keep their colour.
-    pub fades: bool,
 }
 
 impl Dresser {
@@ -44,7 +43,6 @@ impl Dresser {
             shapes: HashMap::new(),
             borders: HashMap::new(),
             corners: HashMap::new(),
-            fades: true,
         }
     }
 
@@ -87,16 +85,15 @@ impl Dresser {
                 borders,
                 all,
                 picture,
-                fade: None,
+                tint: Tint::default(),
                 fitted: None,
             })
         }
     }
 
-    /// `frame` is where the window's frame is, in the coordinates of the parent of `all`. If it `keeps` its colour, it does
-    /// so even if it is not active.
-    pub fn fit(&mut self, dress: &mut Dress, frame: RECT, state: State, keeps: bool) -> Result<()> {
-        if dress.fitted == Some((frame, state, keeps)) {
+    /// `frame` is where the window's frame is, in the coordinates of the parent of `all`.
+    pub fn fit(&mut self, dress: &mut Dress, frame: RECT, state: State) -> Result<()> {
+        if dress.fitted == Some((frame, state)) {
             return Ok(());
         }
         let (w, h) = size(&frame);
@@ -125,23 +122,7 @@ impl Dresser {
                 self.surround(border, (w, h), &shapes, state, colors(active))?;
             }
         }
-        if self.fades
-            && let Err(e) = self.fade(dress, state, keeps)
-        {
-            crate::complain(&format!("cannot change colours: {e}"));
-            self.fades = false;
-        }
-        if !self.fades {
-            // Or a window that was grey then would stay so.
-            dress.fade = None;
-            unsafe {
-                dress
-                    .picture
-                    .outer()
-                    .SetEffect(None::<&IDCompositionEffect>)?
-            };
-        }
-        dress.fitted = Some((frame, state, keeps));
+        dress.fitted = Some((frame, state));
         Ok(())
     }
 
@@ -313,15 +294,6 @@ impl Dresser {
         Ok(surface)
     }
 
-    fn fade(&self, dress: &mut Dress, state: State, keeps: bool) -> Result<()> {
-        let picture = dress.picture.outer();
-        match &mut dress.fade {
-            Some(fade) => fade.turn(&self.dcomp, picture, state, keeps)?,
-            none => *none = Some(Fade::new(&self.dcomp, picture, state, keeps)?),
-        }
-        Ok(())
-    }
-
     fn border(&mut self, colors: [Color; 2]) -> Result<&IDCompositionSurface> {
         if !self.borders.contains_key(&colors) {
             let pixel = |row: usize| {
@@ -415,9 +387,10 @@ pub struct Dress {
     /// For DWM's picture of the window, cut to what is inside the border, which also cuts off the
     /// line that DWM draws there.
     pub picture: Cut,
-    pub fade: Option<Fade>,
+    /// Of `picture`.
+    pub tint: Tint,
     /// See `Dresser::fit`.
-    fitted: Option<(RECT, State, bool)>,
+    fitted: Option<(RECT, State)>,
 }
 
 /// Leaves out what is below the picture: that may let something through.
@@ -436,13 +409,61 @@ impl Dress {
         }
         Ok(goes)
     }
+}
 
-    /// Takes off what is no longer needed. True when that changed anything.
-    pub fn settle(&mut self) -> Result<bool> {
-        let Some(fade) = &mut self.fade else {
-            return Ok(false);
+/// What DWM makes of all colours in a visual. None while they stay as they are, for an effect costs GPU time even when it
+/// does nothing.
+#[derive(Default)]
+pub struct Tint(Option<(IDCompositionColorMatrixEffect, Mixture)>);
+
+impl Tint {
+    pub fn set(
+        &mut self,
+        dcomp: &IDCompositionDesktopDevice,
+        visual: &IDCompositionVisual,
+        to: Mixture,
+    ) -> Result<()> {
+        if self.0.as_ref().map_or(Mixture::SAME, |known| known.1) == to {
+            return Ok(());
+        }
+        let done = self.change(dcomp, visual, to);
+        // Rather no other colours than wrong ones.
+        if to == Mixture::SAME || done.is_err() {
+            self.0 = None;
+            unsafe { visual.SetEffect(None::<&IDCompositionEffect>)? };
+        }
+        done
+    }
+
+    fn change(
+        &mut self,
+        dcomp: &IDCompositionDesktopDevice,
+        visual: &IDCompositionVisual,
+        to: Mixture,
+    ) -> Result<()> {
+        if to == Mixture::SAME {
+            return Ok(());
+        }
+        let effect = match &self.0 {
+            Some((effect, _)) => effect.clone(),
+            None => unsafe {
+                let dcomp: IDCompositionDevice3 = dcomp.cast()?;
+                let effect = dcomp.CreateColorMatrixEffect()?;
+                // Colours come times their opacity and are to stay so, see `Mixture::matrix`.
+                effect.SetAlphaMode(D2D1_COLORMATRIX_ALPHA_MODE_STRAIGHT)?;
+                effect.SetClampOutput(true)?;
+                visual.SetEffect(&effect)?;
+                effect
+            },
         };
-        fade.settle(self.picture.outer())
+        unsafe { effect.SetMatrix(&to.matrix())? };
+        self.0 = Some((effect, to));
+        Ok(())
+    }
+
+    #[cfg(test)]
+    pub fn is_on(&self) -> bool {
+        self.0.is_some()
     }
 }
 

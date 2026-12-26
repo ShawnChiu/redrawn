@@ -266,7 +266,6 @@ pub struct Numbers {
 
 impl Numbers {
     /// All that becomes of the colours of the window: that of `shader`, and then that of `saturation`.
-    #[allow(dead_code)] // Nothing is drawn with it yet.
     pub fn colours(&self) -> Mixture {
         self.shader.then(Mixture::saturation(self.saturation))
     }

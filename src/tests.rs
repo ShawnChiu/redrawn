@@ -610,9 +610,10 @@ fn dress(app: &App) -> Option<&dress::Dress> {
     app.painter.as_ref().unwrap().drawn[0].dress.as_ref()
 }
 
-fn is_faded(app: &App) -> bool {
-    let fade = dress(app).unwrap().fade.as_ref();
-    fade.is_some_and(|fade| fade.effect.is_some())
+/// The look of the only window, and the window without one.
+fn has_effects(app: &App) -> [bool; 2] {
+    let is_on = dress(app).is_some_and(|dress| dress.tint.is_on());
+    [is_on, app.painter.as_ref().unwrap().drawn[0].tint.is_on()]
 }
 
 #[test]
@@ -620,24 +621,31 @@ fn an_active_window_has_no_effect_once_its_colour_is_back() {
     let _alone = alone();
     let window = framed();
     let mut app = app_with(&window);
-    assert!(is_faded(&app));
+    assert_eq!(has_effects(&app), [true, false]);
     activate(&window, true);
     assert!(is_shown(&mut app));
-    assert!(is_faded(&app), "it comes back slowly");
+    assert_eq!(has_effects(&app), [true, false], "it comes back slowly");
     std::thread::sleep(Duration::from_millis(400));
     assert!(is_shown(&mut app));
-    assert!(!is_faded(&app));
+    assert_eq!(has_effects(&app), [false; 2]);
 }
 
+/// Only what `shader` makes of them. That it has no focus does not count.
 #[test]
-fn an_active_window_is_not_left_grey_when_colours_fail() {
+fn a_maximized_window_gets_its_colours_without_a_look() {
     let _alone = alone();
     let window = framed();
     let mut app = app_with(&window);
-    app.painter.as_mut().unwrap().dresser.fades = false;
-    activate(&window, true);
-    assert!(is_shown(&mut app));
-    assert!(!is_faded(&app));
+    for (text, wanted) in [("", false), ("[look]\nshader = 'warm'", true)] {
+        app.settings = Settings::of(text);
+        for (style, has_look) in [(WS_MAXIMIZE, false), (WINDOW_STYLE(0), true)] {
+            let style = WS_POPUP | WS_VISIBLE | WS_CAPTION | style;
+            unsafe { SetWindowLongPtrW(window.0, GWL_STYLE, style.0 as isize) };
+            assert!(is_shown(&mut app));
+            assert_eq!(dress(&app).is_some(), has_look);
+            assert_eq!(has_effects(&app), [has_look, wanted && !has_look], "{text}");
+        }
+    }
 }
 
 #[test]

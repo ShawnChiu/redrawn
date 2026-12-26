@@ -6,9 +6,10 @@ use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 use support::ideal::*;
 use support::*;
-use windows::Win32::Foundation::COLORREF;
+use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::DirectComposition::DCompositionWaitForCompositorClock;
 use windows::Win32::Graphics::Dwm::*;
+use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 /// How long the change of colour takes, and how much of it is at most done in a hundredth of that time.
@@ -563,6 +564,159 @@ fn border_and_shadow_change_slowly() {
             ends.push(shadow[shadow.len() - 1]);
         }
         assert!(ends[1] > ends[0] + 10, "{ends:?}");
+    }
+}
+
+/// How large each colour of `palette` is, and how many there are in a row, one below the other for each opacity.
+const PATCH: i32 = 20;
+const COLORS: [Rgb; 10] = [
+    RED,
+    GREEN,
+    BLUE,
+    YELLOW,
+    GRAY,
+    (0, 0, 0),
+    (255, 255, 255),
+    (255, 0, 0),
+    (0, 255, 0),
+    (0, 0, 255),
+];
+const OPACITIES: [u8; 4] = [255, 200, 100, 0];
+
+/// A window with all of them, that lets something through.
+fn palette() -> TestWindow {
+    let window = bare_window(RED, AT, FRAMED, NO_STYLE);
+    stop_painting(&window);
+    let pixel = |i: i32| {
+        let (x, y) = (i % SIZE.0 / PATCH, i / SIZE.0 / PATCH);
+        let (r, g, b) = COLORS[x as usize % COLORS.len()];
+        let a = OPACITIES[y as usize % OPACITIES.len()];
+        [b, g, r, 255].map(|v| (v as f32 * a as f32 / 255.0).round() as u8)
+    };
+    let pixels: Vec<[u8; 4]> = (0..SIZE.0 * SIZE.1).map(pixel).collect();
+    unsafe {
+        // Without that, DWM takes all of it for opaque.
+        let nowhere = CreateRectRgn(0, 0, -1, -1);
+        let through = DWM_BLURBEHIND {
+            dwFlags: DWM_BB_ENABLE | DWM_BB_BLURREGION,
+            fEnable: TRUE,
+            hRgnBlur: nowhere,
+            ..Default::default()
+        };
+        DwmEnableBlurBehindWindow(window.hwnd, &through).unwrap();
+        let _ = DeleteObject(nowhere.into());
+        let info = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: SIZE.0,
+                biHeight: -SIZE.1,
+                biPlanes: 1,
+                biBitCount: 32,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let (dc, from) = (GetDC(Some(window.hwnd)), pixels.as_ptr().cast());
+        let (w, h) = SIZE;
+        let lines = SetDIBitsToDevice(
+            dc,
+            0,
+            0,
+            w as u32,
+            h as u32,
+            0,
+            0,
+            0,
+            h as u32,
+            from,
+            &info,
+            DIB_RGB_COLORS,
+        );
+        assert_eq!(lines, h);
+        ReleaseDC(Some(window.hwnd), dc);
+    }
+    window
+}
+
+/// What DWM makes of them has to be what the settings say, also where a window lets something through, and where there is
+/// no such colour.
+#[test]
+fn colours_are_mixed_as_the_file_says() {
+    const SAME: [[f32; 4]; 3] = [
+        [1.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+    ];
+    let only =
+        |[r, g, b]: [f32; 3], add| [[r, 0.0, 0.0, add], [0.0, g, 0.0, add], [0.0, 0.0, b, add]];
+    let dark = [
+        [0.574, -1.430, -0.144, 1.0],
+        [-0.426, -0.430, -0.144, 1.0],
+        [-0.426, -1.430, 0.856, 1.0],
+    ];
+    let _alone = alone();
+    let window = palette();
+    let mut plain: Option<Picture> = None;
+    for (shader, rows, saturation) in [
+        ("\"\"", SAME, 1.0),
+        ("\"\"", SAME, 0.5),
+        ("\"\"", SAME, 0.0),
+        ("\"warm\"", only([1.0, 0.85, 0.65], 0.0), 1.0),
+        ("\"invert\"", only([-1.0; 3], 1.0), 1.0),
+        ("\"invert\"", only([-1.0; 3], 1.0), 0.5),
+        ("[3, 2, 1]", only([3.0, 2.0, 1.0], 0.0), 1.0),
+        (&format!("{dark:?}"), dark, 1.0),
+        (
+            "[[1, 0, 0, -0.3], [0, 1, 0, -0.3], [0, 0, 1, -0.3]]",
+            only([1.0; 3], -0.3),
+            1.0,
+        ),
+        (
+            "[[1, 0, 0, 0.3], [0, 1, 0, 0.3], [0, 0, 1, 0.3]]",
+            only([1.0; 3], 0.3),
+            1.0,
+        ),
+    ] {
+        let config = Config::new(&format!(
+            "[look]\nshader = {shader}\n[[rule]]\nmatch.focused = false\nsaturation = {saturation}"
+        ));
+        for style in [FRAMED, FRAMED | WS_MAXIMIZE] {
+            // Without a look, it keeps the colour that it has without the focus.
+            let saturation = if style == FRAMED { saturation } else { 1.0 };
+            window.set_style(style);
+            let program = Program::with_looks(&["--config", config.path()]);
+            let mut camera = Camera::on(&program);
+            program.expect_shown(true);
+            camera.film(Duration::from_millis(300));
+            let seen = camera.look().unwrap().clone();
+            let plain = plain.get_or_insert_with(|| seen.clone());
+            let mut worst = (0.0, String::new());
+            for (y, x) in
+                (0..SIZE.1 / PATCH - 1).flat_map(|y| (0..SIZE.0 / PATCH).map(move |x| (y, x)))
+            {
+                // Those in the corners are cut.
+                if x == 0 || x == SIZE.0 / PATCH - 1 || y == 0 {
+                    continue;
+                }
+                let at = |v: i32, from: i32| (from + v * PATCH + PATCH / 2) as usize;
+                let at = at(y, AT.1) * seen.width + at(x, AT.0);
+                let [b, g, r, a] = plain.pixels[at].map(f32::from);
+                let mixed = rows.map(|row| row[0] * r + row[1] * g + row[2] * b + row[3] * a);
+                let gray = 0.213 * mixed[0] + 0.715 * mixed[1] + 0.072 * mixed[2];
+                let [r, g, b] = mixed.map(|v| (gray + (v - gray) * saturation).clamp(0.0, 255.0));
+                let off = seen.pixels[at].iter().zip([b, g, r, a]);
+                let off = off.map(|(s, w)| (*s as f32 - w).abs()).fold(0.0, f32::max);
+                if off > worst.0 {
+                    let from = plain.pixels[at];
+                    worst = (
+                        off,
+                        format!("{:?} of {from:?}, not {:?}", seen.pixels[at], [b, g, r, a]),
+                    );
+                }
+            }
+            println!("{shader} {saturation} {}: {worst:?}", style == FRAMED);
+            assert!(worst.0 <= 1.01);
+        }
     }
 }
 

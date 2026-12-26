@@ -4,12 +4,12 @@ use crate::args::Args;
 use crate::capture::{Capture, EVERY_FRAME, Picture, Seen};
 use crate::contents::{Contents, Lent};
 use crate::desktop::{self, Window, overlap};
-use crate::dress::{Dress, Dresser, shade};
+use crate::dress::{Dress, Dresser, Tint, shade};
 use crate::events::CHANGED;
-use crate::fade::Fade;
 use crate::files::{Files, Sheet, Tools, larger};
 use crate::glass::{Front, Glass, Pane};
 use crate::look::{Act, Look, Style};
+use crate::mixture::Mixture;
 use crate::overlay::size;
 use crate::resize::{self, Resizing};
 use crate::settings::Settings;
@@ -134,6 +134,8 @@ pub struct Drawn {
     /// The picture in it. One of our own around DWM's, to be stretched. None with a public thumbnail, which lies above
     /// everything that is a visual.
     content: Option<IDCompositionVisual>,
+    /// Of `content`, while the window has no look.
+    pub tint: Tint,
     /// Around that which is live in it, to be cut.
     live: Option<IDCompositionVisual>,
     /// What is in that instead of DWM's picture, for a window with a shader.
@@ -915,10 +917,7 @@ impl Painter {
     /// Makes the stage show `windows`, given top to bottom. Touches only what differs. False when
     /// one that is there to see cannot be drawn.
     pub fn draw(&mut self, windows: &[Window], monitor: &RECT) -> Result<bool> {
-        let mut changed = self.lay_below();
-        for dress in self.drawn.iter_mut().filter_map(|d| d.dress.as_mut()) {
-            changed |= dress.settle()?;
-        }
+        let changed = self.lay_below();
         if self.drawn.iter().map(|d| &d.window).eq(windows) && !self.covers() {
             if changed {
                 unsafe { self.dcomp.Commit()? };
@@ -1553,6 +1552,7 @@ impl Painter {
                 visual,
                 content,
                 live,
+                tint: Tint::default(),
                 dress: None,
                 front: None,
                 pane: None,
@@ -1815,6 +1815,9 @@ impl Painter {
             unact(drawn)?;
         }
         self.fit(drawn)?;
+        if let Err(e) = self.tint(drawn) {
+            self.lacks(drawn, "window in other colours", &e);
+        }
         if let Err(e) = self.glaze(drawn, monitor) {
             self.lacks(drawn, "blur", &e);
             unglaze(drawn)?;
@@ -1899,13 +1902,12 @@ impl Painter {
             }
             acting.wear(worn, suit, glass)?;
         }
-        let fade = drawn.dress.as_ref().and_then(|d| d.fade.as_ref());
         acting.draw(&Scene {
             doing,
             place: window.frame,
             monitor: *monitor,
             state: window.state,
-            saturation: fade.map_or(1.0, Fade::now),
+            colours: colours(drawn),
             opacity: glass.map_or(1.0, |state| state.look.opacity),
         })?;
         let x = monitor.left - window.rect.left;
@@ -1967,9 +1969,8 @@ impl Painter {
                 new
             }
         };
-        let keeps = drawn.window.has_file(Act::Focus);
         let frame = inside(&drawn.window);
-        dresser.fit(dress, frame, state, keeps)?;
+        dresser.fit(dress, frame, state)?;
         let Some(glass) = &mut self.glass else {
             return Ok(());
         };
@@ -1983,6 +1984,22 @@ impl Painter {
             }
         };
         glass.fit_front(front, dresser, frame, state)
+    }
+
+    /// Has DWM change the colours of a window.
+    fn tint(&self, drawn: &mut Drawn) -> Result<()> {
+        let Some(content) = &drawn.content else {
+            return Ok(());
+        };
+        let to = colours(drawn);
+        let bare = match &mut drawn.dress {
+            Some(dress) => {
+                dress.tint.set(&self.dcomp, dress.picture.outer(), to)?;
+                Mixture::SAME
+            }
+            None => to,
+        };
+        drawn.tint.set(&self.dcomp, content, bare)
     }
 
     /// Lets what lies behind a program window through, blurred.
@@ -2126,6 +2143,17 @@ impl Painter {
         }
         let destination = moved(source, rect.left - monitor.left, rect.top - monitor.top);
         set_public(picture, source, destination, window.alpha)
+    }
+}
+
+/// What becomes of the colours of a window. Nothing else decides that.
+fn colours(drawn: &Drawn) -> Mixture {
+    let Window { look, state, .. } = drawn.window;
+    match (look, state) {
+        (Some(state), _) => state.numbers.colours(),
+        // Of a maximized one, only what a file could do as well.
+        (None, Some(state)) => state.numbers.shader,
+        (None, None) => Mixture::SAME,
     }
 }
 

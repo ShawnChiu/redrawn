@@ -1,19 +1,11 @@
-//! A window that is not active loses some of its colour and has another border and another shadow, and gets all of that back
-//! later. DWM runs the change by itself.
+//! A window that is not active has another border and another shadow. DWM runs the change by itself.
 use crate::look::{Look, State};
 use windows::Win32::Graphics::DirectComposition::*;
 use windows::Win32::System::Performance::*;
-use windows::core::{Interface, Result};
+use windows::core::Result;
 
 /// How many straight lines a change is made of.
 const LINES: usize = 64;
-
-/// The colour of one window's picture, from 0 for grey to 1 for all of it.
-pub struct Fade {
-    /// None while the picture has all of its colour: an effect costs GPU time even when it does nothing.
-    pub effect: Option<IDCompositionSaturationEffect>,
-    colour: Going,
-}
 
 /// Two visuals in the same place, the first for a window that is not active, the second for one that is. Each gives way to the
 /// other.
@@ -34,81 +26,6 @@ struct Going {
     to: f32,
     /// When the change began, in ticks of the performance counter, by which DWM goes too.
     begin: i64,
-}
-
-impl Fade {
-    /// As it is without any change. `keeps` tells whether something else shows that it is not active.
-    pub fn new(
-        dcomp: &IDCompositionDesktopDevice,
-        picture: &IDCompositionVisual,
-        state: State,
-        keeps: bool,
-    ) -> Result<Self> {
-        let to = colour(state, keeps);
-        let mut fade = Self {
-            effect: None,
-            colour: Going::at_rest(to, state.look),
-        };
-        if to < 1.0 {
-            unsafe { fade.effect(dcomp, picture)?.SetSaturation2(to)? };
-        }
-        Ok(fade)
-    }
-
-    /// Starts from the colour that the picture has right now. If something else is going to show that it is not active, it
-    /// stays as it is until then.
-    pub fn turn(
-        &mut self,
-        dcomp: &IDCompositionDesktopDevice,
-        picture: &IDCompositionVisual,
-        state: State,
-        keeps: bool,
-    ) -> Result<()> {
-        let to = colour(state, keeps);
-        if to == self.colour.to || keeps && !state.active {
-            return Ok(());
-        }
-        self.colour.go(to, state.look)?;
-        let change = self.colour.change(dcomp, |colour| colour)?;
-        let effect = self.effect(dcomp, picture)?;
-        match change {
-            Some(change) => unsafe { effect.SetSaturation(&change) },
-            None => unsafe { effect.SetSaturation2(to) },
-        }
-    }
-
-    /// Takes the effect off once all of the colour is back. True when it did.
-    pub fn settle(&mut self, picture: &IDCompositionVisual) -> Result<bool> {
-        if self.effect.is_none() || self.colour.to < 1.0 || !self.colour.is_over()? {
-            return Ok(false);
-        }
-        unsafe { picture.SetEffect(None::<&IDCompositionEffect>)? };
-        self.effect = None;
-        Ok(true)
-    }
-
-    fn effect(
-        &mut self,
-        dcomp: &IDCompositionDesktopDevice,
-        picture: &IDCompositionVisual,
-    ) -> Result<&IDCompositionSaturationEffect> {
-        let effect = match self.effect.take() {
-            Some(effect) => effect,
-            None => unsafe {
-                let new = dcomp
-                    .cast::<IDCompositionDevice3>()?
-                    .CreateSaturationEffect()?;
-                picture.SetEffect(&new)?;
-                new
-            },
-        };
-        Ok(self.effect.insert(effect))
-    }
-
-    /// How much colour there is right now.
-    pub fn now(&self) -> f32 {
-        now().map_or(self.colour.to, |now| self.colour.at(now))
-    }
 }
 
 impl Pair {
@@ -243,10 +160,6 @@ impl Going {
     }
 }
 
-fn colour(state: State, keeps: bool) -> f32 {
-    state.with_focus(state.active || keeps).saturation
-}
-
 fn now() -> Result<i64> {
     let mut ticks = 0;
     unsafe { QueryPerformanceCounter(&mut ticks)? };
@@ -257,69 +170,4 @@ fn seconds(from: i64, to: i64) -> f32 {
     let mut a_second = 1;
     let _ = unsafe { QueryPerformanceFrequency(&mut a_second) };
     ((to - from) as f64 / a_second as f64) as f32
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::look::LOOK;
-    use std::time::Duration;
-    use windows::Win32::Graphics::DirectComposition::DCompositionCreateDevice3;
-    use windows::core::IUnknown;
-
-    fn state(active: bool) -> State {
-        let grey = Look {
-            saturation: 0.5,
-            ..LOOK.clone()
-        };
-        let mut looks = [grey, LOOK.clone()].map(State::of);
-        if active {
-            looks.reverse();
-        }
-        State {
-            active,
-            other: looks[1].look,
-            ..looks[0]
-        }
-    }
-
-    fn visual() -> (IDCompositionDesktopDevice, IDCompositionVisual) {
-        unsafe {
-            let dcomp: IDCompositionDesktopDevice =
-                DCompositionCreateDevice3(None::<&IUnknown>).unwrap();
-            let visual = dcomp.CreateVisual().unwrap();
-            (dcomp, visual.cast().unwrap())
-        }
-    }
-
-    #[test]
-    fn has_an_effect_only_as_long_as_it_needs_one() {
-        let (dcomp, picture) = visual();
-        let mut fade = Fade::new(&dcomp, &picture, state(true), false).unwrap();
-        assert!(fade.effect.is_none());
-        fade.turn(&dcomp, &picture, state(false), false).unwrap();
-        assert!(fade.effect.is_some());
-        std::thread::sleep(Duration::from_millis(400));
-        assert!(!fade.settle(&picture).unwrap());
-        fade.turn(&dcomp, &picture, state(true), false).unwrap();
-        assert!(!fade.settle(&picture).unwrap());
-        assert!(fade.effect.is_some());
-        std::thread::sleep(Duration::from_millis(400));
-        assert!(fade.settle(&picture).unwrap());
-        assert!(fade.effect.is_none());
-        assert!(!fade.settle(&picture).unwrap());
-    }
-
-    #[test]
-    fn turns_back_from_where_it_is() {
-        let (dcomp, picture) = visual();
-        let mut fade = Fade::new(&dcomp, &picture, state(true), false).unwrap();
-        fade.turn(&dcomp, &picture, state(false), false).unwrap();
-        std::thread::sleep(Duration::from_millis(40));
-        let before = fade.now();
-        fade.turn(&dcomp, &picture, state(true), false).unwrap();
-        let after = fade.now();
-        assert!(before < 0.95 && before > 0.5, "{before}");
-        assert!((before - after).abs() < 0.02, "from {before} to {after}");
-    }
 }

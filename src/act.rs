@@ -3,6 +3,7 @@
 use crate::contents::Contents;
 use crate::files::{Sheet, Sort, Tools, seed, surface};
 use crate::look::{Act, State};
+use crate::mixture::Mixture;
 use crate::overlay::size;
 use crate::shadow;
 use std::sync::Arc;
@@ -40,11 +41,25 @@ cbuffer Numbers : register(b0)
     float Progress; float Time; float Closing; float Scale;
     float2 Size; float2 Screen;
     float4 From; float4 To;
-    float Active; float Dark; float Radius; float Saturation;
+    float Active; float Dark; float Radius; float Opacity;
     float2 Place; float2 Full;
     float4 Edges;
-    float2 BareSize; float Opacity; float Seed;
+    float2 BareSize; float Seed;
+    float4 Colours[3];
 };
+"
+    };
+}
+
+/// What DWM does with a colour matrix, see `Mixture::matrix`.
+macro_rules! coloured {
+    () => {
+        "
+float4 Coloured(float4 color)
+{
+    float3 to = float3(dot(Colours[0], color), dot(Colours[1], color), dot(Colours[2], color));
+    return float4(saturate(to), color.a);
+}
 "
     };
 }
@@ -56,6 +71,7 @@ Texture2D Dressed : register(t0);
 Texture2D Bare : register(t1);
 SamplerState Smooth : register(s0);",
     numbers!(),
+    coloured!(),
     "
 float4 Take(Texture2D from, float2 size, float2 at)
 {
@@ -73,9 +89,7 @@ float4 Contents(float2 uv)
 {
     if (any(uv <= 0) || any(uv >= 1))
         return 0;
-    float4 color = Take(Bare, BareSize, min(uv * Full, BareSize - 0.5));
-    color.rgb = lerp(dot(color.rgb, float3(0.213, 0.715, 0.072)), color.rgb, Saturation);
-    return color * Opacity;
+    return Coloured(Take(Bare, BareSize, min(uv * Full, BareSize - 0.5))) * Opacity;
 }
 #line 1
 "
@@ -95,7 +109,8 @@ void main(uint i : SV_VertexID, out float4 at : SV_Position, out float2 uv : TEX
 
 /// Puts all that a window wears around its contents. `Corners` and `Shadow` are those of a small one. `Cut` pixels at each
 /// end of it are as they are, and what is between them goes on as far as it takes.
-const DRESS: &str = "
+const DRESS: &str = concat!(
+    "
 Texture2D Bare : register(t0);
 Texture2D Corners : register(t1);
 Texture2D Shadow : register(t2);
@@ -106,8 +121,11 @@ cbuffer Numbers : register(b0)
     float4 Edges;
     float4 Top; float4 Bottom;
     float2 ShadowSize; float ShadowCut; float Cut;
-    float Saturation; float Opacity;
-};
+    float4 Colours[3];
+    float Opacity;
+};",
+    coloured!(),
+    "
 float4 main(float4 all : SV_Position) : SV_Target
 {
     float2 at = all.xy - Edges.xy;
@@ -127,11 +145,10 @@ float4 main(float4 all : SV_Position) : SV_Target
     border *= parts.x < 1 ? max(parts.y - parts.x, 0) / (1 - parts.x) : 0;
     color = border + color * (1 - border.a);
 
-    float4 inside = Bare[min(at, BareSize - 1)];
-    inside.rgb = lerp(dot(inside.rgb, float3(0.213, 0.715, 0.072)), inside.rgb, Saturation);
-    inside *= Opacity * parts.x;
+    float4 inside = Coloured(Bare[min(at, BareSize - 1)]) * Opacity * parts.x;
     return inside + color * (1 - inside.a);
-}";
+}"
+);
 
 /// All that a window wears, for any size of it.
 pub struct Suit {
@@ -173,8 +190,8 @@ pub struct Scene {
     pub place: RECT,
     pub monitor: RECT,
     pub state: Option<State>,
-    /// How much colour its contents have, and how opaque they are.
-    pub saturation: f32,
+    /// What becomes of the colours of its contents, and how opaque they are.
+    pub colours: Mixture,
     pub opacity: f32,
 }
 
@@ -212,8 +229,8 @@ struct Layer {
 /// Its look, its shadow, whether it lets something through, and how long its shorter side is, as far as that makes a
 /// difference to its corners.
 pub type Worn = (Option<State>, Option<shadow::Kind>, bool, i32);
-/// Its size, how much colour it has, how opaque it is, and when its contents came.
-type Made = ((i32, i32), [f32; 2], Option<Instant>);
+/// Its size, its colours, how opaque it is, and when its contents came.
+type Made = ((i32, i32), Mixture, f32, Option<Instant>);
 
 impl Acting {
     pub fn new(
@@ -321,7 +338,7 @@ impl Acting {
         drawn.show(context, &self.surface)?;
         if let Some(mask) = &mut self.glass {
             let scene = Scene {
-                saturation: 1.0,
+                colours: Mixture::SAME,
                 opacity: 1.0,
                 ..*scene
             };
@@ -349,14 +366,14 @@ impl Layer {
         scene: &Scene,
     ) -> Result<&Sheet> {
         let full = size(&scene.doing.to);
-        let made = (full, [scene.saturation, scene.opacity], at);
+        let made = (full, scene.colours, scene.opacity, at);
         let known = self.dressed.take();
         let dressed = match known {
             Some((of, sheet)) if of == made => sheet,
             known => self.dress(tools, bare, full, scene, known.map(|(_, sheet)| sheet))?,
         };
         let mut numbers = numbers(scene, bare.size, self.suit.edges, self.drawn.size);
-        numbers[7][3] = seed;
+        numbers[7][2] = seed;
         let from = [dressed.from.clone(), bare.from.clone()];
         let to = (&self.drawn, self.drawn.size);
         self.dressed = Some((made, dressed));
@@ -383,13 +400,17 @@ impl Layer {
         let pair = |(a, b): (i32, i32)| [a as f32, b as f32];
         let ([w, h], [bare_w, bare_h]) = (pair(full), pair(bare.size));
         let [shadow_w, shadow_h] = pair(suit.shadow.size);
+        let [red, green, blue] = scene.colours.0;
         let numbers = [
             [w, h, bare_w, bare_h],
             suit.edges,
             suit.colors[0],
             suit.colors[1],
             [shadow_w, shadow_h, suit.shadow_cut, suit.cut as f32],
-            [scene.saturation, scene.opacity, 0.0, 0.0],
+            red,
+            green,
+            blue,
+            [scene.opacity, 0.0, 0.0, 0.0],
         ];
         let from = [bare, &suit.corners, &suit.shadow].map(|sheet| sheet.from.clone());
         tools.draw(&tools.before, &from, (&sheet, all), numbers.as_flattened())?;
@@ -398,7 +419,7 @@ impl Layer {
 }
 
 /// What the file is told, in the order of its declarations.
-fn numbers(scene: &Scene, bare: (i32, i32), edges: [f32; 4], screen: (i32, i32)) -> [[f32; 4]; 8] {
+fn numbers(scene: &Scene, bare: (i32, i32), edges: [f32; 4], screen: (i32, i32)) -> [[f32; 4]; 11] {
     let (doing, state) = (&scene.doing, scene.state.as_ref());
     let is = |yes: bool| yes as u8 as f32;
     let place = |r: &RECT| {
@@ -409,6 +430,7 @@ fn numbers(scene: &Scene, bare: (i32, i32), edges: [f32; 4], screen: (i32, i32))
     let [x, y, w, h] = place(&scene.place);
     let [.., full_w, full_h] = place(&doing.to);
     let scale = state.map_or(1.0, |s| s.scale());
+    let [red, green, blue] = scene.colours.0;
     let closing = is(doing.act == Act::Close);
     [
         [doing.progress, doing.time, closing, scale],
@@ -419,11 +441,14 @@ fn numbers(scene: &Scene, bare: (i32, i32), edges: [f32; 4], screen: (i32, i32))
             is(state.is_some_and(|s| s.active)),
             is(state.is_some_and(|s| s.dark)),
             state.map_or(0.0, |s| s.look.radius[0] * scale),
-            scene.saturation,
+            scene.opacity,
         ],
         [x, y, full_w, full_h],
         edges,
-        [bare.0 as f32, bare.1 as f32, scene.opacity, 0.0],
+        [bare.0 as f32, bare.1 as f32, 0.0, 0.0],
+        red,
+        green,
+        blue,
     ]
 }
 
