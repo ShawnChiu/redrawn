@@ -220,7 +220,7 @@ impl Glass {
 
     /// Has a mask for a window of such a look ready. Returns under what it is kept, and how large the corners are.
     fn corners(&mut self, dresser: &mut Dresser, state: State) -> Result<(Form, i32)> {
-        let form = Form(state);
+        let form = state.form();
         if let Some((_, reach)) = self.corners.get(&form) {
             return Ok((form, *reach));
         }

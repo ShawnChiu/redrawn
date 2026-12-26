@@ -159,7 +159,7 @@ impl Kind {
         };
         let both = [false, true].map(|active| {
             Source::Look(Own {
-                form: Form(state),
+                form: state.form(),
                 cover: cover.to_bits(),
                 look: state.with_focus(active),
             })

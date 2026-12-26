@@ -524,6 +524,10 @@ impl State {
         }
     }
 
+    pub fn form(&self) -> Form {
+        Form(*self)
+    }
+
     /// In pixels. Never less than DWM's line, whose place it takes.
     pub fn border(&self) -> f32 {
         let wide = match self.look.border {
@@ -766,7 +770,7 @@ mod tests {
 
     #[test]
     fn a_form_is_the_same_whatever_the_colours_are() {
-        let of = |look| Form(State::of(look));
+        let of = |look| State::of(look).form();
         let pale = Look {
             blur: 1.0,
             shadow_opacity: 0.1,

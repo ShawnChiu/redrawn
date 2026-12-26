@@ -145,7 +145,7 @@ impl Dresser {
 
     /// Those of a window of this size.
     fn shapes(&mut self, state: State, w: f32, h: f32) -> Shapes {
-        let (shapes, paths) = (self.shapes.entry(Form(state)), self.paths.is_some());
+        let (shapes, paths) = (self.shapes.entry(state.form()), self.paths.is_some());
         let shapes = shapes.or_insert_with(|| Shapes::new(state, paths));
         shapes.fitting(w, h)
     }
@@ -204,7 +204,7 @@ impl Dresser {
             }
         };
         let kind = Corners {
-            form: Form(state),
+            form: state.form(),
             wide: wide as u32,
             part: shapes.part.to_bits(),
             shades: [shades(0.0, y), shades(h - y, h)],
