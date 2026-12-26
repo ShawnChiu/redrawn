@@ -618,6 +618,37 @@ fn a_saved_file_changes_windows_in_one_step() {
     assert_eq!(text.matches("line").count(), 1, "{text}");
 }
 
+/// Some of these are cut along a path and some are not, and what lies below DWM's picture goes by that, too.
+#[test]
+fn a_saved_file_changes_corners_in_one_step() {
+    let _alone = alone();
+    let window = bare_window(RED, AT, FRAMED, NO_STYLE);
+    set_look(&window, false, false);
+    let config = Config::new("");
+    let program = Program::with_motion(&["--no-glass", "--config", config.path()]);
+    let mut camera = Camera::on(&program);
+    let mut before = Ideal::new(RED, SIZE, LIGHT);
+    expect_look(&mut camera, &before, AT, WAYS[0].1);
+    for (name, corner) in [
+        ("'bevel'", 1.0),
+        ("2.618", CORNER),
+        ("'squircle'", 4.0),
+        ("'round'", 2.0),
+        ("'notch'", 0.0),
+        ("'square'", f32::INFINITY),
+    ] {
+        let look = Numbers {
+            radius: 30.0,
+            corner,
+            ..BUILT_IN
+        };
+        let after = Ideal::with(&look, RED, SIZE, LIGHT);
+        let text = format!("[look]\nradius = 30\ncorner = {name}");
+        save_and_see(&mut camera, &config, &text, &before, &after);
+        before = after;
+    }
+}
+
 #[test]
 fn a_shader_comes_and_goes_with_the_file() {
     let _alone = alone();
