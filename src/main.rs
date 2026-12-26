@@ -26,7 +26,6 @@ mod shadow;
 #[cfg(test)]
 mod tests;
 mod tree;
-#[allow(dead_code)] // Nothing is drawn with it yet.
 mod turn;
 
 use args::Args;
@@ -38,6 +37,7 @@ use overlay::Overlay;
 use settings::Settings;
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::time::{Duration, Instant};
+use turn::Turns;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::DirectComposition::DCompositionWaitForCompositorClock;
 use windows::Win32::System::Threading::*;
@@ -181,6 +181,7 @@ struct App {
     wallpaper: Option<Wallpaper>,
     painter: Option<Painter>,
     overlay: Overlay,
+    turns: Turns,
     motion: Motion,
     /// When it last looked at the desktop, and until when it stays away after a failure.
     last: Option<Instant>,
@@ -205,6 +206,7 @@ impl App {
             wallpaper: None,
             painter: Some(painter),
             overlay,
+            turns: Turns::default(),
             motion: Motion::default(),
             last: None,
             retry: None,
@@ -314,8 +316,8 @@ impl App {
         if ready {
             self.trouble.clear();
         } else {
-            // Windows that come back with the stage are where they are.
-            self.motion = Motion::default();
+            // Windows that come back with the stage are where they are, and as they are.
+            (self.motion, self.turns) = Default::default();
         }
     }
 
@@ -377,6 +379,16 @@ impl App {
         let there: Vec<HWND> = list.iter().copied().filter(is_there).collect();
         let look = |hwnd, dark, active| self.settings.look(hwnd, dark, active);
         let mut windows = desktop::to_draw(below, progman, only_pid, look);
+        let choices = windows.iter();
+        let choices = choices.filter_map(|w| Some((w.id(), w.state?.choice)));
+        if self.turns.step(choices, painter.next_frame()) {
+            CHANGED.set(); // Comes round with every frame.
+        }
+        for window in &mut windows {
+            if let Some(numbers) = self.turns.numbers(window.id()) {
+                window.wear(*numbers);
+            }
+        }
         let places = windows.iter().map(|w| (w.hwnd, (w.rect, w.frame)));
         events::set_drawn(places.chain([(progman, Default::default())]));
         // Nobody has heard of one that was new and went before that.

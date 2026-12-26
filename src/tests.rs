@@ -1,6 +1,7 @@
 //! The parts that a whole program cannot be brought to do from outside. All windows are cloaked.
 use super::*;
 use capture::{Capture, EVERY_FRAME, Picture};
+use settings::Choice;
 use shader::Shader;
 use std::ffi::c_void;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -483,7 +484,7 @@ fn only_program_windows_have_a_look() {
         let look = |_, _, _| look;
         desktop::to_draw(&[window.0], HWND::default(), me, look)[0].look
     };
-    let look = |style| state(style, Some([&look::LOOK; 2]));
+    let look = |style| state(style, Some([Choice::of(look::LOOK.clone()); 2]));
     assert!(look(WS_CAPTION).is_none(), "an unknown opacity");
     unsafe { SetLayeredWindowAttributes(window.0, COLORREF(0), 200, LWA_ALPHA).unwrap() };
     assert!(look(WS_CAPTION).is_some());
@@ -531,7 +532,7 @@ fn only_what_goes_with_the_window_in_front_is_active() {
     // That of another thread, and of another process.
     let other = unsafe { GetDesktopWindow() };
     let active = |front, testing| {
-        let look = |_, _, _| Some([&look::LOOK; 2]);
+        let look = |_, _, _| Some([Choice::of(look::LOOK.clone()); 2]);
         desktop::state(window.0, look, front, testing)
             .unwrap()
             .active

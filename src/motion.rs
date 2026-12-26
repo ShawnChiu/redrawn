@@ -679,14 +679,9 @@ mod tests {
 
     /// One whose changes are as `look` says.
     fn with(look: Look, window: Window) -> Window {
-        let look = Box::leak(Box::new(look));
         let state = State {
-            look,
-            other: look,
-            dark: false,
-            active: false,
             dpi: 192,
-            line: 1,
+            ..State::of(look)
         };
         Window {
             state: Some(state),

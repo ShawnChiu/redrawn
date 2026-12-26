@@ -1,7 +1,8 @@
 //! What is on the desktop right now. Only reads, never changes anything.
 use crate::act::Doing;
-use crate::look::{Act, Far, LOOK, Look, State, Style, ZOOM};
+use crate::look::{Act, Far, LOOK, Look, Numbers, State, Style, ZOOM};
 use crate::overlay::size;
+use crate::settings::Choice;
 use crate::shadow::{DwmShadow, Kind};
 use std::collections::HashSet;
 use std::ffi::c_void;
@@ -183,7 +184,7 @@ pub fn to_draw(
     below: &[HWND],
     progman: HWND,
     only_pid: Option<u32>,
-    look: impl Fn(HWND, bool, bool) -> Option<[&'static Look; 2]>,
+    look: impl Fn(HWND, bool, bool) -> Option<[&'static Choice; 2]>,
 ) -> Vec<Window> {
     let mut list = vec![];
     // Once for all of them, so that no two windows can be active.
@@ -235,7 +236,7 @@ pub fn matters(hwnd: HWND, only_pid: Option<u32>) -> bool {
 fn visible(
     hwnd: HWND,
     only_pid: Option<u32>,
-    look: impl Fn(HWND, bool, bool) -> Option<[&'static Look; 2]>,
+    look: impl Fn(HWND, bool, bool) -> Option<[&'static Choice; 2]>,
     front: HWND,
 ) -> Option<Window> {
     if !is_showing(hwnd, only_pid) {
@@ -313,6 +314,23 @@ impl Window {
     /// Of its look, even while it has none.
     pub fn numbers(&self) -> &'static Look {
         self.state.map_or(&LOOK, |state| state.look)
+    }
+
+    /// Its handle can come again, but not with the same thread.
+    pub fn id(&self) -> (isize, u32) {
+        (self.hwnd.0 as isize, self.thread)
+    }
+
+    /// What is seen of it now.
+    pub fn wear(&mut self, numbers: Numbers) {
+        let shadow = match &mut self.shadow {
+            Some(Kind::Look(state)) => Some(state),
+            _ => None,
+        };
+        let all = [self.look.as_mut(), self.state.as_mut(), shadow];
+        all.into_iter()
+            .flatten()
+            .for_each(|state| state.numbers = numbers);
     }
 
     pub fn has_file(&self, act: Act) -> bool {
@@ -411,7 +429,7 @@ pub fn rect_and_frame(hwnd: HWND) -> Option<(RECT, RECT)> {
 /// have a shape of their own.
 pub fn state(
     hwnd: HWND,
-    look: impl Fn(HWND, bool, bool) -> Option<[&'static Look; 2]>,
+    look: impl Fn(HWND, bool, bool) -> Option<[&'static Choice; 2]>,
     front: HWND,
     testing: bool,
 ) -> Option<State> {
@@ -421,10 +439,12 @@ pub fn state(
     }
     let dark = is_dark(hwnd);
     let active = hwnd == front || (looks_active(&info) && (testing || goes_with(hwnd, front)));
-    let [look, other] = look(hwnd, dark, active)?;
+    let [choice, other] = look(hwnd, dark, active)?;
     Some(State {
-        look,
-        other,
+        look: &choice.look,
+        other: &other.look,
+        choice,
+        numbers: choice.numbers,
         dark,
         active,
         dpi: dpi()?,

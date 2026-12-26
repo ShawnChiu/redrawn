@@ -37,6 +37,7 @@ pub struct Settings {
 }
 
 /// What the settings make of a window, as long as the same rules hold for it.
+#[derive(Debug)]
 pub struct Choice {
     looks: &'static Looks,
     holding: Vec<bool>,
@@ -166,7 +167,7 @@ impl Settings {
     }
 
     /// How a program window is to look, if not as DWM draws it: now, and with the focus the other way round.
-    pub fn look(&self, hwnd: HWND, dark: bool, focused: bool) -> Option<[&'static Look; 2]> {
+    pub fn look(&self, hwnd: HWND, dark: bool, focused: bool) -> Option<[&'static Choice; 2]> {
         let looks = self.looks;
         let mut facts = Facts {
             focused,
@@ -180,12 +181,12 @@ impl Settings {
         if looks.needs_title {
             facts.title = desktop::title(hwnd);
         }
-        let now = &self.choice(&facts).look;
-        if now.plain {
+        let now = self.choice(&facts);
+        if now.look.plain {
             return None;
         }
         facts.focused = !focused;
-        Some([now, &self.choice(&facts).look])
+        Some([now, self.choice(&facts)])
     }
 
     /// The file name of the program that a window is of, in small letters.
@@ -265,6 +266,17 @@ impl Settings {
 }
 
 impl Choice {
+    /// Of a look that comes from no file.
+    #[cfg(test)]
+    pub fn of(look: Look) -> &'static Self {
+        Box::leak(Box::new(Self {
+            looks: Settings::of("").looks,
+            holding: vec![],
+            numbers: look.numbers(),
+            look,
+        }))
+    }
+
     /// Whether a window goes slowly from this one to another. Not after another file has been read, nor to or from what
     /// DWM draws.
     pub fn leads_to(&self, other: &Self) -> bool {
@@ -274,6 +286,13 @@ impl Choice {
     /// How a setting goes from here to there, whose value is another one there.
     pub fn change(&self, to: &Self, setting: &str) -> Change {
         self.looks.change(&self.holding, &to.holding, setting)
+    }
+}
+
+/// There is only one for each.
+impl PartialEq for Choice {
+    fn eq(&self, other: &Self) -> bool {
+        std::ptr::eq(self, other)
     }
 }
 

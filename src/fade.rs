@@ -272,18 +272,14 @@ mod tests {
             saturation: 0.5,
             ..LOOK.clone()
         };
-        let mut looks = [Box::leak(grey.into()), &LOOK];
+        let mut looks = [grey, LOOK.clone()].map(State::of);
         if active {
             looks.reverse();
         }
-        let [look, other] = looks;
         State {
-            look,
-            other,
-            dark: false,
             active,
-            dpi: 96,
-            line: 1,
+            other: looks[1].look,
+            ..looks[0]
         }
     }
 

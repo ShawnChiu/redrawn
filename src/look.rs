@@ -2,6 +2,7 @@
 
 use crate::curve::Curve;
 use crate::mixture::Mixture;
+use crate::settings::Choice;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 
@@ -492,11 +493,15 @@ border_color = ["#00000014", "#00000008"]
 "##;
 
 /// What a program window is like right now, as far as its look depends on it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct State {
     /// The one that counts now, and the one with the focus the other way round.
     pub look: &'static Look,
     pub other: &'static Look,
+    /// What the settings make of it, even if not all of that is seen yet.
+    pub choice: &'static Choice,
+    /// What is seen of it now.
+    pub numbers: Numbers,
     pub dark: bool,
     pub active: bool,
     pub dpi: u32,
@@ -526,6 +531,24 @@ impl State {
             border => (border * self.scale()).round().max(1.0),
         };
         wide.max(self.line as f32)
+    }
+}
+
+#[cfg(test)]
+impl State {
+    /// Of a window that is neither dark nor active, at 100 %.
+    pub fn of(look: Look) -> Self {
+        let choice = Choice::of(look);
+        Self {
+            look: &choice.look,
+            other: &choice.look,
+            choice,
+            numbers: choice.numbers,
+            dark: false,
+            active: false,
+            dpi: 96,
+            line: 1,
+        }
     }
 }
 
@@ -570,24 +593,18 @@ mod tests {
             (192, 1, 2.0),
             (192, 4, 4.0),
         ] {
-            let state = State {
-                look: &LOOK,
-                other: &LOOK,
-                dark: false,
-                active: false,
+            let state = |look: &Look| State {
                 dpi,
                 line,
+                ..State::of(look.clone())
             };
-            assert_eq!(state.border(), wide, "{dpi} dpi, a line of {line}");
+            let found = state(&LOOK).border();
+            assert_eq!(found, wide, "{dpi} dpi, a line of {line}");
             let none = Look {
                 border: 0.0,
                 ..LOOK.clone()
             };
-            let without = State {
-                look: Box::leak(none.into()),
-                ..state
-            };
-            assert_eq!(without.border(), line as f32);
+            assert_eq!(state(&none).border(), line as f32);
         }
     }
 
@@ -749,17 +766,7 @@ mod tests {
 
     #[test]
     fn a_form_is_the_same_whatever_the_colours_are() {
-        let of = |look: Look| {
-            let look = Box::leak(Box::new(look));
-            Form(State {
-                look,
-                other: &LOOK,
-                dark: false,
-                active: true,
-                dpi: 96,
-                line: 1,
-            })
-        };
+        let of = |look| Form(State::of(look));
         let pale = Look {
             blur: 1.0,
             shadow_opacity: 0.1,

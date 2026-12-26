@@ -54,7 +54,7 @@ pub struct Shared {
 #[derive(Clone, Copy)]
 enum Mask<'a> {
     /// Where a window has its contents that looks like that.
-    Corners(Form),
+    Corners(&'a Form),
     /// Where a file has drawn them, on something as large as the screen.
     Drawn(&'a CompositionDrawingSurface),
 }
@@ -200,7 +200,7 @@ impl Glass {
         // Only below the picture: the border lies on what is really behind the window.
         let (corners, reach) = self.corners(dresser, state)?;
         if seen == frame && w.min(h) >= 2 * reach {
-            self.paint(pane, state, Some(Mask::Corners(corners)))?;
+            self.paint(pane, state, Some(Mask::Corners(&corners)))?;
             pane.visual.SetClip(None)?;
         } else {
             // This costs DWM much more: another picture as large as the window.
@@ -283,7 +283,7 @@ impl Glass {
     fn paint(&mut self, pane: &mut Pane, state: State, mask: Option<Mask>) -> Result<()> {
         let (blur, _) = kind(state);
         let corners = match mask {
-            Some(Mask::Corners(of)) => Some(of),
+            Some(Mask::Corners(of)) => Some(*of),
             _ => None,
         };
         let kind = ((blur, mask.is_some()), corners);
@@ -291,7 +291,7 @@ impl Glass {
             return Ok(());
         }
         let mask: Option<CompositionBrush> = match mask {
-            Some(Mask::Corners(of)) => Some(self.corners[&of].0.cast()?),
+            Some(Mask::Corners(of)) => Some(self.corners[of].0.cast()?),
             Some(Mask::Drawn(surface)) => {
                 let mask = self.compositor.CreateSurfaceBrushWithSurface(surface)?;
                 mask.SetStretch(CompositionStretch::None)?;

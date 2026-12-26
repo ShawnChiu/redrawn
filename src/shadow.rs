@@ -114,7 +114,7 @@ impl Shadow {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Kind {
     Dwm(DwmShadow),
     Look(State),
@@ -124,6 +124,7 @@ pub enum Kind {
 
 /// What a shadow is drawn from.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[allow(clippy::large_enum_variant)] // There are only a few of them.
 enum Source {
     Dwm(DwmShadow),
     Look(Own),
@@ -796,20 +797,16 @@ mod tests {
             most = (most.0.max(blur), most.1.max(bytes));
         };
         for (i, (corner, radius, size, x, y, cover)) in cases.into_iter().enumerate() {
-            let look: &'static look::Look = Box::leak(Box::new(look::Look {
+            let look = look::Look {
                 corner,
                 radius,
                 shadow_size: size,
                 shadow_y: y,
                 ..LOOK.clone()
-            }));
+            };
             let state = State {
-                look,
-                other: look,
-                dark: false,
-                active: true,
                 dpi: if i % 2 == 0 { 144 } else { 96 },
-                line: 1,
+                ..State::of(look)
             };
             let source = Kind::Look(state).now();
             let mut shadow = Shadow {
@@ -848,12 +845,8 @@ mod tests {
     #[test]
     fn does_not_shine_through_the_picture() {
         let state = State {
-            look: &LOOK,
-            other: &LOOK,
-            dark: false,
-            active: true,
             dpi: 120,
-            line: 1,
+            ..State::of(LOOK.clone())
         };
         let source = Kind::Look(state).now();
         let shapes = source.shapes(true);
