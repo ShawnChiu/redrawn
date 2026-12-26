@@ -411,8 +411,10 @@ pub fn state(
     if !dwm_draws_frame(hwnd, info.dwStyle) {
         return None;
     }
+    let look = look(hwnd)?;
     Some(State {
-        look: look(hwnd)?,
+        look,
+        other: look,
         dark: is_dark(hwnd),
         active: hwnd == front || (looks_active(&info) && (testing || goes_with(hwnd, front))),
         dpi: dpi()?,

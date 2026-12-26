@@ -2,7 +2,7 @@
 //! border along the same curve, and less colour while it is not active.
 use crate::corner::{Shape, Shapes, coverage};
 use crate::fade::{Fade, Pair};
-use crate::look::{Color, Look, State};
+use crate::look::{Color, Form, Look, State};
 use crate::overlay::size;
 use crate::shadow::upload;
 use std::collections::HashMap;
@@ -26,7 +26,7 @@ pub struct Dresser {
     /// What it takes to cut along a path. None without the InteropCompositor.
     pub paths: Option<(Compositor, ID2D1Factory1)>,
     /// Of large windows, whatever their colours are.
-    shapes: HashMap<State, Shapes>,
+    shapes: HashMap<Form, Shapes>,
     /// By their colours: one column from top to bottom, to be stretched.
     borders: HashMap<[Color; 2], IDCompositionSurface>,
     /// The border's four corners, side by side as in a tiny window.
@@ -113,16 +113,13 @@ impl Dresser {
         let (inner_w, inner_h) = (w - 2.0 * wide, h - 2.0 * wide);
         let (cut, shape) = (&dress.picture, &shapes.inner);
         self.shape(cut, inner_w, inner_h, shape, state.look, layered)?;
-        let on = State {
-            active: true,
-            ..state
-        };
-        let [top, bottom] = on.colors().map(|color| color[3] as f32 / 255.0);
+        let [top, bottom] = state.colors(true).map(|color| color[3] as f32 / 255.0);
         dress.turn.turn(&self.dcomp, state, (top + bottom) / 2.0)?;
+        // The one that goes has only its colours from before, for the window has another shape already.
         for (active, is_seen) in [false, true].into_iter().zip(dress.turn.seen()) {
             if is_seen {
                 let border = &dress.borders[active as usize];
-                self.surround(border, (w, h), &shapes, State { active, ..state })?;
+                self.surround(border, (w, h), &shapes, state, state.colors(active))?;
             }
         }
         if self.fades
@@ -147,13 +144,8 @@ impl Dresser {
 
     /// Those of a window of this size.
     fn shapes(&mut self, state: State, w: f32, h: f32) -> Shapes {
-        let any = State {
-            dark: false,
-            active: false,
-            ..state
-        };
-        let (shapes, paths) = (self.shapes.entry(any), self.paths.is_some());
-        let shapes = shapes.or_insert_with(|| Shapes::new(any, paths));
+        let (shapes, paths) = (self.shapes.entry(Form(state)), self.paths.is_some());
+        let shapes = shapes.or_insert_with(|| Shapes::new(state, paths));
         shapes.fitting(w, h)
     }
 
@@ -165,6 +157,7 @@ impl Dresser {
         (w, h): (f32, f32),
         shapes: &Shapes,
         state: State,
+        colors: [Color; 2],
     ) -> Result<()> {
         if state.look.border == 0.0 {
             for piece in border.sides.iter().chain(&border.corners) {
@@ -178,7 +171,6 @@ impl Dresser {
         // curve meet the side at a small angle, which brings the inner one a hundredth of a pixel further.
         let corner = (shapes.reach() - 0.05).ceil();
         let (x, y) = (corner.min((w / 2.0).floor()), corner.min((h / 2.0).floor()));
-        let colors = state.colors();
         let shades = self.border(colors)?;
         let step = h / SHADES as f32;
         let strips = [
@@ -211,8 +203,7 @@ impl Dresser {
             }
         };
         let kind = Corners {
-            look: state.look,
-            dpi: state.dpi,
+            form: Form(state),
             wide: wide as u32,
             part: shapes.part.to_bits(),
             shades: [shades(0.0, y), shades(h - y, h)],
@@ -468,8 +459,7 @@ impl Dress {
 /// What the corners of a border depend on.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 struct Corners {
-    look: &'static Look,
-    dpi: u32,
+    form: Form,
     wide: u32,
     /// Its bits. Less than 1 only in tiny windows.
     part: u32,

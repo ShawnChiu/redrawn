@@ -274,6 +274,7 @@ mod tests {
     fn state(active: bool) -> State {
         State {
             look: &LOOK,
+            other: &LOOK,
             dark: false,
             active,
             dpi: 96,

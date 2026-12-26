@@ -1923,7 +1923,7 @@ impl Painter {
         if let Some(state) = *look {
             corners = self.dresser.corners(state, (*side, *side));
             if state.look.border > 0.0 {
-                let of = state.colors();
+                let of = state.colors(state.active);
                 colors = [0.0, 1.0].map(|down| shade(of, down).map(|v| v / 255.0));
             }
         }

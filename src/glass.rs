@@ -3,7 +3,7 @@
 use crate::draw::Behind;
 use crate::dress::Dresser;
 use crate::files::Sheet;
-use crate::look::State;
+use crate::look::{Form, State};
 use crate::overlay::size;
 use crate::tree::Outer;
 use std::collections::HashMap;
@@ -31,8 +31,8 @@ pub struct Glass {
     effects: Vec<(Kind, CompositionEffectFactory)>,
     /// What masks are drawn with.
     drawing: Option<CompositionGraphicsDevice>,
-    /// By the look of a window: opaque where its contents are, whatever its size is, and how large its corners are.
-    corners: HashMap<State, (CompositionNineGridBrush, i32)>,
+    /// By the form of a window: opaque where its contents are, whatever its size is, and how large its corners are.
+    corners: HashMap<Form, (CompositionNineGridBrush, i32)>,
     shared: Vec<Weak<Shared>>,
 }
 
@@ -54,7 +54,7 @@ pub struct Shared {
 #[derive(Clone, Copy)]
 enum Mask<'a> {
     /// Where a window has its contents that looks like that.
-    Corners(State),
+    Corners(Form),
     /// Where a file has drawn them, on something as large as the screen.
     Drawn(&'a CompositionDrawingSurface),
 }
@@ -69,7 +69,7 @@ pub struct Pane {
     /// Where it is in the box.
     at: (i32, i32),
     /// Those of its effect, and the corners that it is seen in.
-    kind: Option<(Kind, Option<State>)>,
+    kind: Option<(Kind, Option<Form>)>,
     /// The frame, the part of it on the screen, and the state that it was made for.
     fitted: Option<(RECT, RECT, State)>,
 }
@@ -219,17 +219,13 @@ impl Glass {
     }
 
     /// Has a mask for a window of such a look ready. Returns under what it is kept, and how large the corners are.
-    fn corners(&mut self, dresser: &mut Dresser, state: State) -> Result<(State, i32)> {
-        let any = State {
-            dark: false,
-            active: false,
-            ..state
-        };
-        if let Some((_, reach)) = self.corners.get(&any) {
-            return Ok((any, *reach));
+    fn corners(&mut self, dresser: &mut Dresser, state: State) -> Result<(Form, i32)> {
+        let form = Form(state);
+        if let Some((_, reach)) = self.corners.get(&form) {
+            return Ok((form, *reach));
         }
         const LARGE: i32 = 10_000;
-        let (pixels, reach) = dresser.corners(any, (LARGE, LARGE));
+        let (pixels, reach) = dresser.corners(state, (LARGE, LARGE));
         let pixels = pixels.as_chunks::<4>().0.iter();
         let contents: Vec<u8> = pixels
             .flat_map(|&[_, _, contents, _]| [contents; 4])
@@ -245,8 +241,8 @@ impl Glass {
         corners.SetSource(&whole)?;
         // One pixel less, for what is between two of them has to be there to be stretched.
         corners.SetInsets((reach - 1).max(0) as f32)?;
-        self.corners.insert(any, (corners, reach));
-        Ok((any, reach))
+        self.corners.insert(form, (corners, reach));
+        Ok((form, reach))
     }
 
     /// Something of this size to draw a mask on.

@@ -4,7 +4,7 @@
 //! once into a surface of which every window shows eight pieces, so that a resize changes only properties.
 use crate::corner::{Shape, Shapes, coverage, pieces, spans};
 use crate::fade::Pair;
-use crate::look::{Corner, State};
+use crate::look::{self, Corner, Form, State};
 use std::collections::HashMap;
 use windows::Win32::Foundation::{POINT, RECT};
 use windows::Win32::Graphics::Direct2D::Common::*;
@@ -36,17 +36,16 @@ pub struct Shadow {
 }
 
 impl Shadow {
-    fn of(kind: Kind) -> Self {
-        match kind {
-            Kind::Dwm(shadow) => Self::dwm(shadow),
-            Kind::Look(state) => Self::look(state, 1.0),
-            Kind::Glass(state) => Self::look(state, state.opacity()),
+    fn of(source: Source) -> Self {
+        match source {
+            Source::Dwm(shadow) => Self::dwm(shadow),
+            Source::Look(own) => Self::look(own),
         }
     }
 
-    fn look(state: State, cover: f32) -> Self {
-        let look = state.look;
-        let (size, down) = if state.active {
+    fn look(own: Own) -> Self {
+        let look = own.look;
+        let (size, down) = if own.active {
             (1.0, 1.0)
         } else {
             (5.7 / 11.3, 1.7 / 3.3)
@@ -67,7 +66,7 @@ impl Shadow {
                 },
             ],
             model: None,
-            cover,
+            cover: f32::from_bits(own.cover),
         }
     }
 
@@ -128,6 +127,23 @@ pub enum Kind {
     Glass(State),
 }
 
+/// What a shadow is drawn from.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Source {
+    Dwm(DwmShadow),
+    Look(Own),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct Own {
+    /// The shape that the window has now, and how opaque its picture is, in its bits.
+    form: Form,
+    cover: u32,
+    /// Says how large the shadow is, how far down and how dark. While that fades out, the window has another look already.
+    look: &'static look::Look,
+    active: bool,
+}
+
 /// Which of DWM's shadows a window has.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct DwmShadow {
@@ -139,22 +155,34 @@ pub struct DwmShadow {
 }
 
 impl Kind {
-    /// The two of a window that is not active and of one that is, for one with a look.
-    fn both(self) -> Option<([Kind; 2], State)> {
-        let of = |state: State, kind: fn(State) -> Kind| {
-            let both = [false, true].map(|active| kind(State { active, ..state }));
-            Some((both, state))
+    /// Those of a window that is not active and of one that is, and which of them it is now. DWM's is both.
+    fn both(self) -> ([Source; 2], Option<State>) {
+        let (state, cover) = match self {
+            Kind::Dwm(shadow) => return ([Source::Dwm(shadow); 2], None),
+            Kind::Look(state) => (state, 1.0f32),
+            Kind::Glass(state) => (state, state.opacity()),
         };
-        match self {
-            Kind::Dwm(_) => None,
-            Kind::Look(state) => of(state, Kind::Look),
-            Kind::Glass(state) => of(state, Kind::Glass),
-        }
+        let both = [false, true].map(|active| {
+            Source::Look(Own {
+                form: Form(state),
+                cover: cover.to_bits(),
+                look: state.with_focus(active),
+                active,
+            })
+        });
+        (both, Some(state))
+    }
+
+    fn now(self) -> Source {
+        let (both, state) = self.both();
+        both[state.is_some_and(|state| state.active) as usize]
     }
 
     /// `frame` grown by as far as the shadow reaches.
     pub fn reach(self, frame: RECT) -> RECT {
-        let [left, top, right, bottom] = Shadow::of(self).margin(self.scale()).map(|m| m as i32);
+        let now = self.now();
+        let margin = Shadow::of(now).margin(now.scale());
+        let [left, top, right, bottom] = margin.map(|m| m as i32);
         RECT {
             left: frame.left - left,
             top: frame.top - top,
@@ -162,18 +190,20 @@ impl Kind {
             bottom: frame.bottom + bottom,
         }
     }
+}
 
+impl Source {
     fn scale(self) -> f32 {
         match self {
-            Kind::Dwm(shadow) => shadow.dpi as f32 / 96.0,
-            Kind::Look(state) | Kind::Glass(state) => state.scale(),
+            Source::Dwm(shadow) => shadow.dpi as f32 / 96.0,
+            Source::Look(own) => own.form.0.scale(),
         }
     }
 
     /// The outline of the window, and that of the hole in which nothing is drawn.
     fn shapes(self, paths: bool) -> Shapes {
         match self {
-            Kind::Dwm(shadow) => {
+            Source::Dwm(shadow) => {
                 let radius = if shadow.small { 4.0 } else { 8.0 };
                 Shapes {
                     outer: Shape::new([(radius * self.scale(), &Corner::Power(2.0)); 4]),
@@ -182,7 +212,7 @@ impl Kind {
                     border: 0.0,
                 }
             }
-            Kind::Look(state) | Kind::Glass(state) => Shapes::new(state, paths),
+            Source::Look(own) => Shapes::new(own.form.0, paths),
         }
     }
 }
@@ -198,7 +228,7 @@ pub struct Shadows {
     dcomp: IDCompositionDesktopDevice,
     /// Whether windows are cut along any curve.
     paths: bool,
-    looks: HashMap<Kind, Look>,
+    looks: HashMap<Source, Look>,
 }
 
 impl Shadows {
@@ -241,7 +271,7 @@ impl Shadows {
         Ok(One {
             visual: visual.cast()?,
             pieces,
-            kind: None,
+            source: None,
             size: [0.0; 2],
             margin: [0.0; 4],
             cut: 0.0,
@@ -250,56 +280,58 @@ impl Shadows {
 
     /// Gives a shadow the look of `kind`, which `place` then has to fit to the window.
     pub fn dress(&mut self, shadow: &mut WindowShadow, kind: Kind) -> Result<()> {
-        let Some((kinds, state)) = kind.both() else {
+        let (sources, state) = kind.both();
+        let Some(state) = state else {
             // Windows changes it at once.
             shadow.turn = Pair::new([0, 1].map(|i| shadow.both[i].visual.clone()));
             unsafe {
                 shadow.both[0].visual.SetOpacity2(1.0)?;
                 shadow.both[1].visual.SetOpacity2(0.0)?;
             }
-            return self.dress_one(&mut shadow.both[0], kind);
+            return self.dress_one(&mut shadow.both[0], sources[0]);
         };
         // It is less and less opaque from the window on.
-        let opaque = state.look.shadow_opacity / 2.0;
+        let opaque = state.with_focus(true).shadow_opacity / 2.0;
         shadow.turn.turn(&self.dcomp, state, opaque)?;
         let seen = shadow.turn.seen();
-        for ((one, kind), is_seen) in shadow.both.iter_mut().zip(kinds).zip(seen) {
+        for ((one, source), is_seen) in shadow.both.iter_mut().zip(sources).zip(seen) {
             if is_seen {
-                self.dress_one(one, kind)?;
+                self.dress_one(one, source)?;
             }
         }
         Ok(())
     }
 
-    fn dress_one(&mut self, shadow: &mut One, kind: Kind) -> Result<()> {
-        if shadow.kind == Some(kind) {
+    fn dress_one(&mut self, shadow: &mut One, source: Source) -> Result<()> {
+        if shadow.source == Some(source) {
             return Ok(());
         }
-        let Look { surface, picture } = self.look(kind)?;
+        let Look { surface, picture } = self.look(source)?;
         for piece in &shadow.pieces {
             unsafe { piece.SetContent(surface)? };
         }
         shadow.size = picture.size.map(|v| v as f32);
         (shadow.margin, shadow.cut) = (picture.margin, picture.cut);
-        shadow.kind = Some(kind);
+        shadow.source = Some(source);
         Ok(())
     }
 
     /// The same for whoever draws it himself.
     pub fn picture(&mut self, kind: Kind) -> Result<&Picture> {
-        Ok(&self.look(kind)?.picture)
+        Ok(&self.look(kind.now())?.picture)
     }
 
-    fn look(&mut self, kind: Kind) -> Result<&Look> {
-        if !self.looks.contains_key(&kind) {
-            let look = self.draw(kind)?;
-            self.looks.insert(kind, look);
+    fn look(&mut self, source: Source) -> Result<&Look> {
+        if !self.looks.contains_key(&source) {
+            let look = self.draw(source)?;
+            self.looks.insert(source, look);
         }
-        Ok(&self.looks[&kind])
+        Ok(&self.looks[&source])
     }
 
-    fn draw(&self, kind: Kind) -> Result<Look> {
-        let picture = render(&Shadow::of(kind), &kind.shapes(self.paths), kind.scale());
+    fn draw(&self, source: Source) -> Result<Look> {
+        let shapes = source.shapes(self.paths);
+        let picture = render(&Shadow::of(source), &shapes, source.scale());
         let [width, height] = picture.size.map(|v| v as u32);
         let format = DXGI_FORMAT_B8G8R8A8_UNORM;
         let surface = unsafe {
@@ -324,7 +356,7 @@ struct One {
     visual: IDCompositionVisual3,
     /// The corners and sides, each showing its part of the look's surface.
     pieces: Vec<IDCompositionVisual2>,
-    kind: Option<Kind>,
+    source: Option<Source>,
     size: [f32; 2],
     margin: [f32; 4],
     cut: f32,
@@ -333,7 +365,7 @@ struct One {
 impl WindowShadow {
     /// `frame` is where the window's frame is, in the coordinates of the parent of `visual`.
     pub fn place(&self, frame: RECT) -> Result<()> {
-        for one in self.both.iter().filter(|one| one.kind.is_some()) {
+        for one in self.both.iter().filter(|one| one.source.is_some()) {
             one.place(frame)?;
         }
         Ok(())
@@ -578,18 +610,20 @@ mod tests {
     fn does_not_shine_through_the_picture() {
         let state = State {
             look: &LOOK,
+            other: &LOOK,
             dark: false,
             active: true,
             dpi: 120,
             line: 1,
         };
-        let shapes = Kind::Look(state).shapes(true);
-        let opaque = render(&Shadow::of(Kind::Look(state)), &shapes, state.scale());
+        let source = Kind::Look(state).now();
+        let shapes = source.shapes(true);
+        let opaque = render(&Shadow::of(source), &shapes, state.scale());
         let picture = pieces(&shapes.inner.around(500.0, 500.0));
         for cover in [LOOK.light_opacity, 0.5, 0.0] {
             let through = Shadow {
                 cover,
-                ..Shadow::of(Kind::Look(state))
+                ..Shadow::of(source)
             };
             let through = render(&through, &shapes, state.scale());
             let [width, _] = through.size;
@@ -615,7 +649,7 @@ mod tests {
             }
             assert!(smooth > 10);
         }
-        let glass = Shadow::of(Kind::Glass(state));
+        let glass = Shadow::of(Kind::Glass(state).now());
         assert_eq!(glass.cover, LOOK.light_opacity);
     }
 }

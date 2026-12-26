@@ -279,7 +279,9 @@ pub static LOOK: Look = Look {
 /// What a program window is like right now, as far as its look depends on it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct State {
+    /// The one that counts now, and the one with the focus the other way round.
     pub look: &'static Look,
+    pub other: &'static Look,
     pub dark: bool,
     pub active: bool,
     pub dpi: u32,
@@ -301,11 +303,20 @@ impl State {
         }
     }
 
-    /// Those of its border at the top and at the bottom.
-    pub fn colors(&self) -> [Color; 2] {
-        let look = self.look;
+    /// Its look with the focus, or without it.
+    pub fn with_focus(&self, active: bool) -> &'static Look {
+        if active == self.active {
+            self.look
+        } else {
+            self.other
+        }
+    }
+
+    /// Those that its border has with the focus, or without it, at the top and at the bottom.
+    pub fn colors(&self, active: bool) -> [Color; 2] {
+        let look = self.with_focus(active);
         let border = if self.dark { &look.dark } else { &look.light };
-        if self.active {
+        if active {
             border.active
         } else {
             border.inactive
@@ -319,6 +330,33 @@ impl State {
             border => (border * self.scale()).round().max(1.0),
         };
         wide.max(self.line as f32)
+    }
+}
+
+/// What the outline of a window goes by, and that of its contents. Looks that differ only in something else have the same.
+#[derive(Clone, Copy, Debug)]
+pub struct Form(pub State);
+
+impl Form {
+    fn parts(&self) -> ([f32; 4], &[Corner; 4], f32, u32, u32) {
+        let State {
+            look, dpi, line, ..
+        } = self.0;
+        (look.radius, &look.corner, look.border, dpi, line)
+    }
+}
+
+impl PartialEq for Form {
+    fn eq(&self, other: &Self) -> bool {
+        self.parts() == other.parts()
+    }
+}
+
+impl Eq for Form {}
+
+impl Hash for Form {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        (self.0.dpi, self.0.line).hash(state);
     }
 }
 
@@ -338,6 +376,7 @@ mod tests {
         ] {
             let state = State {
                 look: &LOOK,
+                other: &LOOK,
                 dark: false,
                 active: false,
                 dpi,
@@ -354,5 +393,35 @@ mod tests {
             };
             assert_eq!(without.border(), line as f32);
         }
+    }
+
+    #[test]
+    fn a_form_is_the_same_whatever_the_colours_are() {
+        let of = |look: Look| {
+            let look = Box::leak(Box::new(look));
+            Form(State {
+                look,
+                other: &LOOK,
+                dark: false,
+                active: true,
+                dpi: 96,
+                line: 1,
+            })
+        };
+        let pale = Look {
+            blur: 1.0,
+            shadow_opacity: 0.1,
+            ..LOOK.clone()
+        };
+        assert_eq!(of(pale), of(LOOK.clone()));
+        let wide = Look {
+            border: 2.0,
+            ..LOOK.clone()
+        };
+        let square = Look {
+            radius: [13.0, 13.0, 0.0, 13.0],
+            ..LOOK.clone()
+        };
+        assert!(of(wide) != of(LOOK.clone()) && of(square) != of(LOOK.clone()));
     }
 }
