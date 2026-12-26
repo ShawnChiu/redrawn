@@ -144,6 +144,16 @@ fn small(value: Value<'static>) -> Value<'static> {
     }
 }
 
+/// Refuses what no program can be called, or the rule would be for no window and nobody would know why.
+fn check_program(name: &Value) -> Result<(), String> {
+    match name {
+        Value::Text(name) if !name.contains('.') || name.contains(['\\', '/']) => {
+            Err(r#"exe has to be the file name of a program, such as "notepad.exe""#.into())
+        }
+        _ => Ok(()),
+    }
+}
+
 /// Which windows a rule is for, and when.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Condition(Expr, bool);
@@ -236,6 +246,9 @@ fn from_table(table: &DeTable) -> Result<Condition, (usize, String)> {
                 _ => None,
             };
             let found = found.filter(|v| v.kind() == kind);
+            if let Some(found) = found.as_ref().filter(|_| name.is_exe()) {
+                check_program(found).map_err(|what| (value.span().start, what))?;
+            }
             let found = found.map(|v| if name.is_exe() { small(v) } else { v });
             found.ok_or_else(|| {
                 let wanted = match kind {
@@ -527,6 +540,11 @@ impl<'a> Parser<'a> {
                 }
                 let (mut a, mut b) = (left.expr, right.expr);
                 if a.is_exe() || b.is_exe() {
+                    for (side, at) in [(&a, at), (&b, right.at)] {
+                        if let Expr::Value(name) = side {
+                            check_program(name).map_err(|what| (at, what))?;
+                        }
+                    }
                     (a, b) = (a.small(), b.small());
                 }
                 Expr::Compare(a.into(), sign, b.into())
@@ -553,6 +571,9 @@ impl<'a> Parser<'a> {
                 let other = value.kind();
                 let what = format!("the list has to hold {kind}, as stands before in, not {other}");
                 return wrong(at, what);
+            }
+            if left.is_exe() {
+                check_program(&value).map_err(|what| (at, what))?;
             }
             list.push(value);
             if !self.take(",") {
@@ -870,8 +891,8 @@ mod tests {
         assert!(read("focused || title == ''").needs_title());
         assert!(read("exe.contains(title)").needs_title());
         assert!(of("match = { title = 'a' }").unwrap().needs_title());
-        assert!(!read("exe == 'title'").needs_title());
-        assert!(!of("match = { exe = 'title' }").unwrap().needs_title());
+        assert!(!read("exe == 'title.exe'").needs_title());
+        assert!(!of("match = { exe = 'title.exe' }").unwrap().needs_title());
     }
 
     /// What random expressions are made of.
@@ -1158,6 +1179,27 @@ mod tests {
     }
 
     #[test]
+    fn says_what_no_program_can_be_called() {
+        const PROGRAM: &str = r#"exe has to be the file name of a program, such as "notepad.exe""#;
+        wrong(&[
+            ("exe == 'zen'", "'zen'", PROGRAM),
+            ("'zen' != exe", "'zen' != exe", PROGRAM),
+            ("exe in ['a.exe', 'zen']", "'zen']", PROGRAM),
+            (r"exe == r'c:\zen.exe'", r"r'c:\zen.exe'", PROGRAM),
+        ]);
+        for (table, from) in [
+            ("{ exe = 'zen' }", "'zen' }"),
+            ("{ exe = ['a.exe', 'c:/zen.exe'] }", "'c:/zen.exe'] }"),
+        ] {
+            let text = format!("match = {table}");
+            let (at, what) = of(&text).expect_err(table);
+            assert_eq!((&text[at..], what.as_str()), (from, PROGRAM));
+        }
+        // Only a part of it can be anything.
+        assert!(read("exe.startsWith('Zen') && !exe.contains('zen/')").holds(&zen()));
+    }
+
+    #[test]
     fn says_what_is_wrong_with_methods() {
         const METHOD: &str =
             "after a dot there has to be contains, startsWith, endsWith or matches";
@@ -1261,7 +1303,7 @@ mod tests {
                 "there is no class to ask for, only exe, title, focused, dark and hour",
             ),
             ("match = { exe = 1 }", "1 }", EXE),
-            ("match = { exe = ['a', 1] }", "1] }", EXE),
+            ("match = { exe = ['a.exe', 1] }", "1] }", EXE),
             ("match = { exe = [['a']] }", "['a']] }", EXE),
             ("match = { focused = 'no' }", "'no' }", FOCUSED),
             (
