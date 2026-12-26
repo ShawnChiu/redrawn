@@ -165,13 +165,14 @@ fn the_example_opens_and_closes_a_window_as_without_it() {
     });
     // How much of its middle is seen, and how much lets the wallpaper through at its edges.
     let middle = (PLACE.0 + PLACE.2 / 2 + 5, PLACE.1 + PLACE.3 / 2 + 5);
+    let gray = films[0][1].last().unwrap().1.at(middle.0, middle.1).0 as i32;
     let of = |seen: &Picture| {
-        let (r, ..) = seen.at(middle.0, middle.1);
+        let r = seen.at(middle.0, middle.1).0 as i32;
         let row = &seen.pixels[middle.1 as usize * seen.width..][..seen.width];
-        let wide = row.iter().filter(|p| p[2] as f32 > 0.6 * r as f32).count();
-        (r as i32, wide as i32)
+        // It is faint at first, so whatever is nearer to it than to the wallpaper belongs to it.
+        let wide = row.iter().filter(|p| 2 * p[2] as i32 > gray + r).count();
+        (r, wide as i32)
     };
-    let gray = of(&films[0][1].last().unwrap().1).0;
     for both in films[0].iter().zip(&films[1]) {
         let [built_in, own] = [both.0, both.1].map(|film| {
             let all = film.iter().map(|(_, p)| of(p));
