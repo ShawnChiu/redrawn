@@ -395,7 +395,7 @@ fn cropped(
     parts
 }
 
-/// Windows cuts the corners of the new contents round and draws a line there. In the middle of a window that is still larger,
+/// Windows cuts the corners of the new contents round and draws a `line` there. In the middle of a window that is still larger,
 /// the old ones are seen in these places. What is as wide as the border at the right and at the bottom is hidden already.
 /// `beyond` is how much further the window itself goes, less how far its own corners reach into it: no such place may lie
 /// there if they are cut from each piece.
@@ -404,12 +404,12 @@ fn corners(
     new: (i32, i32),
     beyond: (i32, i32),
     border: i32,
-    radius: f32,
+    (radius, line): (f32, f32),
 ) -> Vec<Part> {
-    // How wide such a place is, so many rows from the end of the window.
+    // How wide such a place is, so many rows from the end of the window, with the pixels that are only partly in it.
     let wide = |row: i32| {
-        let (far, line) = (radius - row as f32 - 0.5, radius - 1.0);
-        (radius - (line * line - far * far).max(0.0).sqrt()).ceil() as i32
+        let (far, free) = (radius - row as f32 - 0.5, radius - line - 0.5);
+        (radius - (free * free - far * far).max(0.0).sqrt()).ceil() as i32
     };
     let mut parts = vec![];
     for (is_right, is_below) in [(true, false), (true, true), (false, true)] {
@@ -1669,8 +1669,9 @@ impl Painter {
             let end = (END * scale) as i32;
             let mut parts = cropped(before, now, far, old.solid, is_painted, end);
             let beyond = (shown.0 - real.0 - own, shown.1 - real.1 - own);
-            let corners = corners(old.seen.size, real, beyond, border as i32, ROUND * scale);
-            parts.extend(corners);
+            let line = drawn.window.state.map_or(1.0, |s| s.line as f32);
+            let cut = (ROUND * scale, line);
+            parts.extend(corners(old.seen.size, real, beyond, border as i32, cut));
             parts
         } else {
             let last = old.seen.size;
@@ -2454,7 +2455,7 @@ mod tests {
     fn old_contents_fill_the_corners_of_new_ones() {
         let (old, border) = ((90, 70), 1);
         for new in [(60, 70), (60, 80), (90, 50), (60, 50), (120, 90)] {
-            let parts = corners(old, new, (0, 0), border, 10.0);
+            let parts = corners(old, new, (0, 0), border, (10.0, 1.0));
             for (x, y) in (0..new.0).flat_map(|x| (0..new.1).map(move |y| (x, y))) {
                 let point = (x as f32 + 0.5, y as f32 + 0.5);
                 let is_in = |p: &&Part| {
@@ -2481,7 +2482,7 @@ mod tests {
     #[test]
     fn old_contents_keep_away_from_the_corners_of_the_window() {
         let ends = |beyond| {
-            let parts = corners((90, 70), (60, 50), beyond, 1, 10.0);
+            let parts = corners((90, 70), (60, 50), beyond, 1, (10.0, 1.0));
             let is_right = |p: &Part| p.of.unwrap().left > 0.0;
             let is_below = |p: &Part| p.of.unwrap().top > 20.0;
             let is_there = |ends| parts.iter().any(|p| (is_right(p), is_below(p)) == ends);
