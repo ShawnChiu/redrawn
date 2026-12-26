@@ -74,7 +74,7 @@ pub struct Tools {
 pub struct Sheet {
     pub texture: ID3D11Texture2D,
     pub from: Option<ID3D11ShaderResourceView>,
-    to: Option<ID3D11RenderTargetView>,
+    pub to: Option<ID3D11RenderTargetView>,
     pub size: (i32, i32),
 }
 

@@ -49,6 +49,19 @@ pub struct Resizing {
     cut: (i32, i32),
 }
 
+/// What such a file is told, in the order of `DECLARATIONS`. The sizes are that of the window, and of `Old` and `New`.
+pub fn numbers(
+    (progress, seed): (f32, f32),
+    (scale, active, dark): (f32, f32, bool),
+    sizes: [(i32, i32); 3],
+) -> [f32; 11] {
+    let [(w, h), old, new] = sizes.map(|(w, h)| (w as f32, h as f32));
+    let dark = dark as u8 as f32;
+    [
+        progress, scale, w, h, old.0, old.1, new.0, new.1, active, dark, seed,
+    ]
+}
+
 fn draw(
     tools: &Tools,
     shader: &ID3D11PixelShader,
@@ -56,20 +69,11 @@ fn draw(
     (to, size): (&Sheet, (i32, i32)),
     (progress, seed, state): (f32, f32, Option<State>),
 ) -> Result<()> {
-    let is = |yes: bool| yes as u8 as f32;
-    let numbers = [
-        progress,
-        state.map_or(1.0, |s| s.scale()),
-        size.0 as f32,
-        size.1 as f32,
-        old.size.0 as f32,
-        old.size.1 as f32,
-        new.size.0 as f32,
-        new.size.1 as f32,
-        is(state.is_some_and(|s| s.active)),
-        is(state.is_some_and(|s| s.dark)),
-        seed,
-    ];
+    let state = state.map_or((1.0, 0.0, false), |s| {
+        (s.scale(), s.active as u8 as f32, s.dark)
+    });
+    let sizes = [size, old.size, new.size];
+    let numbers = numbers((progress, seed), state, sizes);
     let from = [old.from.clone(), new.from.clone()];
     tools.draw(shader, &from, (to, size), &numbers)
 }
