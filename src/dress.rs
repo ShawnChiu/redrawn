@@ -21,6 +21,14 @@ use windows_numerics::{Matrix3x2, Vector2};
 /// Rows of a border's surface, enough for each shade of it.
 const SHADES: usize = 256;
 
+/// Lets go of all that is kept if there is too much of it for one more. Most of what windows wear on their way from one look
+/// to another is never needed again.
+pub fn make_room<K, V>(kept: &mut HashMap<K, V>) {
+    if kept.len() >= 64 {
+        kept.clear();
+    }
+}
+
 /// Makes and fits what windows wear.
 pub struct Dresser {
     dcomp: IDCompositionDesktopDevice,
@@ -129,9 +137,11 @@ impl Dresser {
     /// Those of a window of this size.
     fn shapes(&mut self, state: State, w: f32, h: f32) -> Shapes {
         let (form, paths) = (state.form(), self.paths.is_some());
-        let shapes = self.shapes.entry(form);
-        let shapes = shapes.or_insert_with(|| Shapes::new(form, paths));
-        shapes.fitting(w, h)
+        if !self.shapes.contains_key(&form) {
+            make_room(&mut self.shapes);
+            self.shapes.insert(form, Shapes::new(form, paths));
+        }
+        self.shapes[&form].fitting(w, h)
     }
 
     /// Draws the border from pieces, because a path as large as the window costs DWM more than all
@@ -257,9 +267,7 @@ impl Dresser {
     ) -> Result<&IDCompositionSurface> {
         if !self.corners.contains_key(&kind) {
             // With strong colours there is one for each height of a window.
-            if self.corners.len() >= 64 {
-                self.corners.clear();
-            }
+            make_room(&mut self.corners);
             let [window, picture] = covers(shapes, kind.wide as f32, across);
             let pixel = |i: usize| {
                 let (window, picture) = (window[i], picture[i]);
@@ -303,6 +311,7 @@ impl Dresser {
             };
             let column: Vec<u8> = (0..SHADES).flat_map(pixel).collect();
             let surface = self.surface([1, SHADES], &column)?;
+            make_room(&mut self.borders);
             self.borders.insert(colors, surface);
         }
         Ok(&self.borders[&colors])
