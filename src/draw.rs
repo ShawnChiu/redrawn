@@ -8,7 +8,7 @@ use crate::dress::{Dress, Dresser, Tint};
 use crate::events::CHANGED;
 use crate::files::{Files, Sheet, Tools, larger};
 use crate::glass::{Front, Glass, Pane};
-use crate::look::{Act, Look, Style};
+use crate::look::{Act, Look, State, Style};
 use crate::mixture::Mixture;
 use crate::overlay::size;
 use crate::resize::{self, Resizing};
@@ -1876,16 +1876,22 @@ impl Painter {
             w.min(h)
                 .min(2 * (form.largest() + 2.0 * form.border).ceil() as i32 + 2)
         });
-        let worn = (window.look, shadow, glass.is_some(), side);
+        let look = window
+            .look
+            .map(|state| (state.form(), state.border_color()));
+        let worn = (look, shadow, glass.is_some(), side);
         if acting.needs(&worn) {
-            let (suit, glass) = self.suits(&worn)?;
-            let glass = match (glass, &mut self.glass) {
-                (Some(suit), Some(glass)) => Some((suit, glass.surface(screen)?)),
+            let (suit, glass) = self.suits(&worn, window.look)?;
+            let glass = match (glass, acting.mask(), &mut self.glass) {
+                (Some(suit), Some(known), _) => Some((suit, known.clone())),
+                (Some(suit), None, Some(glass)) => {
+                    if let Some(pane) = &mut drawn.pane {
+                        pane.unmask();
+                    }
+                    Some((suit, glass.surface(screen)?))
+                }
                 _ => None,
             };
-            if let Some(pane) = &mut drawn.pane {
-                pane.unmask();
-            }
             acting.wear(worn, suit, glass)?;
         }
         acting.draw(&Scene {
@@ -1911,12 +1917,16 @@ impl Painter {
     }
 
     /// What a file is to put on a window, and the same for where something shows through it.
-    fn suits(&mut self, (look, shadow, has_glass, side): &Worn) -> Result<(Suit, Option<Suit>)> {
-        let (mut corners, mut colors) = ((vec![255; 16], 1), [[0.0; 4]; 2]);
-        if let Some(state) = *look {
-            corners = self.dresser.corners(state, (*side, *side));
-            colors = state.border_color();
-        }
+    fn suits(
+        &mut self,
+        (look, shadow, has_glass, side): &Worn,
+        state: Option<State>,
+    ) -> Result<(Suit, Option<Suit>)> {
+        let corners = match state {
+            Some(state) => self.dresser.corners(state, (*side, *side)),
+            None => (vec![255; 16], 1),
+        };
+        let colors = look.map_or([[0.0; 4]; 2], |(_, colors)| colors);
         let shadow = match shadow {
             Some(source) => Some(self.shadows.picture(*source)?),
             None => None,

@@ -2,7 +2,7 @@
 //! screen, while it opens, closes or goes to another place.
 use crate::contents::Contents;
 use crate::files::{Sheet, Sort, Tools, seed, surface};
-use crate::look::{Act, Colors, State};
+use crate::look::{Act, Colors, Form, State};
 use crate::mixture::Mixture;
 use crate::overlay::size;
 use crate::shadow;
@@ -226,9 +226,9 @@ struct Layer {
     drawn: Sheet,
 }
 
-/// Its look, its shadow, whether it lets something through, and how long its shorter side is, as far as that makes a
+/// Its outline and the colours of its border, its shadow, whether it lets something through, and how long its shorter side is, as far as that makes a
 /// difference to its corners.
-pub type Worn = (Option<State>, Option<shadow::Source>, bool, i32);
+pub type Worn = (Option<(Form, Colors)>, Option<shadow::Source>, bool, i32);
 /// Its size, its colours, how opaque it is, and when its contents came.
 type Made = ((i32, i32), Mixture, f32, Option<Instant>);
 
@@ -310,11 +310,14 @@ impl Acting {
         glass: Option<(Suit, CompositionDrawingSurface)>,
     ) -> Result<()> {
         let device = &self.tools.device;
-        self.window = Some(Layer::new(device, self.screen, suit)?);
+        // None after a failure.
+        self.worn = None;
+        let (window, mask) = (self.window.take(), self.glass.take());
+        self.window = Some(Layer::new(device, self.screen, suit, window)?);
         self.glass = match glass {
             Some((suit, surface)) => Some(Mask {
                 white: Sheet::of(device, (1, 1), &[255; 4])?,
-                layer: Layer::new(device, self.screen, suit)?,
+                layer: Layer::new(device, self.screen, suit, mask.map(|mask| mask.layer))?,
                 surface,
             }),
             None => None,
@@ -350,11 +353,18 @@ impl Acting {
 }
 
 impl Layer {
-    fn new(device: &ID3D11Device, screen: (i32, i32), suit: Suit) -> Result<Self> {
+    /// `before` is one for the same screen in another suit. Windows on their way have a new one in every frame.
+    fn new(
+        device: &ID3D11Device,
+        screen: (i32, i32),
+        suit: Suit,
+        before: Option<Self>,
+    ) -> Result<Self> {
+        let drawn = before.map_or_else(|| Sheet::new(device, screen), |before| Ok(before.drawn))?;
         Ok(Self {
             suit,
             dressed: None,
-            drawn: Sheet::new(device, screen)?,
+            drawn,
         })
     }
 
