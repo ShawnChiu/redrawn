@@ -325,7 +325,7 @@ impl Looks {
         let shader = all.find(|(program, _)| program.is_none());
         let start = Look {
             plain: args.plain,
-            xray: args.xray,
+            xray: LOOK.xray && !args.no_xray,
             shader: shader.map(|(_, file)| file.clone()),
             ..LOOK.clone()
         };
@@ -1058,7 +1058,7 @@ mod tests {
         shadow_y = 2
         shadow_opacity = 0.3
         opacity = 1
-        xray = true
+        xray = false
         blur = 0
         blur_saturation = 1.5
         saturation = 0.25
@@ -1115,7 +1115,7 @@ mod tests {
             shadow_y: 2.0,
             shadow_opacity: 0.3,
             opacity: 1.0,
-            xray: true,
+            xray: false,
             blur: 0.0,
             blur_saturation: 1.5,
             saturation: 0.25,
@@ -1816,7 +1816,7 @@ mod tests {
         let shaders = vec![(None, "1".into()), (Some("a.exe".into()), "2".into())];
         let args = Args {
             shaders,
-            xray: true,
+            no_xray: true,
             ..Args::default()
         };
         let text =
@@ -1826,7 +1826,7 @@ mod tests {
             let (all, own) = (look(&looks, &facts()), of_program(&looks, "a.exe"));
             let shaders = [&all, &own].map(|l| l.shader.clone().unwrap());
             assert_eq!(shaders, wanted.map(PathBuf::from));
-            assert_eq!((own.radius, own.xray), (all.radius, true));
+            assert_eq!((own.radius, own.xray), (all.radius, false));
             let b = of_program(&looks, "b.exe");
             assert_eq!(b.shader, all.shader.filter(|_| text.is_empty()));
         }

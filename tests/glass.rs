@@ -6,9 +6,8 @@ use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 use support::ideal::{CORNER, Outline, RADIUS, dwms_line};
 use support::*;
-use windows::Win32::Foundation::{COLORREF, RECT};
+use windows::Win32::Foundation::COLORREF;
 use windows::Win32::Graphics::Dwm::DWMWCP_ROUND;
-use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::UI::HiDpi::GetDpiForSystem;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -177,6 +176,24 @@ fn picture_of(camera: &mut Camera, program: &Program, scene: &[(&TestWindow, Pla
     camera.look().unwrap().clone()
 }
 
+/// `PATCHES` as windows, or on the wallpaper, and a picture of them.
+fn patched(
+    camera: &mut Camera,
+    program: &Program,
+    on_wallpaper: bool,
+) -> (Vec<TestWindow>, Picture) {
+    if on_wallpaper {
+        for (color, at) in PATCHES {
+            program.desk.paint(color, at);
+        }
+        expect_pixel(camera, (1000, 500), GREEN);
+        return (vec![], camera.look().unwrap().clone());
+    }
+    let patches = patches();
+    let behind = picture_of(camera, program, &placed(&patches));
+    (patches, behind)
+}
+
 /// Waits until a hollow window shows `behind` through its glass.
 fn expect_glass(camera: &mut Camera, behind: &Picture, at: Place) {
     expect_through(through, camera, behind, at);
@@ -216,25 +233,6 @@ fn placed(patches: &[TestWindow]) -> Vec<(&TestWindow, Place)> {
     patches.iter().zip(places).rev().collect()
 }
 
-/// Adds to what the wallpaper shows.
-fn paint(desk: &TestWindow, color: Rgb, (left, top, w, h): Place) {
-    let (right, bottom) = (left + w, top + h);
-    let area = RECT {
-        left,
-        top,
-        right,
-        bottom,
-    };
-    unsafe {
-        let dc = GetDC(Some(desk.hwnd));
-        let color = u32::from_le_bytes([color.0, color.1, color.2, 0]);
-        let brush = CreateSolidBrush(COLORREF(color));
-        FillRect(dc, &area, brush);
-        let _ = DeleteObject(brush.into());
-        ReleaseDC(Some(desk.hwnd), dc);
-    }
-}
-
 fn expect_pixel(camera: &mut Camera, (x, y): (i32, i32), color: Rgb) {
     wait_for(|| match camera.look().map(|p| p.at(x, y)) {
         Some(seen) if seen == color => Ok(()),
@@ -257,7 +255,7 @@ fn stripes(
     for i in 0..5 {
         let at = (150 + 240 * i, 0, 90, 900);
         if xray {
-            paint(&program.desk, YELLOW, at);
+            program.desk.paint(YELLOW, at);
         } else {
             windows.push(TestWindow::new(YELLOW, at));
         }
@@ -277,7 +275,7 @@ fn stripes(
 fn glass_shows_blurred_what_lies_below() {
     let _alone = alone();
     let patches = patches();
-    let mut program = Program::with_glass(&[]);
+    let mut program = Program::with_glass(xray(false));
     let mut camera = Camera::on(&program);
     let mut behind = picture_of(&mut camera, &program, &placed(&patches));
     let window = hollow(AT);
@@ -307,35 +305,37 @@ fn glass_shows_blurred_what_lies_below() {
 #[test]
 fn a_program_window_lets_a_little_through() {
     let _alone = alone();
-    let patches = patches();
-    let program = Program::with_glass(&[]);
-    let mut camera = Camera::on(&program);
-    let behind = picture_of(&mut camera, &program, &placed(&patches));
-    let glass = through(&behind, AT);
-    let window = bare_window(RED, AT, FRAMED, WS_EX_LAYERED);
-    // One that is not active has lost some of its colour.
-    for (dark, active, opacity) in [
-        (false, false, LIGHT),
-        (true, true, DARK),
-        (true, false, DARK),
-    ] {
-        set_look(&window, dark, active);
-        let picture = with_colour(floats(RED), if active { 1.0 } else { INACTIVE_COLOUR });
-        for alpha in [255, 128] {
-            window.set_alpha(alpha);
-            let alpha = alpha as f32 / 255.0;
-            let wanted = |glass: [f32; 3], x, y| {
-                let (r, g, b) = behind.at(x, y);
-                std::array::from_fn(|c| {
-                    let own = picture[c] * opacity + glass[c] * (1.0 - opacity);
-                    own * alpha + [r, g, b][c] as f32 * (1.0 - alpha)
-                })
-            };
-            wait_for(|| {
-                let seen = camera.look().ok_or("no picture arrived")?;
-                difference_inside(seen, AT, &glass, AT, 1.8, wanted)
-            });
-            save(camera.look().unwrap());
+    for only in [false, true] {
+        let program = Program::with_glass(xray(only));
+        let mut camera = Camera::on(&program);
+        let (_patches, behind) = patched(&mut camera, &program, only);
+        let through = if only { through_xray } else { through };
+        let glass = through(&behind, AT);
+        let window = bare_window(RED, AT, FRAMED, WS_EX_LAYERED);
+        // One that is not active has lost some of its colour.
+        for (dark, active, opacity) in [
+            (false, false, LIGHT),
+            (true, true, DARK),
+            (true, false, DARK),
+        ] {
+            set_look(&window, dark, active);
+            let picture = with_colour(floats(RED), if active { 1.0 } else { INACTIVE_COLOUR });
+            for alpha in [255, 128] {
+                window.set_alpha(alpha);
+                let alpha = alpha as f32 / 255.0;
+                let wanted = |glass: [f32; 3], x, y| {
+                    let (r, g, b) = behind.at(x, y);
+                    std::array::from_fn(|c| {
+                        let own = picture[c] * opacity + glass[c] * (1.0 - opacity);
+                        own * alpha + [r, g, b][c] as f32 * (1.0 - alpha)
+                    })
+                };
+                wait_for(|| {
+                    let seen = camera.look().ok_or("no picture arrived")?;
+                    difference_inside(seen, AT, &glass, AT, 1.8, wanted)
+                });
+                save(camera.look().unwrap());
+            }
         }
     }
 }
@@ -344,7 +344,13 @@ fn a_program_window_lets_a_little_through() {
 #[test]
 fn a_change_of_colour_leaves_the_opacity() {
     let _alone = alone();
-    let program = Program::with_glass(&[]);
+    for only in [false, true] {
+        opacity_stays(xray(only));
+    }
+}
+
+fn opacity_stays(way: &[&str]) {
+    let program = Program::with_glass(way);
     let mut camera = Camera::on(&program);
     let window = bare_window(RED, AT, FRAMED, NO_STYLE);
     set_look(&window, true, true);
@@ -393,7 +399,7 @@ fn glass_is_right_after_changes_beside_it() {
     let _alone = alone();
     let beside = AT.0 + AT.2;
     let mover = TestWindow::new(YELLOW, (beside + 60, 0, 300, 700));
-    let program = Program::with_glass(&[]);
+    let program = Program::with_glass(xray(false));
     let mut camera = Camera::on(&program);
     let window = hollow(AT);
     for round in 0..8 {
@@ -427,17 +433,19 @@ fn glass_is_right_after_changes_beside_it() {
 #[test]
 fn glass_ends_with_the_screen() {
     let _alone = alone();
-    let patches = patches();
-    let (w, h) = screen();
-    let corners = [(-150, -120), (w - 220, h - 170), (0, 0), (w - 390, 100)];
-    let program = Program::with_glass(&[]);
-    let mut camera = Camera::on(&program);
-    let behind = picture_of(&mut camera, &program, &placed(&patches));
-    let window = hollow(AT);
-    for (x, y) in corners {
-        let at = (x, y, 400, 300);
-        window.place(at);
-        expect_glass(&mut camera, &behind, at);
+    for only in [false, true] {
+        let (w, h) = screen();
+        let corners = [(-150, -120), (w - 220, h - 170), (0, 0), (w - 390, 100)];
+        let program = Program::with_glass(xray(only));
+        let mut camera = Camera::on(&program);
+        let (_patches, behind) = patched(&mut camera, &program, only);
+        let window = hollow(AT);
+        for (x, y) in corners {
+            let at = (x, y, 400, 300);
+            window.place(at);
+            let through = if only { through_xray } else { through };
+            expect_through(through, &mut camera, &behind, at);
+        }
     }
 }
 
@@ -445,7 +453,7 @@ fn glass_ends_with_the_screen() {
 fn glass_follows_the_order_of_windows() {
     let _alone = alone();
     let at = (550, 300, 400, 100);
-    let program = Program::with_glass(&[]);
+    let program = Program::with_glass(xray(false));
     let mut camera = Camera::on(&program);
     let empty = picture_of(&mut camera, &program, &[]);
     let blue = TestWindow::new(BLUE, at);
@@ -475,14 +483,12 @@ fn glass_follows_the_order_of_windows() {
 }
 
 /// How to start the program, and what glass makes of a row that is like those above and below it.
-fn way(xray: bool) -> (&'static [&'static str], Through) {
-    if xray {
-        (&["--xray"], |behind, at| {
-            blurred(behind, at, (0, at.1, behind.width as i32, at.3))
-        })
-    } else {
-        (&[], through)
-    }
+fn way(only: bool) -> (&'static [&'static str], Through) {
+    let through: Through = match only {
+        true => |behind, at| blurred(behind, at, (0, at.1, behind.width as i32, at.3)),
+        false => through,
+    };
+    (xray(only), through)
 }
 
 /// Where the left side of the moving window begins, so that its shadow is on the screen.
@@ -691,25 +697,21 @@ fn without_glass_all_is_sharp_and_opaque() {
 #[test]
 fn xray_shows_only_the_wallpaper() {
     let _alone = alone();
-    shows_only_the_wallpaper(&["--xray"]);
+    shows_only_the_wallpaper(&[]);
 }
 
 /// Then the picture of the wallpaper is a captured one.
 #[test]
 fn xray_shows_only_the_wallpaper_without_ordinal_147() {
     let _alone = alone();
-    shows_only_the_wallpaper(&["--xray", "--no-147"]);
+    shows_only_the_wallpaper(&["--no-147"]);
 }
 
 /// As if there were no windows in between, whether they stand still or move.
 fn shows_only_the_wallpaper(way: &[&str]) {
     let mut program = Program::with_glass(way);
     let mut camera = Camera::on(&program);
-    for (color, at) in PATCHES {
-        paint(&program.desk, color, at);
-    }
-    expect_pixel(&mut camera, (1000, 500), GREEN);
-    let behind = camera.look().unwrap().clone();
+    let (_, behind) = patched(&mut camera, &program, true);
     let between = TestWindow::new(RED, (250, 150, 300, 300));
     let window = hollow(AT);
     let expect = |camera: &mut Camera, behind: &Picture, at: Place| {
@@ -738,7 +740,7 @@ fn shows_only_the_wallpaper(way: &[&str]) {
     let (w, h) = screen();
     program.desk.place((-200, 0, w + 200, h));
     for (color, (x, y, w, h)) in PATCHES {
-        paint(&program.desk, color, (x + 200, y, w, h));
+        program.desk.paint(color, (x + 200, y, w, h));
     }
     expect(&mut camera, &behind, AT);
     // Explorer starts again.
@@ -789,7 +791,7 @@ fn glass_ends_at_the_border() {
 #[test]
 fn xray_has_no_rim() {
     let _alone = alone();
-    let program = Program::with_glass(&["--xray"]);
+    let program = Program::with_glass(&[]);
     let mut camera = Camera::on(&program);
     let window = hollow(AT);
     set_look(&window, false, false);
@@ -868,7 +870,7 @@ fn xray_holds_while_a_window_opens_and_closes() {
     let whole = (200, 340, 1000, 200);
     let window = hollow(whole);
     window.show(SW_HIDE);
-    let program = Program::with_motion(&["--xray"]);
+    let program = Program::with_motion(&[]);
     let mut camera = Camera::on(&program);
     let (_stripes, behind, around) = stripes(&mut camera, &program, true);
     window.put_below(HWND_TOP);
@@ -912,9 +914,9 @@ fn xray_holds_while_a_window_opens_and_closes() {
 #[test]
 fn what_is_new_in_a_window_is_not_late() {
     let _alone = alone();
-    for opacity in ["0.9", "1"] {
+    for (opacity, only) in [("0.9", false), ("0.9", true), ("1", true)] {
         let config = Config::new(&format!("[look]\nopacity = {opacity}"));
-        let program = Program::with_glass(&["--config", config.path()]);
+        let program = Program::with_glass(&[xray(only), &["--config", config.path()]].concat());
         let mut camera = Camera::on(&program);
         let dressed = bare_window(RED, AT, FRAMED, NO_STYLE);
         set_look(&dressed, false, true);
@@ -930,7 +932,7 @@ fn what_is_new_in_a_window_is_not_late() {
             let color = [(0, 0, 0), (255, 255, 255)][changes % 2];
             let both = [&dressed, &bare];
             for i in [changes / 2 % 2, 1 - changes / 2 % 2] {
-                paint(both[i], color, all);
+                both[i].paint(color, all);
             }
             let next = Instant::now() + Duration::from_millis(43);
             while Instant::now() < next {
@@ -945,7 +947,7 @@ fn what_is_new_in_a_window_is_not_late() {
                 pump(Duration::from_millis(1));
             }
         }
-        println!("{late:?} of {changes} late with an opacity of {opacity}");
+        println!("{late:?} of {changes} late with an opacity of {opacity}, xray: {only}");
         assert!(changes > 40, "changed only {changes} times");
         // Whenever one of them is late, the other one seems to be so in the frame in which that catches up.
         assert!(late[0] <= late[1] + changes / 20, "{late:?} of {changes}");
@@ -959,11 +961,15 @@ fn glass_goes_from_one_look_to_another() {
     let _alone = alone();
     const TIME: f32 = 0.5;
     for (with, without, is_hollow) in [
-        ("", "blur = 4\nblur_saturation = 1", true),
+        ("xray = false", "blur = 4\nblur_saturation = 1", true),
         ("xray = true", "blur = 4\nblur_saturation = 1", true),
-        ("", "xray = true", true),
-        ("", "xray = true\nblur = 4\nopacity = 0.6", false),
-        ("opacity = 1", "opacity = 0.4", false),
+        ("xray = false", "xray = true", true),
+        (
+            "xray = false",
+            "xray = true\nblur = 4\nopacity = 0.6",
+            false,
+        ),
+        ("opacity = 1\nxray = false", "opacity = 0.4", false),
         ("opacity = 1\nxray = true", "opacity = 0.4\nblur = 4", false),
     ] {
         println!("from {with:?} to {without:?}");
@@ -1046,7 +1052,7 @@ fn glass_is_never_behind_the_wallpaper() {
         let mut shades = std::collections::BTreeSet::new();
         for step in 0..60 {
             let shade = 40 + step * 3;
-            paint(&program.desk, (shade, shade, shade), (0, 0, w, h));
+            program.desk.paint((shade, shade, shade), (0, 0, w, h));
             pump(Duration::from_millis(16));
             while let Some(picture) = camera.next() {
                 let (free, glass) = (picture.at(1000, 800).0, picture.at(400, 350).0);

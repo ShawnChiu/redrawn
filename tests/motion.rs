@@ -1116,7 +1116,7 @@ fn nothing_old_shines_through_a_window() {
 fn nothing_old_shines_through_the_sides_of_a_window() {
     let _alone = alone();
     let at = (300, 200, 1000, 600);
-    for way in [ALL[0], ALL[1], &[], &["--no-interop"]] {
+    for way in [ALL[0], ALL[1], &[], &["--no-xray"], &["--no-interop"]] {
         // The first one has no pictures to lay below windows.
         let [without, with] = [&["--no-motion"][..], &[]].map(|more| {
             let program = Program::with_motion(&[way, more].concat());
@@ -1331,19 +1331,21 @@ fn no_window_is_left_out_when_many_jump_at_once_in_one_frame() {
 #[test]
 fn a_window_stays_as_translucent_while_it_has_two_contents() {
     let _alone = alone();
-    let window = bare_window(RED, (300, 200, 600, 400), FRAMED, NO_STYLE);
-    set_look(&window, false, true);
-    let program = Program::with_motion(&[]);
-    let mut camera = Camera::on(&program);
-    let before = camera.film(ON_THE_WAY * 3);
-    let before = before.last().unwrap().1.at(500, 350);
-    assert_ne!(before, RED);
-    window.place((300, 200, 1100, 800));
-    for (time, seen) in camera.film(ON_THE_WAY) {
-        let (r, g, b) = seen.at(500, 350);
-        let far = [(r, before.0), (g, before.1), (b, before.2)];
-        let far = far.map(|(a, b)| a.abs_diff(b)).into_iter().max().unwrap();
-        assert!(far <= 2, "{time}: {:?}, not {before:?}", (r, g, b));
+    for only in [false, true] {
+        let window = bare_window(RED, (300, 200, 600, 400), FRAMED, NO_STYLE);
+        set_look(&window, false, true);
+        let program = Program::with_motion(xray(only));
+        let mut camera = Camera::on(&program);
+        let before = camera.film(ON_THE_WAY * 3);
+        let before = before.last().unwrap().1.at(500, 350);
+        assert_ne!(before, RED);
+        window.place((300, 200, 1100, 800));
+        for (time, seen) in camera.film(ON_THE_WAY) {
+            let (r, g, b) = seen.at(500, 350);
+            let far = [(r, before.0), (g, before.1), (b, before.2)];
+            let far = far.map(|(a, b)| a.abs_diff(b)).into_iter().max().unwrap();
+            assert!(far <= 2, "{time}: {:?}, not {before:?}", (r, g, b));
+        }
     }
 }
 

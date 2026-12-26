@@ -162,6 +162,25 @@ impl TestWindow {
         window
     }
 
+    /// Adds to what it shows.
+    pub fn paint(&self, color: Rgb, (left, top, w, h): Place) {
+        let (right, bottom) = (left + w, top + h);
+        let area = RECT {
+            left,
+            top,
+            right,
+            bottom,
+        };
+        unsafe {
+            let dc = GetDC(Some(self.hwnd));
+            let color = u32::from_le_bytes([color.0, color.1, color.2, 0]);
+            let brush = CreateSolidBrush(COLORREF(color));
+            FillRect(dc, &area, brush);
+            let _ = DeleteObject(brush.into());
+            ReleaseDC(Some(self.hwnd), dc);
+        }
+    }
+
     /// Cloaked for all its life. Never uncloak one, not even the hidden owner of one: that
     /// uncloaks the owned window too.
     fn not_shown_yet(
@@ -508,6 +527,11 @@ pub struct Program {
     pub wallpaper: HWND,
     /// Stands for the user's desktop, which no test may look at.
     pub desk: TestWindow,
+}
+
+/// How to start the program so that only the wallpaper shows through windows, or all that lies below them.
+pub fn xray(only: bool) -> &'static [&'static str] {
+    if only { &[] } else { &["--no-xray"] }
 }
 
 impl Program {

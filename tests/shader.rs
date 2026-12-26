@@ -30,7 +30,7 @@ fn a_shader_that_changes_nothing_changes_nothing() {
     set_look(&red, false, true);
     set_look(&blue, true, true);
     set_look(&green, true, false);
-    for way in [&[][..], &["--no-interop"]] {
+    for way in [&[][..], &["--no-xray"], &["--no-interop"]] {
         let plain = seen(way);
         let through = seen(&[way, &["--shader", shader.path()]].concat());
         difference(&through, &plain).unwrap_or_else(|e| panic!("{way:?}: {e}"));
@@ -40,8 +40,11 @@ fn a_shader_that_changes_nothing_changes_nothing() {
     let (w, h) = screen();
     green.set_style(WS_OVERLAPPEDWINDOW | WS_MAXIMIZE);
     green.place((-8, -8, w + 16, h + 16));
-    let plain = seen(&[]);
-    difference(&seen(&["--shader", shader.path()]), &plain).unwrap();
+    for only in [false, true] {
+        let plain = seen(xray(only));
+        let through = seen(&[xray(only), &["--shader", shader.path()]].concat());
+        difference(&through, &plain).unwrap_or_else(|e| panic!("xray: {only}: {e}"));
+    }
     green.show(SW_HIDE);
     drop(enlarged);
     // The program that it is for is another one.
@@ -106,29 +109,37 @@ fn a_secret_window_has_no_shader() {
 #[test]
 fn what_lies_behind_is_seen_through_a_shader() {
     let _alone = alone();
-    let popup = TestWindow::new(YELLOW, (400, 250, 200, 200));
-    let red = bare_window(RED, AT, FRAMED, WINDOW_EX_STYLE(0));
-    set_look(&red, false, true);
-    let with = |body: &str| {
-        let shader = ShaderFile::new("through", body);
-        seen(&["--shader", shader.path()])
-    };
-    let [none, half, all] = ["0", "Picture[at.xy] / 2", "Picture[at.xy]"]
-        .map(|color| with(&format!("return {color};")));
-    let points = [(320, 220), (500, 350), (600, 300), (690, 490)];
-    for (x, y) in points {
-        let [none, half, all] = [&none, &half, &all].map(|p| p.at(x, y));
-        println!("{none:?}, {half:?}, {all:?}");
-        let near = |none: u8, half: u8, all: u8| {
-            (none as f32 + all as f32 - 2.0 * half as f32).abs() <= 3.0
+    for only in [false, true] {
+        let popup = TestWindow::new(YELLOW, (400, 250, 200, 200));
+        let red = bare_window(RED, AT, FRAMED, WINDOW_EX_STYLE(0));
+        set_look(&red, false, true);
+        let with = |body: &str| {
+            let shader = ShaderFile::new("through", body);
+            seen(&[xray(only), &["--shader", shader.path()]].concat())
         };
-        assert!(near(none.0, half.0, all.0) && near(none.1, half.1, all.1));
-        assert!(near(none.2, half.2, all.2));
+        let [none, half, all] = ["0", "Picture[at.xy] / 2", "Picture[at.xy]"]
+            .map(|color| with(&format!("return {color};")));
+        let points = [(320, 220), (500, 350), (600, 300), (690, 490)];
+        for (x, y) in points {
+            let [none, half, all] = [&none, &half, &all].map(|p| p.at(x, y));
+            println!("{none:?}, {half:?}, {all:?}");
+            let near = |none: u8, half: u8, all: u8| {
+                (none as f32 + all as f32 - 2.0 * half as f32).abs() <= 3.0
+            };
+            assert!(near(none.0, half.0, all.0) && near(none.1, half.1, all.1));
+            assert!(near(none.2, half.2, all.2));
+        }
+        let (middle, corner) = (none.at(500, 350), none.at(690, 490));
+        if only {
+            // The wallpaper: gray stays gray.
+            let (r, g, b) = middle;
+            assert!([r, g, b].iter().all(|c| c.abs_diff(GRAY.0) <= 1));
+        } else {
+            // The popup below it, blurred.
+            assert!(middle.0 > 200 && middle.2 < 60 && corner.0 < 120);
+        }
+        drop((popup, red));
     }
-    // The popup below it, blurred.
-    let (middle, corner) = (none.at(500, 350), none.at(690, 490));
-    assert!(middle.0 > 200 && middle.2 < 60 && corner.0 < 120);
-    drop((popup, red));
 }
 
 #[test]

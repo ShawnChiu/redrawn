@@ -198,14 +198,14 @@ fn the_wallpaper_is_blurred_once() {
         (painter.glazed(), painter.blurred())
     };
     for (text, wanted) in [
-        ("", (3, 0)),
-        ("[look]\nxray = true", (3, 1)),
-        ("[look]\nxray = true\nblur = 5", (3, 1)),
-        ("[look]\nxray = true\nopacity = 1", (0, 0)),
-        ("[look]\nxray = true\nopacity = 0.5", (3, 1)),
-        ("[look]\nopacity = 0.5", (3, 0)),
+        ("", (3, 1)),
+        ("[look]\nxray = false", (3, 0)),
+        ("[look]\nblur = 5", (3, 1)),
+        ("[look]\nopacity = 1", (0, 0)),
+        ("[look]\nopacity = 0.5", (3, 1)),
+        ("[look]\nxray = false\nopacity = 0.5", (3, 0)),
         // Without a picture that stays for a while when a window closes.
-        ("[look]\nxray = true\nanimation = 0", (3, 1)),
+        ("[look]\nanimation = 0", (3, 1)),
     ] {
         app.settings = Settings::of(text);
         assert!(is_shown(&mut app));
@@ -229,7 +229,6 @@ fn the_wallpaper_is_blurred_once_for_windows_that_change_together() {
     app.settings = Settings::of(
         "
         [look]
-        xray = true
         transition.time = 0.3
         [[rule]]
         match = { focused = true }
@@ -709,21 +708,28 @@ fn a_maximized_window_gets_its_colours_without_a_look() {
 #[test]
 fn a_window_is_drawn_without_a_look_that_fails() {
     let _alone = alone();
-    let window = framed();
-    let mut app = app_with(&window);
-    // Nothing of one compositor can be used in the tree of another.
-    let other = windows::UI::Composition::Compositor::new().unwrap();
-    app.painter.as_mut().unwrap().glass = Some(glass::Glass::new(other, device()));
-    let before = FAILURES.load(Relaxed);
-    for (text, fails) in [
-        ("[look]\nborder_color = '#ff0000'", false),
-        ("[look]\ncorner = 'bevel'", true),
-    ] {
-        app.settings = Settings::of(text);
+    // The wallpaper has to be blurred again by the new one, which fails before the corners do. It says so only once.
+    for (xray, failures) in [(false, [0, 1]), (true, [1, 1])] {
+        let window = framed();
+        let mut app = app_with(&window);
+        app.settings = Settings::of(&format!("[look]\nxray = {xray}"));
         assert!(is_shown(&mut app));
-        assert_eq!(drawn(&app), 1);
-        assert_eq!(dress(&app).is_none(), fails);
-        assert_eq!(FAILURES.load(Relaxed), before + fails as u32);
+        // Nothing of one compositor can be used in the tree of another.
+        let other = windows::UI::Composition::Compositor::new().unwrap();
+        app.painter.as_mut().unwrap().glass = Some(glass::Glass::new(other, device()));
+        let before = FAILURES.load(Relaxed);
+        for (text, has_look, failures) in [
+            ("border_color = '#ff0000'", true, failures[0]),
+            ("corner = 'bevel'", false, failures[1]),
+        ] {
+            app.settings = Settings::of(&format!("[look]\nxray = {xray}\n{text}"));
+            assert!(is_shown(&mut app));
+            assert_eq!(drawn(&app), 1);
+            assert_eq!(dress(&app).is_some(), has_look);
+            let glazed = app.painter.as_ref().unwrap().glazed();
+            assert_eq!(glazed == 1, has_look && !xray);
+            assert_eq!(FAILURES.load(Relaxed), before + failures);
+        }
     }
 }
 

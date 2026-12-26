@@ -573,93 +573,121 @@ fn a_store_app_counts_as_the_program_that_it_is() {
     guest.finish();
 }
 
+/// What is to be seen through windows, if other windows show it.
+fn windows_below(all: &[(Rgb, Place)], on_wallpaper: bool) -> Vec<TestWindow> {
+    let all = all.iter().filter(|_| !on_wallpaper);
+    all.map(|(color, at)| TestWindow::new(*color, *at))
+        .collect()
+}
+
+/// The same, if the wallpaper does.
+fn paint_wallpaper(program: &Program, all: &[(Rgb, Place)], on_wallpaper: bool) {
+    for (color, at) in all.iter().filter(|_| on_wallpaper) {
+        program.desk.paint(*color, *at);
+    }
+}
+
 /// Black and white meet in the middle of both, one with a blur and one without.
 #[test]
 fn two_programs_have_glass_of_their_own() {
     let _alone = alone();
-    let black = TestWindow::new((0, 0, 0), (100, 50, 1100, 300));
-    let white = TestWindow::new((255, 255, 255), (100, 350, 1100, 300));
-    let there = (700, 200, 400, 300);
-    let [app, other] = [AT, there].map(hollow);
-    let guest = Guest::within(&app);
-    let config = Config::new("[look]\nblur = 20\n[[rule]]\nmatch.exe = \"guest.exe\"\nblur = 0");
-    let program = Program::with_glass(&["--config", config.path()]);
-    let mut camera = Camera::on(&program);
-    // Half a standard deviation below that line.
-    let below = 350 + (10.0 * scale()).round() as i32;
-    wait_for(|| {
-        let seen = camera.look().ok_or("no picture arrived")?;
-        let now = [500, 900].map(|x| seen.at(x, below).0);
-        let right = now[0] > 250 && now[1].abs_diff(176) < 5;
-        right.then_some(()).ok_or(format!("{now:?}"))
-    });
-    drop((black, white, app, other));
-    guest.finish();
+    for only in [false, true] {
+        let halves = [
+            ((0, 0, 0), (100, 50, 1100, 300)),
+            ((255, 255, 255), (100, 350, 1100, 300)),
+        ];
+        let below = windows_below(&halves, only);
+        let there = (700, 200, 400, 300);
+        let [app, other] = [AT, there].map(hollow);
+        let guest = Guest::within(&app);
+        let config =
+            Config::new("[look]\nblur = 20\n[[rule]]\nmatch.exe = \"guest.exe\"\nblur = 0");
+        let program = Program::with_glass(&[xray(only), &["--config", config.path()]].concat());
+        paint_wallpaper(&program, &halves, only);
+        let mut camera = Camera::on(&program);
+        // Half a standard deviation below that line.
+        let line = 350 + (10.0 * scale()).round() as i32;
+        wait_for(|| {
+            let seen = camera.look().ok_or("no picture arrived")?;
+            let now = [500, 900].map(|x| seen.at(x, line).0);
+            let right = now[0] > 250 && now[1].abs_diff(176) < 5;
+            right.then_some(()).ok_or(format!("{now:?}"))
+        });
+        drop((below, app, other));
+        guest.finish();
+    }
 }
 
 /// Black and white meet below the middle of a window.
 #[test]
 fn glass_goes_by_the_file() {
     let _alone = alone();
-    let black = TestWindow::new((0, 0, 0), (200, 100, 300, 600));
-    let white = TestWindow::new((255, 255, 255), (500, 100, 300, 600));
-    let window = bare_window((0, 0, 0), AT, FRAMED, WS_EX_LAYERED);
-    let key = |on| {
-        let how = if on { LWA_COLORKEY } else { LWA_ALPHA };
-        unsafe { SetLayeredWindowAttributes(window.hwnd, COLORREF(0), 255, how).unwrap() };
-    };
-    // A row of what is seen, in white, at these distances from where they meet.
-    let expect = |text: &str, wanted: [(i32, f32); 4]| {
-        println!("with {text:?}");
-        let config = Config::new(&format!("[look]\n{text}"));
-        let program = Program::with_glass(&["--config", config.path()]);
-        let mut camera = Camera::on(&program);
-        wait_for(|| {
-            let seen = camera.look().ok_or("no picture arrived")?;
-            // An empty picture is black, too.
-            let row = &seen.pixels[350 * seen.width..];
-            let now = wanted.map(|(x, _)| row[(500 + x) as usize]);
-            let mut both = now.iter().zip(wanted);
-            let near = both
-                .all(|(seen, (_, wanted))| seen[3] == 255 && (seen[2] as f32 - wanted).abs() < 5.0);
-            near.then_some(()).ok_or(format!("{now:?}, not {wanted:?}"))
-        });
-        save(camera.look().unwrap());
-    };
-    // All that is seen of it is glass.
-    key(true);
-    expect(
-        "blur = 0",
-        [(-150, 0.0), (-3, 0.0), (3, 255.0), (150, 255.0)],
-    );
-    // By the normal distribution.
-    let far = |sigmas: f32| (20.0 * sigmas * scale()).round() as i32;
-    let one = [
-        (-far(1.0), 40.5),
-        (-far(0.5), 78.7),
-        (far(0.5), 176.3),
-        (far(1.0), 214.5),
-    ];
-    expect("", one);
-    expect("blur = 40", one.map(|(x, wanted)| (2 * x, wanted)));
-    // Its own picture is black, too.
-    key(false);
-    for dark in [false, true] {
-        set_look(&window, dark, true);
+    for only in [false, true] {
+        let halves = [
+            ((0, 0, 0), (200, 100, 300, 600)),
+            ((255, 255, 255), (500, 100, 300, 600)),
+        ];
+        let below = windows_below(&halves, only);
+        let window = bare_window((0, 0, 0), AT, FRAMED, WS_EX_LAYERED);
+        let key = |on| {
+            let how = if on { LWA_COLORKEY } else { LWA_ALPHA };
+            unsafe { SetLayeredWindowAttributes(window.hwnd, COLORREF(0), 255, how).unwrap() };
+        };
+        // A row of what is seen, in white, at these distances from where they meet.
+        let expect = |text: &str, wanted: [(i32, f32); 4]| {
+            println!("with {text:?}, xray: {only}");
+            let config = Config::new(&format!("[look]\n{text}"));
+            let program = Program::with_glass(&[xray(only), &["--config", config.path()]].concat());
+            paint_wallpaper(&program, &halves, only);
+            let mut camera = Camera::on(&program);
+            wait_for(|| {
+                let seen = camera.look().ok_or("no picture arrived")?;
+                // An empty picture is black, too.
+                let row = &seen.pixels[350 * seen.width..];
+                let now = wanted.map(|(x, _)| row[(500 + x) as usize]);
+                let mut both = now.iter().zip(wanted);
+                let near = both.all(|(seen, (_, wanted))| {
+                    seen[3] == 255 && (seen[2] as f32 - wanted).abs() < 5.0
+                });
+                near.then_some(()).ok_or(format!("{now:?}, not {wanted:?}"))
+            });
+            save(camera.look().unwrap());
+        };
+        // All that is seen of it is glass.
+        key(true);
         expect(
-            "opacity = 0.6\nblur = 0",
-            [(-150, 0.0), (-3, 0.0), (3, 102.0), (150, 102.0)],
-        );
-        expect(
-            "opacity = 0\nblur = 0",
+            "blur = 0",
             [(-150, 0.0), (-3, 0.0), (3, 255.0), (150, 255.0)],
         );
-        expect(
-            "opacity = 1",
-            [(-150, 0.0), (-3, 0.0), (3, 0.0), (150, 0.0)],
-        );
+        // By the normal distribution.
+        let far = |sigmas: f32| (20.0 * sigmas * scale()).round() as i32;
+        let one = [
+            (-far(1.0), 40.5),
+            (-far(0.5), 78.7),
+            (far(0.5), 176.3),
+            (far(1.0), 214.5),
+        ];
+        expect("", one);
+        expect("blur = 40", one.map(|(x, wanted)| (2 * x, wanted)));
+        // Its own picture is black, too.
+        key(false);
+        for dark in [false, true] {
+            set_look(&window, dark, true);
+            expect(
+                "opacity = 0.6\nblur = 0",
+                [(-150, 0.0), (-3, 0.0), (3, 102.0), (150, 102.0)],
+            );
+            expect(
+                "opacity = 0\nblur = 0",
+                [(-150, 0.0), (-3, 0.0), (3, 255.0), (150, 255.0)],
+            );
+            expect(
+                "opacity = 1",
+                [(-150, 0.0), (-3, 0.0), (3, 0.0), (150, 0.0)],
+            );
+        }
+        drop(below);
     }
-    drop((black, white));
 }
 
 /// Its name is taken from the folder of the settings on.
@@ -843,7 +871,7 @@ fn glass_comes_and_goes_with_the_file() {
     let window = bare_window((0, 0, 0), AT, FRAMED, NO_STYLE);
     set_look(&window, false, true);
     let config = Config::new("[look]\nopacity = 1");
-    let program = Program::with_glass(&["--config", config.path()]);
+    let program = Program::with_glass(&["--no-xray", "--config", config.path()]);
     let mut camera = Camera::on(&program);
     let mut before = 0;
     let at = |seen: &Picture| seen.pixels[350 * seen.width + 500];
@@ -862,6 +890,8 @@ fn glass_comes_and_goes_with_the_file() {
         ("opacity = 0.6\nxray = true", 102 * GRAY.0 as i32 / 255),
         // Not the same as before, which would look like this with nothing blurred behind the window.
         ("opacity = 0.7", 76),
+        ("opacity = 1", 0),
+        ("opacity = 0.6\nxray = true", 102 * GRAY.0 as i32 / 255),
         ("opacity = 1", 0),
     ] {
         println!("saving {text:?}");
@@ -892,10 +922,14 @@ fn xray_goes_by_the_file() {
     let _alone = alone();
     let green = TestWindow::new(GREEN, (100, 100, 1000, 500));
     let all = hollow((200, 200, 300, 300));
-    for (text, is_green) in [
-        ("[look]\nxray = true".to_string(), false),
-        ("[look]\nxray = false".to_string(), true),
+    let without = &["--no-xray"][..];
+    for (way, text, is_green) in [
+        (&[][..], String::new(), false),
+        (without, String::new(), true),
+        (without, "[look]\nxray = true".to_string(), false),
+        (&[], "[look]\nxray = false".to_string(), true),
         (
+            &[],
             format!(
                 "[look]\nxray = true\n[[rule]]\nmatch.exe = '{}'\nxray = false",
                 own_name()
@@ -904,7 +938,7 @@ fn xray_goes_by_the_file() {
         ),
     ] {
         let config = Config::new(&text);
-        let program = Program::with_glass(&["--xray", "--config", config.path()]);
+        let program = Program::with_glass(&[way, &["--config", config.path()]].concat());
         let mut camera = Camera::on(&program);
         wait_for(|| {
             let seen = camera.look().ok_or("no picture arrived")?;
@@ -914,7 +948,7 @@ fn xray_goes_by_the_file() {
             let right = if is_green { green } else { grey };
             right
                 .then_some(())
-                .ok_or(format!("{:?} with {text}", (r, g, b)))
+                .ok_or(format!("{:?} with {way:?} {text}", (r, g, b)))
         });
     }
     drop((green, all));
@@ -923,28 +957,32 @@ fn xray_goes_by_the_file() {
 #[test]
 fn colours_behind_a_window_go_by_the_file() {
     let _alone = alone();
-    let _green = TestWindow::new(GREEN, (200, 100, 600, 600));
-    let _window = hollow(AT);
-    for (text, left) in [
-        ("blur_saturation = 1", 1.0),
-        ("blur_saturation = 0", 0.0),
-        ("", 1.8),
-        ("blur_saturation = 2", 2.0),
-    ] {
-        println!("with {text:?}");
-        let config = Config::new(&format!("[look]\n{text}"));
-        let program = Program::with_glass(&["--config", config.path()]);
-        let mut camera = Camera::on(&program);
-        let wanted = with_colour(GREEN, left).map(|c| c.clamp(0.0, 255.0));
-        wait_for(|| {
-            let (r, g, b) = camera.look().ok_or("no picture arrived")?.at(500, 350);
-            let near = [r, g, b]
-                .iter()
-                .zip(wanted)
-                .all(|(a, b)| (*a as f32 - b).abs() < 3.0);
-            near.then_some(())
-                .ok_or(format!("{:?}, not {wanted:?}", (r, g, b)))
-        });
+    for only in [false, true] {
+        let green = [(GREEN, (200, 100, 600, 600))];
+        let _below = windows_below(&green, only);
+        let _window = hollow(AT);
+        for (text, left) in [
+            ("blur_saturation = 1", 1.0),
+            ("blur_saturation = 0", 0.0),
+            ("", 1.8),
+            ("blur_saturation = 2", 2.0),
+        ] {
+            println!("with {text:?}, xray: {only}");
+            let config = Config::new(&format!("[look]\n{text}"));
+            let program = Program::with_glass(&[xray(only), &["--config", config.path()]].concat());
+            paint_wallpaper(&program, &green, only);
+            let mut camera = Camera::on(&program);
+            let wanted = with_colour(GREEN, left).map(|c| c.clamp(0.0, 255.0));
+            wait_for(|| {
+                let (r, g, b) = camera.look().ok_or("no picture arrived")?.at(500, 350);
+                let near = [r, g, b]
+                    .iter()
+                    .zip(wanted)
+                    .all(|(a, b)| (*a as f32 - b).abs() < 3.0);
+                near.then_some(())
+                    .ok_or(format!("{:?}, not {wanted:?}", (r, g, b)))
+            });
+        }
     }
 }
 
@@ -953,7 +991,7 @@ fn colours_behind_a_window_go_by_the_file() {
 fn what_is_off_costs_nothing() {
     let _alone = alone();
     let _window = bare_window(RED, AT, FRAMED, NO_STYLE);
-    for (text, there) in [("opacity = 1", false), ("", true)] {
+    for (text, there) in [("opacity = 1", false), ("", true), ("xray = false", true)] {
         let config = Config::new(&format!("[look]\n{text}"));
         let program = Program::with_glass(&["--config", config.path()]);
         let mut camera = Camera::on(&program);

@@ -31,8 +31,9 @@ shadow_opacity = 0.62               # how dark it is, from 0 to 1
 # opacity = 0.92                    # how opaque windows are; 1 lets nothing through
 blur = 20                           # of what shows through; 0 for none
 blur_saturation = 1.8               # how strong its colours are; 1 leaves them as they are
-xray = false                        # true lets only the wallpaper through, not the windows in between. That is blurred
-                                    # once for all, which is much less work for the graphics card when windows overlap
+xray = true                         # only the wallpaper shows through, blurred once for all windows. With false, the
+                                    # windows in between do as well, which is three to seven times the work for the
+                                    # graphics card when ten windows overlap
 
 # saturation = 1                    # how much colour windows keep, from 0 for none to 1 for all of it
 

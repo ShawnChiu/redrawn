@@ -82,8 +82,8 @@ fn a_file_that_changes_nothing_shows_the_window_as_it_is() {
     for (way, more) in [
         (&["--no-glass"][..], ""),
         (&["--no-glass", "--no-interop"], ""),
+        (&["--no-xray"], ""),
         (&[], ""),
-        (&[], "xray = true"),
     ] {
         let config = all_by(&file, more);
         let program = Program::with_motion(&[way, &["--config", config.path()]].concat());
@@ -125,6 +125,12 @@ fn a_file_that_changes_nothing_shows_the_window_as_it_is() {
 #[test]
 fn the_example_opens_and_closes_a_window_as_without_it() {
     let _alone = alone();
+    for only in [false, true] {
+        the_example_does_the_same(xray(only));
+    }
+}
+
+fn the_example_does_the_same(way: &[&str]) {
     let example = include_str!("../shaders/open/zoom.hlsl");
     let (_, body) = example.split_once("SV_Target").unwrap();
     let body = body.trim().strip_prefix('{').unwrap();
@@ -140,7 +146,7 @@ fn the_example_opens_and_closes_a_window_as_without_it() {
     };
     let films = ["zoom", file.name()].map(|style| {
         let config = Config::new(&of(style));
-        let program = Program::with_motion(&["--config", config.path()]);
+        let program = Program::with_motion(&[way, &["--config", config.path()]].concat());
         let mut camera = Camera::on(&program);
         program.expect_shown(true);
         pump(LOOKED_AT);
@@ -673,6 +679,8 @@ fn a_window_that_goes_through_a_shader_can_be_drawn_by_other_files() {
         (&["--no-glass"], &always, false, true),
         (&[], &others, false, true),
         (&[], &others, true, false),
+        (&["--no-xray"], &always, true, true),
+        (&["--no-xray"], &others, false, true),
         // Only with what everybody may use.
         (&["--no-147"], &without, true, false),
         (&["--no-147", "--no-interop"], &always, true, true),
