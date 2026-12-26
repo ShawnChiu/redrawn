@@ -16,14 +16,18 @@ pub struct Facts {
     pub hour: u32,
 }
 
-/// Every name that can be asked for. Its kind is that of what it gives.
-const NAMES: &[(&str, Get)] = &[
-    ("exe", |f| Value::Text(Cow::Borrowed(&f.exe))),
-    ("title", |f| Value::Text(Cow::Borrowed(&f.title))),
-    ("focused", |f| Value::Bool(f.focused)),
-    ("dark", |f| Value::Bool(f.dark)),
-    ("hour", |f| Value::Number(f.hour.into())),
+/// Every name that can be asked for, whether it can change while a window is there, and its value, which also says of
+/// what kind it is.
+const NAMES: &[(&str, bool, Get)] = &[
+    ("exe", STAYS, |f| Value::Text(Cow::Borrowed(&f.exe))),
+    ("title", CHANGES, |f| Value::Text(Cow::Borrowed(&f.title))),
+    ("focused", CHANGES, |f| Value::Bool(f.focused)),
+    ("dark", CHANGES, |f| Value::Bool(f.dark)),
+    ("hour", CHANGES, |f| Value::Number(f.hour.into())),
 ];
+
+const STAYS: bool = false;
+const CHANGES: bool = true;
 
 type Get = for<'a> fn(&'a Facts) -> Value<'a>;
 
@@ -88,7 +92,7 @@ impl Expr {
             _ => Cow::Borrowed(""), // `read` lets nothing else through.
         };
         Value::Bool(match self {
-            Expr::Name(name) => return NAMES[*name].1(facts),
+            Expr::Name(name) => return NAMES[*name].2(facts),
             Expr::Value(Value::Text(text)) => return Value::Text(Cow::Borrowed(text)),
             Expr::Value(value) => return value.clone(),
             Expr::Small(e) => return Value::Text(text(e).to_lowercase().into()),
@@ -154,9 +158,9 @@ fn check_program(name: &Value) -> Result<(), String> {
     }
 }
 
-/// Which windows a rule is for, and when.
+/// Which windows a rule is for, and when. With all of the `NAMES` that it asks for.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Condition(Expr, bool);
+pub struct Condition(Expr, Vec<usize>);
 
 impl Condition {
     /// From what stands behind `match`: a table or an expression. A mistake is told with the byte of the file at which
@@ -181,7 +185,13 @@ impl Condition {
 
     /// Whether it asks for the title, which has to be fetched for each window every time.
     pub fn needs_title(&self) -> bool {
-        self.1
+        self.1.iter().any(|name| NAMES[*name].0 == "title")
+    }
+
+    /// Whether it can begin or cease to hold for a window that is there.
+    #[allow(dead_code)] // The next step goes by it.
+    pub fn can_change(&self) -> bool {
+        self.1.iter().any(|name| NAMES[*name].1)
     }
 }
 
@@ -216,9 +226,9 @@ fn all(mut parts: Vec<Expr>) -> Expr {
 }
 
 fn find(name: &str) -> Result<usize, String> {
-    let found = NAMES.iter().position(|(n, _)| *n == name);
+    let found = NAMES.iter().position(|(n, ..)| *n == name);
     found.ok_or_else(|| {
-        let names: Vec<_> = NAMES.iter().map(|(n, _)| *n).collect();
+        let names: Vec<_> = NAMES.iter().map(|(n, ..)| *n).collect();
         let (last, others) = names.split_last().expect("there are names");
         let others = others.join(", ");
         format!("there is no {name} to ask for, only {others} and {last}")
@@ -229,11 +239,11 @@ fn from_table(table: &DeTable) -> Result<Condition, (usize, String)> {
     let mut entries: Vec<_> = table.iter().collect();
     entries.sort_by_key(|(key, _)| key.span().start);
     let mut parts = vec![];
-    let mut title = false;
+    let mut names = vec![];
     for (key, value) in entries {
         let name = find(key.get_ref()).map_err(|what| (key.span().start, what))?;
-        title |= key.get_ref() == "title";
-        let kind = NAMES[name].1(&Facts::default()).kind();
+        names.push(name);
+        let kind = NAMES[name].2(&Facts::default()).kind();
         let name = Expr::Name(name);
         let read = |value: &Spanned<DeValue>| {
             let found = match value.get_ref() {
@@ -271,7 +281,7 @@ fn from_table(table: &DeTable) -> Result<Condition, (usize, String)> {
             }
         });
     }
-    Ok(Condition(all(parts), title))
+    Ok(Condition(all(parts), names))
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -395,7 +405,7 @@ struct Parser<'a> {
     deep: usize,
     /// Comparisons that follow another one, as in `a == b == c`. Each makes the tree one level deeper.
     chained: usize,
-    title: bool,
+    names: Vec<usize>,
 }
 
 type Parsed = Result<Node, Wrong>;
@@ -407,7 +417,7 @@ impl<'a> Parser<'a> {
             next: 0,
             deep: 0,
             chained: 0,
-            title: false,
+            names: vec![],
         }
     }
 
@@ -418,7 +428,7 @@ impl<'a> Parser<'a> {
         }
         let node = self.any()?;
         match self.peek() {
-            Token::End if node.kind == BOOL => Ok(Condition(node.expr, self.title)),
+            Token::End if node.kind == BOOL => Ok(Condition(node.expr, self.names)),
             Token::End => {
                 let what = r#"the expression has to be true or false, such as exe == "zen.exe""#;
                 wrong(node.at, what)
@@ -685,8 +695,9 @@ impl<'a> Parser<'a> {
                         format!(r#"{name} has to stand after text, as in title.{name}("a")"#);
                     return wrong(at, what);
                 }
-                self.title |= name == "title";
-                Expr::Name(find(name).map_err(|what| (at, what))?)
+                let name = find(name).map_err(|what| (at, what))?;
+                self.names.push(name);
+                Expr::Name(name)
             }
             Token::Sign("(") => {
                 let node = self.deeper(Self::any)?;
@@ -698,7 +709,7 @@ impl<'a> Parser<'a> {
             _ => return wrong(at, "there has to be a name or a value here"),
         };
         let kind = match &expr {
-            Expr::Name(name) => NAMES[*name].1(&Facts::default()).kind(),
+            Expr::Name(name) => NAMES[*name].2(&Facts::default()).kind(),
             Expr::Value(value) => value.kind(),
             _ => BOOL,
         };
@@ -884,6 +895,23 @@ mod tests {
         let empty = of("match = {}").unwrap();
         assert!(empty.holds(&zen()) && empty.holds(&Facts::default()));
         assert!(!of("match = { exe = [] }").unwrap().holds(&zen()));
+    }
+
+    #[test]
+    fn knows_whether_it_can_change_while_a_window_is_there() {
+        for name in ["title == 'a'", "focused", "!dark", "hour > 3"] {
+            assert!(read(name).can_change(), "{name}");
+            assert!(read(&format!("exe == 'a.exe' || {name}")).can_change());
+        }
+        assert!(of("match = { focused = false }").unwrap().can_change());
+        assert!(
+            !of("match = { exe = ['a.exe', 'b.exe'] }")
+                .unwrap()
+                .can_change()
+        );
+        assert!(!of("match = {}").unwrap().can_change());
+        assert!(!read("!exe.contains('focused')").can_change());
+        assert!(!read("true").can_change());
     }
 
     #[test]
