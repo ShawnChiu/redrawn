@@ -783,6 +783,48 @@ fn xray_has_no_rim() {
     }
 }
 
+/// Also of one that has no room for whole corners, and of one that is not all on the screen.
+#[test]
+fn glass_has_the_corners_of_its_window() {
+    let _alone = alone();
+    let (w, h) = screen();
+    // The glass takes the colour of what is behind it, or shows the wallpaper, which has none.
+    let _green = TestWindow::new((0, 255, 0), (150, 100, w, h - 200));
+    let window = hollow(AT);
+    for (xray, radius, at) in [
+        (false, RADIUS, AT),
+        (false, 100.0, (300, 200, 260, 160)),
+        (false, 60.0, (w - 250, 200, 400, 300)),
+        (true, RADIUS, AT),
+        (true, 100.0, (300, 200, 260, 160)),
+        (true, 60.0, (w - 250, 200, 400, 300)),
+    ] {
+        println!("with a radius of {radius} at {at:?}, xray: {xray}");
+        window.place(at);
+        let config = Config::new(&format!(
+            "[look]\nxray = {xray}\nradius = {radius}\nborder = 0\nshadow = false\nblur_saturation = 0"
+        ));
+        let program = Program::with_glass(&["--config", config.path()]);
+        let mut camera = Camera::on(&program);
+        let glass = if xray { 90.0 } else { 0.715 * 255.0 };
+        let outline = Outline::new((at.2, at.3), [(radius * scale(), CORNER); 4]);
+        wait_for(|| {
+            let seen = camera.look().ok_or("no picture arrived")?;
+            for y in -3..at.3 + 3 {
+                for x in -3..(at.2 + 3).min(w - at.0) {
+                    let red = seen.at(at.0 + x, at.1 + y).0 as f32 / glass;
+                    let wanted = outline.covered(dwms_line() as f32, (x, y));
+                    if (red - wanted).abs() > 0.12 {
+                        return Err(format!("{red} instead of {wanted} at {x},{y}"));
+                    }
+                }
+            }
+            Ok(())
+        });
+        save(camera.look().unwrap());
+    }
+}
+
 /// The wallpaper in it stands still meanwhile, and nothing of the window in between gets in.
 #[test]
 fn xray_holds_while_a_window_opens_and_closes() {
