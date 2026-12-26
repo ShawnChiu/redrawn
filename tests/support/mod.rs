@@ -871,18 +871,7 @@ impl Camera {
 
     /// Every frame from now on that differs from the one before it, with its time in seconds.
     pub fn film(&mut self, time: Duration) -> Vec<(f32, Picture)> {
-        self.look();
-        let start = Instant::now();
-        let first = self.time;
-        let mut film = vec![];
-        while start.elapsed() < time {
-            while self.next().is_some() {
-                let at = (self.time - first).as_secs_f32();
-                film.push((at, self.last.clone().unwrap()));
-            }
-            pump(Duration::from_millis(1));
-        }
-        film
+        self.film_while(time, |_| ())
     }
 
     /// The same, and tells `change` all the while how long it has done so.
@@ -893,13 +882,19 @@ impl Camera {
     ) -> Vec<(f32, Picture)> {
         self.look();
         let (start, first) = (Instant::now(), self.time);
-        let mut film = vec![];
+        let mut film: Vec<(f32, Picture)> = vec![];
         while start.elapsed() < time {
-            while let Some(seen) = self.next().cloned() {
-                film.push(((self.time - first).as_secs_f32(), seen));
+            // One at a time: from a large screen they come nearly as fast as they can be read, and windows have to go on.
+            let is_new = self.next().is_some();
+            if is_new {
+                let at = (self.time - first).as_secs_f32();
+                film.extend(self.last.take().map(|seen| (at, seen)));
             }
             change(start.elapsed());
-            pump(Duration::from_millis(1));
+            pump(Duration::from_millis(!is_new as u64));
+        }
+        if let Some((_, seen)) = film.last() {
+            self.last = Some(seen.clone());
         }
         film
     }
