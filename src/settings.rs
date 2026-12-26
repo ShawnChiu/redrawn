@@ -166,8 +166,8 @@ impl Settings {
         }
     }
 
-    /// How a program window is to look, if not as DWM draws it: now, and with the focus the other way round.
-    pub fn look(&self, hwnd: HWND, dark: bool, focused: bool) -> Option<[&'static Choice; 2]> {
+    /// How a program window is to look, if not as DWM draws it.
+    pub fn look(&self, hwnd: HWND, dark: bool, focused: bool) -> Option<&'static Choice> {
         let looks = self.looks;
         let mut facts = Facts {
             focused,
@@ -181,12 +181,7 @@ impl Settings {
         if looks.needs_title {
             facts.title = desktop::title(hwnd);
         }
-        let now = self.choice(&facts);
-        if now.look.plain {
-            return None;
-        }
-        facts.focused = !focused;
-        Some([now, self.choice(&facts)])
+        Some(self.choice(&facts)).filter(|choice| !choice.look.plain)
     }
 
     /// The file name of the program that a window is of, in small letters.

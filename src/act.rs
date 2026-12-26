@@ -2,7 +2,7 @@
 //! screen, while it opens, closes or goes to another place.
 use crate::contents::Contents;
 use crate::files::{Sheet, Sort, Tools, seed, surface};
-use crate::look::{Act, State};
+use crate::look::{Act, Colors, State};
 use crate::mixture::Mixture;
 use crate::overlay::size;
 use crate::shadow;
@@ -156,8 +156,8 @@ pub struct Suit {
     /// as two of `cut`.
     corners: Sheet,
     cut: i32,
-    /// Those of its border at the top and at the bottom, premultiplied and from 0 to 1.
-    colors: [[f32; 4]; 2],
+    /// Those of its border.
+    colors: Colors,
     /// That goes so far beyond the window, and so far into it before it can be stretched.
     shadow: Sheet,
     edges: [f32; 4],
@@ -168,7 +168,7 @@ impl Suit {
     pub fn new(
         device: &ID3D11Device,
         (corners, cut): &(Vec<u8>, i32),
-        colors: [[f32; 4]; 2],
+        colors: Colors,
         shadow: Option<&shadow::Picture>,
     ) -> Result<Self> {
         let shadow_size = shadow.map_or((1, 1), |s| (s.size[0] as i32, s.size[1] as i32));

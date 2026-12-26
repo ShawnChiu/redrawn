@@ -4,7 +4,7 @@ use crate::args::Args;
 use crate::capture::{Capture, EVERY_FRAME, Picture, Seen};
 use crate::contents::{Contents, Lent};
 use crate::desktop::{self, Window, overlap};
-use crate::dress::{Dress, Dresser, Tint, shade};
+use crate::dress::{Dress, Dresser, Tint};
 use crate::events::CHANGED;
 use crate::files::{Files, Sheet, Tools, larger};
 use crate::glass::{Front, Glass, Pane};
@@ -981,7 +981,6 @@ impl Painter {
             match new {
                 Ok(mut new) => {
                     if let Some(before) = old.last_mut().filter(|o| same(&o.window, window)) {
-                        let _ = self.go_on(&mut new, before);
                         let _ = self.bridge(&mut new, before);
                     }
                     self.insert(&new, now.get(at))?;
@@ -1189,19 +1188,6 @@ impl Painter {
                 }
             }
         }
-    }
-
-    /// The border of a window goes on with the change that it was in, although it is drawn in another way.
-    fn go_on(&mut self, new: &mut Drawn, before: &Drawn) -> Result<()> {
-        let mut goes_on = false;
-        if let (Some(new), Some(before)) = (&mut new.dress, &before.dress) {
-            goes_on |= new.go_on(&self.dcomp, before)?;
-        }
-        if goes_on {
-            // Both sorts of it are seen meanwhile.
-            self.dress(new)?;
-        }
-        Ok(())
     }
 
     /// Leaves the last picture of a window that was closing below DWM's until that is there, or what came out of a shader
@@ -1445,8 +1431,12 @@ impl Painter {
             unsafe { shown.visual.SetContent(&output.chain)? };
             (shown.chain, shown.lent) = (output.chain.clone(), output.lent.clone());
         }
-        if !window.kept && before.look.map(|s| s.look) != window.look.map(|s| s.look) {
-            take_below(drawn)?; // It may have to be cut in another way.
+        if !window.kept
+            && before.look.map(|s| s.form()) != window.look.map(|s| s.form())
+            && let Some(below) = &drawn.below
+            && let Some(part) = hidden(below.seen)
+        {
+            self.cut_below(&below.visual, part, window)?;
         }
         if !window.kept && self.has_captures(drawn) != drawn.capture.is_some() {
             self.capture(drawn);
@@ -1925,10 +1915,7 @@ impl Painter {
         let (mut corners, mut colors) = ((vec![255; 16], 1), [[0.0; 4]; 2]);
         if let Some(state) = *look {
             corners = self.dresser.corners(state, (*side, *side));
-            if state.look.border > 0.0 {
-                let of = state.look.border_color;
-                colors = [0.0, 1.0].map(|down| shade(of, down).map(|v| v / 255.0));
-            }
+            colors = state.border_color();
         }
         let shadow = match shadow {
             Some(source) => Some(self.shadows.picture(*source)?),

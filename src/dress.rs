@@ -1,8 +1,7 @@
 //! What the look puts around DWM's picture of a window: corners cut along a curve, a
 //! border along the same curve, and other colours.
 use crate::corner::{Shape, Shapes, coverage};
-use crate::fade::Pair;
-use crate::look::{Color, Form, State};
+use crate::look::{Color, Colors, Form, State};
 use crate::mixture::Mixture;
 use crate::overlay::size;
 use crate::shadow::upload;
@@ -36,8 +35,8 @@ pub struct Dresser {
     paths: Option<(Compositor, ID2D1Factory1)>,
     /// Of large windows, whatever their colours are.
     shapes: HashMap<Form, Shapes>,
-    /// By their colours: one column from top to bottom, to be stretched.
-    borders: HashMap<[Color; 2], IDCompositionSurface>,
+    /// By their colours, in the bits of these: one column from top to bottom, to be stretched.
+    borders: HashMap<[[u32; 4]; 2], IDCompositionSurface>,
     /// The border's four corners, side by side as in a tiny window.
     corners: HashMap<Corners, IDCompositionSurface>,
 }
@@ -65,32 +64,24 @@ impl Dresser {
         let picture = self.cut()?;
         unsafe {
             let all: IDCompositionVisual = self.dcomp.CreateVisual()?.cast()?;
-            let border = || {
-                let border: IDCompositionVisual3 = self.dcomp.CreateVisual()?.cast()?;
-                all.AddVisual(&border, false, None)?;
-                let piece = || {
-                    let piece = self.dcomp.CreateVisual()?;
-                    piece.SetBitmapInterpolationMode(
-                        DCOMPOSITION_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR,
-                    )?;
-                    // Soft edges of something stretched this much would reach far into it.
-                    piece.SetBorderMode(DCOMPOSITION_BORDER_MODE_HARD)?;
-                    border.AddVisual(&piece, true, None)?;
-                    piece.cast()
-                };
-                Ok::<_, Error>(Border {
-                    sides: [piece()?, piece()?, piece()?, piece()?],
-                    corners: [piece()?, piece()?, piece()?, piece()?],
-                    all: border.clone(),
-                })
+            let piece = || {
+                let piece = self.dcomp.CreateVisual()?;
+                piece.SetBitmapInterpolationMode(
+                    DCOMPOSITION_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR,
+                )?;
+                // Soft edges of something stretched this much would reach far into it.
+                piece.SetBorderMode(DCOMPOSITION_BORDER_MODE_HARD)?;
+                all.AddVisual(&piece, false, None)?;
+                piece.cast()
             };
-            let borders: [Border; 2] = [border()?, border()?];
+            let sides = [piece()?, piece()?, piece()?, piece()?];
+            let corners = [piece()?, piece()?, piece()?, piece()?];
             if self.paths.is_none() {
                 all.AddVisual(picture.outer(), false, None)?; // Above them.
             }
             Ok(Dress {
-                turn: Pair::new([borders[0].all.clone(), borders[1].all.clone()]),
-                borders,
+                sides,
+                corners,
                 all,
                 picture,
                 tint: Tint::default(),
@@ -101,36 +92,34 @@ impl Dresser {
 
     /// `frame` is where the window's frame is, in the coordinates of the parent of `all`.
     pub fn fit(&mut self, dress: &mut Dress, frame: RECT, state: State) -> Result<()> {
-        if dress.fitted == Some((frame, state)) {
+        let now = Fitted {
+            frame,
+            form: state.form(),
+            colors: state.border_color(),
+        };
+        // None after a failure, so that all of it is done again.
+        let before = dress.fitted.take();
+        if before == Some(now) {
+            dress.fitted = before;
             return Ok(());
         }
         let (w, h) = size(&frame);
+        let has_form = before.filter(|b| (size(&b.frame), b.form) == ((w, h), now.form));
         let (w, h) = (w as f32, h as f32);
-        let (shapes, wide) = (self.shapes(state, w, h), state.border());
-        let (left, top) = (frame.left as f32, frame.top as f32);
-        place(&dress.all, left, top)?;
-        place(dress.picture.outer(), wide, wide)?;
-        if self.paths.is_none() {
+        let (shapes, wide) = (self.shapes(state, w, h), now.form.border);
+        place(&dress.all, frame.left as f32, frame.top as f32)?;
+        if has_form.is_none() {
+            place(dress.picture.outer(), wide, wide)?;
+        }
+        if has_form.is_none() && self.paths.is_none() {
             let (inner_w, inner_h) = (w - 2.0 * wide, h - 2.0 * wide);
-            self.shape(
-                &dress.picture,
-                inner_w,
-                inner_h,
-                &shapes.inner,
-                &state.form(),
-            )?;
+            let (cut, shape) = (&dress.picture, &shapes.inner);
+            self.shape(cut, inner_w, inner_h, shape, &now.form)?;
         }
-        let colors = |active| state.with_focus(active).border_color;
-        let [top, bottom] = colors(true).map(|color| color[3] as f32 / 255.0);
-        dress.turn.turn(&self.dcomp, state, (top + bottom) / 2.0)?;
-        // The one that goes has only its colours from before, for the window has another shape already.
-        for (active, is_seen) in [false, true].into_iter().zip(dress.turn.seen()) {
-            if is_seen {
-                let border = &dress.borders[active as usize];
-                self.surround(border, (w, h), &shapes, state, colors(active))?;
-            }
+        if has_form.is_none_or(|before| before.colors != now.colors) {
+            self.surround(dress, (w, h), &shapes, &now)?;
         }
-        dress.fitted = Some((frame, state));
+        dress.fitted = Some(now);
         Ok(())
     }
 
@@ -148,19 +137,18 @@ impl Dresser {
     /// the rest of the look when it has to draw the window in every frame.
     fn surround(
         &mut self,
-        border: &Border,
+        dress: &Dress,
         (w, h): (f32, f32),
         shapes: &Shapes,
-        state: State,
-        colors: [Color; 2],
+        &Fitted { form, colors, .. }: &Fitted,
     ) -> Result<()> {
-        if state.look.border == 0.0 {
-            for piece in border.sides.iter().chain(&border.corners) {
+        if colors == [[0.0; 4]; 2] {
+            for piece in dress.sides.iter().chain(&dress.corners) {
                 unsafe { piece.SetContent(None)? };
             }
             return Ok(());
         }
-        let wide = state.border();
+        let wide = form.border;
         let (w, h) = (w.max(1.0), h.max(1.0));
         // Whole pixels. In a window too small for four whole corners each gets half of it. The straight pieces of a
         // curve meet the side at a small angle, which brings the inner one a hundredth of a pixel further.
@@ -174,7 +162,7 @@ impl Dresser {
             (0.0, y, wide, h - y),
             (w - wide, y, w, h - y),
         ];
-        for (side, (left, top, right, bottom)) in border.sides.iter().zip(strips) {
+        for (side, (left, top, right, bottom)) in dress.sides.iter().zip(strips) {
             let part = D2D_RECT_F {
                 left: left / w,
                 top: top / step,
@@ -188,7 +176,7 @@ impl Dresser {
             }
         }
         let shades = |from: f32, to: f32| {
-            let at = |down: f32| shade(colors, down / h).map(|v| v.round() as u8);
+            let at = |down: f32| shade(colors, down / h);
             let ends = [at(from), at(to)];
             let far = |i: usize| ends[0][i].abs_diff(ends[1][i]) > 2;
             if (0..4).any(far) {
@@ -198,15 +186,14 @@ impl Dresser {
             }
         };
         let kind = Corners {
-            form: state.form(),
-            wide: wide as u32,
+            form,
             part: shapes.part.to_bits(),
             shades: [shades(0.0, y), shades(h - y, h)],
         };
         let all = 2.0 * corner;
         let surface = self.corner(kind, shapes, all as usize)?;
         for (piece, (is_right, is_lower)) in
-            border
+            dress
                 .corners
                 .iter()
                 .zip([(false, false), (true, false), (false, true), (true, true)])
@@ -268,7 +255,7 @@ impl Dresser {
         if !self.corners.contains_key(&kind) {
             // With strong colours there is one for each height of a window.
             make_room(&mut self.corners);
-            let [window, picture] = covers(shapes, kind.wide as f32, across);
+            let [window, picture] = covers(shapes, kind.form.border, across);
             let pixel = |i: usize| {
                 let (window, picture) = (window[i], picture[i]);
                 if picture == 1.0 {
@@ -302,19 +289,19 @@ impl Dresser {
         Ok(surface)
     }
 
-    fn border(&mut self, colors: [Color; 2]) -> Result<&IDCompositionSurface> {
-        if !self.borders.contains_key(&colors) {
+    fn border(&mut self, colors: Colors) -> Result<&IDCompositionSurface> {
+        let key = colors.map(|color| color.map(f32::to_bits));
+        if !self.borders.contains_key(&key) {
             let pixel = |row: usize| {
-                let shade = shade(colors, (row as f32 + 0.5) / SHADES as f32);
-                let [r, g, b, a] = shade.map(|v| v.round() as u8);
+                let [r, g, b, a] = shade(colors, (row as f32 + 0.5) / SHADES as f32);
                 [b, g, r, a]
             };
             let column: Vec<u8> = (0..SHADES).flat_map(pixel).collect();
             let surface = self.surface([1, SHADES], &column)?;
             make_room(&mut self.borders);
-            self.borders.insert(colors, surface);
+            self.borders.insert(key, surface);
         }
-        Ok(&self.borders[&colors])
+        Ok(&self.borders[&key])
     }
 
     fn cut(&self) -> Result<Cut> {
@@ -390,34 +377,23 @@ impl Dresser {
 pub struct Dress {
     /// All the rest is in here.
     pub all: IDCompositionVisual,
-    /// Of a window that is not active, and of one that is.
-    borders: [Border; 2],
-    turn: Pair,
+    /// Those of the border, which leaves out what is below the picture: that may let something through.
+    sides: [IDCompositionVisual; 4],
+    corners: [IDCompositionVisual; 4],
     /// For DWM's picture of the window, cut to what is inside the border, which also cuts off the
     /// line that DWM draws there.
     pub picture: Cut,
     /// Of `picture`.
     pub tint: Tint,
-    /// See `Dresser::fit`.
-    fitted: Option<(RECT, State)>,
+    fitted: Option<Fitted>,
 }
 
-/// Leaves out what is below the picture: that may let something through.
-struct Border {
-    all: IDCompositionVisual3,
-    sides: [IDCompositionVisual; 4],
-    corners: [IDCompositionVisual; 4],
-}
-
-impl Dress {
-    /// Goes on with the change that the border of another one was in. It has to be fitted again then, which is true.
-    pub fn go_on(&mut self, dcomp: &IDCompositionDesktopDevice, other: &Self) -> Result<bool> {
-        let goes = self.turn.go_on(dcomp, &other.turn)?;
-        if goes {
-            self.fitted = None;
-        }
-        Ok(goes)
-    }
+/// All that `Dresser::fit` goes by.
+#[derive(Clone, Copy, PartialEq)]
+struct Fitted {
+    frame: RECT,
+    form: Form,
+    colors: Colors,
 }
 
 /// What DWM makes of all colours in a visual. None while they stay as they are, for an effect costs GPU time even when it
@@ -480,7 +456,6 @@ impl Tint {
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 struct Corners {
     form: Form,
-    wide: u32,
     /// Its bits. Less than 1 only in tiny windows.
     part: u32,
     /// Where the upper two begin and end, and the lower two. One shade is enough where no one sees the difference,
@@ -539,13 +514,9 @@ fn covers(shapes: &Shapes, wide: f32, across: usize) -> [Vec<f32>; 2] {
     })
 }
 
-/// The border's colour this part of the way down, from 0 to 255 and premultiplied.
-pub fn shade(colors: [Color; 2], down: f32) -> [f32; 4] {
-    let [top, bottom] = colors.map(|color| {
-        let [r, g, b, a] = color.map(f32::from);
-        [r, g, b, 255.0].map(|v| v / 255.0 * a)
-    });
-    std::array::from_fn(|i| top[i] + (bottom[i] - top[i]) * down)
+/// The border's colour this part of the way down, for a picture.
+fn shade([top, bottom]: Colors, down: f32) -> Color {
+    std::array::from_fn(|i| (255.0 * (top[i] + (bottom[i] - top[i]) * down)).round() as u8)
 }
 
 fn clip(compositor: &Compositor, shape: ID2D1Geometry) -> Result<CompositionGeometricClip> {

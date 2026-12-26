@@ -11,7 +11,6 @@ mod desktop;
 mod draw;
 mod dress;
 mod events;
-mod fade;
 mod files;
 mod glass;
 mod look;

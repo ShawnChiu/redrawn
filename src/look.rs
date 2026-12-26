@@ -109,7 +109,8 @@ pub struct Look {
     /// How far from each corner its curve begins, clockwise from the upper left one, and what curve that is.
     pub radius: [f32; 4],
     pub corner: [Corner; 4],
-    /// How wide the border is. Rounded to whole pixels, and at least one, but for 0: then nothing is drawn in its place.
+    /// How wide the border is. Rounded to whole pixels, and at least one, but for 0: then nothing is drawn in its place. See
+    /// also `State::border_color`.
     pub border: f32,
     /// Its colours at the top and at the bottom, with an even change in between.
     pub border_color: [Color; 2],
@@ -247,8 +248,7 @@ pub struct Numbers {
     pub radius: [f32; 4],
     pub corner: [Corner; 4],
     pub border: f32,
-    /// Red, green and blue, each already times the opacity, which comes last. All are from 0 to 1.
-    pub border_color: [[f32; 4]; 2],
+    pub border_color: Colors,
     /// How much there is of the shadow, from 0 to 1.
     pub shadow: f32,
     pub shadow_size: f32,
@@ -410,6 +410,9 @@ fn mixed(lines: impl Iterator<Item = (Line, f32)>) -> Corner {
 
 /// Red, green, blue and opacity.
 pub type Color = [u8; 4];
+/// Those of a border at the top and at the bottom. Red, green and blue are already times the opacity, which comes last, and
+/// all go from 0 to 1.
+pub type Colors = [[f32; 4]; 2];
 
 /// As long as nobody says otherwise.
 pub const CHANGE: Change = Change {
@@ -486,9 +489,7 @@ border_color = ["#00000014", "#00000008"]
 /// What a program window is like right now, as far as its look depends on it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct State {
-    /// The one that counts now, and the one with the focus the other way round.
     pub look: &'static Look,
-    pub other: &'static Look,
     /// What the settings make of it, even if not all of that is seen yet.
     pub choice: &'static Choice,
     /// What is seen of it now.
@@ -506,30 +507,29 @@ impl State {
         self.dpi as f32 / 96.0
     }
 
-    /// Its look with the focus, or without it.
-    pub fn with_focus(&self, active: bool) -> &'static Look {
-        if active == self.active {
-            self.look
-        } else {
-            self.other
-        }
-    }
-
     pub fn form(&self) -> Form {
         Form {
-            radius: self.look.radius.map(|radius| radius * self.scale()),
-            corner: self.look.corner,
+            radius: self.numbers.radius.map(|radius| radius * self.scale()),
+            corner: self.numbers.corner,
             border: self.border(),
         }
     }
 
     /// In pixels. Never less than DWM's line, whose place it takes.
     pub fn border(&self) -> f32 {
-        let wide = match self.look.border {
+        let wide = match self.numbers.border {
             0.0 => 0.0,
             border => (border * self.scale()).round().max(1.0),
         };
         wide.max(self.line as f32)
+    }
+
+    /// Of that. As it cannot be thinner than a pixel, it is that much less opaque instead, or it would come and go at once.
+    pub fn border_color(&self) -> Colors {
+        let much = (self.numbers.border * self.scale()).min(1.0);
+        self.numbers
+            .border_color
+            .map(|color| color.map(|v| v * much))
     }
 }
 
@@ -540,7 +540,6 @@ impl State {
         let choice = Choice::of(look);
         Self {
             look: &choice.look,
-            other: &choice.look,
             choice,
             numbers: choice.numbers,
             dark: false,
@@ -602,6 +601,22 @@ mod tests {
             };
             assert_eq!(state(&none).border(), line as f32);
         }
+    }
+
+    #[test]
+    fn a_border_thinner_than_a_pixel_is_less_opaque() {
+        let mut state = State::of(LOOK.clone());
+        let opaque = [[0.2, 0.4, 0.6, 0.8], [1.0; 4]];
+        state.numbers.border_color = opaque;
+        for (border, part) in [(0.0, 0.0), (0.25, 0.25), (1.0, 1.0), (3.0, 1.0)] {
+            state.numbers.border = border;
+            let wanted = opaque.map(|color| color.map(|v| v * part));
+            assert_eq!(state.border_color(), wanted, "{border}");
+            assert_eq!(state.border(), border.max(1.0));
+        }
+        // By then it is wide enough.
+        (state.dpi, state.numbers.border) = (192, 0.5);
+        assert_eq!(state.border_color(), opaque);
     }
 
     const SQUARE: Corner = Corner::Power(f32::INFINITY);

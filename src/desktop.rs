@@ -178,13 +178,12 @@ fn dwm_attribute<T: Default>(hwnd: HWND, which: DWMWINDOWATTRIBUTE) -> Option<T>
 }
 
 /// The windows to draw, top to bottom, from those in `below`. Some may be off the screen. `look` says how a program window
-/// is to look, if not as DWM draws it. It is told whether that is dark and whether it is active, and also says how it is
-/// to look when it is the other way round with the latter.
+/// is to look, if not as DWM draws it. It is told whether that is dark and whether it is active.
 pub fn to_draw(
     below: &[HWND],
     progman: HWND,
     only_pid: Option<u32>,
-    look: impl Fn(HWND, bool, bool) -> Option<[&'static Choice; 2]>,
+    look: impl Fn(HWND, bool, bool) -> Option<&'static Choice>,
 ) -> Vec<Window> {
     let mut list = vec![];
     // Once for all of them, so that no two windows can be active.
@@ -236,7 +235,7 @@ pub fn matters(hwnd: HWND, only_pid: Option<u32>) -> bool {
 fn visible(
     hwnd: HWND,
     only_pid: Option<u32>,
-    look: impl Fn(HWND, bool, bool) -> Option<[&'static Choice; 2]>,
+    look: impl Fn(HWND, bool, bool) -> Option<&'static Choice>,
     front: HWND,
 ) -> Option<Window> {
     if !is_showing(hwnd, only_pid) {
@@ -428,7 +427,7 @@ pub fn rect_and_frame(hwnd: HWND) -> Option<(RECT, RECT)> {
 /// have a shape of their own.
 pub fn state(
     hwnd: HWND,
-    look: impl Fn(HWND, bool, bool) -> Option<[&'static Choice; 2]>,
+    look: impl Fn(HWND, bool, bool) -> Option<&'static Choice>,
     front: HWND,
     testing: bool,
 ) -> Option<State> {
@@ -438,10 +437,9 @@ pub fn state(
     }
     let dark = is_dark(hwnd);
     let active = hwnd == front || (looks_active(&info) && (testing || goes_with(hwnd, front)));
-    let [choice, other] = look(hwnd, dark, active)?;
+    let choice = look(hwnd, dark, active)?;
     Some(State {
         look: &choice.look,
-        other: &other.look,
         choice,
         numbers: choice.numbers,
         dark,
