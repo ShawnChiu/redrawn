@@ -580,6 +580,7 @@ impl Painter {
             let compositor = dcomp.cast::<Compositor>().ok();
             let interop = compositor.is_some();
             let glass = compositor.filter(|_| !args.plain && !args.no_glass);
+            let glass = glass.map(|c| Glass::new(c, device.clone()));
             let shadows = Shadows::new(dcomp.clone(), interop);
             let dresser = Dresser::new(dcomp.clone(), d2d);
 
@@ -598,7 +599,7 @@ impl Painter {
                 tree,
                 refused: None,
                 mark,
-                glass: glass.map(Glass::new),
+                glass,
                 see_through: settings.see_through(),
                 closing: !args.no_motion,
                 shaders: Shaders::new(settings.shaders(), settings.has_files()),
@@ -1880,7 +1881,7 @@ impl Painter {
         if acting.needs(&worn) {
             let (suit, glass) = self.suits(&worn)?;
             let glass = match (glass, &mut self.glass) {
-                (Some(suit), Some(glass)) => Some((suit, glass.surface(&self.device, screen)?)),
+                (Some(suit), Some(glass)) => Some((suit, glass.surface(screen)?)),
                 _ => None,
             };
             if let Some(pane) = &mut drawn.pane {
