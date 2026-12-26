@@ -318,24 +318,21 @@ fn a_program_can_have_a_look_of_its_own() {
     }
 }
 
-/// Colours and shadow change slowly, and everything else at once. Then nothing may be left of the other shape: the corner
-/// of the window is full or empty, and never in between.
-#[test]
-fn a_rule_can_go_by_the_focus() {
-    let _alone = alone();
-    let window = bare_window(RED, AT, FRAMED, NO_STYLE);
-    let config = Config::new(
+/// The first look has square corners and a wide border of BLUE_OUT, and the other one round corners, a narrow green border and
+/// a larger shadow. `more` is said for both.
+fn two_looks(more: &str) -> (Config, [Numbers; 2]) {
+    let config = Config::new(&format!(
         "[look]
         radius = 0
         border = 4
         border_color = '#0000ff'
-        focus = { time = 0.4, curve = 'linear' }
+        {more}
         [[rule]]
         match = 'focused && !dark'
         radius = 30
         border = 2
-        border_color = '#00ff00'",
-    );
+        border_color = '#00ff00'"
+    ));
     let without = Numbers {
         radius: 0.0,
         border: 4.0,
@@ -348,6 +345,15 @@ fn a_rule_can_go_by_the_focus() {
         colors: Some([((0, 255, 0), 255); 2]),
         ..BUILT_IN
     };
+    (config, [without, with])
+}
+
+/// Then nothing may be left of the other look: the corner of the window is full or empty, and never in between.
+#[test]
+fn a_rule_can_go_by_the_focus() {
+    let _alone = alone();
+    let window = bare_window(RED, AT, FRAMED, NO_STYLE);
+    let (config, [without, with]) = two_looks("transition = 'none'");
     for (way, soft) in WAYS {
         println!("with {way:?}");
         set_look(&window, false, true);
@@ -378,6 +384,92 @@ fn a_rule_can_go_by_the_focus() {
             }
         }
     }
+}
+
+/// How much is seen in a picture of the window, in one number for each part of its look: how much is missing in its upper left
+/// corner, how wide its border is, how green that is, how dark the shadow beside it is, and how red its contents are.
+fn parts(p: &Picture) -> [f32; 5] {
+    let at = |x: i32, y: i32| p.pixels[(AT.1 + y) as usize * p.width + (AT.0 + x) as usize];
+    let near = |i: i32| at(i % 30, i / 30)[3] as f32 / 255.0;
+    let middle = SIZE.1 / 2;
+    // The contents have less of either.
+    let is_border = |x: &i32| at(*x, middle)[..2].iter().any(|v| *v > 100);
+    [
+        (0..900).map(|i| 1.0 - near(i)).sum(),
+        (0..20).take_while(is_border).count() as f32,
+        at(0, middle)[1] as f32,
+        at(-8, middle)[3] as f32,
+        at(SIZE.0 / 2, middle)[2] as f32,
+    ]
+}
+
+/// All of it at once, in many small steps to the same end as at once.
+#[test]
+fn a_window_goes_from_one_look_to_another() {
+    let _alone = alone();
+    let window = bare_window(RED, AT, FRAMED, NO_STYLE);
+    let (config, [without, with]) = two_looks("transition = { time = 0.5, curve = 'linear' }");
+    for (way, soft) in WAYS {
+        println!("with {way:?}");
+        set_look(&window, false, true);
+        let program = Program::with_looks(&[way, &["--config", config.path()]].concat());
+        let mut camera = Camera::on(&program);
+        program.expect_shown(true);
+        pump(Duration::from_millis(500));
+        for (on, look) in [(false, &without), (true, &with), (false, &without)] {
+            camera.look();
+            set_look(&window, false, on);
+            let film = camera.film(Duration::from_millis(1200));
+            let film: Vec<(f32, [f32; 5])> = film.iter().map(|(t, p)| (*t, parts(p))).collect();
+            println!("focused {on}");
+            for part in 0..5 {
+                let all: Vec<_> = film.iter().map(|(time, p)| (*time, p[part])).collect();
+                println!("  {:.0?}", all.iter().map(|v| v.1).collect::<Vec<_>>());
+                let far = all[all.len() - 1].1 - all[0].1;
+                assert!(all.windows(2).all(|v| {
+                    // Some frames may be missing. The corner is the fastest, for it goes with the square of the radius.
+                    let part = 2.0 * (v[1].0 - v[0].0) / 0.5 + 0.07;
+                    let step = (v[1].1 - v[0].1) * far.signum();
+                    // The width goes by whole pixels, and others are rounded.
+                    step >= -1.5 && step <= (part * far.abs()).max(1.5)
+                }));
+                assert!(far.abs() > 1.5);
+            }
+            // The edges of the other way are too soft for such corners.
+            if way.is_empty() {
+                let ideal = Ideal::with(look, RED, SIZE, (false, on));
+                expect_look(&mut camera, &ideal, AT, soft);
+            }
+        }
+    }
+}
+
+/// How many updates a program makes in two seconds, while a window gets another look so many times.
+fn updates(changes: i32) -> i32 {
+    let window = bare_window(RED, AT, FRAMED, NO_STYLE);
+    let (config, _) = two_looks("transition = 0.3");
+    let program = Program::with_looks(&["--seconds", "2", "--config", config.path()]);
+    pump(Duration::from_millis(500));
+    for i in 1..=changes {
+        set_look(&window, false, i % 2 == 1);
+        pump(Duration::from_millis(600));
+    }
+    let (_, text) = program.finish();
+    let updates = text.split("updates ").nth(1);
+    let updates = updates.and_then(|t| t.split(',').next());
+    updates.and_then(|n| n.parse().ok()).expect(&text)
+}
+
+#[test]
+fn the_program_rests_when_a_look_is_there() {
+    let _alone = alone();
+    let (none, two) = (updates(0), updates(2));
+    println!("{none} updates, and {two} with two changes");
+    // Four a second for the poll, and a few at the start.
+    assert!(none < 25, "{none}");
+    let most = 2.0 * 0.3 * refresh_rate() as f32 * 1.3;
+    assert!((two - none) as f32 <= most, "{two}, but {none} without");
+    assert!(two - none > 15, "{two}, and {none} without");
 }
 
 /// With DESKTOP_STAGE_HOST set to a window of another process, this one is a store app, whose contents are in there.

@@ -525,6 +525,7 @@ fn border_and_shadow_change_slowly() {
             border_color = '#00ff00ff'
             shadow_size = 30
             focus = {{ style = '{style}', time = 0.4, curve = 'linear' }}
+            transition = {{ time = 0.4, curve = 'linear' }}
             [[rule]]
             match = {{ focused = false }}
             border_color = '#ff0000ff'
@@ -550,9 +551,16 @@ fn border_and_shadow_change_slowly() {
             // Green and blue in BGRA, for there is more of the one the less there is of the other.
             let part = |p: &[[u8; 4]; 2]| if on { p[0][1] } else { p[0][2] } as f32 / 255.0;
             let all: Vec<f32> = seen.iter().map(part).collect();
-            let between = all.iter().filter(|v| **v > 0.02 && **v < 0.98).count();
-            assert!((at_60_hz(between) - 23.0).abs() <= 3.0, "{between} frames");
-            assert!(all.is_sorted() && all.windows(2).all(|v| v[1] - v[0] < 0.12));
+            // By the times of the frames, for some may be missing.
+            let times: Vec<f32> = film.iter().map(|(time, _)| *time).collect();
+            let first = all.iter().position(|v| *v > 0.02).expect("no change");
+            let last = all.iter().rposition(|v| *v < 0.98).unwrap();
+            let takes = (times[last] - times[first]) / (all[last] - all[first]);
+            let frame = 1.0 / refresh_rate() as f32;
+            assert!((takes - 0.4).abs() <= 3.0 * frame, "it takes {takes} s");
+            let between: Vec<f32> = times.windows(2).map(|t| t[1] - t[0]).collect();
+            let is_even = |(v, time): (&[f32], &f32)| v[1] - v[0] <= time / 0.4 + 0.06;
+            assert!(all.is_sorted() && all.windows(2).zip(&between).all(is_even));
             for [border, _] in &seen {
                 assert!(border[3] >= 253, "something shines through");
                 assert!((border[1] as i32 + border[2] as i32 - 255).abs() <= 4);
@@ -560,7 +568,9 @@ fn border_and_shadow_change_slowly() {
             let shadow: Vec<u8> = seen.iter().map(|p| p[1][3]).collect();
             let far = |v: &[u8]| v[1] as i32 - v[0] as i32;
             let same_way = |v: &[u8]| if on { far(v) >= -1 } else { far(v) <= 1 };
-            assert!(shadow.windows(2).all(|v| same_way(v) && far(v).abs() <= 12));
+            let is_near = |(v, time): (&[u8], &f32)| far(v).abs() as f32 <= 6.0 + 360.0 * time;
+            assert!(shadow.windows(2).all(same_way));
+            assert!(shadow.windows(2).zip(&between).all(is_near));
             ends.push(shadow[shadow.len() - 1]);
         }
         assert!(ends[1] > ends[0] + 10, "{ends:?}");
