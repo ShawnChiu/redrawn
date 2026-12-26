@@ -157,19 +157,21 @@ mod tests {
 
     #[test]
     fn the_examples_are_good() {
-        let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/shaders/resize");
+        let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/shaders");
         let mut names = vec![];
-        for file in std::fs::read_dir(folder).unwrap() {
-            let file = file.unwrap();
-            let name = file.file_name().into_string().unwrap();
-            let source = std::fs::read(file.path()).unwrap();
-            if let Err(e) = Compiled::new(&source, &name, DECLARATIONS) {
-                panic!("{e}");
+        for of in ["resize", "transition"] {
+            for file in std::fs::read_dir(format!("{folder}/{of}")).unwrap() {
+                let file = file.unwrap();
+                let name = file.file_name().into_string().unwrap();
+                let source = std::fs::read(file.path()).unwrap();
+                if let Err(e) = Compiled::new(&source, &name, DECLARATIONS) {
+                    panic!("{e}");
+                }
+                names.push(name);
             }
-            names.push(name);
         }
         names.sort();
-        assert_eq!(names, ["crop.hlsl", "wipe.hlsl"]);
+        assert_eq!(names, ["crop.hlsl", "spread.hlsl", "wipe.hlsl"]);
         assert!(Compiled::new(SPREAD.as_bytes(), "spread", "").is_ok());
     }
 }

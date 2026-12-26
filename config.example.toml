@@ -47,8 +47,8 @@ animation = 0.25
 curve = "smooth"
 
 # What each of them looks like: a name, "none" to leave it out, or an HLSL file of your own that draws it, such as
-# "open.hlsl" beside this file. The folders shaders/open, move, resize and focus have some to begin with. What there is for
-# such a file is explained in zoom.hlsl, glide.hlsl, crop.hlsl and dim.hlsl in there.
+# "open.hlsl" beside this file. The folders shaders/open, move, resize and transition have some to begin with. What there is
+# for such a file is explained in zoom.hlsl, glide.hlsl, crop.hlsl and spread.hlsl in there.
 #
 # Any can have a time and a curve of its own, and those that open and close more than that: how large the window is at
 # first, how far from its place in x and y, and how opaque. So these are other ways to write them:
@@ -82,7 +82,8 @@ focus = "fade"                      # when another one becomes active: how the c
 # In a rule it is only for what that changes, both when it begins and when it ends, or with in and out for one of these:
 #   transition = { time = 0.3, out = { time = 0.1 } }
 #   transition.in.opacity = 0.6
-# It can be an HLSL file of your own, too, such as "transition.hlsl", but nothing is done with that yet.
+# It can be an HLSL file of your own, too, which draws what is in the window while anything of its look changes:
+#   transition = { style = "spread.hlsl", time = 0.5 }
 transition = "fade"
 
 # What becomes of the colours of windows, at any time. It can be
@@ -90,7 +91,8 @@ transition = "fade"
 # - how much stays of red, green and blue, such as [1.0, 0.92, 0.8];
 # - any mixture: three rows, for the new red, green and blue. Each says how much of the old red, green and blue is in
 #   that, and what is added: [[0, 0, 1, 0], [0, 1, 0, 0], [1, 0, 0, 0]] makes red things blue;
-# - an HLSL file of your own that windows go through, such as "mine.hlsl" beside this file, for everything else.
+# - an HLSL file of your own that windows go through, such as "mine.hlsl" beside this file, for everything else. The folder
+#   shaders has some to begin with, and colours.hlsl in there explains what there is for such a file.
 shader = ""
 plain = false                       # true for windows as Windows draws them, with nothing of all this
 
@@ -129,6 +131,14 @@ plain = false                       # true for windows as Windows draws them, wi
 # match = 'hour >= 21 || hour < 6'
 # shader = "warm"
 # transition.time = 5               # but going to another window in the night takes as long as ever
+
+# Windows that do not have the focus go through a file here, and the one that has it does not, so that nothing comes between
+# what you type and what you see:
+
+# [[rule]]
+# match = { focused = false }
+# shader = "dim.hlsl"
+# saturation = 1
 
 # This makes light windows of a program dark, in which red is still red, and blue still blue:
 
