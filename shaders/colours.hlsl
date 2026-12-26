@@ -13,6 +13,9 @@
 //   Active   1 for the window that has the focus, otherwise 0. On the way from one to the other it follows `focus` in the
 //            settings
 //   Dark     1 for a window with a dark frame, otherwise 0
+//   Amount   how much of what the file does is to be seen: 1, but for the time in which a window goes from no file to this
+//            one, or back. A file that uses it does this change itself, and at 0 it has to return the window as it is.
+//            Without it, what the file draws fades over the window, as it does over that of another file
 //
 // A colour has red, green, blue and alpha from 0 to 1. Red, green and blue are multiplied by alpha already: half
 // transparent white is 0.5, 0.5, 0.5, 0.5. `main` has to have both `at` and `uv`, in this order.

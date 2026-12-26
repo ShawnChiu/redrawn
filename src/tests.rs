@@ -582,6 +582,33 @@ fn pictures_are_taken_only_for_animations() {
     }
 }
 
+/// Nothing comes between what is typed and what is seen.
+#[test]
+fn a_window_with_the_focus_goes_through_no_file_that_is_for_the_others() {
+    let _alone = alone();
+    let (window, file) = (framed(), File::new());
+    file.write("Picture[at.xy] * 0.5");
+    let mut app = app_with(&window);
+    let shaded = |app: &App| app.painter.as_ref().unwrap().shaders.count();
+    let name = file.0.display();
+    let text = format!("[[rule]]\nmatch.focused = false\nshader = '{name}'");
+    app.settings = Settings::of(&text);
+    let painter = app.painter.as_mut().unwrap();
+    painter.renew_looks(&app.settings);
+    for active in [true, false, true, false] {
+        activate(&window, active);
+        let mut most = 0;
+        let start = Instant::now();
+        while start.elapsed().as_millis() < 900 {
+            app.update();
+            most = most.max(shaded(&app));
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(shaded(&app), !active as usize);
+        assert!(most <= 1);
+    }
+}
+
 /// There can be a newer one by the time that the program hears of the jump.
 #[test]
 fn a_window_is_covered_by_a_picture_from_before_it_jumped() {
@@ -858,14 +885,19 @@ impl Drop for File {
 fn a_window_goes_through_a_shader() {
     let _alone = alone();
     let (window, file) = (Test::window(WINDOW_EX_STYLE(0)), File::new());
+    let path: &'static std::path::Path = Box::leak(file.0.clone().into_boxed_path());
     let values = shader::Values {
         scale: 1.25,
-        active: 1.0,
         dark: false,
+        recipe: turn::Recipe {
+            files: [None, Some(path)],
+            active: 1.0,
+            ..turn::Recipe::NONE
+        },
     };
     fill(&window, 0x0000ff);
     let before = FAILURES.load(Relaxed);
-    let shader = Shader::new(Some(file.0.clone()));
+    let shader = Shader::new(Some(path.into()), shader::Use::Look);
     let shaded = shader.window(window.0, values);
     // The size of what comes out, and the colour near the last corner.
     let seen = || {
@@ -911,8 +943,11 @@ fn a_window_goes_through_a_shader() {
     file.write("float4(Scale / 5, Active, Dark, 1) * (at.x == Size.x - 1.5 && abs(uv.y * Size.y - at.y) < 0.1)");
     expect(Some(((300, 200), [0, 255, 64, 255])));
     shaded.tell(shader::Values {
-        active: 0.0,
         dark: true,
+        recipe: turn::Recipe {
+            active: 0.0,
+            ..values.recipe
+        },
         ..values
     });
     expect(Some(((300, 200), [255, 0, 64, 255])));

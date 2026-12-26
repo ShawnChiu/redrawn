@@ -16,6 +16,7 @@ use crate::settings::Settings;
 use crate::shader::{Output, Shaded, Shaders};
 use crate::shadow::{self, Kind, Shadows, WindowShadow};
 use crate::tree::{Outer, Tree};
+use crate::turn::Turns;
 use std::cell::RefCell;
 use std::collections::HashSet;
 use std::ffi::c_void;
@@ -212,6 +213,8 @@ impl Drawn {
 struct Through {
     visual: IDCompositionVisual2,
     chain: IDXGISwapChain1,
+    /// See `Output`.
+    coloured: bool,
     /// The same for the files that draw the window.
     lent: Option<Arc<Lent>>,
 }
@@ -798,6 +801,7 @@ impl Painter {
         windows: &mut Vec<Window>,
         progman: HWND,
         monitor: &RECT,
+        turns: &mut Turns,
     ) -> Vec<HWND> {
         if let Some((refused, create)) = self.refused
             && !windows.iter().any(|w| same(w, &refused))
@@ -810,11 +814,9 @@ impl Painter {
         let there = self.drawn.iter();
         let there = there.filter(|d| d.way() != Way::Shader && !d.window.kept);
         let there: Vec<Window> = there.map(|d| d.window).collect();
-        let was_active = |window: &Window| {
-            let known = there.iter().find(|t| same(t, window))?;
-            Some(known.state.is_some_and(|s| s.active))
-        };
-        let mut waiting = self.shaders.choose(windows, monitor, without, was_active);
+        let is_drawn = |window: &Window| there.iter().any(|t| same(t, window));
+        let shaders = &mut self.shaders;
+        let mut waiting = shaders.choose(windows, monitor, without, turns, is_drawn);
         if without {
             // A public thumbnail lies above all visuals, so what is above such a window has to be one, too.
             let mut public: Vec<RECT> = vec![];
@@ -1429,7 +1431,8 @@ impl Painter {
             && let Some(output) = self.shaders.output(window)
         {
             unsafe { shown.visual.SetContent(&output.chain)? };
-            (shown.chain, shown.lent) = (output.chain.clone(), output.lent.clone());
+            shown.chain = output.chain.clone();
+            (shown.coloured, shown.lent) = (output.coloured, output.lent.clone());
         }
         if !window.kept
             && before.look.map(|s| s.form()) != window.look.map(|s| s.form())
@@ -1448,7 +1451,12 @@ impl Painter {
     }
 
     fn through(&self, output: Output) -> Result<Through> {
-        let Output { chain, lent, .. } = output;
+        let Output {
+            chain,
+            coloured,
+            lent,
+            ..
+        } = output;
         unsafe {
             let visual = self.dcomp.CreateVisual()?;
             visual.SetContent(&chain)?;
@@ -1458,6 +1466,7 @@ impl Painter {
             Ok(Through {
                 visual,
                 chain,
+                coloured,
                 lent,
             })
         }
@@ -2140,15 +2149,14 @@ impl Painter {
     }
 }
 
-/// What becomes of the colours of a window. Nothing else decides that.
+/// What DWM has to make of the colours of a window.
 fn colours(drawn: &Drawn) -> Mixture {
-    let Window { look, state, .. } = drawn.window;
-    match (look, state) {
-        (Some(state), _) => state.numbers.colours(),
-        // Of a maximized one, only what a file could do as well.
-        (None, Some(state)) => state.numbers.shader,
-        (None, None) => Mixture::SAME,
+    let window = &drawn.window;
+    if drawn.output.as_ref().is_some_and(|o| o.coloured) {
+        return Mixture::SAME; // They are in the picture already.
     }
+    let state = window.state.as_ref();
+    state.map_or(Mixture::SAME, |state| window.colours(&state.numbers))
 }
 
 /// The frame as seen from the window's top left corner.

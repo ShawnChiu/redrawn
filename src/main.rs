@@ -379,7 +379,7 @@ impl App {
         let look = |hwnd, dark, active| self.settings.look(hwnd, dark, active);
         let mut windows = desktop::to_draw(below, progman, only_pid, look);
         let choices = windows.iter();
-        let choices = choices.filter_map(|w| Some((w.id(), w.state?.choice)));
+        let choices = choices.filter_map(|w| Some((w.id(), w.state?.choice, w.state?.active)));
         if self.turns.step(choices, painter.next_frame()) {
             CHANGED.set(); // Comes round with every frame.
         }
@@ -394,7 +394,7 @@ impl App {
         windows.retain(|w| desktop::is_there(w.hwnd));
         let is_gone = |h| !windows.iter().any(|w| w.hwnd == h) && !desktop::is_there(h);
         painter.take_off(is_gone)?;
-        let mut waiting = painter.choose(&mut windows, progman, &monitor);
+        let mut waiting = painter.choose(&mut windows, progman, &monitor, &mut self.turns);
         let is_new = |h| !self.motion.was_there(h);
         waiting.extend(painter.await_pictures(&mut windows, is_new));
         if !waiting.is_empty() {

@@ -1,6 +1,7 @@
 //! What is on the desktop right now. Only reads, never changes anything.
 use crate::act::Doing;
 use crate::look::{Act, Far, LOOK, Look, Numbers, State, Style, ZOOM};
+use crate::mixture::Mixture;
 use crate::overlay::size;
 use crate::settings::Choice;
 use crate::shadow::{DwmShadow, Kind};
@@ -318,6 +319,15 @@ impl Window {
     /// Its handle can come again, but not with the same thread.
     pub fn id(&self) -> (isize, u32) {
         (self.hwnd.0 as isize, self.thread)
+    }
+
+    /// What becomes of its colours with these numbers.
+    pub fn colours(&self, numbers: &Numbers) -> Mixture {
+        match self.look {
+            Some(_) => numbers.colours(),
+            // Of a maximized one, only what a file could do as well.
+            None => numbers.shader,
+        }
     }
 
     /// What is seen of it now.

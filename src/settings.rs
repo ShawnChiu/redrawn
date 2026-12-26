@@ -5,10 +5,11 @@ use crate::condition::{Condition, Facts};
 use crate::curve::Curve;
 use crate::desktop;
 use crate::look::{
-    self, CHANGE, Change, Color, Corner, Far, LOOK, Look, Numbers, RULES, SETTINGS, Style,
+    self, CHANGE, Change, Color, Corner, Far, LOOK, Look, Numbers, RULES, SETTINGS, Setting, Style,
 };
 use crate::mixture::Mixture;
 use crate::path;
+use crate::shader::Use;
 use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -230,9 +231,12 @@ impl Settings {
         all.any(|look| look.opacity < 1.0)
     }
 
-    pub fn shaders(&self) -> impl Iterator<Item = &'static Path> {
+    /// The files that windows go through, at any time or while their look changes.
+    pub fn shaders(&self) -> impl Iterator<Item = (&'static Path, Use)> {
         let all = self.looks.parts.iter();
-        all.flat_map(|look| look.shaders()).flatten()
+        let all = all.flat_map(|look| look.shaders()).flatten();
+        let changes = self.looks.changes().map(|file| (file, Use::Change));
+        all.map(|file| (file, Use::Look)).chain(changes)
     }
 
     /// The files that draw windows while they open, close, or go to another place.
@@ -281,6 +285,29 @@ impl Choice {
     /// How a setting goes from here to there, whose value is another one there.
     pub fn change(&self, to: &Self, setting: &str) -> Change {
         self.looks.change(&self.holding, &to.holding, setting)
+    }
+
+    /// Whether the value of a setting is another one there.
+    pub fn differs(&self, to: &Self, setting: &Setting) -> bool {
+        let has_other_file = setting.name == "shader" && self.look.shader != to.look.shader;
+        has_other_file || !(setting.is_same)(&self.numbers, &to.numbers)
+    }
+
+    /// The file that draws how a window goes from here to there, and how it does: as the first setting that changes with
+    /// one.
+    pub fn own(&self, to: &Self) -> Option<(&'static Path, Change)> {
+        let mut all = SETTINGS.iter().filter(|s| self.differs(to, s));
+        all.find_map(|setting| {
+            let change = self.change(to, setting.name);
+            let mut files = self.looks.changes();
+            let file = files.find(|file| change.style == Style::Own(file.into()))?;
+            (change.time() > 0.0).then_some((file, change))
+        })
+    }
+
+    /// The one that the picture of a window goes through.
+    pub fn file(&'static self) -> Option<&'static Path> {
+        self.look.shader.as_deref()
     }
 }
 
@@ -338,6 +365,15 @@ impl Looks {
             rule.set(&mut look);
         }
         look
+    }
+
+    /// The files that draw how windows go from one look to another.
+    fn changes(&'static self) -> impl Iterator<Item = &'static Path> {
+        let all = self.rules.iter().flat_map(|rule| &rule.said);
+        all.filter_map(|said| match &said.what {
+            How::Style(Style::Own(file)) => Some(file.as_path()),
+            _ => None,
+        })
     }
 
     /// How a setting changes when other rules hold than before.
@@ -1598,6 +1634,56 @@ mod tests {
     }
 
     #[test]
+    fn a_file_draws_a_change_as_the_first_setting_that_has_one() {
+        let own = |text: &str| {
+            let settings = Settings::of(&format!("{text}{RULE}\nshader = 'look.hlsl'"));
+            let [from, to] = [true, false].map(|focused| {
+                settings.choice(&Facts {
+                    focused,
+                    dark: true,
+                    ..facts()
+                })
+            });
+            assert!(from.own(from).is_none());
+            let (file, change) = from.own(to)?;
+            Some((file.to_str().unwrap(), change.time()))
+        };
+        for (text, wanted) in [
+            ("", None),
+            ("[look]\ntransition = 'a.hlsl'", Some(0.25)),
+            (
+                "[look]\ntransition = { style = 'a.hlsl', time = 2 }",
+                Some(2.0),
+            ),
+            // The first one that differs is the radius, and then the border.
+            (
+                "[look]\ntransition = { style = 'a.hlsl', radius = 1, border = 3 }",
+                Some(1.0),
+            ),
+            (
+                "[look]\ntransition = { style = 'a.hlsl', radius = 0, border = 3 }",
+                Some(3.0),
+            ),
+            (
+                "[look]\ntransition = { style = 'a.hlsl', corner = 9 }",
+                Some(0.25),
+            ),
+            ("[look]\ntransition = { style = 'a.hlsl', time = 0 }", None),
+            ("[look]\ntransition.in = 'a.hlsl'", Some(0.25)),
+            ("[look]\ntransition.out = 'a.hlsl'", None),
+        ] {
+            let wanted = wanted.map(|time| ("a.hlsl", time));
+            assert_eq!(own(text), wanted, "{text}");
+        }
+        let only = "[[rule]]\nmatch.focused = false\nopacity = 0.4\ntransition = 'a.hlsl'";
+        assert_eq!(
+            own(only),
+            None,
+            "all that it changes comes from a later one"
+        );
+    }
+
+    #[test]
     fn a_later_time_or_curve_brings_back_what_was_switched_off() {
         let time = |before: &str, rule: &str| {
             let text =
@@ -1852,7 +1938,11 @@ mod tests {
                 all.dedup();
                 all.join(" ")
             };
-            let shaders = names(settings.shaders().collect());
+            let of = |wanted: Use| {
+                let all = settings.shaders().filter(|(_, is_for)| *is_for == wanted);
+                names(all.map(|(file, _)| file).collect())
+            };
+            let shaders = [of(Use::Look), of(Use::Change)].join("");
             let actors = names(settings.actors().collect());
             let resizers = names(settings.resizers().collect());
             assert_eq!(settings.has_files(), !(actors + &resizers).is_empty());
@@ -1866,6 +1956,9 @@ mod tests {
         // Colours alone need no file.
         assert_eq!(brings("[look]\nshader = 'warm'"), of("", true));
         let text = "[[rule]]\nmatch = 'dark'\nshader = 'a.hlsl'\n[[rule]]\nmatch = '!dark'\nfocus = 'b.hlsl'\nopen = 'c.hlsl'";
+        assert_eq!(brings(text), of("a.hlsl b.hlsl", true));
+        let text =
+            "[look]\ntransition = 'a.hlsl'\n[[rule]]\nmatch = 'dark'\ntransition.out = 'b.hlsl'";
         assert_eq!(brings(text), of("a.hlsl b.hlsl", true));
         // What holds for all takes the place of what is built in.
         assert_eq!(brings("[look]\nopacity = 1"), of("", false));

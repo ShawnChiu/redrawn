@@ -3,9 +3,12 @@ use crate::capture::{Capture, EVERY_FRAME, Picture};
 use crate::contents::Lent;
 use crate::desktop::{self, Window};
 use crate::events::{CHANGED, Signal};
-use crate::look::Act;
+use crate::files::Sheet;
+use crate::look::{Act, Look};
+use crate::mixture::Mixture;
 use crate::overlay::size;
-use crate::{complain, wait_for_frame};
+use crate::turn::{Recipe, Turns};
+use crate::{complain, resize, wait_for_frame};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::SeqCst};
@@ -25,12 +28,33 @@ use windows::core::*;
 const DECLARATIONS: &str = "
 Texture2D Picture : register(t0);
 SamplerState Smooth : register(s0);
-cbuffer Window : register(b0) { float Time; float Scale; float2 Size; float4 Black; float Active; float Dark; };
+cbuffer Window : register(b0) { float Time; float Scale; float2 Size; float4 Black; float Active; float Dark;
+    float Amount; };
 #line 1
 ";
 
 /// For windows that go through a shader only to be drawn at all.
 const PLAIN: &str = "float4 main(float4 at : SV_Position) : SV_Target { return Picture[at.xy]; }";
+
+/// Where `Time` and `Amount` are in there, in bytes, whatever a file calls them.
+const TIME: u32 = 0;
+const AMOUNT: u32 = 40;
+
+/// Changes the colours of a picture as a `Mixture` says.
+const COLOURS: &str = "
+Texture2D Picture : register(t0);
+cbuffer Window : register(b0) { row_major float3x4 Rows; };
+float4 main(float4 at : SV_Position) : SV_Target
+{
+    float4 color = Picture[at.xy];
+    return float4(clamp(mul(Rows, color), 0, color.a), color.a);
+}";
+
+/// One that is only for windows without the focus.
+fn focus_file(look: &'static Look) -> Option<&'static Path> {
+    let [always, focus] = look.shaders();
+    focus.filter(|_| always.is_none())
+}
 
 /// One triangle that covers everything.
 pub const CORNERS: &str = "
@@ -48,6 +72,15 @@ const PATIENCE: Duration = Duration::from_millis(500);
 pub const LOOK_AT_FILE: Duration = Duration::from_millis(250);
 /// How long to wait for a picture of a window that has grown in which all of it is filled.
 const FILL: Duration = Duration::from_millis(40);
+
+/// What a file is for.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Use {
+    /// It belongs to the look of a window.
+    Look,
+    /// It draws how windows go from one look to another, out of what they were like and what they will be like.
+    Change,
+}
 
 /// One file, and the windows that go through it. It has a thread and a graphics device of its own, so that the worst
 /// that a shader can do is to lose them.
@@ -82,9 +115,8 @@ pub struct Shaded {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Values {
     pub scale: f32,
-    /// From 0 to 1, for it goes slowly from one to the other.
-    pub active: f32,
     pub dark: bool,
+    pub recipe: Recipe,
 }
 
 /// What came out of the shader. Another size has another one, which already shows its first picture. So whoever puts
@@ -95,13 +127,15 @@ pub struct Output {
     pub size: (i32, i32),
     /// Never the same for two of them, and never 0.
     pub number: u32,
+    /// Whether its colours are changed already as the numbers of the look say.
+    pub coloured: bool,
     /// What is seen in it, if somebody draws with that.
     pub lent: Option<Arc<Lent>>,
 }
 
 /// All files, and the windows on the desktop that go through one.
 pub struct Shaders {
-    all: Vec<(&'static Path, Shader)>,
+    all: Vec<((&'static Path, Use), Shader)>,
     /// There as long as every window has to go through a shader.
     plain: Option<Shader>,
     /// Goes through that one.
@@ -118,10 +152,6 @@ struct Shown {
     next: Option<Arc<Shaded>>,
     /// What was chosen for the present look of the desktop. There may be a newer one by now.
     output: Option<Output>,
-    /// From how active to how active it is on its way, and since when.
-    from: f32,
-    to: f32,
-    begin: Instant,
     /// The real frame, and whether its right and its lower side stayed where they were when it last got another size.
     frame: RECT,
     rests: (bool, bool),
@@ -129,7 +159,7 @@ struct Shown {
 
 impl Shaders {
     /// See `load`.
-    pub fn new(files: impl Iterator<Item = &'static Path>, lends: bool) -> Self {
+    pub fn new(files: impl Iterator<Item = (&'static Path, Use)>, lends: bool) -> Self {
         let mut new = Self {
             all: vec![],
             plain: None,
@@ -143,7 +173,7 @@ impl Shaders {
     }
 
     /// Loads those of `files` that are new, and lets go of all others. If it `lends`, others can draw with what comes out.
-    pub fn load(&mut self, files: impl Iterator<Item = &'static Path>, lends: bool) {
+    pub fn load(&mut self, files: impl Iterator<Item = (&'static Path, Use)>, lends: bool) {
         let mut before = std::mem::take(&mut self.all);
         for file in files {
             if self.all.iter().any(|(f, _)| *f == file) {
@@ -152,7 +182,7 @@ impl Shaders {
             let known = before.iter().position(|(f, _)| *f == file);
             self.all.push(match known {
                 Some(at) => before.swap_remove(at),
-                None => (file, Shader::new(Some(file.into()))),
+                None => (file, Shader::new(Some(file.0.into()), file.1)),
             });
         }
         self.lends = lends;
@@ -162,86 +192,98 @@ impl Shaders {
     }
 
     /// Decides which output each of `windows` is shown with. Leaves out those that still have to wait for their first
-    /// one, and returns them. Those that are drawn in another way until then need not wait: `was_active` knows whether they
-    /// were active in the last frame. With `every`, those without a file go through a shader that changes nothing, and
-    /// otherwise an active window goes through none that is only for the others: there would be a frame between what is typed
-    /// and what is seen.
+    /// one, and returns them. Those that are `drawn` in another way until then need not wait, but what `turns` knows of
+    /// their files does. With `every`, those without a file go through a shader that changes nothing, and otherwise an
+    /// active window goes through none that is only for the others: there would be a frame between what is typed and what
+    /// is seen.
     pub fn choose(
         &mut self,
         windows: &mut Vec<Window>,
         monitor: &RECT,
         every: bool,
-        was_active: impl Fn(&Window) -> Option<bool>,
+        turns: &mut Turns,
+        drawn: impl Fn(&Window) -> bool,
     ) -> Vec<HWND> {
         let mut waiting = vec![];
         self.left.clear();
         if !every {
             (self.plain, self.wallpaper) = (None, None);
         } else if self.plain.is_none() {
-            self.plain.insert(Shader::new(None)).lend(self.lends);
+            let plain = Shader::new(None, Use::Look);
+            self.plain.insert(plain).lend(self.lends);
         }
         if self.all.is_empty() && !every {
             self.windows.clear();
             return waiting;
         }
-        let id = |w: &Window| (w.hwnd.0 as isize, w.thread);
         // One that is only out of sight is there at once when it comes back.
         self.windows.retain(|known, shown| {
-            let now = windows.iter().find(|w| id(w) == *known);
+            let now = windows.iter().find(|w| w.id() == *known);
             shown.window.see(now.is_some_and(|w| w.is_on(monitor)));
             now.is_some() || desktop::is_the_same(HWND(known.0 as _), known.1)
         });
         windows.retain_mut(|window| {
-            let [always, focus] = window.state.map_or([None; 2], |s| s.choice.look.shaders());
-            let is_for_focus = always.is_none() && focus.is_some();
+            let mut recipe = turns.recipe(window.id(), |numbers| window.colours(numbers));
+            let focus = window.state.and_then(|s| focus_file(&s.choice.look));
             let is_active = window.state.is_some_and(|s| s.active);
-            let to = is_active as u8 as f32;
-            let has_got_there = |s: &Shown| s.to == to && s.active(window) == to;
-            let known = self.windows.get(&id(window));
-            let is_done = is_active && known.is_none_or(has_got_there);
-            let file = always.or(focus.filter(|_| every || !is_done));
-            let own = self.all.iter().find(|(f, _)| Some(*f) == file);
-            let Some(shader) = own.map(|(_, s)| s).or(self.plain.as_ref()) else {
-                let left = self.windows.remove(&id(window));
-                self.left.extend(left.map(|shown| shown.window));
+            let is_done = is_active && recipe.active == 1.0;
+            let is_for_focus = recipe.files == [None; 2] && focus.is_some() && !is_done;
+            if is_for_focus {
+                recipe.files[1] = focus;
+            }
+            // Without a good file, it is as if there were none.
+            let find = |file, is_for| {
+                let mut all = self.all.iter();
+                let found = all.find(|(known, _)| *known == (file, is_for));
+                found.map(|(_, shader)| &shader.0).filter(|s| s.works())
+            };
+            let own = recipe.own.and_then(|own| find(own.file, Use::Change));
+            let files = recipe.files.map(|file| find(file?, Use::Look));
+            for (file, found) in recipe.files.iter_mut().zip(files) {
+                *file = file.filter(|_| found.is_some());
+            }
+            recipe.own = recipe.own.filter(|_| own.is_some());
+            let values = Values {
+                scale: window.state.map_or(1.0, |s| s.scale()),
+                dark: window.state.is_some_and(|s| s.dark),
+                recipe,
+            };
+            let known = self.windows.get(&window.id());
+            let last = known
+                .map(|shown| &shown.window)
+                .filter(|w| w.shader.works());
+            // Who draws both already goes on with that, also on the way back.
+            let both = last.filter(|w| recipe.part < 1.0 && w.has(recipe.files));
+            let home = own.or(both.map(|w| &w.shader)).or(files[1]).or(files[0]);
+            let home = home.or(self.plain.as_ref().map(|plain| &plain.0));
+            // It leaves only with colours that Windows changes again: that begins with another picture.
+            let is_coloured = |s: &&Shown| s.output.as_ref().is_some_and(|o| o.coloured);
+            let stays = known.filter(is_coloured).and(last);
+            let home = home.or(stays.map(|w| &w.shader));
+            let Some(home) = home.cloned() else {
+                let left = self.windows.remove(&window.id()).map(|shown| shown.window);
+                left.iter().for_each(|window| window.tell(values));
+                self.left.extend(left);
                 return true;
             };
             // The capture of a window with such a frame is cut off on its left.
             let is_cut = window.state.is_none() && desktop::draws_its_own_frame(window.hwnd);
             if is_cut || desktop::is_secret(window.hwnd) {
-                self.windows.remove(&id(window));
+                self.windows.remove(&window.id());
                 return true;
             }
-            let drawn = was_active(window);
-            // One that was active until now begins as that, when there is something to be seen of it.
-            let first = if is_for_focus && drawn == Some(true) {
-                1.0
-            } else {
-                to
-            };
-            let mut values = Values {
-                scale: window.state.map_or(1.0, |s| s.scale()),
-                active: known.map_or(first, |s| s.active(window)),
-                dark: window.state.is_some_and(|s| s.dark),
-            };
-            let shown = self.windows.entry(id(window)).or_insert_with(|| Shown {
-                window: shader.window(window.hwnd, values),
+            let shown = self.windows.entry(window.id());
+            let shown = shown.or_insert_with(|| Shown {
+                window: home.window(window.hwnd, values),
                 next: None,
                 output: None,
-                from: values.active,
-                to: values.active,
-                begin: Instant::now(),
                 frame: window.frame,
                 rests: (false, false),
             });
-            if shown.to != to && shown.output.is_some() {
-                (shown.from, shown.to, shown.begin) = (values.active, to, Instant::now());
-            }
-            values.active = shown.active(window);
-            let is_its = |shaded: &Arc<Shaded>| Arc::ptr_eq(&shaded.shader, &shader.0);
+            let is_its = |shaded: &Arc<Shaded>| Arc::ptr_eq(&shaded.shader, &home);
             let next = shown.next.take().filter(is_its);
             if !is_its(&shown.window) {
-                let next = next.unwrap_or_else(|| shader.window(window.hwnd, values));
+                let next = next.unwrap_or_else(|| home.window(window.hwnd, values));
                 if next.output().is_none() && next.is_coming() {
                     next.tell(values);
                     shown.next = Some(next);
@@ -249,7 +291,9 @@ impl Shaders {
                     shown.window = next;
                 }
             }
-            shown.window.tell(values);
+            if shown.next.is_none() || shown.window.has(recipe.files) {
+                shown.window.tell(values);
+            }
             let (old, new) = (shown.frame, window.frame);
             let (before, now) = (size(&old), size(&new));
             if before.0 != now.0 {
@@ -260,14 +304,14 @@ impl Shaders {
             }
             shown.frame = new;
             shown.output = shown.window.output();
-            if shown.output.is_some() && values.active != to {
-                CHANGED.set(); // Comes round with every frame.
-            }
             window.output = shown.output.as_ref().map_or(0, |o| o.number);
             let is_coming = shown.output.is_none() && shown.window.is_coming();
+            if is_coming || shown.next.is_some() {
+                turns.hold(window.id());
+            }
             window.files[Act::Focus as usize] =
                 is_for_focus && (is_coming || shown.output.is_some());
-            let waits = is_coming && drawn.is_none();
+            let waits = is_coming && !drawn(window);
             if waits {
                 waiting.push(window.hwnd);
             }
@@ -283,11 +327,17 @@ impl Shaders {
         let known = known.filter(|w| w.hwnd == progman.0 as isize);
         let values = Values {
             scale: 1.0,
-            active: 0.0,
             dark: false,
+            recipe: Recipe::NONE,
         };
         let shown = known.unwrap_or_else(|| plain.window(progman, values));
         Some(self.wallpaper.insert(shown))
+    }
+
+    /// Windows of which pictures are taken for a file.
+    #[cfg(test)]
+    pub fn count(&self) -> usize {
+        self.windows.len()
     }
 
     /// The one that was chosen.
@@ -322,16 +372,8 @@ impl Shaders {
     }
 }
 
-impl Shown {
-    fn active(&self, window: &Window) -> f32 {
-        let done = &window.chosen().focus;
-        let done = done.faded(self.begin.elapsed().as_secs_f32());
-        self.from + (self.to - self.from) * done
-    }
-}
-
 impl Shader {
-    pub fn new(file: Option<PathBuf>) -> Self {
+    pub fn new(file: Option<PathBuf>, is_for: Use) -> Self {
         let shared = Arc::new(Shared {
             wake: Signal::new(true),
             new: Mutex::default(),
@@ -341,7 +383,7 @@ impl Shader {
         });
         let worker = Worker {
             shared: shared.clone(),
-            source: Source::new(file, DECLARATIONS),
+            files: Loaded::new(file, is_for),
             gpu: None,
             jobs: vec![],
         };
@@ -354,17 +396,28 @@ impl Shader {
     }
 
     pub fn window(&self, hwnd: HWND, values: Values) -> Arc<Shaded> {
+        self.0.window(hwnd, values)
+    }
+}
+
+impl Shared {
+    /// False if nothing more will come out of it.
+    fn works(&self) -> bool {
+        !self.broken.load(SeqCst) && !self.over.load(SeqCst)
+    }
+
+    fn window(self: &Arc<Self>, hwnd: HWND, values: Values) -> Arc<Shaded> {
         let new = Arc::new(Shaded {
             hwnd: hwnd.0 as isize,
             since: Instant::now(),
-            shader: self.0.clone(),
+            shader: self.clone(),
             failed: AtomicBool::new(false),
             seen: AtomicBool::new(true),
             values: Mutex::new(values),
             output: Mutex::default(),
         });
-        self.0.new.lock().unwrap().push(Arc::downgrade(&new));
-        self.0.wake.set();
+        self.new.lock().unwrap().push(Arc::downgrade(&new));
+        self.wake.set();
         new
     }
 }
@@ -393,6 +446,12 @@ impl Shaded {
         }
     }
 
+    /// Whether it goes through all of these already.
+    fn has(&self, files: [Option<&Path>; 2]) -> bool {
+        let own = self.values.lock().unwrap().recipe.files;
+        files.iter().all(|f| f.is_none() || own.contains(f))
+    }
+
     pub fn tell(&self, values: Values) {
         if std::mem::replace(&mut *self.values.lock().unwrap(), values) != values {
             self.shader.wake.set();
@@ -408,9 +467,28 @@ impl Shaded {
 /// Lives on the thread of a shader, with all that belongs to its device.
 struct Worker {
     shared: Arc<Shared>,
-    source: Source,
+    files: Loaded,
     gpu: Option<Gpu>,
     jobs: Vec<Job>,
+}
+
+/// The files that a worker draws with.
+struct Loaded {
+    /// Its own one.
+    source: Source,
+    is_for: Use,
+    program: Option<Program>,
+    /// Those that some window comes from or goes to. Whoever has one as his own says what is wrong with it.
+    others: Vec<(&'static Path, Source, Option<Program>)>,
+}
+
+/// A file on the device of a worker.
+struct Program {
+    shader: ID3D11PixelShader,
+    /// Whether what it draws changes by itself, and whether it does the change to and from windows without a file.
+    uses_time: bool,
+    uses_amount: bool,
+    loaded: Instant,
 }
 
 /// An HLSL file, to be read again when it has changed.
@@ -426,11 +504,15 @@ pub struct Source {
 
 struct Job {
     window: Weak<Shaded>,
+    /// As they were told last.
+    values: Values,
     /// This and all below is of the present device.
     capture: Option<Capture>,
     canvas: Option<Canvas>,
     /// With its size, which is not always that of the picture.
     drawn: Option<(Picture, Values, (i32, i32))>,
+    /// What it looked like when the change with this seed began, for the file that draws that.
+    old: Option<(f32, Sheet)>,
     /// When the picture came.
     since: Instant,
 }
@@ -439,28 +521,28 @@ struct Gpu {
     device: ID3D11Device,
     context: ID3D11DeviceContext,
     values: Option<ID3D11Buffer>,
-    shader: ID3D11PixelShader,
-    uses_time: bool,
-    loaded: Instant,
+    /// Lets something of what was there before be seen.
+    mixes: Option<ID3D11BlendState>,
+    /// `COLOURS`, if it is needed.
+    colours: Option<ID3D11PixelShader>,
 }
 
 /// For pictures of one size.
 struct Canvas {
     output: Output,
     /// The captured one is larger than what is in use of it.
-    picture: ID3D11Texture2D,
-    from: Option<ID3D11ShaderResourceView>,
-    to: Option<ID3D11RenderTargetView>,
-    /// That is the same.
-    back: ID3D11Texture2D,
+    picture: Sheet,
+    /// What is shown next.
+    back: Sheet,
+    /// For a file that draws a change: what has not got its colours yet, and what the window will be like.
+    between: Option<[Sheet; 2]>,
 }
 
 impl Worker {
     fn run(mut self) {
         loop {
-            let uses_time = self.gpu.as_ref().is_some_and(|gpu| gpu.uses_time);
             // A new picture never waits for the next frame.
-            let frame = if uses_time && !self.jobs.is_empty() {
+            let frame = if self.files.use_time() && !self.jobs.is_empty() {
                 wait_for_frame(&self.shared.wake)
             } else {
                 let part = |job: &Job| job.drawn.as_ref().is_some_and(|d| d.0.size != d.2);
@@ -474,20 +556,22 @@ impl Worker {
             if self.shared.over.load(SeqCst) {
                 return;
             }
-            let again = self.load() || frame;
             let new = std::mem::take(&mut *self.shared.new.lock().unwrap());
-            self.jobs.extend(new.into_iter().map(|window| Job {
-                window,
-                capture: None,
-                canvas: None,
-                drawn: None,
-                since: Instant::now(),
-            }));
-            self.jobs.retain(|job| job.window.strong_count() > 0);
+            let new = new.iter().filter_map(Weak::upgrade);
+            self.jobs.extend(new.map(|window| Job::new(&window)));
+            // Only once for each round, so that every file is there that they name.
+            self.jobs.retain_mut(|job| {
+                let window = job.window.upgrade();
+                let values = window.map(|w| *w.values.lock().unwrap());
+                job.values = values.unwrap_or(job.values);
+                values.is_some()
+            });
+            let again = self.load() || frame;
             if let Err(e) = self.draw(again) {
-                let name = self.source.name();
-                self.source.complain(format!("{name}: {e}"));
+                let source = &mut self.files.source;
+                source.complain(format!("{}: {e}", source.name()));
                 self.gpu = None;
+                self.files.others.clear();
                 self.give_up();
             }
         }
@@ -500,7 +584,7 @@ impl Worker {
         };
         let mut said = None;
         for job in &mut self.jobs {
-            if let Err(e) = job.draw(gpu, &self.shared, again) {
+            if let Err(e) = job.draw(gpu, &self.files, &self.shared, again) {
                 unsafe { gpu.device.GetDeviceRemovedReason()? };
                 job.forget();
                 said = Some(e);
@@ -508,34 +592,69 @@ impl Worker {
         }
         if let Some(e) = said {
             let what = format!("cannot draw a window through a shader: {e}");
-            self.source.complain(what);
+            self.files.source.complain(what);
         }
         Ok(())
     }
 
-    /// Reads the file if it has changed. If the new one is no good, the last good one stays. True when there is
-    /// another one.
+    /// Reads its file if it has changed, and those that its windows need besides. If a new one is no good, the last good
+    /// one stays. True when there is another one.
     fn load(&mut self) -> bool {
-        let Some(new) = self.source.read() else {
-            return false;
+        let Some(new) = self.files.source.read() else {
+            return self.load_others();
         };
         let new = new.and_then(|compiled| {
-            let gpu = Gpu::new(&compiled, self.gpu.as_ref());
-            gpu.map_err(|e| format!("{}: {e}", self.source.name()))
+            self.take(&compiled)
+                .map_err(|e| format!("{}: {e}", self.files.source.name()))
         });
         let error = match new {
-            Ok(gpu) => {
-                self.gpu = Some(gpu);
+            Ok(()) => {
                 self.shared.broken.store(false, SeqCst);
+                self.load_others();
                 return true;
             }
             Err(e) => e,
         };
-        self.source.complain(error);
+        self.files.source.complain(error);
         if self.gpu.is_none() {
             self.give_up();
         }
-        false
+        self.load_others()
+    }
+
+    /// On the device that there is, if there is one.
+    fn take(&mut self, own: &Compiled) -> Result<()> {
+        let is_for = self.files.is_for;
+        let gpu = self.gpu.take().map_or_else(|| Gpu::new(is_for), Ok)?;
+        let program = Program::new(own, &gpu.device);
+        self.gpu = Some(gpu);
+        self.files.program = Some(program?);
+        Ok(())
+    }
+
+    fn load_others(&mut self) -> bool {
+        let Some(gpu) = &self.gpu else {
+            return false;
+        };
+        let recipes = self.jobs.iter().map(|job| &job.values.recipe);
+        let all = recipes.flat_map(|r| r.files.into_iter().chain([r.own.and_then(|o| o.old.0)]));
+        let all: Vec<&Path> = all.flatten().filter(|f| !self.files.is_own(f)).collect();
+        let others = &mut self.files.others;
+        others.retain(|(file, ..)| all.contains(file));
+        for file in all {
+            if others.iter().all(|(known, ..)| *known != file) {
+                others.push((file, Source::new(Some(file.into()), DECLARATIONS), None));
+            }
+        }
+        let mut again = false;
+        for (_, source, program) in others {
+            if let Some(Ok(new)) = source.read()
+                && let Ok(new) = Program::new(&new, &gpu.device)
+            {
+                (*program, again) = (Some(new), true);
+            }
+        }
+        again
     }
 
     /// Until there is another file.
@@ -543,6 +662,52 @@ impl Worker {
         self.jobs.iter_mut().for_each(Job::forget);
         self.shared.broken.store(true, SeqCst);
         CHANGED.set();
+    }
+}
+
+impl Loaded {
+    fn new(file: Option<PathBuf>, is_for: Use) -> Self {
+        let declarations = match is_for {
+            Use::Look => DECLARATIONS,
+            Use::Change => resize::SORT.declarations,
+        };
+        Self {
+            source: Source::new(file, declarations),
+            is_for,
+            program: None,
+            others: vec![],
+        }
+    }
+
+    /// Is this the one for the look of windows that it is there for?
+    fn is_own(&self, file: &Path) -> bool {
+        self.is_for == Use::Look && self.source.file.as_deref() == Some(file)
+    }
+
+    fn find(&self, file: Option<&Path>) -> Option<&Program> {
+        let file = file?;
+        if self.is_own(file) {
+            return self.program.as_ref();
+        }
+        let (.., program) = self.others.iter().find(|(known, ..)| *known == file)?;
+        program.as_ref()
+    }
+
+    fn use_time(&self) -> bool {
+        let own = self.program.iter().filter(|_| self.is_for == Use::Look);
+        let mut all = own.chain(self.others.iter().filter_map(|(.., p)| p.as_ref()));
+        all.any(|program| program.uses_time)
+    }
+}
+
+impl Program {
+    fn new(compiled: &Compiled, device: &ID3D11Device) -> Result<Self> {
+        Ok(Self {
+            shader: compiled.shader(device)?,
+            uses_time: compiled.uses_time,
+            uses_amount: compiled.uses_amount,
+            loaded: Instant::now(),
+        })
     }
 }
 
@@ -600,7 +765,19 @@ impl Source {
 }
 
 impl Job {
-    fn draw(&mut self, gpu: &Gpu, shared: &Arc<Shared>, again: bool) -> Result<()> {
+    fn new(window: &Arc<Shaded>) -> Self {
+        Self {
+            window: Arc::downgrade(window),
+            values: *window.values.lock().unwrap(),
+            capture: None,
+            canvas: None,
+            drawn: None,
+            old: None,
+            since: Instant::now(),
+        }
+    }
+
+    fn draw(&mut self, gpu: &Gpu, files: &Loaded, shared: &Arc<Shared>, again: bool) -> Result<()> {
         let Some(window) = self.window.upgrade() else {
             return Ok(());
         };
@@ -624,25 +801,43 @@ impl Job {
         } else {
             picture.size
         };
-        let now = (picture, *window.values.lock().unwrap(), size);
+        let now = (picture, self.values, size);
         let is_out = !window.seen.load(SeqCst) && self.drawn.is_some();
         if is_out || !again && self.drawn.as_ref() == Some(&now) {
             return Ok(());
         }
         let lends = shared.lends.load(SeqCst);
-        let is_same = |c: &Canvas| c.output.size == size && c.output.lent.is_some() == lends;
-        if self.canvas.as_ref().is_some_and(is_same)
-            && let Some(canvas) = &self.canvas
-        {
-            // One that has jumped to a larger size may have its new contents already. Until it is drawn in that size,
-            // the old ones are to be seen.
-            if now.0.all == size {
-                gpu.draw(canvas, &now.0, now.1)?;
+        let own = self.values.recipe.own;
+        let own = own.filter(|_| files.is_for == Use::Change);
+        let is_same = |c: &Canvas| {
+            let Output { lent, coloured, .. } = &c.output;
+            c.output.size == size && lent.is_some() == lends && *coloured == own.is_some()
+        };
+        let known = self.canvas.take().filter(is_same);
+        let is_new = known.is_none();
+        let canvas = known.map_or_else(|| Canvas::new(&gpu.device, size, lends, own.is_some()), Ok);
+        let canvas = self.canvas.insert(canvas?);
+        // One that has jumped to a larger size may have its new contents already. Until it is drawn in that size, the
+        // old ones are to be seen.
+        if is_new || now.0.all == size {
+            gpu.take(canvas, &now.0)?;
+            self.old = match (own, self.old.take()) {
+                (None, _) => None,
+                (Some(own), Some(old)) if old.0 == own.seed => Some(old),
+                (Some(own), _) => {
+                    let old = Sheet::new(&gpu.device, size)?;
+                    if is_new {
+                        gpu.look(files, canvas, &now.1, own.old, &old)?;
+                    } else {
+                        gpu.keep(canvas, &old)?; // It is on the way from another one.
+                    }
+                    Some((own.seed, old))
+                }
+            };
+            gpu.draw(files, canvas, &now.1, self.old.as_ref().map(|(_, old)| old))?;
+            if is_new {
+                window.put(Some(canvas.output.clone()));
             }
-        } else {
-            let canvas = self.canvas.insert(Canvas::new(&gpu.device, size, lends)?);
-            gpu.draw(canvas, &now.0, now.1)?;
-            window.put(Some(canvas.output.clone()));
         }
         self.drawn = Some(now);
         Ok(())
@@ -650,7 +845,7 @@ impl Job {
 
     /// The window is drawn as without a shader.
     fn forget(&mut self) {
-        (self.capture, self.canvas, self.drawn) = (None, None, None);
+        (self.capture, self.canvas, self.drawn, self.old) = (None, None, None, None);
         if let Some(window) = self.window.upgrade() {
             window.put(None);
         }
@@ -658,68 +853,204 @@ impl Job {
 }
 
 impl Gpu {
-    /// On the device of the one before, if there is one.
-    fn new(compiled: &Compiled, before: Option<&Self>) -> Result<Self> {
+    fn new(is_for: Use) -> Result<Self> {
+        let colours = || {
+            let compiled = Compiled::new(COLOURS.as_bytes(), "colours", "");
+            compiled.map_err(|e| Error::new(E_FAIL, e))
+        };
+        let mixes = D3D11_RENDER_TARGET_BLEND_DESC {
+            BlendEnable: true.into(),
+            SrcBlend: D3D11_BLEND_BLEND_FACTOR,
+            DestBlend: D3D11_BLEND_INV_BLEND_FACTOR,
+            BlendOp: D3D11_BLEND_OP_ADD,
+            SrcBlendAlpha: D3D11_BLEND_BLEND_FACTOR,
+            DestBlendAlpha: D3D11_BLEND_INV_BLEND_FACTOR,
+            BlendOpAlpha: D3D11_BLEND_OP_ADD,
+            RenderTargetWriteMask: D3D11_COLOR_WRITE_ENABLE_ALL.0 as u8,
+        };
+        let mixes = D3D11_BLEND_DESC {
+            RenderTarget: [mixes; 8],
+            ..Default::default()
+        };
+        let mut made = None;
         unsafe {
-            let (device, context, values) = match before {
-                Some(b) => (b.device.clone(), b.context.clone(), b.values.clone()),
-                None => begin()?,
+            let (device, context, values) = begin()?;
+            device.CreateBlendState(&mixes, Some(&mut made))?;
+            let colours = match is_for {
+                Use::Look => None,
+                Use::Change => Some(colours()?.shader(&device)?),
             };
-            let shader = compiled.shader(&device)?;
             Ok(Self {
                 device,
                 context,
                 values,
-                shader,
-                uses_time: compiled.uses_time,
-                loaded: Instant::now(),
+                mixes: made,
+                colours,
             })
         }
     }
 
-    fn draw(&self, canvas: &Canvas, picture: &Picture, values: Values) -> Result<()> {
-        let (w, h) = canvas.output.size;
+    /// Draws a window with the picture that its canvas has taken, and shows it. `old` is what it was like, for a file that
+    /// draws a change.
+    fn draw(
+        &self,
+        files: &Loaded,
+        canvas: &Canvas,
+        values: &Values,
+        old: Option<&Sheet>,
+    ) -> Result<()> {
+        let recipe = &values.recipe;
+        if let (Some(own), Some(old), Some([_, new]), Some(program)) =
+            (recipe.own, old, &canvas.between, &files.program)
+        {
+            self.look(files, canvas, values, (recipe.files[1], own.colours), new)?;
+            let numbers = resize::numbers(
+                (own.progress, own.seed),
+                (values.scale, recipe.active, values.dark),
+                [canvas.back.size, old.size, new.size],
+            );
+            let from = [old.from.clone(), new.from.clone()];
+            self.pass(&program.shader, &from, &canvas.back, &numbers, 1.0);
+        } else {
+            self.mix(files, canvas, values);
+        }
+        unsafe {
+            if let Some(lent) = &canvas.output.lent {
+                lent.put(&self.context, &canvas.back.texture)?;
+            }
+            canvas.output.chain.Present(0, DXGI_PRESENT(0)).ok()
+        }
+    }
+
+    /// What comes out of the files of a window, one over the other.
+    fn mix(&self, files: &Loaded, canvas: &Canvas, values: &Values) {
+        let Recipe {
+            files: both, part, ..
+        } = values.recipe;
+        let (picture, back) = (&canvas.picture, &canvas.back);
+        let (below, above, part) = match both.map(|file| files.find(file)) {
+            [from, Some(to)] => (from, Some(to), part),
+            [from, None] => (None, from, 1.0 - part),
+        };
+        let copy = || unsafe { self.context.CopyResource(&back.texture, &picture.texture) };
+        let Some(above) = above else {
+            return copy();
+        };
+        // It is seen as much as it says itself.
+        let is_alone = below.is_none() && above.uses_amount;
+        if part < 1.0 && !is_alone {
+            match below {
+                Some(below) => self.through(below, values, 1.0, (picture, back), 1.0),
+                None => copy(),
+            }
+        }
+        let (amount, much) = if is_alone { (part, 1.0) } else { (1.0, part) };
+        self.through(above, values, amount, (picture, back), much);
+    }
+
+    /// Fills `to` with what the picture of a window looks like after a file and with other colours.
+    fn look(
+        &self,
+        files: &Loaded,
+        canvas: &Canvas,
+        values: &Values,
+        (file, colours): (Option<&Path>, Mixture),
+        to: &Sheet,
+    ) -> Result<()> {
+        let (Some([between, _]), Some(shader)) = (&canvas.between, &self.colours) else {
+            return Err(E_NOTIMPL.into());
+        };
+        let from = match files.find(file) {
+            Some(program) => {
+                self.through(program, values, 1.0, (&canvas.picture, between), 1.0);
+                between
+            }
+            None => &canvas.picture,
+        };
+        let from = [from.from.clone()];
+        self.pass(shader, &from, to, colours.0.as_flattened(), 1.0);
+        Ok(())
+    }
+
+    /// Draws with a file for the look of windows, of which `amount` is to be seen. For `much`, see `pass`.
+    fn through(
+        &self,
+        program: &Program,
+        values: &Values,
+        amount: f32,
+        (from, to): (&Sheet, &Sheet),
+        much: f32,
+    ) {
         let numbers = [
-            self.loaded.elapsed().as_secs_f32(),
+            program.loaded.elapsed().as_secs_f32(),
             values.scale,
-            w as f32,
-            h as f32,
+            to.size.0 as f32,
+            to.size.1 as f32,
             // The background in Windows Terminal: black.
             0.0,
             0.0,
             0.0,
             1.0,
-            values.active,
+            values.recipe.active,
             values.dark as u8 as f32,
+            amount,
         ];
+        let from = [from.from.clone()];
+        self.pass(&program.shader, &from, to, &numbers, much);
+    }
+
+    /// Lays so `much` of what a shader makes of the pictures `from` over what is in `to`. All of it is 1.
+    fn pass(
+        &self,
+        shader: &ID3D11PixelShader,
+        from: &[Option<ID3D11ShaderResourceView>],
+        to: &Sheet,
+        numbers: &[f32],
+        much: f32,
+    ) {
+        let all = D3D11_VIEWPORT {
+            Width: to.size.0 as f32,
+            Height: to.size.1 as f32,
+            MaxDepth: 1.0,
+            ..Default::default()
+        };
+        let context = &self.context;
+        let mixes = self.mixes.as_ref().filter(|_| much < 1.0);
+        fill(context, &self.values, numbers);
+        unsafe {
+            // It has to be bound again after each `Present`, and before what may have been drawn into until now.
+            context.OMSetRenderTargets(Some(std::slice::from_ref(&to.to)), None);
+            context.OMSetBlendState(mixes, Some(&[much; 4]), u32::MAX);
+            context.RSSetViewports(Some(&[all]));
+            context.PSSetShader(shader, None);
+            context.PSSetShaderResources(0, Some(from));
+            context.Draw(3, 0);
+        }
+    }
+
+    fn take(&self, canvas: &Canvas, picture: &Picture) -> Result<()> {
+        let (w, h) = canvas.output.size;
         let part = D3D11_BOX {
             right: w as u32,
             bottom: h as u32,
             back: 1,
             ..Default::default()
         };
-        let all = D3D11_VIEWPORT {
-            Width: w as f32,
-            Height: h as f32,
-            MaxDepth: 1.0,
-            ..Default::default()
-        };
-        let context = &self.context;
+        let (from, to) = (picture.texture()?, &canvas.picture.texture);
         unsafe {
-            let from = picture.texture()?;
-            context.CopySubresourceRegion(&canvas.picture, 0, 0, 0, 0, &from, 0, Some(&part));
-            fill(context, &self.values, &numbers);
-            // It has to be bound again after each `Present`.
-            context.OMSetRenderTargets(Some(std::slice::from_ref(&canvas.to)), None);
-            context.RSSetViewports(Some(&[all]));
-            context.PSSetShader(&self.shader, None);
-            context.PSSetShaderResources(0, Some(std::slice::from_ref(&canvas.from)));
-            context.Draw(3, 0);
-            if let Some(lent) = &canvas.output.lent {
-                lent.put(context, &canvas.back)?;
-            }
-            canvas.output.chain.Present(0, DXGI_PRESENT(0)).ok()
+            self.context
+                .CopySubresourceRegion(to, 0, 0, 0, 0, &from, 0, Some(&part))
+        };
+        Ok(())
+    }
+
+    /// Copies what is shown now.
+    fn keep(&self, canvas: &Canvas, to: &Sheet) -> Result<()> {
+        unsafe {
+            let shown: ID3D11Texture2D = canvas.output.chain.GetBuffer(1)?;
+            self.context.CopyResource(&to.texture, &shown);
         }
+        Ok(())
     }
 }
 
@@ -812,7 +1143,7 @@ fn fill(context: &ID3D11DeviceContext, buffer: &Option<ID3D11Buffer>, numbers: &
 }
 
 impl Canvas {
-    fn new(device: &ID3D11Device, size: (i32, i32), lends: bool) -> Result<Self> {
+    fn new(device: &ID3D11Device, size: (i32, i32), lends: bool, coloured: bool) -> Result<Self> {
         static LAST: AtomicU32 = AtomicU32::new(0);
         let (w, h) = (size.0 as u32, size.1 as u32);
         let one = DXGI_SAMPLE_DESC {
@@ -832,25 +1163,14 @@ impl Canvas {
             AlphaMode: DXGI_ALPHA_MODE_PREMULTIPLIED,
             ..Default::default()
         };
-        let texture = D3D11_TEXTURE2D_DESC {
-            Width: w,
-            Height: h,
-            MipLevels: 1,
-            ArraySize: 1,
-            Format: format,
-            SampleDesc: one,
-            BindFlags: D3D11_BIND_SHADER_RESOURCE.0 as u32,
-            ..Default::default()
-        };
-        let (mut picture, mut from, mut to) = (None, None, None);
+        let sheet = || Sheet::new(device, size);
+        let between = coloured.then(|| Ok::<_, Error>([sheet()?, sheet()?]));
+        let mut to = None;
         unsafe {
             let factory: IDXGIFactory2 = device.cast::<IDXGIDevice>()?.GetAdapter()?.GetParent()?;
             let chain = factory.CreateSwapChainForComposition(device, &chain, None)?;
             let back: ID3D11Texture2D = chain.GetBuffer(0)?;
             device.CreateRenderTargetView(&back, None, Some(&mut to))?;
-            device.CreateTexture2D(&texture, None, Some(&mut picture))?;
-            let picture = picture.ok_or(Error::empty())?;
-            device.CreateShaderResourceView(&picture, None, Some(&mut from))?;
             let number = LAST.fetch_add(1, SeqCst) + 1;
             let lent = lends.then(|| Lent::new(device, &back)).transpose()?;
             Ok(Self {
@@ -858,12 +1178,17 @@ impl Canvas {
                     chain,
                     size,
                     number,
+                    coloured,
                     lent: lent.map(Arc::new),
                 },
-                picture,
-                from,
-                to,
-                back,
+                picture: sheet()?,
+                back: Sheet {
+                    texture: back,
+                    from: None,
+                    to,
+                    size,
+                },
+                between: between.transpose()?,
             })
         }
     }
@@ -872,8 +1197,10 @@ impl Canvas {
 /// Compiled from a file, for any device.
 pub struct Compiled {
     code: ID3DBlob,
-    /// Whether the picture changes by itself.
+    /// Of the numbers that files for the look of windows are given: whether the picture changes by itself, and whether it
+    /// depends on how much of that is to be seen.
     uses_time: bool,
+    uses_amount: bool,
 }
 
 impl Compiled {
@@ -887,8 +1214,13 @@ impl Compiled {
             declarations
         };
         let code = compile(&format!("{before}{source}"), name, s!("ps_5_0"))?;
-        let uses_time = uses_time(&code).map_err(|e| format!("{name}: {e}"))?;
-        Ok(Self { code, uses_time })
+        let uses = |at| uses(&code, at).map_err(|e| format!("{name}: {e}"));
+        let (uses_time, uses_amount) = (uses(TIME)?, uses(AMOUNT)?);
+        Ok(Self {
+            code,
+            uses_time,
+            uses_amount,
+        })
     }
 
     pub fn shader(&self, device: &ID3D11Device) -> Result<ID3D11PixelShader> {
@@ -930,8 +1262,8 @@ fn bytes(blob: &ID3DBlob) -> &[u8] {
     unsafe { std::slice::from_raw_parts(blob.GetBufferPointer().cast(), blob.GetBufferSize()) }
 }
 
-/// `Time`, whatever the file calls it, is what the first buffer begins with.
-fn uses_time(code: &ID3DBlob) -> Result<bool> {
+/// Whether a shader needs the number that is so many bytes behind the beginning of the first buffer.
+fn uses(code: &ID3DBlob, at: u32) -> Result<bool> {
     let code = bytes(code);
     let (mut shader, iid) = (None::<ID3D11ShaderReflection>, ID3D11ShaderReflection::IID);
     unsafe {
@@ -948,10 +1280,17 @@ fn uses_time(code: &ID3DBlob) -> Result<bool> {
             return Ok(false);
         }
         let first = shader.GetConstantBufferByIndex(0).ok_or(Error::empty())?;
-        let first = first.GetVariableByIndex(0).ok_or(Error::empty())?;
-        let mut time = D3D11_SHADER_VARIABLE_DESC::default();
-        first.GetDesc(&mut time)?;
-        Ok(time.uFlags & D3D_SVF_USED.0 as u32 != 0)
+        let mut buffer = D3D11_SHADER_BUFFER_DESC::default();
+        first.GetDesc(&mut buffer)?;
+        for i in 0..buffer.Variables {
+            let number = first.GetVariableByIndex(i).ok_or(Error::empty())?;
+            let mut known = D3D11_SHADER_VARIABLE_DESC::default();
+            number.GetDesc(&mut known)?;
+            if known.StartOffset == at {
+                return Ok(known.uFlags & D3D_SVF_USED.0 as u32 != 0);
+            }
+        }
+        Ok(false)
     }
 }
 
@@ -972,7 +1311,7 @@ mod tests {
     #[test]
     fn knows_which_shaders_change_by_themselves() {
         for (text, wanted) in [
-            ("return Picture.Sample(Smooth, uv);", false),
+            ("return Picture.Sample(Smooth, uv) * Amount;", false),
             (
                 "return Picture[at.xy] * Active * Dark * Scale / Size.x;",
                 false,
@@ -981,7 +1320,9 @@ mod tests {
             ("float unused = Time; return Active;", false),
         ] {
             let read = read("time", &body(text)).map_err(|e| format!("{text}: {e}"));
-            assert_eq!(read.unwrap().uses_time, wanted, "{text}");
+            let read = read.unwrap();
+            assert_eq!(read.uses_time, wanted, "{text}");
+            assert_eq!(read.uses_amount, text.contains("Amount"), "{text}");
         }
         assert!(read("mark", &format!("\u{feff}{}", body("return 1;"))).is_ok());
     }
@@ -1005,8 +1346,10 @@ mod tests {
             }
         }
         assert_eq!(moving, ["waves.hlsl"]);
-        let dim = include_bytes!("../shaders/focus/dim.hlsl");
-        assert!(Compiled::new(dim, "dim.hlsl", DECLARATIONS).is_ok());
+        let dim = include_bytes!("../shaders/dim.hlsl");
+        let dim = Compiled::new(dim, "dim.hlsl", DECLARATIONS);
+        assert!(dim.unwrap().uses_amount);
+        assert!(Compiled::new(COLOURS.as_bytes(), "colours", "").is_ok());
     }
 
     #[test]
@@ -1054,7 +1397,12 @@ mod tests {
                 "terminal",
                 &format!("{declarations}{text} return color; }}"),
             );
-            assert_eq!(read.unwrap().uses_time, wanted, "{text}");
+            let read = read.unwrap();
+            assert_eq!(
+                (read.uses_time, read.uses_amount),
+                (wanted, false),
+                "{text}"
+            );
         }
     }
 }
