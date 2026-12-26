@@ -68,6 +68,22 @@ move = "glide"                      # to another place
 resize = "crop"
 focus = "fade"                      # when another one becomes active: how the colour, the border and the shadow change
 
+# How a window goes from one look to another, when a rule begins to be for it, such as one for windows without the focus
+# (see below), or ceases to be: "fade" slowly, or "none" at once. A number is how long it takes, in seconds. So these are
+# other ways to write it:
+#   transition = 0.4
+#   transition = { time = 0.4, curve = "ease-out" }
+# Any setting that is seen, from radius to saturation above and shader below, can have a time and a curve of its own, or
+# "none":
+#   transition.radius = "none"
+#   transition.opacity = { time = 0.5, curve = "ease-out" }
+# As everywhere, later rules win: "none" switches off what was said before, and a time or a curve below that brings it back.
+# In a rule it is only for what that changes, both when it begins and when it ends, or with in and out for one of these:
+#   transition = { time = 0.3, out = { time = 0.1 } }
+#   transition.in.opacity = 0.6
+# It can be an HLSL file of your own, too, such as "transition.hlsl", but nothing is done with that yet.
+transition = "fade"
+
 shader = ""                         # an HLSL file that windows go through at any time, such as "warm.hlsl" beside this file
 plain = false                       # true for windows as Windows draws them, with nothing of all this
 
@@ -105,6 +121,7 @@ plain = false                       # true for windows as Windows draws them, wi
 # [[rule]]
 # match = 'hour >= 21 || hour < 6'
 # shader = "warm.hlsl"
+# transition.time = 5               # but going to another window in the night takes as long as ever
 
 # In there
 # - && is and, || is or, ! is not, and parentheses say what belongs together;
@@ -117,6 +134,14 @@ plain = false                       # true for windows as Windows draws them, wi
 #   match = 'exe in ["zen.exe", "chrome.exe"] && hour != 12'
 #   match = 'title.startsWith("Inbox") || title.endsWith(".pdf")'
 #   match = 'title.matches(r"^\(\d+\) ")'    # with an r before it, a \ in text is nothing special
+
+# A rule that only asks for the program, or for nothing at all, holds as long as a window is there. Its transition is for
+# all that changes in its windows, whichever rule brings that. It wins over all rules before it, so if this is the last
+# one, nothing is slow in the windows of this program:
+
+# [[rule]]
+# match = { exe = "zen.exe" }
+# transition = "none"
 
 # And these are built in. They count before [look] and before all rules of yours.
 

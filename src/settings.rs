@@ -4,7 +4,9 @@ use crate::complain;
 use crate::condition::{Condition, Facts};
 use crate::curve::Curve;
 use crate::desktop;
-use crate::look::{self, Color, Corner, Far, LOOK, Look, RULES, Style};
+use crate::look::{
+    self, CHANGE, Change, Color, Corner, Far, LOOK, Look, Numbers, RULES, SETTINGS, Style,
+};
 use crate::path;
 use std::borrow::Cow;
 use std::cell::RefCell;
@@ -30,7 +32,16 @@ pub struct Settings {
     /// Windows that have been asked for, by handle and thread, as finding out the program takes some time.
     known: RefCell<HashMap<(isize, u32), Known>>,
     /// The looks that there have been windows for, each by which of the rules held.
-    made: RefCell<HashMap<Vec<bool>, &'static Look>>,
+    made: RefCell<HashMap<Vec<bool>, &'static Choice>>,
+}
+
+/// What the settings make of a window, as long as the same rules hold for it.
+pub struct Choice {
+    looks: &'static Looks,
+    holding: Vec<bool>,
+    pub look: Look,
+    #[allow(dead_code)] // Nothing is drawn with it yet.
+    pub numbers: Numbers,
 }
 
 struct Known {
@@ -59,6 +70,28 @@ struct Rule {
     what: DeTable<'static>,
     /// Where the files are that they name.
     folder: PathBuf,
+    /// What `what` says about how windows go from one look to another. Each counts more than those before it.
+    said: Vec<Said>,
+}
+
+/// One thing that is said about that.
+#[derive(Clone, Debug)]
+struct Said {
+    /// None for all settings.
+    setting: Option<&'static str>,
+    /// Whether for a rule that begins, or else for one that ends. None for both.
+    begins: Option<bool>,
+    /// By `animation` or `curve`, which are for all animations. They take no time from a spring, and bring nothing back
+    /// that is not to go slowly.
+    by_all: bool,
+    what: How,
+}
+
+#[derive(Clone, Debug)]
+enum How {
+    Style(Style),
+    Time(f32),
+    Curve(Curve),
 }
 
 type Key<'a> = Spanned<Cow<'a, str>>;
@@ -145,12 +178,12 @@ impl Settings {
         if looks.needs_title {
             facts.title = desktop::title(hwnd);
         }
-        let now = self.made(&facts);
+        let now = &self.choice(&facts).look;
         if now.plain {
             return None;
         }
         facts.focused = !focused;
-        Some([now, self.made(&facts)])
+        Some([now, &self.choice(&facts).look])
     }
 
     /// The file name of the program that a window is of, in small letters.
@@ -176,15 +209,21 @@ impl Settings {
     }
 
     /// The same one for all windows that the same rules hold for.
-    fn made(&self, facts: &Facts) -> &'static Look {
+    pub fn choice(&self, facts: &Facts) -> &'static Choice {
         let holding = self.looks.holding(facts);
         let mut made = self.made.borrow_mut();
-        if let Some(look) = made.get(&holding) {
-            return look;
+        if let Some(choice) = made.get(&holding) {
+            return choice;
         }
-        let look = Box::leak(Box::new(self.looks.look(&holding)));
-        made.insert(holding, look);
-        look
+        let look = self.looks.look(&holding);
+        let choice = Box::leak(Box::new(Choice {
+            looks: self.looks,
+            holding: holding.clone(),
+            numbers: look.numbers(),
+            look,
+        }));
+        made.insert(holding, choice);
+        choice
     }
 
     /// Does any window let through what lies behind it?
@@ -220,6 +259,20 @@ impl Settings {
     /// Is there one of both sorts? They also draw with what has come out of `shaders`.
     pub fn has_files(&self) -> bool {
         self.actors().chain(self.resizers()).next().is_some()
+    }
+}
+
+#[allow(dead_code)] // Nothing is drawn with it yet.
+impl Choice {
+    /// Whether a window goes slowly from this one to another. Not after another file has been read, nor to or from what
+    /// DWM draws.
+    pub fn leads_to(&self, other: &Self) -> bool {
+        std::ptr::eq(self.looks, other.looks) && self.look.plain == other.look.plain
+    }
+
+    /// How a setting goes from here to there, whose value is another one there.
+    pub fn change(&self, to: &Self, setting: &str) -> Change {
+        self.looks.change(&self.holding, &to.holding, setting)
     }
 }
 
@@ -271,14 +324,67 @@ impl Looks {
         }
         look
     }
+
+    /// How a setting changes when other rules hold than before.
+    fn change(&self, before: &[bool], now: &[bool], setting: &str) -> Change {
+        // The rule that its value comes from.
+        let from = |holding: &[bool]| {
+            let mut all = self.rules.iter().zip(holding);
+            all.rposition(|(rule, holds)| *holds && rule.what.contains_key(setting))
+        };
+        let new = from(now).filter(|&i| !before[i]);
+        let begins = new.is_some();
+        // If that held before, it is one after it that has ended.
+        let cause = new.or(from(before));
+        let all = self.rules.iter().zip(now).enumerate();
+        let all =
+            all.filter(|(i, (rule, holds))| Some(*i) == cause || **holds && rule.is_general());
+        changed(all.flat_map(|(_, (rule, _))| &rule.said), setting, begins)
+    }
+}
+
+/// How a setting changes after all that is said about it, for a rule that begins or for one that ends.
+fn changed<'a>(all: impl Iterator<Item = &'a Said>, setting: &str, begins: bool) -> Change {
+    let mut change = CHANGE;
+    let mut at_once = false;
+    let is_meant = |said: &&Said| {
+        said.setting.is_none_or(|s| s == setting) && said.begins.is_none_or(|b| b == begins)
+    };
+    for said in all.filter(is_meant) {
+        match &said.what {
+            How::Style(Style::None) => at_once = true,
+            How::Style(style) => (change.style, at_once) = (style.clone(), false),
+            How::Time(time) => {
+                change.time = *time;
+                if !said.by_all {
+                    change.curve.time = None;
+                    // Whoever says how long something takes wants to see it.
+                    at_once &= *time == 0.0;
+                }
+            }
+            How::Curve(curve) => {
+                change.curve = curve.clone();
+                at_once &= said.by_all;
+            }
+        }
+    }
+    if at_once {
+        change.style = Style::None;
+    }
+    change
 }
 
 impl Rule {
     /// Tries all of `what`, for nobody can be told later that it is wrong.
     fn new(when: Option<Condition>, what: DeTable<'static>, folder: &Path) -> Result<Self, Wrong> {
-        set_all(&mut LOOK.clone(), folder, in_order(&what))?;
-        let folder = folder.into();
-        Ok(Self { when, what, folder })
+        let set = set_all(&mut LOOK.clone(), folder, in_order(&what));
+        let (_, said) = both(set, transitions(&what, folder))?;
+        Ok(Self {
+            when,
+            what,
+            folder: folder.into(),
+            said,
+        })
     }
 
     /// From one [[rule]].
@@ -293,16 +399,11 @@ impl Rule {
                 r#"below [[rule]] there has to be a match, such as match = { exe = "notepad.exe" }"#,
             )
         })?;
-        let when = Condition::read(&when);
-        // The first mistake in the file is told, as everywhere.
-        match (when, Self::new(None, what, folder)) {
-            (Ok(when), Ok(rule)) => Ok(Self {
-                when: Some(when),
-                ..rule
-            }),
-            (Err(a), Err(b)) => Err(a.min(b)),
-            (Err(wrong), _) | (_, Err(wrong)) => Err(wrong),
-        }
+        let (when, rule) = both(Condition::read(&when), Self::new(None, what, folder))?;
+        Ok(Self {
+            when: Some(when),
+            ..rule
+        })
     }
 
     /// For the shader of one program that an argument names.
@@ -316,6 +417,14 @@ impl Rule {
         let when = Condition::read(&Spanned::new(0..0, program))?;
         let what = table("shader", &file.to_string_lossy());
         Self::new(Some(when), what, Path::new(""))
+    }
+
+    /// Whether its `transition` is for whatever changes in the windows that it is for, and not only for what it changes
+    /// itself. That is so if it changes nothing: it has no setting for that, or always holds for a window.
+    fn is_general(&self) -> bool {
+        let changes = |name: &str| self.what.contains_key(name);
+        let is_there = self.when.as_ref().is_none_or(|when| !when.can_change());
+        is_there || !drawn().any(changes) && !changes("plain")
     }
 
     fn set(&self, look: &mut Look) {
@@ -458,6 +567,15 @@ fn each(
     wrong.into_iter().min().map_or(Ok(()), Err)
 }
 
+/// Or the first mistake of both.
+fn both<A, B>(a: Result<A, Wrong>, b: Result<B, Wrong>) -> Result<(A, B), Wrong> {
+    match (a, b) {
+        (Ok(a), Ok(b)) => Ok((a, b)),
+        (Err(a), Err(b)) => Err(a.min(b)),
+        (Err(wrong), _) | (_, Err(wrong)) => Err(wrong),
+    }
+}
+
 fn set_all(look: &mut Look, folder: &Path, entries: Vec<Entry>) -> Result<(), Wrong> {
     // These are for all animations, and any of them can differ from that.
     each(entries, &["animation", "curve"], |key, value| {
@@ -496,6 +614,7 @@ fn set(look: &mut Look, folder: &Path, key: &Key, value: &Value) -> Result<(), W
         "open" | "close" | "move" | "resize" | "focus" => {
             return animation(look, folder, name, value);
         }
+        "transition" => return Ok(()), // `transitions` reads it.
         "shader" => file(value).map(|v| look.shader = v.map(|v| folder.join(v))),
         "border_active" | "border_inactive" | "inactive_saturation" => {
             let (new, focused) = match name {
@@ -573,10 +692,6 @@ fn animation(look: &mut Look, folder: &Path, name: &str, value: &Value) -> Resul
             wrong(value, format!("{name} has to be {wanted}, {more}"))
         });
     };
-    let has_spring = |key: &str| {
-        let curve = table.get(key).map(|curve| curve.get_ref());
-        curve.is_some_and(|curve| curve.is_table())
-    };
     // The numbers are changes of what a style begins with, and a time is one of a curve for all.
     let first = ["style", "curve"];
     each(in_order(table), &first, |key, value| {
@@ -589,10 +704,7 @@ fn animation(look: &mut Look, folder: &Path, name: &str, value: &Value) -> Resul
         let done = match (part, far) {
             ("style", _) => style(look, folder, name, value),
             ("curve", _) => curve(value).map(|v| look.named(name).curve = v),
-            ("time", _) if has_spring("curve") => {
-                Err("left out, for a spring takes the time that it needs".into())
-            }
-            ("time", _) => number(value, 0.0, 10.0).map(|v| {
+            ("time", _) => time(table, value).map(|v| {
                 let change = look.named(name);
                 (change.time, change.curve.time) = (v, None);
             }),
@@ -607,6 +719,118 @@ fn animation(look: &mut Look, folder: &Path, name: &str, value: &Value) -> Resul
     })
 }
 
+/// What stands behind `time` in the table of an animation.
+fn time(table: &DeTable, value: &Value) -> Result<f32, String> {
+    let has_spring = table.get("curve").is_some_and(|v| v.get_ref().is_table());
+    if has_spring {
+        return Err("left out, for a spring takes the time that it needs".into());
+    }
+    number(value, 0.0, 10.0)
+}
+
+/// Everything that can go slowly from one look to another. What a file draws has no numbers.
+fn drawn() -> impl Iterator<Item = &'static str> {
+    SETTINGS.iter().map(|s| s.name).chain(["shader"])
+}
+
+/// All that `table` says about how windows go from one look to another, what is more general first.
+fn transitions(table: &DeTable, folder: &Path) -> Result<Vec<Said>, Wrong> {
+    let mut all = vec![];
+    each(in_order(table), &["animation", "curve"], |key, value| {
+        let what = match key.get_ref().as_ref() {
+            // If they are wrong, `set` says so.
+            "animation" => number(value, 0.0, 10.0).ok().map(How::Time),
+            "curve" => curve(value).ok().map(How::Curve),
+            "transition" => return transition(&mut all, folder, "transition", (None, None), value),
+            _ => None,
+        };
+        all.extend(what.map(|what| Said {
+            setting: None,
+            begins: None,
+            by_all: true,
+            what,
+        }));
+        Ok(())
+    })?;
+    Ok(all)
+}
+
+/// The same of `transition`, or of one of the tables in it: that for one setting, or that for rules that begin or end.
+fn transition(
+    all: &mut Vec<Said>,
+    folder: &Path,
+    name: &str,
+    (setting, begins): (Option<&'static str>, Option<bool>),
+    value: &Value,
+) -> Result<(), Wrong> {
+    let said = |what| Said {
+        setting,
+        begins,
+        by_all: false,
+        what,
+    };
+    let wrong = |value: &Value, what: String| (value.span().start, what);
+    let style = |value: &Value| match value.get_ref().as_str() {
+        Some("none") => Some(Style::None),
+        Some("fade") => Some(Style::BuiltIn),
+        Some(file) if is_file(file) => Some(Style::Own(folder.join(file))),
+        _ => None,
+    };
+    let DeValue::Table(table) = value.get_ref() else {
+        let time = number(value, 0.0, 10.0).ok().map(How::Time);
+        let (what, wanted) = match setting {
+            Some(_) => {
+                let none = style(value).filter(|style| *style == Style::None);
+                let wanted = r#"a number from 0 to 10, "none""#;
+                (time.or(none.map(How::Style)), wanted)
+            }
+            None => (
+                time.or(style(value).map(How::Style)),
+                r#""fade", "none", a file, such as "transition.hlsl", a number from 0 to 10"#,
+            ),
+        };
+        let what = what.ok_or_else(|| {
+            let more = r#"or more in {}, such as { time = 0.4 }"#;
+            wrong(value, format!("{name} has to be {wanted}, {more}"))
+        })?;
+        all.push(said(what));
+        return Ok(());
+    };
+    // A time is one of a curve for all, "none" wins over both, and what is only for some counts more than all of these.
+    let mut first = vec!["curve", "time", "style"];
+    first.extend(drawn().chain(["in", "out"]));
+    each(in_order(table), &first, |key, value| {
+        let part = key.get_ref().as_ref();
+        let of = match part {
+            _ if setting.is_some() => None,
+            "in" | "out" if begins.is_none() => Some((None, Some(part == "in"))),
+            _ => drawn().find(|s| *s == part).map(|s| (Some(s), begins)),
+        };
+        let name_of_part = format!("{name}.{part}");
+        if let Some(of) = of {
+            return transition(all, folder, &name_of_part, of, value);
+        }
+        let what = match part {
+            "style" if setting.is_none() => {
+                let wanted = r#""fade", "none" or a file, such as "transition.hlsl""#;
+                style(value).map(How::Style).ok_or(wanted.into())
+            }
+            "curve" => curve(value).map(How::Curve),
+            "time" => time(table, value).map(How::Time),
+            _ => return Err((key.span().start, format!("there is no {part} for {name}"))),
+        };
+        let what =
+            what.map_err(|wanted| wrong(value, format!("{name_of_part} has to be {wanted}")))?;
+        all.push(said(what));
+        Ok(())
+    })
+}
+
+/// By its name, which ends as those of such files do.
+fn is_file(name: &str) -> bool {
+    name.to_lowercase().ends_with(".hlsl")
+}
+
 /// One of the names for this animation, or a file of the user's own, whose name ends as those of such files do.
 fn style(look: &mut Look, folder: &Path, name: &str, value: &Value) -> Result<(), String> {
     const FARS: [(&str, Far); 3] = [
@@ -615,7 +839,7 @@ fn style(look: &mut Look, folder: &Path, name: &str, value: &Value) -> Result<()
         ("slide", look::SLIDE),
     ];
     let text = value.get_ref().as_str().unwrap_or_default();
-    let is_file = text.to_lowercase().ends_with(".hlsl");
+    let is_file = is_file(text);
     let far = FARS.iter().find(|(style, _)| *style == text);
     let far = far.map(|(_, far)| (Style::BuiltIn, *far));
     let far = far.or(is_file.then(|| (Style::Own(folder.join(text)), look::THERE)));
@@ -757,6 +981,7 @@ mod tests {
         move = "none"
         resize = { style = "stretch", snapshot = false }
         focus = { curve = "linear" }
+        transition = "none"
         shader = "some/a.hlsl"
     "##;
 
@@ -1050,6 +1275,311 @@ mod tests {
         assert_eq!(app.open.curve, of("linear"));
     }
 
+    const LOSES: [Facts; 2] = [FOCUSED, UNFOCUSED];
+    const GETS: [Facts; 2] = [UNFOCUSED, FOCUSED];
+    const FOCUSED: Facts = Facts {
+        exe: String::new(),
+        title: String::new(),
+        focused: true,
+        dark: true,
+        hour: 12,
+    };
+    const UNFOCUSED: Facts = Facts {
+        exe: String::new(),
+        title: String::new(),
+        focused: false,
+        dark: true,
+        hour: 12,
+    };
+
+    /// A rule that changes these when a window has lost the focus.
+    const RULE: &str = "\n[[rule]]\nmatch.focused = false\nradius = 1\nopacity = 0.1\nblur = 1\nborder = 5\nshadow = false\nshadow_y = 9";
+
+    /// How a setting changes when a window goes from the first of these to the second.
+    fn change(text: &str, [before, now]: &[Facts; 2], setting: &str) -> Change {
+        let looks = parse(text).unwrap_or_else(|(_, what)| panic!("{text}: {what}"));
+        looks.change(&looks.holding(before), &looks.holding(now), setting)
+    }
+
+    fn times<const N: usize>(text: &str, facts: &[Facts; 2], settings: [&str; N]) -> [f32; N] {
+        settings.map(|setting| change(text, facts, setting).time())
+    }
+
+    #[test]
+    fn a_transition_can_be_written_in_many_ways() {
+        let linear = Curve::named("linear").unwrap();
+        let of = |text: &str, setting: &str, begins: bool| {
+            let facts = if begins { &LOSES } else { &GETS };
+            change(&format!("[look]\n{text}{RULE}"), facts, setting)
+        };
+        assert_eq!(of("", "blur", true), CHANGE);
+        for (text, time, curve) in [
+            ("transition = 'fade'", 0.25, &CHANGE.curve),
+            ("transition = 'none'", 0.0, &CHANGE.curve),
+            ("transition.style = 'none'", 0.0, &CHANGE.curve),
+            ("transition = 2", 2.0, &CHANGE.curve),
+            ("transition.time = 2", 2.0, &CHANGE.curve),
+            ("transition = { time = 2, curve = 'linear' }", 2.0, &linear),
+            ("animation = 3\ncurve = 'linear'", 3.0, &linear),
+            ("transition.time = 2\nanimation = 3", 2.0, &CHANGE.curve),
+            ("transition.shadow = 2", 2.0, &CHANGE.curve),
+            ("transition.shadow.time = 2", 2.0, &CHANGE.curve),
+            ("transition.shadow.curve = 'linear'", 0.25, &linear),
+            ("transition.shadow = 'none'", 0.0, &CHANGE.curve),
+            ("transition.in = 2\ntransition.out = 2", 2.0, &CHANGE.curve),
+        ] {
+            for begins in [true, false] {
+                let found = of(text, "shadow", begins);
+                assert_eq!((found.time(), &found.curve), (time, curve), "{text}");
+                // What is said for one is for no other.
+                let other = of(text, "shadow_y", begins);
+                let wanted = if text.contains("shadow") { 0.25 } else { time };
+                assert_eq!(other.time(), wanted, "{text}");
+            }
+        }
+        let own = of("transition = 'own/a.HLSL'", "blur", true);
+        assert_eq!(own.style, Style::Own("c:/of/own/a.HLSL".into()));
+        assert_eq!(own.time(), 0.25);
+        // All that can be drawn can have its own.
+        for setting in drawn() {
+            let text = format!("[look]\ntransition = {{ time = 3, {setting} = 1 }}");
+            for other in drawn() {
+                let wanted = if other == setting { 1.0 } else { 3.0 };
+                assert_eq!(times(&text, &LOSES, [other]), [wanted], "{setting}");
+            }
+        }
+        assert!(drawn().any(|name| name == "shader") && drawn().count() == 14);
+    }
+
+    #[test]
+    fn what_is_more_general_counts_first_wherever_it_stands() {
+        let text = "[look.transition]
+            out = { radius = 7, time = 6 }
+            in = { time = 5, opacity = 4 }
+            blur = 3
+            opacity.time = 2
+            style = 'fade'
+            time = 1"
+            .to_string()
+            + RULE;
+        let all = ["radius", "opacity", "blur", "border"];
+        // What in and out say for everything is over what stands beside them for one of all.
+        assert_eq!(times(&text, &LOSES, all), [5.0, 4.0, 5.0, 5.0]);
+        assert_eq!(times(&text, &GETS, all), [7.0, 6.0, 6.0, 6.0]);
+        let text = format!("[look.transition]\nout.blur = 3\nblur = 2\ntime = 1{RULE}");
+        assert_eq!(times(&text, &LOSES, ["blur", "border"]), [2.0, 1.0]);
+        assert_eq!(times(&text, &GETS, ["blur", "border"]), [3.0, 1.0]);
+        // Only this one, although nothing else is to be seen changing. A later time is for all of them again.
+        let text =
+            "[look.transition]\nblur = { curve = 'linear' }\nopacity = 'none'\nstyle = 'none'";
+        assert_eq!(times(text, &LOSES, ["blur", "border"]), [0.25, 0.0]);
+        let later = format!("{text}\n[[rule]]\nmatch = {{}}\ntransition = 5");
+        let all = ["blur", "opacity", "border"];
+        assert_eq!(times(&later, &LOSES, all), [5.0; 3]);
+        // A spring takes as long as it needs, until somebody names a time for this.
+        let spring = Curve::spring(1.0, 800.0).time.unwrap();
+        let text = "[look]\ncurve = { stiffness = 800 }\nanimation = 2\ntransition.out.time = 1\n\
+                    transition.blur.curve = { stiffness = 200 }";
+        let text = format!("{text}{RULE}");
+        assert_eq!(times(&text, &LOSES, ["border"]), [spring]);
+        assert_eq!(times(&text, &GETS, ["border", "blur"]), [1.0; 2]);
+        let [soft] = times(&text, &LOSES, ["blur"]);
+        assert!((soft / spring - 2.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn a_change_goes_by_the_rule_that_begins_or_ends() {
+        let text = "
+            [look]
+            opacity = 1
+            transition.radius = 0
+            transition.out.blur = 0.75
+            [[rule]]
+            match.focused = false
+            radius = 1
+            opacity = 0.5
+            blur = 1
+            transition = { time = 5, out.time = 6, in.opacity = 7 }
+        ";
+        // What the rule says for all wins over what [look] says for one of them.
+        let all = ["radius", "opacity", "blur"];
+        assert_eq!(times(text, &LOSES, all), [5.0, 7.0, 5.0]);
+        assert_eq!(times(text, &GETS, all), [6.0; 3]);
+        // The border changes by a rule that is built in and says nothing about it, so [look] does.
+        assert_eq!(times(text, &LOSES, ["border_color"]), [0.25]);
+        let text = "[look]\ntransition.radius = 0\n[[rule]]\nmatch = 'title == \"a\"'\nradius = 3\ntransition.time = 5";
+        let title = Facts {
+            title: "a".into(),
+            ..FOCUSED
+        };
+        assert_eq!(times(text, &[FOCUSED, title], ["radius"]), [5.0]);
+    }
+
+    #[test]
+    fn of_several_rules_that_one_counts_which_the_value_comes_from() {
+        let text = "
+            [[rule]]
+            match = { focused = false }
+            opacity = 0.5
+            blur = 1
+            transition.time = 1
+            [[rule]]
+            match = 'title == \"a\"'
+            opacity = 0.6
+            transition.time = 2
+            [[rule]]
+            match = 'hour >= 21'
+            shader = 'warm.hlsl'
+            transition.time = 5
+        ";
+        let of = |title: &str, focused, hour| Facts {
+            title: title.into(),
+            focused,
+            hour,
+            ..FOCUSED
+        };
+        let time = |before: &Facts, now: &Facts, setting| {
+            let [time] = times(text, &[before.clone(), now.clone()], [setting]);
+            time
+        };
+        // Both at once: the later one wins, but only for what it names.
+        let (none, both) = (of("", true, 1), of("a", false, 1));
+        assert_eq!(time(&none, &both, "opacity"), 2.0);
+        assert_eq!(time(&none, &both, "blur"), 1.0);
+        assert_eq!(time(&both, &none, "opacity"), 2.0);
+        assert_eq!(time(&both, &none, "blur"), 1.0);
+        // The later one ends, and what the first one says is seen again, or the other way round.
+        let first = of("", false, 1);
+        assert_eq!(time(&both, &first, "opacity"), 2.0);
+        assert_eq!(time(&first, &both, "opacity"), 2.0);
+        // One begins while the other ends: the new value comes from the one that begins.
+        let second = of("a", true, 1);
+        assert_eq!(time(&first, &second, "opacity"), 2.0);
+        assert_eq!(time(&second, &first, "opacity"), 1.0);
+        // In the night, going to another window is as fast as ever, and only the evening itself is slow.
+        let (night, other) = (of("", true, 22), of("", false, 22));
+        assert_eq!(time(&night, &other, "opacity"), 1.0);
+        assert_eq!(time(&night, &other, "border_color"), 0.25);
+        assert_eq!(time(&none, &night, "shader"), 5.0);
+        assert_eq!(time(&night, &none, "shader"), 5.0);
+    }
+
+    #[test]
+    fn a_rule_that_changes_nothing_itself_is_for_all_changes_while_it_holds() {
+        let rule = "[[rule]]\nmatch.focused = false\nopacity = 0.5\n";
+        let of = |exe: &str, focused| Facts {
+            exe: exe.into(),
+            focused,
+            ..FOCUSED
+        };
+        let [loses, gets] = [[true, false], [false, true]];
+        // For one program: in all of its windows, also if it has a look of its own.
+        for more in ["", "opacity = 0.9\n", "match.dark = true\n"] {
+            let match_ = "match.exe = 'a.exe'";
+            let text = format!("[[rule]]\n{match_}\n{more}transition = 0\n{rule}");
+            let [a, b] = ["a.exe", "b.exe"].map(|exe| {
+                let facts = loses.map(|focused| of(exe, focused));
+                times(&text, &facts, ["opacity", "border_color"])
+            });
+            assert_eq!((a, b), ([0.0; 2], [0.25; 2]), "{more}");
+        }
+        // Of this one and the one that brings the change, the later one wins, also when that has ended.
+        for (text, wanted) in [
+            (
+                format!("{rule}transition = 0.3\n[[rule]]\nmatch.exe = 'a.exe'\ntransition = 0"),
+                [0.0, 0.0],
+            ),
+            (
+                format!("[[rule]]\nmatch.exe = 'a.exe'\ntransition = 0\n{rule}transition = 0.3"),
+                [0.3, 0.0],
+            ),
+        ] {
+            for facts in [loses, gets] {
+                let facts = facts.map(|focused| of("a.exe", focused));
+                let all = ["opacity", "border_color"];
+                assert_eq!(times(&text, &facts, all), wanted, "{text}");
+            }
+        }
+        // One with nothing but that counts as long as it holds: when the window has lost the focus, not when it gets it.
+        // How it opens is no change either.
+        for more in ["", "open = 'fade'\n"] {
+            let text = format!("{rule}[[rule]]\nmatch.focused = false\n{more}transition = 2");
+            let of = |facts: [bool; 2]| {
+                let facts = facts.map(|focused| of("", focused));
+                times(&text, &facts, ["opacity", "border_color"])
+            };
+            assert_eq!((of(loses), of(gets)), ([2.0; 2], [0.25; 2]));
+        }
+        // With any other it is only for what it brings.
+        let text = format!("{rule}[[rule]]\nmatch.focused = false\nblur = 1\ntransition = 2");
+        let facts = loses.map(|focused| of("", focused));
+        let all = ["blur", "opacity", "border_color"];
+        assert_eq!(times(&text, &facts, all), [2.0, 0.25, 0.25]);
+        // Of several, the last one.
+        let text = "[[rule]]\nmatch = {}\ntransition = 1\n[[rule]]\nmatch = 'true'\ntransition = 3";
+        assert_eq!(times(text, &facts, ["saturation"]), [3.0]);
+    }
+
+    #[test]
+    fn a_later_time_or_curve_brings_back_what_was_switched_off() {
+        let time = |before: &str, rule: &str| {
+            let text =
+                format!("[look]\n{before}\n[[rule]]\nmatch.focused = false\nblur = 1\n{rule}");
+            let [time] = times(&text, &LOSES, ["blur"]);
+            time
+        };
+        for none in [
+            "transition",
+            "transition.style",
+            "transition.blur",
+            "transition.in",
+        ] {
+            let none = format!("{none} = 'none'");
+            for (rule, wanted) in [
+                ("", 0.0),
+                ("transition = 0.3", 0.3),
+                ("transition.time = 0.3", 0.3),
+                ("transition.blur = 0.3", 0.3),
+                ("transition.in = 0.3", 0.3),
+                ("transition.curve = 'linear'", 0.25),
+                ("transition.blur.curve = 'linear'", 0.25),
+                ("transition = 'fade'", 0.25),
+                // That is not for this one, and that takes no time either.
+                ("transition.opacity = 0.3", 0.0),
+                ("transition.out = 0.3", 0.0),
+                ("transition = 0", 0.0),
+                // These are not about transitions alone.
+                ("animation = 0.3", 0.0),
+                ("curve = 'linear'", 0.0),
+                ("curve = { stiffness = 800 }", 0.0),
+                // Wherever it stands in one and the same table.
+                ("transition = { style = 'none', time = 0.3 }", 0.0),
+                (
+                    "transition = { curve = 'linear', time = 0.3, style = 'none' }",
+                    0.0,
+                ),
+                ("transition.in = { style = 'none', time = 0.3 }", 0.0),
+                // But a single setting has its own.
+                ("transition = { blur = 0.3, style = 'none' }", 0.3),
+            ] {
+                assert_eq!(time(&none, rule), wanted, "{none}, then {rule}");
+            }
+            // The other way round.
+            assert_eq!(time("transition = 0.3", &none), 0.0, "{none}");
+        }
+        assert_eq!(
+            time("transition = 'none'\nanimation = 0.3\ncurve = 'linear'", ""),
+            0.0
+        );
+        // A file comes back as well.
+        let text = "[look]\ntransition = 'a.hlsl'\n[[rule]]\nmatch = {}\ntransition = 'none'\n\
+                    [[rule]]\nmatch = {}\ntransition = 1";
+        assert_eq!(
+            change(text, &LOSES, "blur").style,
+            Style::Own("c:/of/a.hlsl".into())
+        );
+    }
+
     #[test]
     fn a_curve_has_a_name_or_numbers_or_is_drawn() {
         let of = |text: &str| for_all(&format!("[look]\ncurve = {text}")).shift.curve;
@@ -1071,7 +1601,10 @@ mod tests {
         let text = include_str!("../config.example.toml");
         let built_in = built_in(&Args::default());
         assert_eq!(of_all_cases(&parse(text).unwrap()), of_all_cases(&built_in));
-        let is_name = |text: &str| text.bytes().all(|b| b.is_ascii_lowercase() || b == b'_');
+        let is_name = |text: &str| {
+            let mut all = text.bytes();
+            all.all(|b| b.is_ascii_lowercase() || b"_.".contains(&b))
+        };
         let is_setting = |line: &str| {
             let name = line.split_once(" = ").map(|(name, _)| name);
             line.starts_with("[[") || name.is_some_and(is_name)
@@ -1087,6 +1620,11 @@ mod tests {
         let mut all_windows = LOOK.clone();
         own[0].set(&mut all_windows);
         assert!(own[0].when.is_none() && all_windows == LOOK);
+        assert!(!own[0].said.is_empty());
+        for (name, begins) in drawn().flat_map(|name| [(name, true), (name, false)]) {
+            let change = changed(own[0].said.iter(), name, begins);
+            assert_eq!(change, CHANGE, "{name}");
+        }
         // The built-in ones are the last ones, after some that are only examples.
         let (examples, last) = own[1..].split_at(own.len() - 1 - known.len());
         assert!(examples.len() > 2);
@@ -1195,7 +1733,7 @@ mod tests {
         let settings = Settings::of("[[rule]]\nmatch.exe = ['a.exe', 'b.exe']\nradius = 1");
         let made = |exe: &str| {
             let exe = exe.into();
-            settings.made(&Facts { exe, ..facts() })
+            &settings.choice(&Facts { exe, ..facts() }).look
         };
         assert!(std::ptr::eq(made("a.exe"), made("b.exe")));
         assert!(std::ptr::eq(made("c.exe"), made("d.exe")));
@@ -1436,6 +1974,86 @@ mod tests {
             (
                 "[look]\nopen = { time = 1, curve = { stiffness = 9 } }",
                 "2: open.time has to be left out, for a spring takes the time that it needs",
+            ),
+            (
+                "[look]\ntransition = 'zoom'",
+                "2: transition has to be \"fade\", \"none\", a file, such as \"transition.hlsl\", a number from 0 to \
+                 10, or more in {}, such as { time = 0.4 }",
+            ),
+            (
+                "[look]\ntransition = 11",
+                "2: transition has to be \"fade\", \"none\", a file, such as \"transition.hlsl\", a number from 0 to \
+                 10, or more in {}, such as { time = 0.4 }",
+            ),
+            (
+                "[look]\ntransition.style = 0.5",
+                "2: transition.style has to be \"fade\", \"none\" or a file, such as \"transition.hlsl\"",
+            ),
+            (
+                "[look]\ntransition.time = -1",
+                "2: transition.time has to be a number from 0 to 10",
+            ),
+            (
+                "[look]\ntransition.opacity = 'fade'",
+                "2: transition.opacity has to be a number from 0 to 10, \"none\", or more in {}, such as { time = 0.4 }",
+            ),
+            (
+                "[look]\ntransition.opacity.time = true",
+                "2: transition.opacity.time has to be a number from 0 to 10",
+            ),
+            (
+                "[look]\ntransition.opacity.style = 'none'",
+                "2: there is no style for transition.opacity",
+            ),
+            (
+                "[look]\ntransition.opacity.in = 1",
+                "2: there is no in for transition.opacity",
+            ),
+            (
+                "[look]\ntransition.size = 1",
+                "2: there is no size for transition",
+            ),
+            (
+                "[look]\ntransition.plain = 1",
+                "2: there is no plain for transition",
+            ),
+            (
+                "[look]\ntransition.in.out = 1",
+                "2: there is no out for transition.in",
+            ),
+            (
+                "[look]\ntransition.out = false",
+                "2: transition.out has to be \"fade\", \"none\", a file, such as \"transition.hlsl\", a number from 0 \
+                 to 10, or more in {}, such as { time = 0.4 }",
+            ),
+            (
+                "[look]\ntransition.in.blur = [1]",
+                "2: transition.in.blur has to be a number from 0 to 10, \"none\", or more in {}, such as { time = 0.4 }",
+            ),
+            (
+                "[look]\ntransition.blur = { time = 1, curve = { stiffness = 9 } }",
+                "2: transition.blur.time has to be left out, for a spring takes the time that it needs",
+            ),
+            // The first of all, wherever each is read.
+            (
+                "[look]\ntransition.time = 11\nradius = -1",
+                "2: transition.time has to be a number from 0 to 10",
+            ),
+            (
+                "[look]\nradius = -1\ntransition.time = 11",
+                "2: radius has to be a number from 0 to 100, or four of these",
+            ),
+            (
+                "[look]\n[look.transition]\nin.time = -1\ntime = -1",
+                "3: transition.in.time has to be a number from 0 to 10",
+            ),
+            (
+                "[look]\nanimation = -1",
+                "2: animation has to be a number from 0 to 10",
+            ),
+            (
+                "[[rule]]\nmatch = 'dark'\ntransition.times = 1",
+                "3: there is no times for transition",
             ),
             // The first one, even if another one is read before it.
             (

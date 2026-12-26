@@ -189,7 +189,6 @@ impl Condition {
     }
 
     /// Whether it can begin or cease to hold for a window that is there.
-    #[allow(dead_code)] // The next step goes by it.
     pub fn can_change(&self) -> bool {
         self.1.iter().any(|name| NAMES[*name].1)
     }

@@ -294,7 +294,6 @@ macro_rules! setting {
 }
 
 /// Everything that can be on its way from one look to another. How each kind of value goes is in `Between`.
-#[allow(dead_code)] // Nothing is drawn with it yet.
 pub const SETTINGS: &[Setting] = &[
     setting!(radius, IN_STEPS),
     setting!(corner, IN_STEPS),
@@ -401,7 +400,8 @@ fn mixed(lines: impl Iterator<Item = (Line, f32)>) -> Corner {
 /// Red, green, blue and opacity.
 pub type Color = [u8; 4];
 
-const CHANGE: Change = Change {
+/// As long as nobody says otherwise.
+pub const CHANGE: Change = Change {
     style: Style::BuiltIn,
     time: 0.25,
     curve: Curve::bezier([0.17, 0.0, 0.11, 1.0]),
