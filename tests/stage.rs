@@ -248,16 +248,21 @@ fn ignores_windows_that_nobody_sees() {
 fn a_file_that_is_missing_costs_nothing() {
     let _alone = alone();
     let window = bare_window(RED, (300, 200, 700, 500), FRAMED, NO_STYLE);
-    for key in ["shader", "transition", "open", "close", "move", "resize"] {
-        let config = Config::new(&format!("[look]\n{key} = 'missing.hlsl'"));
+    // Windows go slowly from one look to another, which takes some updates in any case.
+    let mut usual = None;
+    let keys = ["shader", "transition", "open", "close", "move", "resize"];
+    let missing = keys.map(|key| format!("{key} = 'missing.hlsl'"));
+    for setting in [String::new()].iter().chain(&missing) {
+        let config = Config::new(&format!("[look]\n{setting}"));
         let program = Program::with_motion(&["--seconds", "3", "--config", config.path()]);
         for active in [true, false, true, false] {
             set_look(&window, true, active);
             pump(Duration::from_millis(500));
         }
         let updates = updates(program);
-        println!("{key}: {updates} updates");
-        assert!(updates < 60, "{key}: {updates} updates");
+        println!("{setting}: {updates} updates");
+        let usual = *usual.get_or_insert(updates);
+        assert!(updates < usual + 40, "{setting}: {updates} updates");
     }
 }
 
