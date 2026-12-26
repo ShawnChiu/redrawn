@@ -841,6 +841,7 @@ fn glass_is_never_behind_the_wallpaper() {
         let _window = hollow(AT);
         // The same as the wallpaper beside it: gray stays gray.
         expect_pixel(&mut camera, (400, 350), GRAY);
+        camera.look(); // Not at what came before it was painted.
         let (w, h) = screen();
         let mut shades = std::collections::BTreeSet::new();
         for step in 0..60 {
