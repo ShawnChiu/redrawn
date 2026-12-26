@@ -1539,6 +1539,36 @@ fn what_is_new_in_a_window_does_not_go_again_in_one_frame() {
     }
 }
 
+/// There is much less in it than before.
+#[test]
+fn a_window_that_was_empty_has_its_new_contents_in_time() {
+    let _alone = alone();
+    for way in ALL {
+        let program = Program::with_motion(way);
+        let mut camera = Camera::on(&program);
+        let (large, small) = ((300, 200, 1100, 600), (300, 200, 700, 600));
+        let window = settled(&mut camera, large);
+        let film = painted_late(&mut camera, &window, (large, small), || {
+            recolour(&window, BLUE);
+            let _ = unsafe { UpdateWindow(window.hwnd) };
+            for at in [100, 200] {
+                window.paint(dark(BLUE), (at, 0, 20, 600));
+                window.paint(dark(BLUE), (0, at, 700, 20));
+            }
+        });
+        // How much of the old ones is left. What is empty has as little of that colour as what is new.
+        let all = (RED.0 - BLUE.0) as f32;
+        let left = |seen: &Picture| (seen.at(650, 510).0 as f32 - BLUE.0 as f32) / all;
+        let red: Vec<_> = film.iter().map(|(_, seen)| left(seen)).collect();
+        println!("{way:?}: {red:.2?}");
+        let gone = red.iter().position(|r| *r < 0.01).expect("they stay");
+        let time = film[gone].0 - film[0].0;
+        println!("gone after {time:.3} s");
+        // Together with the animation, which takes 0.25 s, and not only after it.
+        assert!(time < 0.3);
+    }
+}
+
 /// How long all of the old contents are seen, and any of them, of a window that turns blue and gets another size every
 /// so many milliseconds.
 fn old_ones(camera: &mut Camera, window: &TestWindow, every: u128) -> (f32, f32) {

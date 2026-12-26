@@ -100,8 +100,8 @@ impl Seen {
 
     /// Has the program painted its window for this size, as far as one can tell? Until then, there is nothing in it: what lies
     /// behind shines through, or there is only a colour. Or there still are the old contents with nothing beside them, and for
-    /// one picture where they were on the screen.
-    pub fn is_painted_since(&self, before: &Seen) -> bool {
+    /// one picture where they were on the screen. If it `was_empty` in the meantime, whatever there is in it now is new.
+    pub fn is_painted_since(&self, before: &Seen, was_empty: bool) -> bool {
         let far = |r: RECT, (w, h): (i32, i32)| [r.left, r.top, w - r.right, h - r.bottom];
         let (old, new) = (far(before.solid, before.size), far(self.solid, self.size));
         // What shone through beside the solid part may have grown with the window.
@@ -109,7 +109,7 @@ impl Seen {
             .map(|(new, old)| (new as f32 / old.max(1) as f32).max(1.0));
         let is_as_far = |i: usize| new[i] as f32 <= old[i] as f32 * [w, h][i % 2] + 8.0;
         let was_solid = before.solid.left < before.solid.right;
-        let is_full = before.can_tell() && 4 * self.edges >= before.edges;
+        let is_full = 4 * self.edges >= before.edges || was_empty && self.can_tell();
         // Where it has grown: the end of the old contents, and the last edge now.
         let grown = [
             (self.size.0, before.size.0, self.last.0),
@@ -122,7 +122,7 @@ impl Seen {
             |(new, old, last): (i32, i32, i32)| last > old + BEYOND.min((new - old) / 4);
         let has_more = grown.clone().any(is_beyond) || grown.all(goes_on);
         let is_whole = !was_solid || (0..4).all(is_as_far);
-        !self.early && is_full && has_more && is_whole
+        !self.early && before.can_tell() && is_full && has_more && is_whole
     }
 }
 
@@ -496,22 +496,22 @@ mod tests {
                 false,
             ),
         ] {
-            assert_eq!(now.is_painted_since(&before), is_painted, "{now:?}");
+            assert_eq!(now.is_painted_since(&before, false), is_painted, "{now:?}");
         }
         // One that lets something through on its left, which may have grown with it.
         let before = seen(small, [150, 0, 0, 0], 100);
         for (left, is_painted) in [(150, true), (300, true), (500, false)] {
             let now = seen(large, [left, 0, 0, 0], 100);
-            assert_eq!(now.is_painted_since(&before), is_painted, "{left}");
+            assert_eq!(now.is_painted_since(&before, false), is_painted, "{left}");
         }
         // One that lets something through everywhere, and one in which there was next to nothing.
         let glass = Seen {
             solid: RECT::default(),
             ..seen(small, [0; 4], 100)
         };
-        assert!(glass.is_painted_since(&glass));
+        assert!(glass.is_painted_since(&glass, false));
         let blank = seen(small, [2; 4], 3);
-        assert!(!seen(large, [2; 4], 100).is_painted_since(&blank));
+        assert!(!seen(large, [2; 4], 100).is_painted_since(&blank, false));
         // One that grows in both directions, and one that hardly does.
         let before = seen(small, [2; 4], 100);
         for (size, last, is_painted) in [
@@ -532,7 +532,17 @@ mod tests {
                 last,
                 ..seen(size, [2; 4], 100)
             };
-            assert_eq!(now.is_painted_since(&before), is_painted, "{last:?}");
+            assert_eq!(now.is_painted_since(&before, false), is_painted, "{last:?}");
         }
+        // One that was empty in between, of which one cannot expect as much.
+        for (edges, is_painted) in [(20, true), (4, false)] {
+            let now = seen(large, [2; 4], edges);
+            assert_eq!(now.is_painted_since(&before, true), is_painted, "{edges}");
+        }
+        let cut = Seen {
+            last: (600, 380),
+            ..seen(large, [2; 4], 100)
+        };
+        assert!(!cut.is_painted_since(&before, true));
     }
 }

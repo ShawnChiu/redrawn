@@ -253,6 +253,8 @@ struct Old {
     painted: Option<f64>,
     /// The size that it has got.
     to: (i32, i32),
+    /// Has there been nothing in the window at that size?
+    emptied: bool,
     /// Was that never more than a nudge? Then it takes less time.
     nudged: bool,
     /// If not, it goes all at once after `LATE`.
@@ -1149,6 +1151,7 @@ impl Painter {
             most: 1.0,
             painted: None,
             to,
+            emptied: false,
             nudged: is_nudge(seen.size, to),
             fades: true,
             _live: None,
@@ -1173,6 +1176,7 @@ impl Painter {
             {
                 old.most = old.opacity(now, look);
                 (old.resized, old.painted, old.to) = (now, None, new);
+                old.emptied = false;
                 old.nudged &= is_nudge(old.seen.size, new);
                 if old.own.as_mut().is_some_and(|own| own.go_to(new).is_err()) {
                     old.most = 0.0; // Nothing more is seen of it.
@@ -1593,7 +1597,8 @@ impl Painter {
             let newest = drawn.capture.as_ref().and_then(Capture::newest);
             let newest = newest.filter(|p| p.size == old.to);
             let seen = newest.as_ref().map(Picture::seen);
-            let is_new = seen.is_some_and(|new| new.is_painted_since(&old.seen));
+            old.emptied |= old.seen.can_tell() && seen.is_some_and(|new| !new.can_tell());
+            let is_new = seen.is_some_and(|new| new.is_painted_since(&old.seen, old.emptied));
             old.wait(is_new, now, look);
             is_painted = now >= old.end(look);
             let new = shaded.or(newest.map(Contents::Picture));
