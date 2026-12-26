@@ -2,7 +2,9 @@
 name = "redrawn"
 version = "0.1.0"
 edition = "2024"
+description = "Draws every window of the Windows desktop again, with a look of your own"
 license = "GPL-3.0-only"
+repository = "https://github.com/ShawnChiu/redrawn"
 
 [dependencies]
 regex-lite = "0.1.9"
