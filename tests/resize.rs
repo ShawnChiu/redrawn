@@ -213,7 +213,8 @@ fn a_window_takes_its_contents_along_beyond_its_size_in_one_frame_after_the_othe
             println!("{more:?} to {}: {all:?}", to.2);
             let beyond = |w: &&i32| if to == LARGE { **w > 1120 } else { **w < 580 };
             assert!(at_60_hz(all.iter().filter(beyond).count()) >= 5.0);
-            assert!((all[all.len() - 1] - to.2).abs() <= 1);
+            // Up to its border, which is not opaque.
+            assert!((all[all.len() - 1] - to.2).abs() <= border_width());
             for (i, (_, seen)) in film.iter().enumerate() {
                 let w = width(seen);
                 let stretched = (w as f32 / LARGE.2 as f32).max(1.0);
@@ -306,7 +307,9 @@ fn old_contents_wait_for_new_ones_in_one_frame_after_the_other() {
             println!("{look} {times:?} ms: {all:.1} and {some:.1} frames more, {empty:.2} empty");
             // Nobody waits for ever.
             assert!(empty < 0.03 || times[1] == 900);
-            assert!(all < 6.5 && some < 5.0);
+            // Some of that goes by the frames, and some is the time that it takes to look at pictures.
+            let late = 4.0 + 0.04 * refresh_rate() as f32;
+            assert!(all < late && some < late - 1.5);
         }
     }
 }
