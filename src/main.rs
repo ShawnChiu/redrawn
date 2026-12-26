@@ -3,6 +3,8 @@
 mod act;
 mod args;
 mod capture;
+#[cfg(test)]
+mod condition;
 mod contents;
 mod corner;
 mod curve;
