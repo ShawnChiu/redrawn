@@ -356,21 +356,23 @@ impl Looks {
         let begins = new.is_some();
         // If that held before, it is one after it that has ended.
         let cause = new.or(from(before));
-        let all = self.rules.iter().zip(now).enumerate();
         let all =
-            all.filter(|(i, (rule, holds))| Some(*i) == cause || **holds && rule.is_general());
-        changed(all.flat_map(|(_, (rule, _))| &rule.said), setting, begins)
+            self.rules.iter().enumerate().filter(|(i, rule)| {
+                Some(*i) == cause || (before[*i] || now[*i]) && rule.is_general()
+            });
+        changed(all.flat_map(|(i, rule)| {
+            // One that holds all the time goes by the one that brings the change.
+            let begins = if before[i] == now[i] { begins } else { now[i] };
+            rule.said(setting, begins)
+        }))
     }
 }
 
-/// How a setting changes after all that is said about it, for a rule that begins or for one that ends.
-fn changed<'a>(all: impl Iterator<Item = &'a Said>, setting: &str, begins: bool) -> Change {
+/// How a setting changes after all that is said about it.
+fn changed<'a>(all: impl Iterator<Item = &'a Said>) -> Change {
     let mut change = CHANGE;
     let mut at_once = false;
-    let is_meant = |said: &&Said| {
-        said.setting.is_none_or(|s| s == setting) && said.begins.is_none_or(|b| b == begins)
-    };
-    for said in all.filter(is_meant) {
+    for said in all {
         match &said.what {
             How::Style(Style::None) => at_once = true,
             How::Style(style) => (change.style, at_once) = (style.clone(), false),
@@ -439,6 +441,13 @@ impl Rule {
         Ok(Self {
             shader: Some(file.into()),
             ..Self::new(Some(when), table("shader", ""), Path::new(""))?
+        })
+    }
+
+    /// What it says about how a setting changes, when it begins or when it ends.
+    fn said<'a>(&'a self, setting: &'a str, begins: bool) -> impl Iterator<Item = &'a Said> {
+        self.said.iter().filter(move |said| {
+            said.setting.is_none_or(|s| s == setting) && said.begins.is_none_or(|b| b == begins)
         })
     }
 
@@ -1587,15 +1596,29 @@ mod tests {
                 assert_eq!(times(&text, &facts, all), wanted, "{text}");
             }
         }
-        // One with nothing but that counts as long as it holds: when the window has lost the focus, not when it gets
-        // it. How it opens is no change either.
+        // One with nothing but that counts from when it begins until it ends. How it opens is no change either.
         for more in ["", "open = 'fade'\n"] {
             let text = format!("{rule}[[rule]]\nmatch.focused = false\n{more}transition = 2");
             let of = |facts: [bool; 2]| {
                 let facts = facts.map(|focused| of("", focused));
                 times(&text, &facts, ["opacity", "border_color"])
             };
-            assert_eq!((of(loses), of(gets)), ([2.0; 2], [0.25; 2]));
+            assert_eq!((of(loses), of(gets)), ([2.0; 2], [2.0; 2]));
+        }
+        // Its `in` and `out` are when it does so itself, although the change comes from another one that does the opposite.
+        // If it does neither, they go by that.
+        for (match_, wanted) in [
+            ("match.focused = true", [[4.0; 2], [3.0; 2]]),
+            ("match.focused = false", [[3.0; 2], [4.0; 2]]),
+            ("match = {}", [[3.0; 2], [4.0; 2]]),
+            ("match = 'hour == 12'", [[3.0; 2], [4.0; 2]]),
+        ] {
+            let text = format!("{rule}[[rule]]\n{match_}\ntransition = {{ in = 3, out = 4 }}");
+            let found = [loses, gets].map(|facts| {
+                let facts = facts.map(|focused| of("", focused));
+                times(&text, &facts, ["opacity", "border_color"])
+            });
+            assert_eq!(found, wanted, "{match_}");
         }
         // With any other it is only for what it brings.
         let text = format!("{rule}[[rule]]\nmatch.focused = false\nblur = 1\ntransition = 2");
@@ -1709,8 +1732,7 @@ mod tests {
         assert!(own[0].when.is_none() && all_windows == LOOK);
         assert!(!own[0].said.is_empty());
         for (name, begins) in drawn().flat_map(|name| [(name, true), (name, false)]) {
-            let change = changed(own[0].said.iter(), name, begins);
-            assert_eq!(change, CHANGE, "{name}");
+            assert_eq!(changed(own[0].said(name, begins)), CHANGE, "{name}");
         }
         // The built-in ones are the last ones, after some that are only examples.
         let (examples, last) = own[1..].split_at(own.len() - 1 - known.len());

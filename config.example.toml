@@ -149,8 +149,9 @@ plain = false                       # true for windows as Windows draws them, wi
 #   match = 'title.matches(r"^\(\d+\) ")'    # with an r before it, a \ in text is nothing special
 
 # A rule that only asks for the program, or for nothing at all, holds as long as a window is there. Its transition is
-# for all that changes in its windows, whichever rule brings that. It wins over all rules before it, so if this is the last
-# one, nothing is slow in the windows of this program:
+# for all that changes in its windows, whichever rule brings that, and so is that of a rule that has nothing else, from
+# when it begins until it ends. It wins over all rules before it, so if this is the last one, nothing is slow in the
+# windows of this program:
 
 # [[rule]]
 # match = { exe = "zen.exe" }
