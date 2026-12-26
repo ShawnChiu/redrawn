@@ -149,9 +149,22 @@ impl TestWindow {
         Self::of_class(w!("DesktopStageTest"), color, at, style, ex)
     }
 
+    pub fn of_class(
+        class: PCWSTR,
+        color: Rgb,
+        at: Place,
+        style: WINDOW_STYLE,
+        ex: WINDOW_EX_STYLE,
+    ) -> Self {
+        let window = Self::not_shown_yet(class, color, at, style, ex);
+        window.show(SW_SHOWNOACTIVATE);
+        let _ = unsafe { UpdateWindow(window.hwnd) };
+        window
+    }
+
     /// Cloaked for all its life. Never uncloak one, not even the hidden owner of one: that
     /// uncloaks the owned window too.
-    pub fn of_class(
+    fn not_shown_yet(
         class: PCWSTR,
         color: Rgb,
         at: Place,
@@ -169,8 +182,6 @@ impl TestWindow {
             DwmSetWindowAttribute(hwnd, DWMWA_CLOAK, &raw const on as _, 4).unwrap();
             let packed = u32::from_le_bytes([color.0, color.1, color.2, 0]);
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, packed as isize);
-            let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
-            let _ = UpdateWindow(hwnd);
             Self { hwnd, color }
         }
     }
@@ -266,7 +277,8 @@ unsafe extern "system" fn bare(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -
 /// shows of it is the window. DWM then gives it a shadow only when it asks for corners, and its
 /// public picture keeps the whole of that shadow.
 pub fn bare_window(color: Rgb, at: Place, style: WINDOW_STYLE, ex: WINDOW_EX_STYLE) -> TestWindow {
-    let window = TestWindow::with(color, at, style, ex);
+    // With the usual frame less would show of it, so it takes the frame before anybody sees it.
+    let window = TestWindow::not_shown_yet(w!("DesktopStageTest"), color, at, style, ex);
     let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED;
     unsafe {
         let before = GetWindowLongPtrW(window.hwnd, GWLP_WNDPROC);
@@ -274,6 +286,8 @@ pub fn bare_window(color: Rgb, at: Place, style: WINDOW_STYLE, ex: WINDOW_EX_STY
         SetWindowLongPtrW(window.hwnd, GWLP_WNDPROC, bare as *const () as isize);
         SetWindowPos(window.hwnd, None, 0, 0, 0, 0, flags).unwrap();
     }
+    window.show(SW_SHOWNOACTIVATE);
+    let _ = unsafe { UpdateWindow(window.hwnd) };
     assert_eq!(place_of(window.hwnd), at);
     window
 }
