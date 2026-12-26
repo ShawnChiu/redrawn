@@ -8,7 +8,7 @@ use crate::dress::{Dress, Dresser, shade};
 use crate::events::CHANGED;
 use crate::fade::Fade;
 use crate::files::{Files, Sheet, Tools, larger};
-use crate::glass::{Glass, Pane};
+use crate::glass::{Front, Glass, Pane};
 use crate::look::{Act, Look, Style};
 use crate::overlay::size;
 use crate::resize::{self, Resizing};
@@ -22,7 +22,7 @@ use std::ffi::c_void;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use windows::System::DispatcherQueueController;
-use windows::UI::Composition::Compositor;
+use windows::UI::Composition::{Compositor, Visual};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Direct2D::Common::*;
 use windows::Win32::Graphics::Direct2D::*;
@@ -99,8 +99,10 @@ pub struct Painter {
     /// Without the InteropCompositor, windows that have no look stay as DWM pictures them.
     interop: bool,
     pub dresser: Dresser,
-    /// None when windows are to be opaque. Takes the InteropCompositor.
-    glass: Option<Glass>,
+    /// None without the InteropCompositor, or when windows are to have no look.
+    pub glass: Option<Glass>,
+    /// Whether nothing is to be seen through windows, whatever they look like.
+    opaque: bool,
     /// Whether any window lets something through. If not, there need be no wallpaper on the stage.
     see_through: bool,
     /// Whether windows are seen closing, for which a picture of each has to be at hand.
@@ -138,6 +140,8 @@ pub struct Drawn {
     output: Option<Through>,
     /// The look of a program window. Holds the picture then.
     pub dress: Option<Dress>,
+    /// Shows what is in that.
+    front: Option<Front>,
     pane: Option<Pane>,
     shadow: Option<WindowShadow>,
     edges: Vec<IDCompositionVisual2>,
@@ -579,7 +583,7 @@ impl Painter {
             // Only the InteropCompositor's device is a `Compositor` as well.
             let compositor = dcomp.cast::<Compositor>().ok();
             let interop = compositor.is_some();
-            let glass = compositor.filter(|_| !args.plain && !args.no_glass);
+            let glass = compositor.filter(|_| !args.plain);
             let glass = glass.map(|c| Glass::new(c, device.clone()));
             let shadows = Shadows::new(dcomp.clone(), interop);
             let dresser = Dresser::new(dcomp.clone(), d2d);
@@ -600,7 +604,8 @@ impl Painter {
                 refused: None,
                 mark,
                 glass,
-                see_through: settings.see_through(),
+                opaque: args.no_glass,
+                see_through: settings.see_through() && !args.no_glass,
                 closing: !args.no_motion,
                 shaders: Shaders::new(settings.shaders(), settings.has_files()),
                 wallpaper: None,
@@ -625,7 +630,7 @@ impl Painter {
 
     /// For settings that have changed. What is on the stage stays until the next `draw`.
     pub fn renew_looks(&mut self, settings: &Settings) {
-        self.see_through = settings.see_through();
+        self.see_through = settings.see_through() && !self.opaque;
         self.shaders.load(settings.shaders(), settings.has_files());
         self.resizers.load(settings.resizers());
         self.actors.load(settings.actors());
@@ -1335,8 +1340,8 @@ impl Painter {
         part: D2D_RECT_F,
         window: &Window,
     ) -> Result<()> {
-        let (look, through) = (window.look, self.shines_through(window));
-        let Some(state) = look.filter(|s| !self.dresser.takes_path(s.look, through)) else {
+        let look = window.look;
+        let Some(state) = look.filter(|_| !self.interop) else {
             return unsafe { visual.SetClip2(&part) };
         };
         // The corners are cut from each of the two. Their edges would be drawn twice if these were not a little further in.
@@ -1525,29 +1530,31 @@ impl Painter {
                 visual.AddVisual(&around, true, None)?;
                 (content, live) = (Some(around), Some(holds));
             }
+            let outer = self.tree.outer(&around)?;
             let mut edges = vec![];
-            let mut top = content.clone();
             if let Some(mark) = &self.mark {
+                let marks = self.dcomp.CreateVisual()?.cast()?;
+                outer.lay_on_top(&marks)?;
                 for _ in 0..4 {
                     let edge = self.dcomp.CreateVisual()?;
                     edge.SetContent(mark)?;
                     edge.SetBitmapInterpolationMode(
                         DCOMPOSITION_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR,
                     )?;
-                    visual.AddVisual(&edge, true, top.as_ref())?;
-                    top = Some(edge.cast()?);
+                    marks.AddVisual(&edge, false, None)?;
                     edges.push(edge);
                 }
             }
             let mut drawn = Drawn {
                 window: *window,
                 picture,
-                outer: self.tree.outer(&around)?,
+                outer,
                 around,
                 visual,
                 content,
                 live,
                 dress: None,
+                front: None,
                 pane: None,
                 shadow: None,
                 edges,
@@ -1942,15 +1949,8 @@ impl Painter {
         }
     }
 
-    /// Is there something to be seen through this window? Then DWM needs a surface of its own for it as soon as there are two
-    /// pictures in it, and a path adds nothing to that.
-    fn shines_through(&self, window: &Window) -> bool {
-        self.wallpaper.is_some() && window.look.is_some_and(|s| s.look.opacity < 1.0)
-    }
-
     /// Gives a program window its look, or takes it away again.
     fn dress(&mut self, drawn: &mut Drawn) -> Result<()> {
-        let through = self.shines_through(&drawn.window);
         let (dresser, Some(content)) = (&mut self.dresser, &drawn.content) else {
             return Ok(());
         };
@@ -1970,11 +1970,21 @@ impl Painter {
             }
         };
         let keeps = drawn.window.has_file(Act::Focus);
-        // What lies below DWM's picture ends where the window will.
-        let layered = drawn.old.is_some()
-            || size(&drawn.window.frame) != drawn.window.size
-            || through && drawn.capture.is_some();
-        dresser.fit(dress, inside(&drawn.window), state, keeps, layered)
+        let frame = inside(&drawn.window);
+        dresser.fit(dress, frame, state, keeps)?;
+        let Some(glass) = &mut self.glass else {
+            return Ok(());
+        };
+        let front = match &mut drawn.front {
+            Some(front) => front,
+            none => {
+                let below = drawn.around.cast::<Visual>()?;
+                let new = glass.front(&drawn.outer, &below, dress.picture.outer())?;
+                new.show(drawn.acting.is_none())?;
+                none.insert(new)
+            }
+        };
+        glass.fit_front(front, dresser, frame, state)
     }
 
     /// Lets what lies behind a program window through, blurred.
@@ -2008,8 +2018,8 @@ impl Painter {
         {
             unglaze(drawn)?; // For one with the new wallpaper, or of the other sort.
         }
-        let (Some(glass), dresser, Some(dress)) =
-            (&mut self.glass, &mut self.dresser, &drawn.dress)
+        let (Some(glass), dresser, Some(front)) =
+            (&mut self.glass, &mut self.dresser, &drawn.front)
         else {
             return Ok(()); // There is no wallpaper without them.
         };
@@ -2030,7 +2040,7 @@ impl Painter {
         glass.fit(pane, dresser, inside(&drawn.window), seen, state)?;
         let (x, y) = (rect.left - monitor.left, rect.top - monitor.top);
         pane.seen_from(x, y)?;
-        dress.picture.set_opacity(state.look.opacity)
+        front.set_opacity(state.look.opacity)
     }
 
     /// Puts our shadow under a window that is to have one and cuts its picture to the frame, or
@@ -2224,6 +2234,9 @@ fn show(drawn: &mut Drawn, acting: Acting) -> Result<()> {
         drawn.around.AddVisual(&acting.visual, false, None)?;
         drawn.visual.SetOpacity2(0.0)?;
     }
+    if let Some(front) = &drawn.front {
+        front.show(false)?;
+    }
     if let Some(capture) = &drawn.capture {
         capture.set_every(EVERY_FRAME);
     }
@@ -2244,7 +2257,11 @@ fn unact(drawn: &mut Drawn) -> Result<()> {
     }
     unsafe {
         drawn.around.RemoveVisual(&acting.visual)?;
-        drawn.visual.SetOpacity2(1.0)
+        drawn.visual.SetOpacity2(1.0)?;
+    }
+    match &drawn.front {
+        Some(front) => front.show(true),
+        None => Ok(()),
     }
 }
 
@@ -2252,8 +2269,8 @@ fn unact(drawn: &mut Drawn) -> Result<()> {
 fn unglaze(drawn: &mut Drawn) -> Result<()> {
     if let Some(pane) = drawn.pane.take() {
         pane.remove(&drawn.outer)?;
-        if let Some(dress) = &drawn.dress {
-            dress.picture.set_opacity(1.0)?;
+        if let Some(front) = &drawn.front {
+            front.set_opacity(1.0)?;
         }
     }
     Ok(())
@@ -2261,6 +2278,9 @@ fn unglaze(drawn: &mut Drawn) -> Result<()> {
 
 /// Puts DWM's picture back in the place of the look.
 fn undress(drawn: &mut Drawn) -> Result<()> {
+    if let Some(front) = drawn.front.take() {
+        front.remove(&drawn.outer)?;
+    }
     if let (Some(dress), Some(content)) = (drawn.dress.take(), &drawn.content) {
         let outer = &dress.all;
         unsafe {

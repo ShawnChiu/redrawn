@@ -645,14 +645,13 @@ fn a_window_is_drawn_without_a_look_that_fails() {
     let _alone = alone();
     let window = framed();
     let mut app = app_with(&window);
-    let paths = &mut app.painter.as_mut().unwrap().dresser.paths;
     // Nothing of one compositor can be used in the tree of another.
-    paths.as_mut().unwrap().0 = windows::UI::Composition::Compositor::new().unwrap();
+    let other = windows::UI::Composition::Compositor::new().unwrap();
+    app.painter.as_mut().unwrap().glass = Some(glass::Glass::new(other, device()));
     let before = FAILURES.load(Relaxed);
-    // DWM's own corners need nothing of it.
     for (text, fails) in [
-        ("[look]\nopacity = 1", false),
-        ("[look]\nopacity = 1\ncorner = 'bevel'", true),
+        ("[look]\nborder_color = '#ff0000'", false),
+        ("[look]\ncorner = 'bevel'", true),
     ] {
         app.settings = Settings::of(text);
         assert!(is_shown(&mut app));

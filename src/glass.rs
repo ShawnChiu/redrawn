@@ -1,7 +1,8 @@
 //! What a program window lets through: all that lies below it on the stage, or only the wallpaper,
-//! blurred and with its colours made stronger. The wallpaper is blurred once for all windows.
+//! blurred and with its colours made stronger. The wallpaper is blurred once for all windows. And
+//! what is in the window itself, for both are seen through the same mask.
 use crate::draw::Behind;
-use crate::dress::Dresser;
+use crate::dress::{Dresser, Mask};
 use crate::files::Sheet;
 use crate::look::{Form, State};
 use crate::overlay::size;
@@ -16,6 +17,7 @@ use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Direct2D::Common::D2D1_BORDER_MODE_HARD;
 use windows::Win32::Graphics::Direct2D::*;
 use windows::Win32::Graphics::Direct3D11::ID3D11Device;
+use windows::Win32::Graphics::DirectComposition::IDCompositionVisual;
 use windows::Win32::System::WinRT::Composition::ICompositorInterop;
 use windows::Win32::System::WinRT::Graphics::Direct2D::*;
 use windows::core::*;
@@ -24,6 +26,10 @@ use windows_numerics::{Vector2, Vector3};
 /// The names under which the effect knows its input, and what says where that is seen.
 const BEHIND: &str = "behind";
 const MASK: &str = "mask";
+/// So many masks are kept.
+const MOST: usize = 64;
+/// The surface of a window grows by so many pixels at a time.
+const ROOM: u32 = 128;
 
 pub struct Glass {
     compositor: Compositor,
@@ -31,8 +37,9 @@ pub struct Glass {
     effects: Vec<(Kind, CompositionEffectFactory)>,
     /// What masks are drawn with.
     drawing: Option<CompositionGraphicsDevice>,
-    /// By the form of a window: opaque where its contents are, whatever its size is, and how large its corners are.
-    corners: HashMap<Form, (CompositionNineGridBrush, i32)>,
+    /// Opaque where the contents of a window are, by its form and by those of its sides that have no room for whole corners.
+    /// And how wide the mask is.
+    corners: HashMap<(Form, [i32; 2]), (CompositionBrush, i32)>,
     shared: Vec<Weak<Shared>>,
 }
 
@@ -50,15 +57,6 @@ pub struct Shared {
     surface: CompositionVisualSurface,
 }
 
-/// Where a pane is seen.
-#[derive(Clone, Copy)]
-enum Mask<'a> {
-    /// Where a window has its contents that looks like that.
-    Corners(&'a Form),
-    /// Where a file has drawn them, on something as large as the screen.
-    Drawn(&'a CompositionDrawingSurface),
-}
-
 /// The glass of one window.
 pub struct Pane {
     /// Its brush sees what was drawn before it: neither the window itself nor its shadow, as long as it is the lowest in its
@@ -68,10 +66,23 @@ pub struct Pane {
     wallpaper: Option<(Rc<Shared>, CompositionSurfaceBrush)>,
     /// Where it is in the box.
     at: (i32, i32),
-    /// Those of its effect, and the corners that it is seen in.
-    kind: Option<(Kind, Option<Form>)>,
+    /// Those of its effect, and where it is seen.
+    kind: Option<(Kind, Option<CompositionBrush>)>,
+    /// As a file has drawn that.
+    drawn: Option<CompositionBrush>,
     /// The frame, the part of it on the screen, and the state that it was made for.
     fitted: Option<(RECT, RECT, State)>,
+}
+
+/// What is in one window. DWM draws that only when something in it changes, and then shows it as one picture: all else that
+/// cuts a window out or lets something shine through it costs a surface of its size in every frame.
+pub struct Front {
+    /// Above the border and the shadow, which are made to lie below the picture.
+    visual: SpriteVisual,
+    holds: ContainerVisual,
+    surface: CompositionVisualSurface,
+    brush: CompositionMaskBrush,
+    fitted: Option<(RECT, Form)>,
 }
 
 impl Glass {
@@ -165,8 +176,70 @@ impl Glass {
             wallpaper,
             at: (0, 0),
             kind: None,
+            drawn: None,
             fitted: None,
         })
+    }
+
+    /// Takes `contents` out of the tree. They are seen above `below`, which is in `outer`.
+    pub fn front(
+        &self,
+        outer: &Outer,
+        below: &Visual,
+        contents: &IDCompositionVisual,
+    ) -> Result<Front> {
+        let Outer::Box(outer) = outer else {
+            return Err(E_NOTIMPL.into());
+        };
+        let holds = self.compositor.CreateContainerVisual()?;
+        holds.Children()?.InsertAtTop(&contents.cast::<Visual>()?)?;
+        let surface = self.compositor.CreateVisualSurface()?;
+        surface.SetSourceVisual(&holds)?;
+        // Always read evenly, for so is the mask then.
+        let picture = self.compositor.CreateSurfaceBrushWithSurface(&surface)?;
+        picture.SetStretch(CompositionStretch::None)?;
+        picture.SetHorizontalAlignmentRatio(0.0)?;
+        picture.SetVerticalAlignmentRatio(0.0)?;
+        let brush = self.compositor.CreateMaskBrush()?;
+        brush.SetSource(&picture)?;
+        let visual = self.compositor.CreateSpriteVisual()?;
+        visual.SetBrush(&brush)?;
+        outer.Children()?.InsertAbove(&visual, below)?;
+        Ok(Front {
+            visual,
+            holds,
+            surface,
+            brush,
+            fitted: None,
+        })
+    }
+
+    /// `frame` is as in `fit`, and where the contents have their origin.
+    pub fn fit_front(
+        &mut self,
+        front: &mut Front,
+        dresser: &mut Dresser,
+        frame: RECT,
+        state: State,
+    ) -> Result<()> {
+        let wanted = Some((frame, state.form()));
+        if front.fitted == wanted {
+            return Ok(());
+        }
+        let (w, h) = size(&frame);
+        front
+            .brush
+            .SetMask(&self.corners(dresser, state, (w, h))?)?;
+        // With a new surface for each size, DWM leaves out frames when many windows change theirs.
+        let [room_w, room_h] =
+            [w, h].map(|side| (side.max(0) as u32).next_multiple_of(ROOM) as f32);
+        front.surface.SetSourceSize(Vector2::new(room_w, room_h))?;
+        let all = Vector2::new(w.max(0) as f32, h.max(0) as f32);
+        front.visual.SetSize(all)?;
+        let offset = Vector3::new(frame.left as f32, frame.top as f32, 0.0);
+        front.visual.SetOffset(offset)?;
+        front.fitted = wanted;
+        Ok(())
     }
 
     /// `frame` is where the window's frame is and `seen` the part of it on the screen, both in the
@@ -198,9 +271,9 @@ impl Glass {
         pane.visual.SetSize(seen_size)?;
         pane.at = (seen.left, seen.top);
         // Only below the picture: the border lies on what is really behind the window.
-        let (corners, reach) = self.corners(dresser, state)?;
-        if seen == frame && w.min(h) >= 2 * reach {
-            self.paint(pane, state, Some(Mask::Corners(&corners)))?;
+        if seen == frame {
+            let corners = self.corners(dresser, state, (w, h))?;
+            self.paint(pane, state, Some(corners))?;
             pane.visual.SetClip(None)?;
         } else {
             // This costs DWM much more: another picture as large as the window.
@@ -218,31 +291,53 @@ impl Glass {
         Ok(())
     }
 
-    /// Has a mask for a window of such a look ready. Returns under what it is kept, and how large the corners are.
-    fn corners(&mut self, dresser: &mut Dresser, state: State) -> Result<(Form, i32)> {
-        let form = state.form();
-        if let Some((_, reach)) = self.corners.get(&form) {
-            return Ok((form, *reach));
-        }
+    /// The mask for a window of such a look and size.
+    fn corners(
+        &mut self,
+        dresser: &mut Dresser,
+        state: State,
+        (w, h): (i32, i32),
+    ) -> Result<CompositionBrush> {
         const LARGE: i32 = 10_000;
-        let (pixels, reach) = dresser.corners(state, (LARGE, LARGE));
-        let pixels = pixels.as_chunks::<4>().0.iter();
-        let contents: Vec<u8> = pixels
-            .flat_map(|&[_, _, contents, _]| [contents; 4])
-            .collect();
-        let size = (2 * reach, 2 * reach);
+        let form = state.form();
+        let (any, from) = self.mask_of(dresser, state, (form, [LARGE; 2]))?;
+        let sides = [w, h].map(|side| if side < from { side } else { LARGE });
+        if sides == [LARGE; 2] {
+            return Ok(any);
+        }
+        Ok(self.mask_of(dresser, state, (form, sides))?.0)
+    }
+
+    fn mask_of(
+        &mut self,
+        dresser: &mut Dresser,
+        state: State,
+        key: (Form, [i32; 2]),
+    ) -> Result<(CompositionBrush, i32)> {
+        if let Some(known) = self.corners.get(&key) {
+            return Ok(known.clone());
+        }
+        let Mask {
+            size,
+            insets: [x, y],
+            pixels,
+        } = dresser.mask(state, key.1);
         let surface = self.surface(size)?;
-        let sheet = Sheet::of(&self.device, size, &contents)?;
+        let sheet = Sheet::of(&self.device, size, &pixels)?;
         let context = unsafe { self.device.GetImmediateContext()? };
         sheet.show_in_brush(&context, &surface)?;
         let whole = self.compositor.CreateSurfaceBrushWithSurface(&surface)?;
         whole.SetStretch(CompositionStretch::Fill)?;
         let corners = self.compositor.CreateNineGridBrush()?;
         corners.SetSource(&whole)?;
-        // One pixel less, for what is between two of them has to be there to be stretched.
-        corners.SetInsets((reach - 1).max(0) as f32)?;
-        self.corners.insert(form, (corners, reach));
-        Ok((form, reach))
+        let [x, y] = [x, y].map(|inset| inset as f32);
+        corners.SetInsetsWithValues(x, y, x, y)?;
+        if self.corners.len() >= MOST {
+            self.corners.clear(); // Those that are on the stage stay there.
+        }
+        let new: (CompositionBrush, _) = (corners.cast()?, size.0);
+        self.corners.insert(key, new.clone());
+        Ok(new)
     }
 
     /// Something of this size to draw a mask on.
@@ -269,7 +364,15 @@ impl Glass {
         (at, (w, h)): ((i32, i32), (i32, i32)),
         state: State,
     ) -> Result<()> {
-        self.paint(pane, state, Some(Mask::Drawn(mask)))?;
+        let drawn = match &pane.drawn {
+            Some(drawn) => drawn.clone(),
+            None => {
+                let new = self.compositor.CreateSurfaceBrushWithSurface(mask)?;
+                new.SetStretch(CompositionStretch::None)?;
+                pane.drawn.insert(new.cast()?).clone()
+            }
+        };
+        self.paint(pane, state, Some(drawn))?;
         let offset = Vector3::new(at.0 as f32, at.1 as f32, 0.0);
         pane.visual.SetOffset(offset)?;
         pane.visual.SetSize(Vector2::new(w as f32, h as f32))?;
@@ -279,39 +382,29 @@ impl Glass {
         pane.seen_from(-at.0, -at.1)
     }
 
-    /// `Corners` have to be ready.
-    fn paint(&mut self, pane: &mut Pane, state: State, mask: Option<Mask>) -> Result<()> {
-        let (blur, _) = kind(state);
-        let corners = match mask {
-            Some(Mask::Corners(of)) => Some(*of),
-            _ => None,
-        };
-        let kind = ((blur, mask.is_some()), corners);
-        if pane.kind == Some(kind) {
+    fn paint(
+        &mut self,
+        pane: &mut Pane,
+        state: State,
+        mask: Option<CompositionBrush>,
+    ) -> Result<()> {
+        let kind = ((kind(state).0, mask.is_some()), mask);
+        if pane.kind.as_ref() == Some(&kind) {
             return Ok(());
         }
-        let mask: Option<CompositionBrush> = match mask {
-            Some(Mask::Corners(of)) => Some(self.corners[of].0.cast()?),
-            Some(Mask::Drawn(surface)) => {
-                let mask = self.compositor.CreateSurfaceBrushWithSurface(surface)?;
-                mask.SetStretch(CompositionStretch::None)?;
-                Some(mask.cast()?)
-            }
-            None => None,
-        };
-        let brush: CompositionBrush = match (&pane.wallpaper, mask) {
+        let brush: CompositionBrush = match (&pane.wallpaper, &kind.1) {
             (Some((_, wallpaper)), None) => wallpaper.cast()?,
             (Some((_, wallpaper)), Some(mask)) => {
                 let brush = self.compositor.CreateMaskBrush()?;
                 brush.SetSource(wallpaper)?;
-                brush.SetMask(&mask)?;
+                brush.SetMask(mask)?;
                 brush.cast()?
             }
             (None, mask) => {
                 let brush = self.brush(kind.0)?;
                 let behind = self.compositor.CreateBackdropBrush()?;
                 brush.SetSourceParameter(&BEHIND.into(), &behind)?;
-                if let Some(mask) = &mask {
+                if let Some(mask) = mask {
                     brush.SetSourceParameter(&MASK.into(), mask)?;
                 }
                 brush.cast()?
@@ -362,12 +455,31 @@ impl Pane {
 
     /// If a file has said where it is seen, that no longer counts, and it is to be fitted again.
     pub fn unmask(&mut self) {
-        if let Some(((_, true), None)) = self.kind {
+        if self.drawn.take().is_some() {
             (self.kind, self.fitted) = (None, None);
         }
     }
 
     pub fn remove(self, outer: &Outer) -> Result<()> {
+        match outer {
+            Outer::Box(outer) => outer.Children()?.Remove(&self.visual),
+            Outer::Plain(_) => Ok(()),
+        }
+    }
+}
+
+impl Front {
+    pub fn set_opacity(&self, opacity: f32) -> Result<()> {
+        self.visual.SetOpacity(opacity)
+    }
+
+    pub fn show(&self, is_seen: bool) -> Result<()> {
+        self.visual.SetIsVisible(is_seen)
+    }
+
+    pub fn remove(self, outer: &Outer) -> Result<()> {
+        // Or the contents could not be put anywhere else.
+        self.holds.Children()?.RemoveAll()?;
         match outer {
             Outer::Box(outer) => outer.Children()?.Remove(&self.visual),
             Outer::Plain(_) => Ok(()),

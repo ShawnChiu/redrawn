@@ -7,7 +7,7 @@ use crate::overlay::size;
 use crate::shadow::upload;
 use std::collections::HashMap;
 use windows::Graphics::{IGeometrySource2D, IGeometrySource2D_Impl};
-use windows::UI::Composition::{CompositionGeometricClip, CompositionPath, Compositor, Visual};
+use windows::UI::Composition::{CompositionGeometricClip, CompositionPath, Compositor};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Direct2D::Common::*;
 use windows::Win32::Graphics::Direct2D::*;
@@ -24,7 +24,7 @@ const SHADES: usize = 256;
 pub struct Dresser {
     dcomp: IDCompositionDesktopDevice,
     /// What it takes to cut along a path. None without the InteropCompositor.
-    pub paths: Option<(Compositor, ID2D1Factory1)>,
+    paths: Option<(Compositor, ID2D1Factory1)>,
     /// Of large windows, whatever their colours are.
     shapes: HashMap<Form, Shapes>,
     /// By their colours: one column from top to bottom, to be stretched.
@@ -59,10 +59,9 @@ impl Dresser {
         let picture = self.cut()?;
         unsafe {
             let all: IDCompositionVisual = self.dcomp.CreateVisual()?.cast()?;
-            all.AddVisual(picture.outer(), true, None)?;
             let border = || {
                 let border: IDCompositionVisual3 = self.dcomp.CreateVisual()?.cast()?;
-                all.AddVisual(&border, false, picture.outer())?;
+                all.AddVisual(&border, false, None)?;
                 let piece = || {
                     let piece = self.dcomp.CreateVisual()?;
                     piece.SetBitmapInterpolationMode(
@@ -80,6 +79,9 @@ impl Dresser {
                 })
             };
             let borders: [Border; 2] = [border()?, border()?];
+            if self.paths.is_none() {
+                all.AddVisual(picture.outer(), false, None)?; // Above them.
+            }
             Ok(Dress {
                 turn: Pair::new([borders[0].all.clone(), borders[1].all.clone()]),
                 borders,
@@ -92,16 +94,9 @@ impl Dresser {
     }
 
     /// `frame` is where the window's frame is, in the coordinates of the parent of `all`. If it `keeps` its colour, it does
-    /// so even if it is not active. For `layered`, see `takes_path`.
-    pub fn fit(
-        &mut self,
-        dress: &mut Dress,
-        frame: RECT,
-        state: State,
-        keeps: bool,
-        layered: bool,
-    ) -> Result<()> {
-        if dress.fitted == Some((frame, state, keeps, layered)) {
+    /// so even if it is not active.
+    pub fn fit(&mut self, dress: &mut Dress, frame: RECT, state: State, keeps: bool) -> Result<()> {
+        if dress.fitted == Some((frame, state, keeps)) {
             return Ok(());
         }
         let (w, h) = size(&frame);
@@ -110,9 +105,10 @@ impl Dresser {
         let (left, top) = (frame.left as f32, frame.top as f32);
         place(&dress.all, left, top)?;
         place(dress.picture.outer(), wide, wide)?;
-        let (inner_w, inner_h) = (w - 2.0 * wide, h - 2.0 * wide);
-        let (cut, shape) = (&dress.picture, &shapes.inner);
-        self.shape(cut, inner_w, inner_h, shape, state.look, layered)?;
+        if self.paths.is_none() {
+            let (inner_w, inner_h) = (w - 2.0 * wide, h - 2.0 * wide);
+            self.shape(&dress.picture, inner_w, inner_h, &shapes.inner, state.look)?;
+        }
         let colors = |active| state.with_focus(active).border_color;
         let [top, bottom] = colors(true).map(|color| color[3] as f32 / 255.0);
         dress.turn.turn(&self.dcomp, state, (top + bottom) / 2.0)?;
@@ -139,7 +135,7 @@ impl Dresser {
                     .SetEffect(None::<&IDCompositionEffect>)?
             };
         }
-        dress.fitted = Some((frame, state, keeps, layered));
+        dress.fitted = Some((frame, state, keeps));
         Ok(())
     }
 
@@ -256,6 +252,15 @@ impl Dresser {
         (pixels.collect(), cut)
     }
 
+    /// Where the contents of a window are that is as large as that.
+    pub fn mask(&mut self, state: State, [w, h]: [i32; 2]) -> Mask {
+        Mask::new(
+            &self.shapes(state, w as f32, h as f32),
+            state.border(),
+            [w, h],
+        )
+    }
+
     fn corner(
         &mut self,
         kind: Corners,
@@ -330,64 +335,41 @@ impl Dresser {
             visual.SetBorderMode(DCOMPOSITION_BORDER_MODE_SOFT)?;
             visual.cast::<IDCompositionVisual>()
         };
-        let nested = [visual()?, visual()?, visual()?, visual()?];
+        if self.paths.is_some() {
+            return Ok(Cut(vec![visual()?])); // `glass::Front` has a mask for all of it.
+        }
+        let nested = vec![visual()?, visual()?, visual()?, visual()?];
         for both in nested.windows(2) {
             unsafe { both[0].AddVisual(&both[1], true, None)? };
         }
         Ok(Cut(nested))
     }
 
-    /// Whether a window with this look is cut along a path, which costs DWM more than all the rest of it. Its own corners
-    /// cost next to nothing, but cut each thing in the window by itself. If the window is `layered`, several of them have
-    /// their edges in the same place, and all of these would be seen.
-    pub fn takes_path(&self, look: &Look, layered: bool) -> bool {
-        self.paths.is_some() && (layered || !look.is_elliptical())
-    }
-
-    /// What the picture of a window of this size is cut to, which takes the InteropCompositor.
+    /// What the picture of a window of this size is cut to, which takes the InteropCompositor, and costs DWM much more than
+    /// a mask.
     pub fn clip(&mut self, w: f32, h: f32, state: State) -> Result<CompositionGeometricClip> {
         let (shapes, wide) = (self.shapes(state, w, h), state.border());
-        self.path(&shapes.inner, w - 2.0 * wide, h - 2.0 * wide)
-    }
-
-    fn path(&self, shape: &Shape, w: f32, h: f32) -> Result<CompositionGeometricClip> {
         let (compositor, d2d) = self.paths.as_ref().ok_or(Error::from(E_NOTIMPL))?;
-        let outline = shape.around(w.max(0.0), h.max(0.0));
-        clip(compositor, polygon(d2d, &outline)?)
+        let (w, h) = ((w - 2.0 * wide).max(0.0), (h - 2.0 * wide).max(0.0));
+        clip(compositor, polygon(d2d, &shapes.inner.around(w, h))?)
     }
 
-    /// Cuts all that is in `cut` to a rectangle with such corners.
-    fn shape(
-        &self,
-        cut: &Cut,
-        w: f32,
-        h: f32,
-        shape: &Shape,
-        look: &Look,
-        layered: bool,
-    ) -> Result<()> {
-        let (w, h) = (w.max(0.0), h.max(0.0));
-        let (nothing, [outer, nested @ ..]) = (None::<&IDCompositionClip>, &cut.0);
-        if self.takes_path(look, layered) && shape.reach() > 0.0 {
-            for visual in nested {
-                unsafe { visual.SetClip(nothing)? };
-            }
-            return outer.cast::<Visual>()?.SetClip(&self.path(shape, w, h)?);
-        }
-        unsafe { outer.SetClip(nothing)? };
+    /// Cuts all that is in `cut` to a rectangle with such corners, for want of the InteropCompositor. DWM does so with each
+    /// thing in it by itself.
+    fn shape(&self, cut: &Cut, w: f32, h: f32, shape: &Shape, look: &Look) -> Result<()> {
         let ellipses = shape.ellipses(&look.corner);
         let all = D2D_RECT_F {
-            right: w,
-            bottom: h,
+            right: w.max(0.0),
+            bottom: h.max(0.0),
             ..Default::default()
         };
-        for (i, visual) in nested.iter().enumerate() {
+        for (i, visual) in cut.0[1..].iter().enumerate() {
             self.round(visual, all, ellipses.map(|all| all[i]))?;
         }
         Ok(())
     }
 
-    /// Cuts a visual to a rectangle with elliptical corners, which takes no InteropCompositor.
+    /// Cuts a visual to a rectangle with elliptical corners.
     pub fn round(
         &self,
         visual: &IDCompositionVisual,
@@ -428,7 +410,7 @@ pub struct Dress {
     pub picture: Cut,
     pub fade: Option<Fade>,
     /// See `Dresser::fit`.
-    fitted: Option<(RECT, State, bool, bool)>,
+    fitted: Option<(RECT, State, bool)>,
 }
 
 /// Leaves out what is below the picture: that may let something through.
@@ -469,9 +451,9 @@ struct Corners {
     shades: [[Color; 2]; 2],
 }
 
-/// Visuals one in the other that together cut what is in the innermost. Effects and paths belong to the outermost, for
-/// each visual with one of them costs a surface, and so do DWM's own corners on a visual with an effect.
-pub struct Cut([IDCompositionVisual; 4]);
+/// Visuals one in the other that together cut what is in the innermost, or a single one that cuts nothing. The outermost
+/// never does. An effect belongs there: together with DWM's own corners on one visual, it makes these much more expensive.
+pub struct Cut(Vec<IDCompositionVisual>);
 
 impl Cut {
     pub fn outer(&self) -> &IDCompositionVisual {
@@ -479,12 +461,35 @@ impl Cut {
     }
 
     pub fn inner(&self) -> &IDCompositionVisual {
-        &self.0[3]
+        &self.0[self.0.len() - 1]
     }
+}
 
-    pub fn set_opacity(&self, opacity: f32) -> Result<()> {
-        let outer: IDCompositionVisual3 = self.outer().cast()?;
-        unsafe { outer.SetOpacity2(opacity) }
+/// Opaque where the contents of a window are.
+pub struct Mask {
+    pub size: (i32, i32),
+    /// How much at each end of each direction may not be stretched. The rest is the same all along.
+    pub insets: [i32; 2],
+    /// All four colours are the same.
+    pub pixels: Vec<u8>,
+}
+
+impl Mask {
+    fn new(shapes: &Shapes, wide: f32, sides: [i32; 2]) -> Self {
+        let corner = shapes.reach().max(wide).ceil() as i32;
+        // Two pixels between the corners are enough. If there is no room for them, it is as long as the window.
+        let least = 2 * corner + 2;
+        let [w, h] = sides.map(|side| side.clamp(1, least));
+        let insets = sides.map(|side| if side < least { 0 } else { corner });
+        let inside = |side: i32| (side as f32 - 2.0 * wide).max(0.0);
+        let outline = shapes.inner.around(inside(w), inside(h));
+        let all = coverage(&outline, Vector2::new(wide, wide), [w as usize, h as usize]);
+        let pixels = all.iter().flat_map(|v| [(255.0 * v).round() as u8; 4]);
+        Self {
+            size: (w, h),
+            insets,
+            pixels: pixels.collect(),
+        }
     }
 }
 
@@ -545,5 +550,61 @@ fn polygon(d2d: &ID2D1Factory1, points: &[Vector2]) -> Result<ID2D1Geometry> {
         sink.EndFigure(D2D1_FIGURE_END_CLOSED);
         sink.Close()?;
         path.cast()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::settings::Settings;
+
+    #[test]
+    fn only_what_is_the_same_all_along_is_stretched_in_a_mask() {
+        for corner in ["2", "2.618", "'squircle'", "'bevel'", "'scoop'", "'notch'"] {
+            for (radius, border) in [(0, 0), (0, 3), (13, 1), (30, 1), (30, 4), (9, 20)] {
+                let text =
+                    format!("[look]\ncorner = {corner}\nradius = {radius}\nborder = {border}");
+                let look = Settings::of(&text).choice(&Default::default()).look.clone();
+                for (dpi, sides) in [
+                    (96, [999, 999]),
+                    (144, [999, 999]),
+                    (144, [999, 41]),
+                    (144, [33, 999]),
+                    (120, [51, 47]),
+                ] {
+                    let state = State {
+                        dpi,
+                        ..State::of(look.clone())
+                    };
+                    let [w, h] = sides.map(|side| side as f32);
+                    let shapes = Shapes::new(state, true).fitting(w, h);
+                    let wide = state.border();
+                    let mask = Mask::new(&shapes, wide, sides);
+                    let (w, h) = mask.size;
+                    let at = |x: i32, y: i32| mask.pixels[(4 * (y * w + x)) as usize];
+                    let [x, y] = mask.insets;
+                    let of = format!("{text}, {dpi} dpi, {sides:?}");
+                    assert!(x > 0 || w == sides[0], "{of}");
+                    assert!(y > 0 || h == sides[1], "{of}");
+                    let is_in = |at: i32, side: i32| at >= wide as i32 && at < side - wide as i32;
+                    for (x, down) in (x..w - x)
+                        .filter(|_| x > 0)
+                        .flat_map(|x| (0..h).map(move |y| (x, y)))
+                    {
+                        assert_eq!(at(x, down), 255 * is_in(down, h) as u8, "{of}, {x},{down}");
+                    }
+                    for (along, y) in (y..h - y)
+                        .filter(|_| y > 0)
+                        .flat_map(|y| (0..w).map(move |x| (x, y)))
+                    {
+                        assert_eq!(
+                            at(along, y),
+                            255 * is_in(along, w) as u8,
+                            "{of}, {along},{y}"
+                        );
+                    }
+                }
+            }
+        }
     }
 }

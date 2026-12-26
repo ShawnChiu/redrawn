@@ -242,7 +242,7 @@ fn expect_files(cases: &[(&str, Numbers)]) {
         for (way, soft) in WAYS {
             let mut look = look;
             if !way.is_empty() {
-                // Larger ones are cut as in the usual way.
+                // Its edges are too soft to compare any but the usual corners.
                 if look.radius > RADIUS || look.border > 1.0 {
                     continue;
                 }
@@ -258,15 +258,14 @@ fn expect_files(cases: &[(&str, Numbers)]) {
                 set_look(&window, state.0, state.1);
                 let ideal = Ideal::with(&look, RED, SIZE, state);
                 let all = look.corners.unwrap_or([(look.radius, look.corner); 4]);
-                let any = |is: fn(f32) -> bool| all.iter().any(|c| is(c.1));
-                let soft = if any(|n| n == 1.0) {
-                    (0.15, 1.8) // DWM makes an edge softer the more it slants.
-                } else if any(|n| n != 2.0 && n != CORNER && n.is_finite()) {
-                    (0.09, 1.8) // Along a path.
+                // An edge is softer the more it slants.
+                let slanting = if all.iter().any(|c| c.1 == 1.0) {
+                    0.15
                 } else {
-                    soft
+                    soft.0
                 };
-                expect_look(&mut camera, &ideal, AT, soft);
+                // Without a shadow behind them, soft corners are a little further off.
+                expect_look(&mut camera, &ideal, AT, (slanting, 1.2 * soft.1));
             }
         }
     }
@@ -680,7 +679,7 @@ fn a_saved_file_changes_windows_in_one_step() {
     assert_eq!(text.matches("line").count(), 1, "{text}");
 }
 
-/// Some of these are cut along a path and some are not, and what lies below DWM's picture goes by that, too.
+/// What lies below DWM's picture goes with it.
 #[test]
 fn a_saved_file_changes_corners_in_one_step() {
     let _alone = alone();

@@ -193,14 +193,6 @@ impl Look {
         }
     }
 
-    /// Whether DWM's own corners, which are parts of ellipses, make the same as these.
-    pub fn is_elliptical(&self) -> bool {
-        (0..4).all(|i| {
-            let is_one = matches!(self.corner[i], Corner::Power(2.0 | f32::INFINITY));
-            is_one || self.corner[i] == LOOK.corner[i] || self.radius[i] == 0.0
-        })
-    }
-
     /// All of them, for what is to be the same for each.
     pub fn changes(&mut self) -> [&mut Change; 5] {
         [

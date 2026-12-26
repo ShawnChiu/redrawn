@@ -908,6 +908,50 @@ fn xray_holds_while_a_window_opens_and_closes() {
     }
 }
 
+/// What is in a window with a look goes through a surface of its own, and is seen in the same frame as in one without.
+#[test]
+fn what_is_new_in_a_window_is_not_late() {
+    let _alone = alone();
+    for opacity in ["0.9", "1"] {
+        let config = Config::new(&format!("[look]\nopacity = {opacity}"));
+        let program = Program::with_glass(&["--config", config.path()]);
+        let mut camera = Camera::on(&program);
+        let dressed = bare_window(RED, AT, FRAMED, NO_STYLE);
+        set_look(&dressed, false, true);
+        let bare = TestWindow::new(RED, (800, 200, 400, 300));
+        expect_pixel(&mut camera, (1000, 350), RED);
+        pump(Duration::from_millis(600));
+        let all = (0, 0, 400, 300);
+        let (mut late, mut changes) = ([0, 0], 0);
+        let mut is_light = [false; 2];
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_secs(4) {
+            changes += 1;
+            let color = [(0, 0, 0), (255, 255, 255)][changes % 2];
+            let both = [&dressed, &bare];
+            for i in [changes / 2 % 2, 1 - changes / 2 % 2] {
+                paint(both[i], color, all);
+            }
+            let next = Instant::now() + Duration::from_millis(43);
+            while Instant::now() < next {
+                while let Some(seen) = camera.next() {
+                    let now = [(500, 350), (1000, 350)].map(|(x, y)| seen.at(x, y).0 > 127);
+                    for (i, late) in late.iter_mut().enumerate() {
+                        // The other one has changed, and this one has not.
+                        *late += (now[i] == is_light[i] && now[1 - i] != is_light[1 - i]) as usize;
+                    }
+                    is_light = now;
+                }
+                pump(Duration::from_millis(1));
+            }
+        }
+        println!("{late:?} of {changes} late with an opacity of {opacity}");
+        assert!(changes > 40, "changed only {changes} times");
+        // Whenever one of them is late, the other one seems to be so in the frame in which that catches up.
+        assert!(late[0] <= late[1] + changes / 20, "{late:?} of {changes}");
+    }
+}
+
 /// Glass and wallpaper change in the same frame.
 #[test]
 fn glass_is_never_behind_the_wallpaper() {
