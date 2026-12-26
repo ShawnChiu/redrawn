@@ -157,6 +157,42 @@ fn nothing_else_is_seen_between_the_contents_in_one_frame() {
     }
 }
 
+/// A border or a scroll bar that a window had at its end is not left behind in the middle of it.
+#[test]
+fn the_old_end_of_a_window_that_grows_is_not_seen_in_one_frame() {
+    let _alone = alone();
+    let (built_in, example) = ("".to_string(), example());
+    for (way, look) in [
+        (&["--no-glass"][..], &built_in),
+        (&["--no-glass", "--no-interop"], &built_in),
+        (&["--no-glass"], &example),
+    ] {
+        let config = Config::new(look);
+        let program = Program::with_motion(&[way, &["--config", config.path()]].concat());
+        let mut camera = Camera::on(&program);
+        let window = window(&mut camera, RED, SMALL);
+        draw_bars(&window, RED);
+        for _ in 0..3 {
+            pump(LOOKED_AT);
+            window.place(LARGE);
+            let film = camera.film(ON_THE_WAY);
+            // Until there are new contents, what is new of the window looks like that, too.
+            let is_dark = |seen: &Picture, (x, y): (i32, i32)| seen.at(x, y).0 < RED.0 / 2;
+            let (right, lower) = (SMALL.0 + SMALL.2, SMALL.1 + SMALL.3);
+            let left_behind = |seen: &Picture| {
+                let at = |by: i32| [(right + by, INSIDE.1), (INSIDE.0, lower + by)];
+                let mut ends = at(-BAR / 2).into_iter().zip(at(BAR));
+                ends.any(|(old, new)| is_dark(seen, old) && !is_dark(seen, new))
+            };
+            let wrong = film.iter().filter(|(_, seen)| left_behind(seen));
+            let wrong: Vec<f32> = wrong.map(|(time, _)| time - film[0].0).collect();
+            println!("{way:?} {look}: {wrong:.3?} of {} frames", film.len());
+            assert!(at_60_hz(film.len()) > 15.0 && wrong.is_empty());
+            window.place(SMALL);
+        }
+    }
+}
+
 /// It is larger for a while than it will be. There are no contents for that, so they are stretched a little.
 #[test]
 fn a_window_takes_its_contents_along_beyond_its_size_in_one_frame_after_the_other() {

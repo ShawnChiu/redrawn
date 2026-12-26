@@ -334,7 +334,16 @@ pub fn draw_lines(window: &TestWindow, color: Rgb) {
     repaint(window, color, 1);
 }
 
+/// The same with a much darker bar at its right and at its lower end, which its last pixels belong to.
+pub fn draw_bars(window: &TestWindow, color: Rgb) {
+    repaint(window, color, BARS);
+}
+
+/// How wide such a bar is.
+pub const BAR: i32 = 12;
+
 const BUSY: u8 = 2;
+const BARS: u8 = 3;
 
 fn repaint(window: &TestWindow, (r, g, b): Rgb, lines: u8) {
     unsafe {
@@ -368,7 +377,22 @@ extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -
             let _ = DeleteObject(brush.into());
             let _ = InflateRect(&mut area, -1, -1);
         }
-        if lines != 0 {
+        if lines == BARS {
+            let brush = CreateSolidBrush(COLORREF(u32::from_le_bytes([r / 4, g / 4, b / 4, 0])));
+            let _ = InflateRect(&mut area, 1, 1);
+            let right = RECT {
+                left: area.right - BAR,
+                ..area
+            };
+            let lower = RECT {
+                top: area.bottom - BAR,
+                ..area
+            };
+            for bar in [right, lower] {
+                FillRect(dc, &bar, brush);
+            }
+            let _ = DeleteObject(brush.into());
+        } else if lines != 0 {
             let [r, g, b] = [r, g, b].map(|c| c.saturating_sub(30));
             let brush = CreateSolidBrush(COLORREF(u32::from_le_bytes([r, g, b, 0])));
             for at in (LINES..area.right.max(area.bottom)).step_by(LINES as usize) {

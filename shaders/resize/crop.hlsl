@@ -25,12 +25,17 @@
 //
 // Save the file while the stage is running, and the next window that changes its size is drawn with it.
 
+// How much at the end of the old contents is not seen over the new ones when the window grows: there often is a border or a
+// scroll bar, which would be in the middle of it.
+static const float End = 20;
+
 float4 main(float4 at : SV_Position, float2 uv : TEXCOORD) : SV_Target
 {
     bool isOld = all(at.xy < OldSize);
     bool isNew = all(at.xy < NewSize);
+    bool isEnd = any(NewSize > OldSize && at.xy > OldSize - End * Scale);
     if (isOld && isNew)
-        return lerp(Old[at.xy], New[at.xy], Progress);
+        return lerp(Old[at.xy], New[at.xy], isEnd ? 1 : Progress);
     if (isOld)
         return Old[at.xy];
     if (isNew)

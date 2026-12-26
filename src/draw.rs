@@ -61,6 +61,9 @@ const PATIENCE: f64 = 0.4;
 const LONGEST: f64 = 0.5;
 /// How long a new window is held back at most until there is a picture of it for the file that draws it.
 const COMING: Duration = Duration::from_millis(500);
+/// How much of the old contents, from their right and their lower end, does not lie over the new ones of a window that
+/// grows, in DIPs. There often is a border or a scroll bar, which would be seen in the middle of it.
+const END: f32 = 20.0;
 /// How far from each corner Windows begins to cut a window round, in DIPs.
 const ROUND: f32 = 8.0;
 /// How long one of DWM's pictures lasts after it was taken off the stage. It is still seen until that is committed and
@@ -317,10 +320,10 @@ struct Span {
 }
 
 /// Lays old contents of the length `old` over new ones of the length `new`, neither of them stretched. From where the old ones
-/// end, their last pixel goes on up to `far`.
-fn spans(old: i32, new: i32, far: i32) -> Vec<Span> {
+/// end, their last pixel goes on up to `far`. `cut` is where they are cut once more.
+fn spans(old: i32, new: i32, far: i32, cut: i32) -> Vec<Span> {
     let (old, new) = (old.max(1), new.max(1));
-    let mut ends = [old, new, far];
+    let mut ends = [cut, old, new, far];
     ends.sort_unstable();
     let mut begin = 0;
     let mut all = vec![];
@@ -342,23 +345,33 @@ fn spans(old: i32, new: i32, far: i32) -> Vec<Span> {
 }
 
 /// The same in both directions. Once the new contents are painted, there are only old ones over them that belong there, and
-/// below them only what they will hide. Until then, nothing is seen of the empty window.
+/// below them only what they will hide. Until then, nothing is seen of the empty window. The last ones of the length `end`
+/// do not belong there if the window grows.
 fn cropped(
     old: (i32, i32),
     new: (i32, i32),
     far: (i32, i32),
     solid: Option<D2D_RECT_F>,
     is_painted: bool,
+    end: i32,
 ) -> Vec<Part> {
     let mut parts = vec![];
-    for y in &spans(old.1, new.1, far.1) {
-        for x in &spans(old.0, new.0, far.0) {
+    let cut = |old: i32, new: i32| {
+        if is_painted && new > old {
+            old - end
+        } else {
+            old
+        }
+    };
+    let cut = (cut(old.0, new.0), cut(old.1, new.1));
+    for y in &spans(old.1, new.1, far.1, cut.1) {
+        for x in &spans(old.0, new.0, far.0, cut.0) {
             let along = |s: &Span| {
                 let scale = (s.to.1 - s.to.0) as f32 / (s.of.1 - s.of.0) as f32;
                 (scale, s.to.0 as f32 - s.of.0 as f32 * scale)
             };
             let ((across, left), (down, top)) = (along(x), along(y));
-            let is_there = x.to == x.of && y.to == y.of;
+            let is_over = x.to.0 < cut.0 && y.to.0 < cut.1;
             let fades = x.fades && y.fades;
             let part = Part {
                 of: Some(D2D_RECT_F {
@@ -369,12 +382,12 @@ fn cropped(
                 }),
                 scale: (across, down),
                 at: (left, top),
-                below: fades && !is_there && is_painted,
+                below: fades && !is_over && is_painted,
                 fades,
                 exact: true,
             };
             parts.push(part);
-            if fades && is_there {
+            if fades && is_over {
                 parts.extend(part.solid(solid));
             }
         }
@@ -1618,10 +1631,10 @@ impl Painter {
         };
         let crops = drawn.crops();
         let is_own = drawn.old.as_ref().is_some_and(|old| old.own.is_some());
-        let radius = ROUND * drawn.window.state.map_or(1.0, |s| s.scale());
+        let scale = drawn.window.state.map_or(1.0, |s| s.scale());
         let own = match drawn.window.state {
             Some(state) if !self.interop => {
-                (state.look.radius.into_iter().fold(0.0, f32::max) * state.scale()).ceil() as i32
+                (state.look.radius.into_iter().fold(0.0, f32::max) * scale).ceil() as i32
             }
             _ => 0,
         };
@@ -1653,9 +1666,11 @@ impl Painter {
             let without = |(w, h): (i32, i32), border: f32| (w - border as i32, h - border as i32);
             let (before, now) = (without(old.seen.size, old.border), without(real, border));
             let far = larger(real, old.reach());
-            let mut parts = cropped(before, now, far, old.solid, is_painted);
+            let end = (END * scale) as i32;
+            let mut parts = cropped(before, now, far, old.solid, is_painted, end);
             let beyond = (shown.0 - real.0 - own, shown.1 - real.1 - own);
-            parts.extend(corners(old.seen.size, real, beyond, border as i32, radius));
+            let corners = corners(old.seen.size, real, beyond, border as i32, ROUND * scale);
+            parts.extend(corners);
             parts
         } else {
             let last = old.seen.size;
@@ -2408,29 +2423,31 @@ mod tests {
         };
         // Larger, smaller, and larger again before it has got there.
         assert_eq!(
-            spans(600, 1100, 1100),
+            spans(600, 1100, 1100, 600),
             [
                 span(0, 600, (0, 600), true),
                 span(600, 1100, (599, 600), true)
             ]
         );
         assert_eq!(
-            spans(1100, 600, 1100),
+            spans(1100, 600, 1100, 1100),
             [
                 span(0, 600, (0, 600), true),
                 span(600, 1100, (600, 1100), false)
             ]
         );
         assert_eq!(
-            spans(600, 800, 1000),
+            spans(600, 800, 1000, 575),
             [
-                span(0, 600, (0, 600), true),
+                span(0, 575, (0, 575), true),
+                span(575, 600, (575, 600), true),
                 span(600, 800, (599, 600), true),
                 span(800, 1000, (599, 600), false)
             ]
         );
-        // Of the same size.
-        assert_eq!(spans(600, 600, 600), [span(0, 600, (0, 600), true)]);
+        // Of the same size, and smaller than what is cut off.
+        assert_eq!(spans(600, 600, 600, 600), [span(0, 600, (0, 600), true)]);
+        assert_eq!(spans(20, 20, 20, -5), [span(0, 20, (0, 20), true)]);
     }
 
     #[test]
@@ -2491,9 +2508,12 @@ mod tests {
             ((8, 12), (16, 8)),
             ((8, 8), (8, 8)),
         ];
-        for ((old, new), is_painted) in sizes.into_iter().flat_map(|s| [(s, true), (s, false)]) {
+        for ((old, new), (is_painted, end)) in sizes
+            .into_iter()
+            .flat_map(|s| [(true, 0), (true, 3), (true, 9), (false, 3)].map(|how| (s, how)))
+        {
             let far = (old.0.max(new.0), old.1.max(new.1));
-            let parts = cropped(old, new, far, solid, is_painted);
+            let parts = cropped(old, new, far, solid, is_painted, end);
             for (x, y) in (0..far.0).flat_map(|x| (0..far.1).map(move |y| (x, y))) {
                 let point = (x as f32 + 0.5, y as f32 + 0.5);
                 let at = |part: &Part| {
@@ -2515,8 +2535,10 @@ mod tests {
                 let (over, below) = (seen(false), seen(true));
                 let was = (x.min(old.0 - 1), y.min(old.1 - 1));
                 let (is_old, is_new) = (was == (x, y), x < new.0 && y < new.1);
-                // They only fade where there are new ones, and once these are painted, only hide them where they were.
-                let is_over = is_old || !is_new || !is_painted;
+                // They only fade where there are new ones, and once these are painted, only hide them where they were, but
+                // not at their end if that is in the middle now.
+                let at_end = new.0 > old.0 && x >= old.0 - end || new.1 > old.1 && y >= old.1 - end;
+                let is_over = is_old && !at_end || !is_new || !is_painted;
                 let wanted = is_over.then_some((was, is_new));
                 assert_eq!(over, wanted, "{old:?} to {new:?}: {x},{y}");
                 let is_solid = is_old && (2..8).contains(&x) && y < 8;

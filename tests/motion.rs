@@ -1253,9 +1253,13 @@ fn old_contents_give_way_to_new_ones_in_one_frame_after_the_other() {
                     let (more, less) = if swapped { (p[0], p[2]) } else { (p[2], p[0]) };
                     less <= more.saturating_add(2)
                 };
-                // Where there were no old ones, the new ones are seen at once.
-                let (left, top, w, h) = if to == large { small } else { large };
-                let (right, bottom) = (left + w - border_width(), top + h - border_width());
+                // Where there were no old ones, the new ones are seen at once, and where the end of a window was that grows.
+                let ((left, top, w, h), end) = match to == large {
+                    true => (small, (20.0 * scale()) as i32),
+                    false => (large, 0),
+                };
+                let less = border_width() + end;
+                let (right, bottom) = (left + w - less, top + h - less);
                 let is_there = |at: usize| {
                     let (x, y) = ((at % seen.width) as i32, (at / seen.width) as i32);
                     x < right && y < bottom
