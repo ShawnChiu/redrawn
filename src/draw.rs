@@ -1335,8 +1335,8 @@ impl Painter {
         part: D2D_RECT_F,
         window: &Window,
     ) -> Result<()> {
-        let look = window.look;
-        let Some(state) = look.filter(|s| !self.dresser.takes_path(s.look, false)) else {
+        let (look, through) = (window.look, self.shines_through(window));
+        let Some(state) = look.filter(|s| !self.dresser.takes_path(s.look, through)) else {
             return unsafe { visual.SetClip2(&part) };
         };
         // The corners are cut from each of the two. Their edges would be drawn twice if these were not a little further in.
@@ -1942,8 +1942,15 @@ impl Painter {
         }
     }
 
+    /// Is there something to be seen through this window? Then DWM needs a surface of its own for it as soon as there are two
+    /// pictures in it, and a path adds nothing to that.
+    fn shines_through(&self, window: &Window) -> bool {
+        self.wallpaper.is_some() && window.look.is_some_and(|s| s.opacity() < 1.0)
+    }
+
     /// Gives a program window its look, or takes it away again.
     fn dress(&mut self, drawn: &mut Drawn) -> Result<()> {
+        let through = self.shines_through(&drawn.window);
         let (dresser, Some(content)) = (&mut self.dresser, &drawn.content) else {
             return Ok(());
         };
@@ -1964,7 +1971,9 @@ impl Painter {
         };
         let keeps = drawn.window.has_file(Act::Focus);
         // What lies below DWM's picture ends where the window will.
-        let layered = drawn.old.is_some() || size(&drawn.window.frame) != drawn.window.size;
+        let layered = drawn.old.is_some()
+            || size(&drawn.window.frame) != drawn.window.size
+            || through && drawn.capture.is_some();
         dresser.fit(dress, inside(&drawn.window), state, keeps, layered)
     }
 

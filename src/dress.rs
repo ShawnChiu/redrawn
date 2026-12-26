@@ -375,20 +375,21 @@ impl Dresser {
         layered: bool,
     ) -> Result<()> {
         let (w, h) = (w.max(0.0), h.max(0.0));
-        let [_, first, others @ ..] = &cut.0;
+        let (nothing, [outer, nested @ ..]) = (None::<&IDCompositionClip>, &cut.0);
         if self.takes_path(look, layered) && shape.reach() > 0.0 {
-            for visual in others {
-                unsafe { visual.SetClip(None::<&IDCompositionClip>)? };
+            for visual in nested {
+                unsafe { visual.SetClip(nothing)? };
             }
-            return first.cast::<Visual>()?.SetClip(&self.path(shape, w, h)?);
+            return outer.cast::<Visual>()?.SetClip(&self.path(shape, w, h)?);
         }
+        unsafe { outer.SetClip(nothing)? };
         let ellipses = shape.ellipses(&look.corner);
         let all = D2D_RECT_F {
             right: w,
             bottom: h,
             ..Default::default()
         };
-        for (i, visual) in cut.0[1..].iter().enumerate() {
+        for (i, visual) in nested.iter().enumerate() {
             self.round(visual, all, ellipses.map(|all| all[i]))?;
         }
         Ok(())
@@ -477,8 +478,8 @@ struct Corners {
     shades: [[Color; 2]; 2],
 }
 
-/// Visuals one in the other that together cut what is in the innermost. The outermost cuts nothing. An effect belongs
-/// there: together with DWM's own corners on one visual, it makes these as expensive as a path.
+/// Visuals one in the other that together cut what is in the innermost. Effects and paths belong to the outermost, for
+/// each visual with one of them costs a surface, and so do DWM's own corners on a visual with an effect.
 pub struct Cut([IDCompositionVisual; 4]);
 
 impl Cut {

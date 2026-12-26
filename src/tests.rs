@@ -649,8 +649,8 @@ fn a_window_is_drawn_without_a_look_that_fails() {
     let before = FAILURES.load(Relaxed);
     // DWM's own corners need nothing of it.
     for (text, fails) in [
-        ("[look]\nradius = 30", false),
-        ("[look]\ncorner = 'bevel'", true),
+        ("[look]\nopacity = 1", false),
+        ("[look]\nopacity = 1\ncorner = 'bevel'", true),
     ] {
         app.settings = Settings::of(text);
         assert!(is_shown(&mut app));
