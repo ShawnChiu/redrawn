@@ -177,12 +177,12 @@ fn dwm_attribute<T: Default>(hwnd: HWND, which: DWMWINDOWATTRIBUTE) -> Option<T>
 }
 
 /// The windows to draw, top to bottom, from those in `below`. Some may be off the screen. `look` says how a program window
-/// is to look, if not as DWM draws it.
+/// is to look, if not as DWM draws it, when it is dark or not and active or not, and how if it were active or not instead.
 pub fn to_draw(
     below: &[HWND],
     progman: HWND,
     only_pid: Option<u32>,
-    look: impl Fn(HWND) -> Option<&'static Look>,
+    look: impl Fn(HWND, bool, bool) -> Option<[&'static Look; 2]>,
 ) -> Vec<Window> {
     let mut list = vec![];
     // Once for all of them, so that no two windows can be active.
@@ -234,7 +234,7 @@ pub fn matters(hwnd: HWND, only_pid: Option<u32>) -> bool {
 fn visible(
     hwnd: HWND,
     only_pid: Option<u32>,
-    look: impl Fn(HWND) -> Option<&'static Look>,
+    look: impl Fn(HWND, bool, bool) -> Option<[&'static Look; 2]>,
     front: HWND,
 ) -> Option<Window> {
     if !is_showing(hwnd, only_pid) {
@@ -299,6 +299,13 @@ pub fn program(hwnd: HWND) -> Option<String> {
     }
     let path = String::from_utf16_lossy(&path[..length as usize]);
     Some(path.rsplit('\\').next()?.to_lowercase())
+}
+
+/// Of a window, as Windows knows it: nobody has to wait for its program.
+pub fn title(hwnd: HWND) -> String {
+    let mut title = [0; 1024];
+    let length = unsafe { InternalGetWindowText(hwnd, &mut title) };
+    String::from_utf16_lossy(&title[..length.max(0) as usize])
 }
 
 impl Window {
@@ -403,7 +410,7 @@ pub fn rect_and_frame(hwnd: HWND) -> Option<(RECT, RECT)> {
 /// have a shape of their own.
 pub fn state(
     hwnd: HWND,
-    look: impl Fn(HWND) -> Option<&'static Look>,
+    look: impl Fn(HWND, bool, bool) -> Option<[&'static Look; 2]>,
     front: HWND,
     testing: bool,
 ) -> Option<State> {
@@ -411,12 +418,14 @@ pub fn state(
     if !dwm_draws_frame(hwnd, info.dwStyle) {
         return None;
     }
-    let look = look(hwnd)?;
+    let dark = is_dark(hwnd);
+    let active = hwnd == front || (looks_active(&info) && (testing || goes_with(hwnd, front)));
+    let [look, other] = look(hwnd, dark, active)?;
     Some(State {
         look,
-        other: look,
-        dark: is_dark(hwnd),
-        active: hwnd == front || (looks_active(&info) && (testing || goes_with(hwnd, front))),
+        other,
+        dark,
+        active,
         dpi: dpi()?,
         line: dwm_attribute(hwnd, DWMWA_VISIBLE_FRAME_BORDER_THICKNESS).unwrap_or(0),
     })

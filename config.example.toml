@@ -70,14 +70,13 @@ focus = "fade"                      # when another one becomes active: how the c
 shader = ""                         # an HLSL file that windows go through at any time, such as "warm.hlsl" beside this file
 plain = false                       # true for windows as Windows draws them, with nothing of all this
 
-# For single programs, by the name of their file. Each can have all of the settings above; what it does not mention is
-# as for all windows.
+# For some windows only. Each rule can have all of the settings above; what it does not mention is as for all windows.
 
-# [[app]]
-# exe = "WindowsTerminal.exe"
+# [[rule]]
+# match = { exe = "WindowsTerminal.exe" }
 # opacity = 0.8
 
-# [[app]]
-# exe = "Photoshop.exe"
+# [[rule]]
+# match = { exe = "Photoshop.exe" }
 # opacity = 1
 # inactive_saturation = 1

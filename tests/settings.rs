@@ -307,7 +307,7 @@ fn a_program_can_have_a_look_of_its_own() {
             "plain = true"
         };
         config.write(&format!(
-            "[look]\nradius = 0\n[[app]]\nexe = \"{name}\"\n{more}"
+            "[look]\nradius = 0\n[[rule]]\nmatch.exe = \"{name}\"\n{more}"
         ));
         match look {
             Some(look) => {
@@ -395,7 +395,7 @@ fn hollow(at: Place) -> TestWindow {
 fn a_store_app_counts_as_the_program_that_it_is() {
     let _alone = alone();
     let config = Config::new(
-        "[look]\nborder = 3\n[[app]]\nexe = \"guest.exe\"\nradius = 0\n[[app]]\nexe = \"other.exe\"\nradius = 40",
+        "[look]\nborder = 3\n[[rule]]\nmatch.exe = \"guest.exe\"\nradius = 0\n[[rule]]\nmatch.exe = \"other.exe\"\nradius = 40",
     );
     let there = (800, 200, 400, 300);
     let app = bare_window(RED, AT, FRAMED, NO_STYLE);
@@ -429,7 +429,7 @@ fn two_programs_have_glass_of_their_own() {
     let there = (700, 200, 400, 300);
     let [app, other] = [AT, there].map(hollow);
     let guest = Guest::within(&app);
-    let config = Config::new("[look]\nblur = 20\n[[app]]\nexe = \"guest.exe\"\nblur = 0");
+    let config = Config::new("[look]\nblur = 20\n[[rule]]\nmatch.exe = \"guest.exe\"\nblur = 0");
     let program = Program::with_glass(&["--config", config.path()]);
     let mut camera = Camera::on(&program);
     // Half a standard deviation below that line.
@@ -517,7 +517,7 @@ fn a_shader_goes_by_the_file() {
     let window = bare_window(RED, AT, FRAMED, NO_STYLE);
     set_look(&window, false, true);
     let all = format!("[look]\nshader = '{}'", blue.name());
-    let own = format!("[[app]]\nexe = '{}'\nshader = ", own_name());
+    let own = format!("[[rule]]\nmatch.exe = '{}'\nshader = ", own_name());
     for (text, color) in [
         (all.clone(), BLUE_OUT),
         (format!("{all}\n{own}''"), RED),
@@ -744,7 +744,7 @@ fn xray_goes_by_the_file() {
         ("[look]\nxray = false".to_string(), true),
         (
             format!(
-                "[look]\nxray = true\n[[app]]\nexe = '{}'\nxray = false",
+                "[look]\nxray = true\n[[rule]]\nmatch.exe = '{}'\nxray = false",
                 own_name()
             ),
             true,

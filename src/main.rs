@@ -3,7 +3,6 @@
 mod act;
 mod args;
 mod capture;
-#[cfg(test)]
 mod condition;
 mod contents;
 mod corner;
@@ -373,7 +372,7 @@ impl App {
             false => desktop::is_showing(h, only_pid),
         };
         let there: Vec<HWND> = list.iter().copied().filter(is_there).collect();
-        let look = |hwnd| self.settings.look(hwnd);
+        let look = |hwnd, dark, active| self.settings.look(hwnd, dark, active);
         let mut windows = desktop::to_draw(below, progman, only_pid, look);
         let places = windows.iter().map(|w| (w.hwnd, (w.rect, w.frame)));
         events::set_drawn(places.chain([(progman, Default::default())]));

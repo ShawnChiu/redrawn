@@ -1,6 +1,7 @@
 //! The user's settings: a TOML file that says how windows are to look.
 use crate::args::Args;
 use crate::complain;
+use crate::condition::{Condition, Facts};
 use crate::curve::Curve;
 use crate::desktop;
 use crate::look::{self, Color, Corner, Far, LOOK, Look, Style};
@@ -13,6 +14,7 @@ use std::time::{Duration, Instant, SystemTime};
 use toml::Spanned;
 use toml::de::{DeTable, DeValue};
 use windows::Win32::Foundation::HWND;
+use windows::Win32::System::SystemInformation::GetLocalTime;
 
 /// How often to see whether the file has changed.
 const LOOK_AT_FILE: Duration = Duration::from_millis(100);
@@ -27,18 +29,36 @@ pub struct Settings {
     looks: &'static Looks,
     /// Windows that have been asked for, by handle and thread, as finding out the program takes some time.
     known: RefCell<HashMap<(isize, u32), Known>>,
+    /// The looks that there have been windows for, each by which of the rules held.
+    made: RefCell<HashMap<Vec<bool>, &'static Look>>,
 }
 
 struct Known {
     contents: HWND,
-    look: &'static Look,
+    exe: String,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug, PartialEq)]
 struct Looks {
-    all: Look,
-    /// Those of single programs, whose names are in small letters.
-    apps: Vec<(String, Look)>,
+    /// What every look begins with.
+    start: Look,
+    /// Each counts more than those before it.
+    rules: Vec<Rule>,
+    /// Whether any of them may ask for the program, and whether one asks for the title.
+    needs_exe: bool,
+    needs_title: bool,
+    /// Whatever is set in the look of any window is so in one of these. None if all windows are plain.
+    parts: Vec<Look>,
+}
+
+#[derive(Debug)]
+struct Rule {
+    /// None for what holds for every window.
+    when: Option<Condition>,
+    /// Settings as they are in a file. That they are right was seen when they were read.
+    what: DeTable<'static>,
+    /// Where the files are that they name.
+    folder: PathBuf,
 }
 
 type Key<'a> = Spanned<Cow<'a, str>>;
@@ -54,8 +74,9 @@ impl Settings {
             file: file.filter(|_| !args.plain),
             stamp: None,
             looked: None,
-            looks: Box::leak(Box::new(start(args))),
+            looks: Box::leak(Box::new(built_in(args))),
             known: RefCell::default(),
+            made: RefCell::default(),
         };
         if let Some(file) = args.config.as_ref().filter(|file| !file.exists()) {
             complain(&format!("there is no {}", file.display()));
@@ -73,6 +94,7 @@ impl Settings {
             looked: None,
             looks: Box::leak(Box::new(parse(text, Path::new(""), &args).unwrap())),
             known: RefCell::default(),
+            made: RefCell::default(),
         }
     }
 
@@ -98,6 +120,7 @@ impl Settings {
                 // A few hundred bytes for each time that the user saves something else.
                 self.looks = Box::leak(Box::new(new));
                 self.known.take();
+                self.made.take();
                 true
             }
             Err(e) => {
@@ -107,53 +130,79 @@ impl Settings {
         }
     }
 
-    /// How a program window is to look, if not as DWM draws it.
-    pub fn look(&self, hwnd: HWND) -> Option<&'static Look> {
+    /// How a program window is to look, if not as DWM draws it: now, and with the focus the other way round.
+    pub fn look(&self, hwnd: HWND, dark: bool, focused: bool) -> Option<[&'static Look; 2]> {
         let looks = self.looks;
-        let mut look = &looks.all;
-        if !looks.apps.is_empty() {
-            let mut known = self.known.borrow_mut();
-            if known.len() > 1000 {
-                known.clear(); // Most of them are long gone.
-            }
-            let id = (hwnd.0 as isize, desktop::thread(hwnd));
-            let contents = desktop::contents(hwnd);
-            // An app that sleeps takes its window out of the frame.
-            let is_same = |k: &&Known| k.contents == contents || contents == hwnd;
-            look = match known.get(&id).filter(is_same) {
-                Some(known) => known.look,
-                None => {
-                    let program = desktop::program(contents);
-                    let own = looks.apps.iter().find(|(p, _)| Some(p) == program.as_ref());
-                    let look = own.map_or(&looks.all, |(_, look)| look);
-                    known.insert(id, Known { contents, look });
-                    look
-                }
-            };
+        let mut facts = Facts {
+            focused,
+            dark,
+            hour: unsafe { GetLocalTime() }.wHour.into(),
+            ..Facts::default()
+        };
+        if looks.needs_exe {
+            facts.exe = self.program(hwnd);
         }
-        (!look.plain).then_some(look)
+        if looks.needs_title {
+            facts.title = desktop::title(hwnd);
+        }
+        let now = self.made(&facts);
+        if now.plain {
+            return None;
+        }
+        facts.focused = !focused;
+        Some([now, self.made(&facts)])
     }
 
-    /// But for those that are none.
-    fn all(&self) -> impl Iterator<Item = &'static Look> {
-        let apps = self.looks.apps.iter().map(|(_, look)| look);
-        apps.chain([&self.looks.all]).filter(|look| !look.plain)
+    /// The file name of the program that a window is of, in small letters.
+    fn program(&self, hwnd: HWND) -> String {
+        let mut known = self.known.borrow_mut();
+        if known.len() > 1000 {
+            known.clear(); // Most of them are long gone.
+        }
+        let id = (hwnd.0 as isize, desktop::thread(hwnd));
+        let contents = desktop::contents(hwnd);
+        // An app that sleeps takes its window out of the frame.
+        let is_same = |k: &&Known| k.contents == contents || contents == hwnd;
+        if let Some(known) = known.get(&id).filter(is_same) {
+            return known.exe.clone();
+        }
+        let exe = desktop::program(contents).unwrap_or_default();
+        let new = Known {
+            contents,
+            exe: exe.clone(),
+        };
+        known.insert(id, new);
+        exe
+    }
+
+    /// The same one for all windows that the same rules hold for.
+    fn made(&self, facts: &Facts) -> &'static Look {
+        let holding = self.looks.holding(facts);
+        let mut made = self.made.borrow_mut();
+        if let Some(look) = made.get(&holding) {
+            return look;
+        }
+        let look = Box::leak(Box::new(self.looks.look(&holding)));
+        made.insert(holding, look);
+        look
     }
 
     /// Does any window let through what lies behind it?
     pub fn see_through(&self) -> bool {
-        self.all()
-            .any(|look| look.dark_opacity.min(look.light_opacity) < 1.0)
+        let mut all = self.looks.parts.iter();
+        all.any(|look| look.dark_opacity.min(look.light_opacity) < 1.0)
     }
 
     pub fn shaders(&self) -> impl Iterator<Item = &'static Path> {
-        self.all().flat_map(|look| look.shaders()).flatten()
+        let all = self.looks.parts.iter();
+        all.flat_map(|look| look.shaders()).flatten()
     }
 
     /// The files that draw windows while they open, close, or go to another place.
     pub fn actors(&self) -> impl Iterator<Item = &'static Path> {
         let of = |look: &'static Look| [&look.open, &look.close, &look.shift];
-        self.all().flat_map(of).filter_map(|c| match &c.style {
+        let all = self.looks.parts.iter().flat_map(of);
+        all.filter_map(|c| match &c.style {
             Style::Own(file) => Some(file.as_path()),
             _ => None,
         })
@@ -161,7 +210,8 @@ impl Settings {
 
     /// Those that draw windows whose size changes.
     pub fn resizers(&self) -> impl Iterator<Item = &'static Path> {
-        self.all().filter_map(|look| match &look.resize.style {
+        let all = self.looks.parts.iter();
+        all.filter_map(|look| match &look.resize.style {
             Style::Own(file) => Some(file.as_path()),
             _ => None,
         })
@@ -173,43 +223,145 @@ impl Settings {
     }
 }
 
+impl Looks {
+    fn new(args: &Args, rules: Vec<Rule>) -> Self {
+        let mut all = args.shaders.iter().rev();
+        let shader = all.find(|(program, _)| program.is_none());
+        let start = Look {
+            plain: args.plain,
+            xray: args.xray,
+            shader: shader.map(|(_, file)| file.clone()),
+            ..LOOK.clone()
+        };
+        let mut parts = vec![start.clone()];
+        for rule in &rules {
+            if rule.when.is_some() {
+                let mut look = parts[0].clone();
+                rule.set(&mut look);
+                parts.push(look);
+            } else {
+                // Nothing is left of what it says otherwise.
+                parts.iter_mut().for_each(|look| rule.set(look));
+            }
+        }
+        if parts.iter().all(|look| look.plain) {
+            parts.clear();
+        }
+        let whens = || rules.iter().filter_map(|rule| rule.when.as_ref());
+        Self {
+            needs_exe: whens().next().is_some(),
+            needs_title: whens().any(Condition::needs_title),
+            start,
+            rules,
+            parts,
+        }
+    }
+
+    /// Whether each of the rules is for such a window.
+    fn holding(&self, facts: &Facts) -> Vec<bool> {
+        let holds = |rule: &Rule| rule.when.as_ref().is_none_or(|when| when.holds(facts));
+        self.rules.iter().map(holds).collect()
+    }
+
+    fn look(&self, holding: &[bool]) -> Look {
+        let mut look = self.start.clone();
+        for (rule, _) in self.rules.iter().zip(holding).filter(|(_, holds)| **holds) {
+            rule.set(&mut look);
+        }
+        look
+    }
+}
+
+impl Rule {
+    /// Tries all of `what`, for nobody can be told later that it is wrong.
+    fn new(when: Option<Condition>, what: DeTable<'static>, folder: &Path) -> Result<Self, Wrong> {
+        set_all(&mut LOOK.clone(), folder, in_order(&what))?;
+        let folder = folder.into();
+        Ok(Self { when, what, folder })
+    }
+
+    /// From one [[rule]].
+    fn read(entry: &Value<'static>, folder: &Path) -> Result<Self, Wrong> {
+        let wrong = |what: &str| (entry.span().start, what.to_string());
+        let table = entry.get_ref().as_table();
+        let mut what = table
+            .ok_or_else(|| wrong("this has to begin with [[rule]]"))?
+            .clone();
+        let when = what.remove("match").ok_or_else(|| {
+            wrong(
+                r#"below [[rule]] there has to be a match, such as match = { exe = "notepad.exe" }"#,
+            )
+        })?;
+        let when = Condition::read(&when);
+        // The first mistake in the file is told, as everywhere.
+        match (when, Self::new(None, what, folder)) {
+            (Ok(when), Ok(rule)) => Ok(Self {
+                when: Some(when),
+                ..rule
+            }),
+            (Err(a), Err(b)) => Err(a.min(b)),
+            (Err(wrong), _) | (_, Err(wrong)) => Err(wrong),
+        }
+    }
+
+    /// For the shader of one program that an argument names.
+    fn of_program(program: &str, file: &Path) -> Result<Self, Wrong> {
+        let table = |key: &'static str, value: &str| {
+            let value = DeValue::String(value.to_string().into());
+            let entry = (Spanned::new(0..0, key.into()), Spanned::new(0..0, value));
+            DeTable::from_iter([entry])
+        };
+        let program = DeValue::Table(table("exe", program));
+        let when = Condition::read(&Spanned::new(0..0, program))?;
+        let what = table("shader", &file.to_string_lossy());
+        Self::new(Some(when), what, Path::new(""))
+    }
+
+    fn set(&self, look: &mut Look) {
+        let _ = set_all(look, &self.folder, in_order(&self.what)); // See `new`.
+    }
+}
+
+/// Another place in the file is no difference, nor is what stands beside it.
+impl PartialEq for Rule {
+    fn eq(&self, other: &Self) -> bool {
+        self.when == other.when && self.folder == other.folder && are_same(&self.what, &other.what)
+    }
+}
+
+fn are_same(a: &DeTable, b: &DeTable) -> bool {
+    let has_it = |(key, value): (&Key, &Value)| {
+        let other = b.get(key.get_ref().as_ref());
+        other.is_some_and(|other| is_same(value, other))
+    };
+    a.len() == b.len() && a.iter().all(has_it)
+}
+
+fn is_same(a: &Value, b: &Value) -> bool {
+    match (a.get_ref(), b.get_ref()) {
+        (DeValue::Table(a), DeValue::Table(b)) => are_same(a, b),
+        (DeValue::Array(a), DeValue::Array(b)) => {
+            a.len() == b.len() && a.iter().zip(b.iter()).all(|(a, b)| is_same(a, b))
+        }
+        (DeValue::Integer(a), DeValue::Integer(b)) => {
+            (a.as_str(), a.radix()) == (b.as_str(), b.radix())
+        }
+        (DeValue::Float(a), DeValue::Float(b)) => a.as_str() == b.as_str(),
+        (DeValue::Boolean(a), DeValue::Boolean(b)) => a == b,
+        (DeValue::String(a), DeValue::String(b)) => a == b,
+        _ => false,
+    }
+}
+
 /// The one that nobody has to name. No test may ever read it.
 fn own_file(args: &Args) -> Option<PathBuf> {
     let folder = std::env::var_os("APPDATA").filter(|_| args.only_pid.is_none())?;
     Some(Path::new(&folder).join("desktop-stage").join("config.toml"))
 }
 
-/// What a file begins with.
-fn start(args: &Args) -> Looks {
-    let shader = |of: Option<&str>| {
-        let mut all = args.shaders.iter().rev();
-        let found = all.find(|(program, _)| program.as_deref() == of);
-        found.map(|(_, file)| file.clone())
-    };
-    let all = Look {
-        plain: args.plain,
-        xray: args.xray,
-        shader: shader(None),
-        ..LOOK.clone()
-    };
-    let programs = args
-        .shaders
-        .iter()
-        .filter_map(|(program, _)| program.clone());
-    let apps = programs.map(|program| {
-        let shader = shader(Some(&program));
-        (
-            program,
-            Look {
-                shader,
-                ..all.clone()
-            },
-        )
-    });
-    Looks {
-        apps: apps.collect(),
-        all,
-    }
+/// Without a file.
+fn built_in(args: &Args) -> Looks {
+    parse("", Path::new(""), args).expect("nothing that could be wrong")
 }
 
 fn read(file: &Path, args: &Args) -> Result<Looks, String> {
@@ -227,8 +379,22 @@ fn tell(text: &str, (at, what): Wrong) -> String {
     format!("line {}: {what}\n    {}", number + 1, line.trim())
 }
 
-/// A shader is looked for from `folder` on.
+/// Files are looked for from `folder` on.
 fn parse(text: &str, folder: &Path, args: &Args) -> Result<Looks, Wrong> {
+    // Some kilobytes for each time that the user saves it.
+    let (look, own) = read_rules(Box::leak(text.into()), folder)?;
+    let mut rules = Vec::from_iter(look);
+    for (program, file) in &args.shaders {
+        if let Some(program) = program {
+            rules.push(Rule::of_program(program, file)?);
+        }
+    }
+    rules.extend(own);
+    Ok(Looks::new(args, rules))
+}
+
+/// [look], if there is one, and every [[rule]].
+fn read_rules(text: &'static str, folder: &Path) -> Result<(Option<Rule>, Vec<Rule>), Wrong> {
     let file = DeTable::parse(text).map_err(|e| {
         let at = e.span().map_or(0, |span| span.start);
         let what = match e.message() {
@@ -239,55 +405,30 @@ fn parse(text: &str, folder: &Path, args: &Args) -> Result<Looks, Wrong> {
         };
         (at, what.to_string())
     })?;
-    let Looks { mut all, mut apps } = start(args);
-    let mut entries = [].iter();
+    let (mut look, mut entries) = (None, [].iter());
     for (key, value) in in_order(file.get_ref()) {
         let what = match (key.get_ref().as_ref(), value.get_ref()) {
             ("look", DeValue::Table(table)) => {
-                set_all(&mut all, folder, in_order(table))?;
+                look = Some(Rule::new(None, table.clone(), folder)?);
                 continue;
             }
-            ("app", DeValue::Array(array)) => {
+            ("rule", DeValue::Array(array)) => {
                 entries = array.iter();
                 continue;
             }
             ("look", _) => "this has to begin with [look]".into(),
-            ("app", _) => "this has to begin with [[app]]".into(),
+            ("rule", _) => "this has to begin with [[rule]]".into(),
+            ("app", _) => {
+                r#"[[app]] is now [[rule]], and its exe is in match = { exe = "notepad.exe" }"#
+                    .into()
+            }
             (name, DeValue::Table(_) | DeValue::Array(_)) => format!("there is no [{name}]"),
             (name, _) => format!("{name} has to be somewhere below [look]"),
         };
         return Err((key.span().start, what));
     }
-    // What they do not mention is as for all, wherever in the file that is.
-    for (_, look) in &mut apps {
-        *look = Look {
-            shader: look.shader.take(),
-            ..all.clone()
-        };
-    }
-    for entry in entries {
-        let wrong = |what: &str| (entry.span().start, what.to_string());
-        let table = entry.get_ref().as_table();
-        let table = table.ok_or_else(|| wrong("this has to begin with [[app]]"))?;
-        let exe = table.get("exe").ok_or_else(|| {
-            wrong(r#"below [[app]] there has to be a program, such as exe = "notepad.exe""#)
-        })?;
-        let name = exe.get_ref().as_str().map(str::to_lowercase);
-        let name = name.filter(|n| n.ends_with(".exe") && !n.contains(['\\', '/']));
-        let name = name.ok_or_else(|| {
-            let what = r#"exe has to be the file name of a program, such as "notepad.exe""#;
-            (exe.span().start, what.to_string())
-        })?;
-        let at = apps.iter().position(|(n, _)| *n == name);
-        let at = at.unwrap_or_else(|| {
-            apps.push((name, all.clone()));
-            apps.len() - 1
-        });
-        let mut entries = in_order(table);
-        entries.retain(|(key, _)| key.get_ref() != "exe");
-        set_all(&mut apps[at].1, folder, entries)?;
-    }
-    Ok(Looks { all, apps })
+    let rules = entries.map(|entry| Rule::read(entry, folder));
+    Ok((look, rules.collect::<Result<_, _>>()?))
 }
 
 type Entry<'t, 'a> = (&'t Key<'a>, &'t Value<'a>);
@@ -358,7 +499,11 @@ fn set(look: &mut Look, folder: &Path, key: &Key, value: &Value) -> Result<(), W
             return animation(look, folder, name, value);
         }
         "shader" => file(value).map(|v| look.shader = v.map(|v| folder.join(v))),
-        "exe" => return Err((key.span().start, "exe has to be below [[app]]".into())),
+        "match" => return Err((key.span().start, "match has to be below [[rule]]".into())),
+        "exe" => {
+            let what = r#"exe has to be in the match of a [[rule]], such as match = { exe = "notepad.exe" }"#;
+            return Err((key.span().start, what.into()));
+        }
         _ => return Err((key.span().start, format!("there is no setting {name}"))),
     };
     done.map_err(|wanted| (value.span().start, format!("{name} has to be {wanted}")))
@@ -607,11 +752,27 @@ mod tests {
         shader = "some/a.hlsl"
     "##;
 
-    /// Without looks of single programs.
+    /// That of a window for which no rule is built in.
+    fn facts() -> Facts {
+        Facts {
+            focused: true,
+            dark: true,
+            ..Facts::default()
+        }
+    }
+
+    fn look(looks: &Looks, facts: &Facts) -> Look {
+        looks.look(&looks.holding(facts))
+    }
+
+    /// Of a program that there are no rules for.
     fn for_all(text: &str) -> Look {
-        let looks = parse(text).unwrap();
-        assert_eq!(looks.apps, []);
-        looks.all
+        look(&parse(text).unwrap(), &facts())
+    }
+
+    fn of_program(looks: &Looks, exe: &str) -> Look {
+        let exe = exe.into();
+        look(looks, &Facts { exe, ..facts() })
     }
 
     #[test]
@@ -822,12 +983,12 @@ mod tests {
         let text = r#"
             [look]
             open = { time = 1, curve = "linear", style = "none" }
-            [[app]]
-            exe = "a.exe"
+            [[rule]]
+            match = { exe = "a.exe" }
             open.style = "zoom"
             animation = 2
         "#;
-        let app = &parse(text).unwrap().apps[0].1;
+        let app = of_program(&parse(text).unwrap(), "a.exe");
         assert_eq!((app.open.time(), app.shift.time()), (2.0, 2.0));
         assert_eq!(app.open.curve, of("linear"));
     }
@@ -862,14 +1023,15 @@ mod tests {
             _ => line,
         });
         let all = all.collect::<Vec<_>>().join("\n");
-        let Looks { all: look, apps } = parse(&all).unwrap();
+        let looks = parse(&all).unwrap();
+        let look = look(&looks, &facts());
         let wanted = Look {
             light: LOOK.dark.clone(),
             light_opacity: LOOK.dark_opacity,
             ..LOOK.clone()
         };
         assert_eq!(look, wanted);
-        assert_eq!(apps.len(), 2);
+        assert_eq!(looks.rules.len(), 3);
         let settings = |text: &str| {
             let file = DeTable::parse(text).unwrap();
             let look = file.get_ref()["look"].get_ref().as_table().unwrap().keys();
@@ -894,61 +1056,136 @@ mod tests {
             xray: true,
             ..Args::default()
         };
-        let text = "[look]\nradius = 1\nshader = 'd:/3'\n[[app]]\nexe = 'b.exe'\nshader = ''";
+        let text =
+            "[look]\nradius = 1\nshader = 'd:/3'\n[[rule]]\nmatch.exe = 'b.exe'\nshader = ''";
         for (text, wanted) in [("", ["1", "2"]), (text, ["d:/3", "2"])] {
-            let looks = super::parse(text, Path::new(""), &args).unwrap();
-            let own = &looks.apps[0].1;
-            let shaders = [&looks.all, own].map(|l| l.shader.clone().unwrap());
+            let looks = super::parse(text, Path::new("c:/of"), &args).unwrap();
+            let (all, own) = (look(&looks, &facts()), of_program(&looks, "a.exe"));
+            let shaders = [&all, &own].map(|l| l.shader.clone().unwrap());
             assert_eq!(shaders, wanted.map(PathBuf::from));
-            assert_eq!((own.radius, own.xray), (looks.all.radius, true));
-            assert!(looks.apps.get(1).is_none_or(|(_, b)| b.shader.is_none()));
+            assert_eq!((own.radius, own.xray), (all.radius, true));
+            let b = of_program(&looks, "b.exe");
+            assert_eq!(b.shader, all.shader.filter(|_| text.is_empty()));
         }
+        // For everything that a program has to load.
+        let text = "[[rule]]\nmatch.exe = 'a.exe'\nshader = 'd:/3'";
+        let looks = super::parse(text, Path::new(""), &args).unwrap();
+        let a = of_program(&looks, "a.exe");
+        assert_eq!(a.shader, Some("d:/3".into()));
     }
 
     #[test]
-    fn a_program_differs_in_what_its_entries_name() {
+    fn later_rules_win() {
         let text = r#"
-            app = [{ exe = "c.exe", plain = true }]
-            [look]
-            radius = 20
-        "#;
-        let c = parse(text).unwrap().apps;
-        assert_eq!(
-            (c[0].0.as_str(), c[0].1.radius, c[0].1.plain),
-            ("c.exe", [20.0; 4], true)
-        );
-        let text = r#"
-            [[app]]
-            exe = "One.EXE"
+            [[rule]]
+            match = { exe = "One.EXE" }
             radius = 5
             blur = 1
-            [[app]]
-            exe = "two.exe"
+            [[rule]]
+            match = 'exe == "two.exe" || focused && title.contains("a")'
             border = 3
             [look]
             radius = 20
             opacity = 0.5
-            [[app]]
-            exe = "one.exe"
+            [[rule]]
+            match = { exe = ["one.exe", "three.exe"], hour = 7 }
             radius = 6
         "#;
-        let all = Look {
-            radius: [20.0; 4],
-            dark_opacity: 0.5,
-            light_opacity: 0.5,
-            ..LOOK.clone()
-        };
+        let looks = parse(text).unwrap();
+        assert!(looks.needs_exe && looks.needs_title);
+        let all = for_all(text);
+        assert_eq!(all.radius, [20.0; 4]);
         let one = Look {
-            radius: [6.0; 4],
+            radius: [5.0; 4],
             blur: 1.0,
             ..all.clone()
         };
+        assert_eq!(of_program(&looks, "one.exe"), one);
+        let titled = Facts {
+            title: "bar".into(),
+            hour: 7,
+            exe: "one.exe".into(),
+            ..facts()
+        };
+        let every = Look {
+            radius: [6.0; 4],
+            border: 3.0,
+            ..one
+        };
+        assert_eq!(look(&looks, &titled), every);
         let two = Look {
             border: 3.0,
             ..all.clone()
         };
-        let apps = vec![("one.exe".into(), one), ("two.exe".into(), two)];
-        assert_eq!(parse(text), Ok(Looks { all, apps }));
+        assert_eq!(of_program(&looks, "two.exe"), two);
+        assert_eq!(
+            for_all("rule = [{ match = {}, radius = 20 }]").radius,
+            [20.0; 4]
+        );
+    }
+
+    #[test]
+    fn windows_with_the_same_rules_share_one_look() {
+        let settings = Settings::of("[[rule]]\nmatch.exe = ['a.exe', 'b.exe']\nradius = 1");
+        let made = |exe: &str| {
+            let exe = exe.into();
+            settings.made(&Facts { exe, ..facts() })
+        };
+        assert!(std::ptr::eq(made("a.exe"), made("b.exe")));
+        assert!(std::ptr::eq(made("c.exe"), made("d.exe")));
+        assert_eq!(made("a.exe").radius, [1.0; 4]);
+        assert_eq!(made("c.exe").radius, LOOK.radius);
+    }
+
+    /// Or all that windows wear would be made again.
+    #[test]
+    fn a_file_that_says_the_same_is_no_change() {
+        let text = "[look]\nradius = 1\nopen = { x = 1, y = 0x2 }\n[[rule]]\nmatch = { dark = true }\ncorner = [1, 1.0, 'round', 1]";
+        let other = "rule = [{ corner = [1, 1.0, \"round\", 1], match.dark = true }]\n# So.\n[look]\nopen = { y = 0x2, x = 1 }\nradius = 1";
+        assert_eq!(parse(text), parse(other));
+        for (a, b) in [
+            ("radius = 1", "radius = 2"),
+            ("x = 1", "x = 2"),
+            ("dark", "focused"),
+            ("'round'", "'notch'"),
+            ("radius = 1\n", ""),
+            // As it is without that, but it would not be if another rule had set it.
+            ("corner", "blur = 20\ncorner"),
+        ] {
+            assert_ne!(parse(text), parse(&text.replace(a, b)), "{b}");
+        }
+    }
+
+    #[test]
+    fn knows_all_that_any_rule_can_bring() {
+        let brings = |text: &str| {
+            let settings = Settings::of(text);
+            let names = |all: Vec<&'static Path>| {
+                let all = all.into_iter().map(|file| file.to_str().unwrap());
+                let mut all: Vec<_> = all.collect();
+                all.sort_unstable();
+                all.dedup();
+                all.join(" ")
+            };
+            let shaders = names(settings.shaders().collect());
+            let actors = names(settings.actors().collect());
+            let resizers = names(settings.resizers().collect());
+            assert_eq!(settings.has_files(), !(actors + &resizers).is_empty());
+            (shaders, settings.see_through())
+        };
+        let of = |shaders: &str, through| (shaders.to_string(), through);
+        assert_eq!(brings(""), of("", true));
+        let text = "[[rule]]\nmatch = 'dark'\nshader = 'a'\n[[rule]]\nmatch = '!dark'\nfocus = 'b.hlsl'\nopen = 'c.hlsl'";
+        assert_eq!(brings(text), of("a b.hlsl", true));
+        // What holds for all takes the place of what is built in.
+        assert_eq!(brings("[look]\nopacity = 1"), of("", false));
+        let one = "[look]\nopacity = 1\n[[rule]]\nmatch = 'dark'\nopacity = 0.5";
+        assert_eq!(brings(one), of("", true));
+        // Windows as Windows draws them need nothing.
+        let plain = "[look]\nplain = true\nshader = 'a'\n";
+        assert_eq!(brings(plain), of("", false));
+        let but = format!("{plain}[[rule]]\nmatch = 'dark'\nplain = false");
+        assert_eq!(brings(&but), of("a", true));
     }
 
     #[test]
@@ -1033,27 +1270,39 @@ mod tests {
                 "2: radius has to be somewhere below [look]",
             ),
             ("[looks]\nradius = 3", "1: there is no [looks]"),
-            ("[look]\nexe = \"a.exe\"", "2: exe has to be below [[app]]"),
             (
-                "[app]\nexe = \"a.exe\"",
-                "1: this has to begin with [[app]]",
+                "[look]\nexe = \"a.exe\"",
+                "2: exe has to be in the match of a [[rule]], such as match = { exe = \"notepad.exe\" }",
             ),
+            (
+                "[look]\nmatch = 'dark'",
+                "2: match has to be below [[rule]]",
+            ),
+            (
+                "[[app]]\nexe = \"a.exe\"",
+                "1: [[app]] is now [[rule]], and its exe is in match = { exe = \"notepad.exe\" }",
+            ),
+            (
+                "[rule]\nmatch = 'dark'",
+                "1: this has to begin with [[rule]]",
+            ),
+            ("rule = [1]", "1: this has to begin with [[rule]]"),
             ("[[look]]\nradius = 1", "1: this has to begin with [look]"),
             (
-                "[[app]]\nradius = 1",
-                "1: below [[app]] there has to be a program, such as exe = \"notepad.exe\"",
+                "[[rule]]\nradius = 1",
+                "1: below [[rule]] there has to be a match, such as match = { exe = \"notepad.exe\" }",
             ),
             (
-                "[[app]]\nradius = 1\nexe = \"Notepad\"",
-                "3: exe has to be the file name of a program, such as \"notepad.exe\"",
+                "[[rule]]\nradius = 1\nmatch = 'drak'\nblurr = 1",
+                "3: there is no drak to ask for, only exe, title, focused, dark and hour",
             ),
             (
-                "[[app]]\nexe = 'C:\\a.exe'",
-                "2: exe has to be the file name of a program, such as \"notepad.exe\"",
+                "[[rule]]\nblurr = 1\nmatch = 'drak'",
+                "2: there is no setting blurr",
             ),
             (
-                "[[app]]\nexe = \"a.exe\"\nblurr = 1",
-                "3: there is no setting blurr",
+                "[[rule]]\nmatch = {}\n[[rule]]\nmatch = { exe = \"a.exe\" }\nblurr = 1",
+                "5: there is no setting blurr",
             ),
             (
                 "[look]\nshader = true",
