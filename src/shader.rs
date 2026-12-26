@@ -4,7 +4,6 @@ use crate::contents::Lent;
 use crate::desktop::{self, Window};
 use crate::events::{CHANGED, Signal};
 use crate::files::Sheet;
-use crate::look::{Act, Look};
 use crate::mixture::Mixture;
 use crate::overlay::size;
 use crate::turn::{Recipe, Turns};
@@ -49,12 +48,6 @@ float4 main(float4 at : SV_Position) : SV_Target
     float4 color = Picture[at.xy];
     return float4(clamp(mul(Rows, color), 0, color.a), color.a);
 }";
-
-/// One that is only for windows without the focus.
-fn focus_file(look: &'static Look) -> Option<&'static Path> {
-    let [always, focus] = look.shaders();
-    focus.filter(|_| always.is_none())
-}
 
 /// One triangle that covers everything.
 pub const CORNERS: &str = "
@@ -224,13 +217,6 @@ impl Shaders {
         });
         windows.retain_mut(|window| {
             let mut recipe = turns.recipe(window.id(), |numbers| window.colours(numbers));
-            let focus = window.state.and_then(|s| focus_file(&s.choice.look));
-            let is_active = window.state.is_some_and(|s| s.active);
-            let is_done = is_active && recipe.active == 1.0;
-            let is_for_focus = recipe.files == [None; 2] && focus.is_some() && !is_done;
-            if is_for_focus {
-                recipe.files[1] = focus;
-            }
             // Without a good file, it is as if there were none.
             let find = |file, is_for| {
                 let mut all = self.all.iter();
@@ -309,8 +295,6 @@ impl Shaders {
             if is_coming || shown.next.is_some() {
                 turns.hold(window.id());
             }
-            window.files[Act::Focus as usize] =
-                is_for_focus && (is_coming || shown.output.is_some());
             let waits = is_coming && !drawn(window);
             if waits {
                 waiting.push(window.hwnd);

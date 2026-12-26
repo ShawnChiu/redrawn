@@ -464,7 +464,8 @@ fn a_new_file_draws_a_window_that_was_there_before() {
     rest(&mut camera, LOOKED_AT * 2);
     let own = format!("{{ style = '{}', time = {TIME} }}", file.name());
     // One that has not been active for long does not become so for a moment.
-    config.write(&format!("[look]\nfocus = {own}"));
+    let rule = "[[rule]]\nmatch.focused = false\nsaturation = 1\nshader";
+    config.write(&format!("{rule} = '{}'", file.name()));
     let all = middles(&camera.film(LOOKED_AT * 2));
     println!("not active: {all:?}");
     assert!(all.iter().all(|c| *c == (0, 255, 0) || *c == all[0]));
@@ -564,70 +565,18 @@ fn is_even(values: &[f32], from: f32, to: f32) -> bool {
         && is_there(&values[values.len() - 1])
 }
 
-#[test]
-fn a_file_draws_windows_that_are_not_active() {
-    let _alone = alone();
-    // The red of the window is what is left of it when it is active.
-    let file = ShaderFile::beside_config(
-        "own",
-        "return float4(Picture[at.xy].r * Active, 1 - Active, 0.5, 1);",
-    );
-    let focus = format!(
-        "{{ style = '{}', time = {TIME}, curve = 'linear' }}",
-        file.name()
-    );
-    let config = Config::new(&format!(
-        "[look]\nopacity = 1\nfocus = {focus}\n[[rule]]\nmatch.focused = false\nsaturation = 0"
-    ));
-    let program = Program::with_motion(&["--config", config.path()]);
-    let mut camera = Camera::on(&program);
-    program.expect_shown(true);
-    let window = window(RED, PLACE, true);
-    let is_red = |c: &Rgb| c.0 > 100 && c.2 < 40;
-    assert!(is_red(&middles(&[(0.0, rest(&mut camera, LOOKED_AT))])[0]));
-    for _ in 0..2 {
-        // It loses the focus. Until a first picture has gone through the file, it is as it was.
-        set_look(&window, true, false);
-        let film = middles(&camera.film(NOTICED));
-        println!("loses it: {film:?}");
-        let begin = film.iter().position(|c| !is_red(c)).unwrap();
-        assert!(at_60_hz(begin) <= 8.0);
-        let own = &film[begin..];
-        assert!(
-            own.iter().all(|c| (126..=129).contains(&c.2)),
-            "something else"
-        );
-        let green: Vec<f32> = own.iter().map(|c| c.1 as f32 / 255.0).collect();
-        assert!(is_even(&green, 0.0, 1.0));
-        // It goes on being drawn by the file. What it paints is seen there.
-        assert_eq!(
-            middles(&[(0.0, rest(&mut camera, LOOKED_AT))])[0],
-            (0, 255, 127)
-        );
-
-        set_look(&window, true, true);
-        let film = middles(&camera.film(NOTICED + LOOKED_AT));
-        println!("gets it: {film:?}");
-        let end = film.iter().position(is_red).unwrap();
-        assert!(film[end..].iter().all(is_red));
-        // And then there is the window itself.
-        let own = film[..end].iter().map(|c| c.1 as f32 / 255.0);
-        let green: Vec<f32> = own.chain([0.0]).collect();
-        assert!(is_even(&green, 1.0, 0.0));
-    }
-    says_nothing(program);
-}
-
 /// Who types into a window that has just got the focus sees that at once.
 #[test]
 fn a_window_that_gets_the_focus_is_live_all_the_time() {
     let _alone = alone();
     let file = ShaderFile::beside_config(
         "own",
-        "return float4(Picture[at.xy].rgb * lerp(0.5, 1, Active), 1);",
+        "return float4(Picture[at.xy].rgb * lerp(1, 0.5, Amount), 1);",
     );
-    let focus = format!("{{ style = '{}', time = 0.2 }}", file.name());
-    let config = Config::new(&format!("[look]\nfocus = {focus}"));
+    let config = Config::new(&format!(
+        "[look]\ntransition.time = 0.2\n[[rule]]\nmatch.focused = false\nsaturation = 1\nshader = '{}'",
+        file.name()
+    ));
     let program = Program::with_motion(&["--no-glass", "--config", config.path()]);
     let mut camera = Camera::on(&program);
     program.expect_shown(true);
@@ -670,9 +619,9 @@ fn a_shader_is_told_how_active_a_window_is() {
     let _alone = alone();
     let file = ShaderFile::beside_config("own", "return float4(0, Active, 0.5, 1);");
     let config = Config::new("");
-    let set = |focus: &str| {
+    let set = |transition: &str| {
         config.write(&format!(
-            "[look]\nshader = '{}'\nsaturation = 1\nfocus = {focus}",
+            "[look]\nshader = '{}'\nsaturation = 1\ntransition = {transition}",
             file.name()
         ))
     };
@@ -714,14 +663,15 @@ fn a_window_that_goes_through_a_shader_can_be_drawn_by_other_files() {
     );
     let all = format!("open = {own}\nclose = {own}\nmove = {own}\nsaturation = 1\nopacity = 1");
     let always = format!("[look]\nshader = '{}'\n{all}", shader.name());
-    let focus = format!("[look]\nfocus = '{}'\n{all}", shader.name());
+    let rule = "[[rule]]\nmatch.focused = false\nsaturation = 1\nshader";
+    let others = format!("[look]\n{all}\n{rule} = '{}'", shader.name());
     let without = format!("[look]\n{all}");
     let there = (420, 230, PLACE.2, PLACE.3);
     for (way, look, active, is_swapped) in [
         (&[][..], &always, true, true),
         (&["--no-glass"], &always, false, true),
-        (&[], &focus, false, true),
-        (&[], &focus, true, false),
+        (&[], &others, false, true),
+        (&[], &others, true, false),
         // Only with what everybody may use.
         (&["--no-147"], &without, true, false),
         (&["--no-147", "--no-interop"], &always, true, true),

@@ -234,7 +234,7 @@ impl Settings {
     /// The files that windows go through, at any time or while their look changes.
     pub fn shaders(&self) -> impl Iterator<Item = (&'static Path, Use)> {
         let all = self.looks.parts.iter();
-        let all = all.flat_map(|look| look.shaders()).flatten();
+        let all = all.filter_map(|look| look.shader.as_deref());
         let changes = self.looks.changes().map(|file| (file, Use::Change));
         all.map(|file| (file, Use::Look)).chain(changes)
     }
@@ -678,7 +678,7 @@ fn set(look: &mut Look, folder: &Path, key: &Key, value: &Value) -> Result<(), W
                 change.curve = v.clone();
             }
         }),
-        "open" | "close" | "move" | "resize" | "focus" => {
+        "open" | "close" | "move" | "resize" => {
             return animation(look, folder, name, value);
         }
         "transition" => return Ok(()), // `transitions` reads it.
@@ -694,6 +694,12 @@ fn set(look: &mut Look, folder: &Path, key: &Key, value: &Value) -> Result<(), W
             };
             let rule = format!("[[rule]] with match = {{ focused = {focused} }}");
             let what = format!("{name} is now {new}, below a {rule}");
+            return Err((key.span().start, what));
+        }
+        "focus" => {
+            let rule = "[[rule]] with match = { focused = false }";
+            let what =
+                format!("focus is now transition, and a file for it is a shader below a {rule}");
             return Err((key.span().start, what));
         }
         "match" => return Err((key.span().start, "match has to be below [[rule]]".into())),
@@ -915,7 +921,7 @@ fn style(look: &mut Look, folder: &Path, name: &str, value: &Value) -> Result<()
     let far = far.or(is_file.then(|| (Style::Own(folder.join(text)), look::THERE)));
     let style = match (name, text) {
         (_, "none") => Style::None,
-        ("move", "glide") | ("focus", "fade") => Style::BuiltIn,
+        ("move", "glide") => Style::BuiltIn,
         ("resize", "crop" | "stretch") => {
             look.stretch = text == "stretch";
             Style::BuiltIn
@@ -927,7 +933,7 @@ fn style(look: &mut Look, folder: &Path, name: &str, value: &Value) -> Result<()
             }
             style
         }
-        ("move" | "resize" | "focus", file) if is_file => {
+        ("move" | "resize", file) if is_file => {
             look.stretch &= name != "resize";
             Style::Own(folder.join(file))
         }
@@ -937,8 +943,7 @@ fn style(look: &mut Look, folder: &Path, name: &str, value: &Value) -> Result<()
                     r#""zoom", "fade", "slide", "none" or a file, such as "open.hlsl""#
                 }
                 "move" => r#""glide", "none" or a file, such as "move.hlsl""#,
-                "resize" => r#""crop", "stretch", "none" or a file, such as "resize.hlsl""#,
-                _ => r#""fade", "none" or a file, such as "focus.hlsl""#,
+                _ => r#""crop", "stretch", "none" or a file, such as "resize.hlsl""#,
             }
             .into());
         }
@@ -1063,7 +1068,6 @@ mod tests {
         close = { size = 0.5, x = -20, y = 1, opacity = 0.25, time = 0.5 }
         move = "none"
         resize = { style = "stretch", snapshot = false }
-        focus = { curve = "linear" }
         transition = "none"
         shader = "some/a.hlsl"
     "##;
@@ -1115,10 +1119,6 @@ mod tests {
             blur: 0.0,
             blur_saturation: 1.5,
             saturation: 0.25,
-            focus: look::Change {
-                curve: Curve::named("linear").unwrap(),
-                ..change.clone()
-            },
             open: change.clone(),
             opening: look::FADE,
             close: look::Change {
@@ -1307,10 +1307,9 @@ mod tests {
             ..look::THERE
         };
         assert_eq!((look.opening, look.closing), (look::THERE, lower));
-        let look = for_all("[look]\nshader = 'a.hlsl'\nfocus = 'b.hlsl'");
-        let files = ["c:/of/a.hlsl", "c:/of/b.hlsl"].map(|f| Some(Path::new(f)));
-        assert_eq!(look.shaders(), files);
-        for name in ["open", "close", "move", "resize", "focus"] {
+        let look = for_all("[look]\nshader = 'a.hlsl'");
+        assert_eq!(look.shader, Some("c:/of/a.hlsl".into()));
+        for name in ["open", "close", "move", "resize"] {
             let mut look = for_all(&format!("[look]\n{name} = 'none'"));
             assert_eq!(look.named(name).time(), 0.0);
             let still = look.changes().map(|change| change.time() == 0.0);
@@ -1328,7 +1327,6 @@ mod tests {
             move = { curve = "linear" }
             curve = "bounce"
             animation = 0.5
-            focus.time = 0
             [look.resize]
             curve = { stiffness = 800 }
         "#,
@@ -1344,7 +1342,6 @@ mod tests {
         assert_eq!(look.close, bounce(0.5));
         assert_eq!(look.closing, Far { away, ..look::FADE });
         assert_eq!((look.shift.time(), look.shift.curve), (0.5, of("linear")));
-        assert_eq!((look.focus.time(), look.focus.curve), (0.0, of("bounce")));
         // It takes as long as it needs.
         assert!((look.resize.time() - 0.389).abs() < 0.01);
         assert_eq!(look.resize.curve, Curve::spring(1.0, 800.0));
@@ -1359,7 +1356,7 @@ mod tests {
         assert_eq!(look.open.time(), 0.3);
         assert!(look.close.time() > 0.9);
         let look = for_all("[look]\nanimation = 0\ncurve = { stiffness = 100 }");
-        assert!(!look.moves() && look.focus.time() == 0.0);
+        assert!(!look.moves());
         // What a program says for all of its own counts more than what is said for one of all.
         let text = r#"
             [look]
@@ -1955,7 +1952,7 @@ mod tests {
         assert_eq!(brings(shader), of("a.hlsl", false));
         // Colours alone need no file.
         assert_eq!(brings("[look]\nshader = 'warm'"), of("", true));
-        let text = "[[rule]]\nmatch = 'dark'\nshader = 'a.hlsl'\n[[rule]]\nmatch = '!dark'\nfocus = 'b.hlsl'\nopen = 'c.hlsl'";
+        let text = "[[rule]]\nmatch = 'dark'\nshader = 'a.hlsl'\n[[rule]]\nmatch = '!dark'\nshader = 'b.hlsl'\nopen = 'c.hlsl'";
         assert_eq!(brings(text), of("a.hlsl b.hlsl", true));
         let text =
             "[look]\ntransition = 'a.hlsl'\n[[rule]]\nmatch = 'dark'\ntransition.out = 'b.hlsl'";
@@ -2133,8 +2130,8 @@ mod tests {
                 "2: move has to be \"glide\", \"none\" or a file, such as \"move.hlsl\", or more in {}, such as { time = 0.4 }",
             ),
             (
-                "[look]\nfocus = { style = 'zoom' }",
-                "2: focus.style has to be \"fade\", \"none\" or a file, such as \"focus.hlsl\"",
+                "[look]\nfocus = { style = 'fade' }",
+                "2: focus is now transition, and a file for it is a shader below a [[rule]] with match = { focused = false }",
             ),
             (
                 "[look]\nmove = { size = 1 }",

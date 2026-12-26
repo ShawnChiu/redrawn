@@ -58,7 +58,6 @@ curve = "smooth"
 #   close = { style = "burn.hlsl", time = 0.8, curve = "linear" }
 #   move = { curve = { stiffness = 800, damping = 0.7 } }
 #   resize = { style = "crop", snapshot = false }
-#   focus = { time = 0.1, curve = "linear" }
 open = "zoom"                       # a new window: "zoom", "fade", or "slide", which comes from below
 close = "zoom"                      # one that goes: the same names
 move = "glide"                      # to another place
@@ -66,7 +65,6 @@ move = "glide"                      # to another place
 # them, and with "stretch" they are stretched along with it. The old contents are seen first and fade once there are new
 # ones. With snapshot = false, only the new ones are seen.
 resize = "crop"
-focus = "fade"                      # when another one becomes active: how the colour, the border and the shadow change
 
 # How a window goes from one look to another, when a rule begins to be for it, such as one for windows without the focus
 # (see below), or ceases to be: "fade" slowly, or "none" at once. A number is how long it takes, in seconds. So these

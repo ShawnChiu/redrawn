@@ -43,7 +43,7 @@ pub struct Window {
     /// Opens or closes, so that all of it is seen smaller. If not, its size changes where `frame` has another one.
     pub zooms: bool,
     /// Whether there is a file of the user's that can draw it while it does each of `Act`.
-    pub files: [bool; 5],
+    pub files: [bool; 4],
     /// What such a file is to draw now, instead of all that but for the place.
     pub doing: Option<Doing>,
 }
@@ -270,7 +270,7 @@ fn visible(
         output: 0,
         kept: false,
         zooms: false,
-        files: [false; 5],
+        files: [false; 4],
         doing: None,
     })
 }

@@ -152,7 +152,7 @@ impl Turn {
         let active = active as u8 as f32;
         if self.active[1] != active {
             self.active = [self.active(now), active];
-            let change = to.look.focus.clone();
+            let change = self.to.change(to, "shader");
             self.activates = Some(Way { begin: now, change });
         }
         if !std::ptr::eq(self.to, to) {
@@ -533,7 +533,6 @@ mod tests {
         let text = "
             [look]
             curve = 'M0,1 L1,0'
-            focus.time = 1
             transition = { style = 'own.hlsl', time = 1 }
             saturation = 1
             shader = 'warm'

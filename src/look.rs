@@ -4,7 +4,7 @@ use crate::curve::Curve;
 use crate::mixture::Mixture;
 use crate::settings::Choice;
 use std::hash::{Hash, Hasher};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 /// What a corner is cut along.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -48,8 +48,6 @@ pub enum Act {
     /// To another place, in the size that it has.
     Move,
     Resize,
-    /// Gets the focus, or loses it.
-    Focus,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -122,8 +120,6 @@ pub struct Look {
     pub shadow_opacity: f32,
     /// How much colour the picture of the window keeps, from 0 to 1.
     pub saturation: f32,
-    /// How that changes with the focus, and the border and the shadow with it.
-    pub focus: Change,
     pub open: Change,
     pub opening: Far,
     pub close: Change,
@@ -190,28 +186,17 @@ impl Look {
             Act::Close => &self.close,
             Act::Move => &self.shift,
             Act::Resize => &self.resize,
-            Act::Focus => &self.focus,
         }
     }
 
     /// All of them, for what is to be the same for each.
-    pub fn changes(&mut self) -> [&mut Change; 5] {
+    pub fn changes(&mut self) -> [&mut Change; 4] {
         [
             &mut self.open,
             &mut self.close,
             &mut self.shift,
             &mut self.resize,
-            &mut self.focus,
         ]
-    }
-
-    /// The files that what the program paints goes through: at any time, and unless the window is active.
-    pub fn shaders(&self) -> [Option<&Path>; 2] {
-        let focus = match &self.focus.style {
-            Style::Own(file) => Some(file.as_path()),
-            _ => None,
-        };
-        [self.shader.as_deref(), focus]
     }
 
     /// By its name in the settings.
@@ -220,8 +205,7 @@ impl Look {
             "open" => &mut self.open,
             "close" => &mut self.close,
             "move" => &mut self.shift,
-            "resize" => &mut self.resize,
-            _ => &mut self.focus,
+            _ => &mut self.resize,
         }
     }
 
@@ -450,7 +434,6 @@ pub static LOOK: Look = Look {
     shadow_y: 3.3,
     shadow_opacity: 0.62,
     saturation: 1.0,
-    focus: CHANGE,
     open: CHANGE,
     opening: ZOOM,
     close: CHANGE,

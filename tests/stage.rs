@@ -248,7 +248,7 @@ fn ignores_windows_that_nobody_sees() {
 fn a_file_that_is_missing_costs_nothing() {
     let _alone = alone();
     let window = bare_window(RED, (300, 200, 700, 500), FRAMED, NO_STYLE);
-    for key in ["shader", "focus", "open", "close", "move", "resize"] {
+    for key in ["shader", "transition", "open", "close", "move", "resize"] {
         let config = Config::new(&format!("[look]\n{key} = 'missing.hlsl'"));
         let program = Program::with_motion(&["--seconds", "3", "--config", config.path()]);
         for active in [true, false, true, false] {

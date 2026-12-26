@@ -512,24 +512,25 @@ fn border_and_shadow_change_slowly() {
     let window = bare_window(BLUE, AT, FRAMED, NO_STYLE);
     let other = TestWindow::new(GREEN, (900, 200, 50, 50));
     let [with, without] = WAYS.map(|(way, _)| way);
-    for (way, style) in [
-        (with, "fade"),
-        (without, "fade"),
+    let own = format!("shader = '{}'", file.name());
+    for (way, more) in [
+        (with, ""),
+        (without, ""),
         // Another way of drawing the window begins and ends with that.
-        (with, file.name()),
-        (without, file.name()),
+        (with, &own[..]),
+        (without, &own),
     ] {
         let config = Config::new(&format!(
             "[look]
             border = 8
             border_color = '#00ff00ff'
             shadow_size = 30
-            focus = {{ style = '{style}', time = 0.4, curve = 'linear' }}
             transition = {{ time = 0.4, curve = 'linear' }}
             [[rule]]
             match = {{ focused = false }}
             border_color = '#ff0000ff'
-            shadow_size = 15"
+            shadow_size = 15
+            {more}"
         ));
         set_look(&window, false, true);
         let program = Program::with_looks(&[way, &["--config", config.path()]].concat());
@@ -547,7 +548,7 @@ fn border_and_shadow_change_slowly() {
                 .iter()
                 .map(|(_, p)| points.map(|x| p.pixels[middle * p.width + x]));
             let seen: Vec<[[u8; 4]; 2]> = seen.collect();
-            println!("{way:?} {style} active {on}: {seen:?}");
+            println!("{way:?} {more} active {on}: {seen:?}");
             // Green and blue in BGRA, for there is more of the one the less there is of the other.
             let part = |p: &[[u8; 4]; 2]| if on { p[0][1] } else { p[0][2] } as f32 / 255.0;
             let all: Vec<f32> = seen.iter().map(part).collect();
