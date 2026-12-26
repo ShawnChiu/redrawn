@@ -249,7 +249,7 @@ fn visible(
     let state = state(hwnd, look, front, only_pid.is_some());
     let look = state.filter(|_| !unsafe { IsZoomed(hwnd) }.as_bool());
     let shadow = match look {
-        Some(state) => state.look.shadow.then_some(Kind::Look(state)),
+        Some(state) => own_shadow(state),
         None => shadow(hwnd).map(Kind::Dwm),
     };
     let alpha = constant_alpha(hwnd);
@@ -323,14 +323,13 @@ impl Window {
 
     /// What is seen of it now.
     pub fn wear(&mut self, numbers: Numbers) {
-        let shadow = match &mut self.shadow {
-            Some(Kind::Look(state)) => Some(state),
-            _ => None,
-        };
-        let all = [self.look.as_mut(), self.state.as_mut(), shadow];
-        all.into_iter()
+        let both = [self.look.as_mut(), self.state.as_mut()];
+        both.into_iter()
             .flatten()
             .for_each(|state| state.numbers = numbers);
+        if let Some(state) = self.look {
+            self.shadow = own_shadow(state);
+        }
     }
 
     pub fn has_file(&self, act: Act) -> bool {
@@ -457,6 +456,11 @@ pub fn state(
 /// is no window in front for a moment. A test may not take the focus, and has to do without.
 fn goes_with(hwnd: HWND, front: HWND) -> bool {
     front.is_invalid() || thread(hwnd) == thread(front)
+}
+
+/// That of a window with a look.
+fn own_shadow(state: State) -> Option<Kind> {
+    (state.numbers.shadow > 0.0).then_some(Kind::Look(state))
 }
 
 /// Which shadow DWM gives a window. None when it has none, and also when it is not certain that it

@@ -3,9 +3,10 @@
 //! that of the look leaves out only what is inside the border. Each kind is drawn
 //! once into a surface of which every window shows eight pieces, so that a resize changes only properties.
 use crate::corner::{Shape, Shapes, coverage, pieces, spans};
-use crate::fade::Pair;
-use crate::look::{self, Corner, Form, State};
+use crate::dress::make_room;
+use crate::look::{Corner, Form, State};
 use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
 use windows::Win32::Foundation::{POINT, RECT};
 use windows::Win32::Graphics::Direct2D::Common::*;
 use windows::Win32::Graphics::Direct2D::*;
@@ -44,12 +45,11 @@ impl Shadow {
     }
 
     fn look(own: Own) -> Self {
-        let look = own.look;
         let layer = Layer {
-            opacity: look.shadow_opacity,
-            sigma: look.shadow_size,
+            opacity: own.opacity,
+            sigma: own.size,
             x: 0.0,
-            y: look.shadow_y,
+            y: own.y,
         };
         Shadow {
             color: [0; 3],
@@ -61,7 +61,7 @@ impl Shadow {
                 },
             ],
             model: None,
-            cover: f32::from_bits(own.cover),
+            cover: own.cover as f32 / COVERS,
         }
     }
 
@@ -125,20 +125,33 @@ pub enum Kind {
 /// What a shadow is drawn from.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 #[allow(clippy::large_enum_variant)] // There are only a few of them.
-enum Source {
+pub enum Source {
     Dwm(DwmShadow),
     Look(Own),
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-struct Own {
-    /// The shape that the window has now, and how opaque its picture is, in its bits.
+/// Lengths are in pixels.
+#[derive(Clone, Copy, PartialEq)]
+pub struct Own {
     form: Form,
-    cover: u32,
-    /// In its bits, too.
-    scale: u32,
-    /// Says how large the shadow is, how far down and how dark. While it fades out, the window has another look already.
-    look: &'static look::Look,
+    size: f32,
+    y: f32,
+    opacity: f32,
+    /// How opaque the picture of the window is, in so many parts of `COVERS`. It counts only for the pixels at its edge.
+    cover: u8,
+}
+
+/// Fine enough for a few pixels, so that a window that becomes more and more opaque does not need many shadows.
+const COVERS: f32 = 16.0;
+
+/// No number is ever NaN.
+impl Eq for Own {}
+
+impl Hash for Own {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.form.hash(state);
+        (self.opacity.to_bits(), self.cover).hash(state);
+    }
 }
 
 /// Which of DWM's shadows a window has.
@@ -152,33 +165,26 @@ pub struct DwmShadow {
 }
 
 impl Kind {
-    /// Those of a window that is not active and of one that is, and which of them it is now. DWM's is both.
-    fn both(self) -> ([Source; 2], Option<State>) {
+    pub fn source(self) -> Source {
         let (state, cover) = match self {
-            Kind::Dwm(shadow) => return ([Source::Dwm(shadow); 2], None),
-            Kind::Look(state) => (state, 1.0f32),
-            Kind::Glass(state) => (state, state.look.opacity),
+            Kind::Dwm(shadow) => return Source::Dwm(shadow),
+            Kind::Look(state) => (state, 1.0),
+            Kind::Glass(state) => (state, state.numbers.opacity),
         };
-        let both = [false, true].map(|active| {
-            Source::Look(Own {
-                form: state.form(),
-                cover: cover.to_bits(),
-                scale: state.scale().to_bits(),
-                look: state.with_focus(active),
-            })
-        });
-        (both, Some(state))
-    }
-
-    fn now(self) -> Source {
-        let (both, state) = self.both();
-        both[state.is_some_and(|state| state.active) as usize]
+        let (numbers, scale) = (&state.numbers, state.scale());
+        Source::Look(Own {
+            form: state.form(),
+            size: numbers.shadow_size * scale,
+            y: numbers.shadow_y * scale,
+            opacity: numbers.shadow_opacity * numbers.shadow,
+            cover: (cover * COVERS).round() as u8,
+        })
     }
 
     /// `frame` grown by as far as the shadow reaches.
     pub fn reach(self, frame: RECT) -> RECT {
-        let now = self.now();
-        let margin = Shadow::of(now).margin(now.scale());
+        let source = self.source();
+        let margin = Shadow::of(source).margin(source.scale());
         let [left, top, right, bottom] = margin.map(|m| m as i32);
         RECT {
             left: frame.left - left,
@@ -193,7 +199,7 @@ impl Source {
     fn scale(self) -> f32 {
         match self {
             Source::Dwm(shadow) => shadow.dpi as f32 / 96.0,
-            Source::Look(own) => f32::from_bits(own.scale),
+            Source::Look(_) => 1.0,
         }
     }
 
@@ -245,16 +251,6 @@ impl Shadows {
     /// A shadow for one window. It shows once it is dressed and placed.
     pub fn shadow(&self) -> Result<WindowShadow> {
         let visual: IDCompositionVisual = unsafe { self.dcomp.CreateVisual()?.cast()? };
-        let both = [self.one()?, self.one()?];
-        for one in &both {
-            unsafe { visual.AddVisual(&one.visual, true, None)? };
-        }
-        let turn = Pair::new([both[0].visual.clone(), both[1].visual.clone()]);
-        Ok(WindowShadow { visual, both, turn })
-    }
-
-    fn one(&self) -> Result<One> {
-        let visual = unsafe { self.dcomp.CreateVisual()? };
         let mut pieces = Vec::with_capacity(8);
         for _ in 0..8 {
             unsafe {
@@ -265,45 +261,24 @@ impl Shadows {
                 pieces.push(piece);
             }
         }
-        Ok(One {
-            visual: visual.cast()?,
+        Ok(WindowShadow {
+            visual,
             pieces,
             source: None,
             size: [0.0; 2],
             margin: [0.0; 4],
             cut: 0.0,
+            placed: None,
         })
     }
 
-    /// Gives a shadow the look of `kind`, which `place` then has to fit to the window.
-    pub fn dress(&mut self, shadow: &mut WindowShadow, kind: Kind) -> Result<()> {
-        let (sources, state) = kind.both();
-        let Some(state) = state else {
-            // Windows changes it at once.
-            shadow.turn = Pair::new([0, 1].map(|i| shadow.both[i].visual.clone()));
-            unsafe {
-                shadow.both[0].visual.SetOpacity2(1.0)?;
-                shadow.both[1].visual.SetOpacity2(0.0)?;
-            }
-            return self.dress_one(&mut shadow.both[0], sources[0]);
-        };
-        // It is less and less opaque from the window on.
-        let opaque = state.with_focus(true).shadow_opacity / 2.0;
-        shadow.turn.turn(&self.dcomp, state, opaque)?;
-        let seen = shadow.turn.seen();
-        for ((one, source), is_seen) in shadow.both.iter_mut().zip(sources).zip(seen) {
-            if is_seen {
-                self.dress_one(one, source)?;
-            }
-        }
-        Ok(())
-    }
-
-    fn dress_one(&mut self, shadow: &mut One, source: Source) -> Result<()> {
+    /// Gives a shadow the look of `source`, which `place` then has to fit to the window.
+    pub fn dress(&mut self, shadow: &mut WindowShadow, source: Source) -> Result<()> {
         if shadow.source == Some(source) {
             return Ok(());
         }
         let Look { surface, picture } = self.look(source)?;
+        shadow.placed = None;
         for piece in &shadow.pieces {
             unsafe { piece.SetContent(surface)? };
         }
@@ -314,13 +289,14 @@ impl Shadows {
     }
 
     /// The same for whoever draws it himself.
-    pub fn picture(&mut self, kind: Kind) -> Result<&Picture> {
-        Ok(&self.look(kind.now())?.picture)
+    pub fn picture(&mut self, source: Source) -> Result<&Picture> {
+        Ok(&self.look(source)?.picture)
     }
 
     fn look(&mut self, source: Source) -> Result<&Look> {
         if !self.looks.contains_key(&source) {
             let look = self.draw(source)?;
+            make_room(&mut self.looks);
             self.looks.insert(source, look);
         }
         Ok(&self.looks[&source])
@@ -344,33 +320,22 @@ impl Shadows {
 pub struct WindowShadow {
     /// Goes under the window's picture.
     pub visual: IDCompositionVisual,
-    /// For when it is not active, and for when it is. Of DWM's, there is only the first.
-    both: [One; 2],
-    pub turn: Pair,
-}
-
-struct One {
-    visual: IDCompositionVisual3,
     /// The corners and sides, each showing its part of the look's surface.
     pieces: Vec<IDCompositionVisual2>,
     source: Option<Source>,
     size: [f32; 2],
     margin: [f32; 4],
     cut: f32,
+    /// For which frame.
+    placed: Option<RECT>,
 }
 
 impl WindowShadow {
     /// `frame` is where the window's frame is, in the coordinates of the parent of `visual`.
-    pub fn place(&self, frame: RECT) -> Result<()> {
-        for one in self.both.iter().filter(|one| one.source.is_some()) {
-            one.place(frame)?;
+    pub fn place(&mut self, frame: RECT) -> Result<()> {
+        if self.placed == Some(frame) {
+            return Ok(());
         }
-        Ok(())
-    }
-}
-
-impl One {
-    fn place(&self, frame: RECT) -> Result<()> {
         let [left, top, right, bottom] = self.margin;
         // Where the surface and the window's shadow are cut in three along one axis. In a window too small for two
         // whole corner pieces, each gets half of it: the hole in the middle then stays where the window is.
@@ -409,8 +374,10 @@ impl One {
         }
         unsafe {
             self.visual.SetOffsetX2(frame.left as f32 - left)?;
-            self.visual.SetOffsetY2(frame.top as f32 - top)
+            self.visual.SetOffsetY2(frame.top as f32 - top)?;
         }
+        self.placed = Some(frame);
+        Ok(())
     }
 }
 
@@ -681,7 +648,7 @@ pub fn upload(surface: &IDCompositionSurface, size: [usize; 2], bgra: &[u8]) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::look::LOOK;
+    use crate::look::{self, LOOK};
 
     /// `blurred` as plainly as it can be written: for each pixel, all slices one after the other.
     fn plain(
@@ -811,7 +778,7 @@ mod tests {
                 dpi: if i % 2 == 0 { 144 } else { 96 },
                 ..State::of(look)
             };
-            let source = Kind::Look(state).now();
+            let source = Kind::Look(state).source();
             let mut shadow = Shadow {
                 color: [200, 100, 3],
                 cover,
@@ -821,7 +788,7 @@ mod tests {
             check(
                 &shadow,
                 &source.shapes(true),
-                state.scale(),
+                source.scale(),
                 format!("case {i}"),
             );
         }
@@ -843,6 +810,23 @@ mod tests {
         println!("at most off: {most:?}");
     }
 
+    #[test]
+    fn windows_share_a_shadow_that_nobody_can_tell_apart() {
+        let state = State::of(LOOK.clone());
+        let source = |change: fn(&mut look::Numbers)| {
+            let mut state = state;
+            change(&mut state.numbers);
+            Kind::Glass(state).source()
+        };
+        let same = source(|_| ());
+        assert!(source(|n| (n.opacity, n.saturation) = (0.93, 0.0)) == same);
+        assert!(source(|n| n.opacity = 0.5) != same);
+        assert!(source(|n| n.shadow_y = 3.0) != same);
+        // Half of it is half as dark.
+        let half = source(|n| n.shadow = 0.5);
+        assert!(half == source(|n| n.shadow_opacity /= 2.0) && half != same);
+    }
+
     /// Of a pixel at the edge of the picture, only the part beside the picture may show the shadow, however much the
     /// picture lets through.
     #[test]
@@ -851,16 +835,16 @@ mod tests {
             dpi: 120,
             ..State::of(LOOK.clone())
         };
-        let source = Kind::Look(state).now();
+        let source = Kind::Look(state).source();
         let shapes = source.shapes(true);
-        let opaque = render(&Shadow::of(source), &shapes, state.scale());
+        let opaque = render(&Shadow::of(source), &shapes, source.scale());
         let picture = pieces(&shapes.inner.around(500.0, 500.0));
         for cover in [LOOK.opacity, 0.5, 0.0] {
             let through = Shadow {
                 cover,
                 ..Shadow::of(source)
             };
-            let through = render(&through, &shapes, state.scale());
+            let through = render(&through, &shapes, source.scale());
             let [width, _] = through.size;
             // The picture's upper left corner, and a little of what is around it.
             let from = |margin: f32| (margin + state.border()) as usize;
@@ -884,7 +868,7 @@ mod tests {
             }
             assert!(smooth > 10);
         }
-        let glass = Shadow::of(Kind::Glass(state).now());
-        assert_eq!(glass.cover, LOOK.opacity);
+        let glass = Shadow::of(Kind::Glass(state).source());
+        assert_eq!(glass.cover, 15.0 / 16.0);
     }
 }

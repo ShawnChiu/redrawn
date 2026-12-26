@@ -14,7 +14,7 @@ use crate::overlay::size;
 use crate::resize::{self, Resizing};
 use crate::settings::Settings;
 use crate::shader::{Output, Shaded, Shaders};
-use crate::shadow::{Kind, Shadows, WindowShadow};
+use crate::shadow::{self, Kind, Shadows, WindowShadow};
 use crate::tree::{Outer, Tree};
 use std::cell::RefCell;
 use std::collections::HashSet;
@@ -1191,19 +1191,15 @@ impl Painter {
         }
     }
 
-    /// The border and the shadow of a window go on with the change that they were in, although it is drawn in another way.
+    /// The border of a window goes on with the change that it was in, although it is drawn in another way.
     fn go_on(&mut self, new: &mut Drawn, before: &Drawn) -> Result<()> {
         let mut goes_on = false;
         if let (Some(new), Some(before)) = (&mut new.dress, &before.dress) {
             goes_on |= new.go_on(&self.dcomp, before)?;
         }
-        if let (Some(new), Some(before)) = (&mut new.shadow, &before.shadow) {
-            goes_on |= new.turn.go_on(&self.dcomp, &before.turn)?;
-        }
         if goes_on {
-            // Both sorts of them are seen meanwhile.
+            // Both sorts of it are seen meanwhile.
             self.dress(new)?;
-            self.shade(new)?;
         }
         Ok(())
     }
@@ -1875,7 +1871,7 @@ impl Painter {
         monitor: &RECT,
     ) -> Result<()> {
         let (window, screen) = (drawn.window, size(monitor));
-        let (cut, kind) = (cut_off(drawn), self.shadow(drawn));
+        let (cut, shadow) = (cut_off(drawn), self.shadow(drawn));
         if window.kept && drawn.output.is_none() {
             if let Some(last) = drawn.below.as_mut().and_then(|b| b.sheet.take()) {
                 acting.hold(last);
@@ -1890,7 +1886,7 @@ impl Painter {
             w.min(h)
                 .min(2 * (form.largest() + 2.0 * form.border).ceil() as i32 + 2)
         });
-        let worn = (window.look, kind, glass.is_some(), side);
+        let worn = (window.look, shadow, glass.is_some(), side);
         if acting.needs(&worn) {
             let (suit, glass) = self.suits(&worn)?;
             let glass = match (glass, &mut self.glass) {
@@ -1935,7 +1931,7 @@ impl Painter {
             }
         }
         let shadow = match shadow {
-            Some(kind) => Some(self.shadows.picture(*kind)?),
+            Some(source) => Some(self.shadows.picture(*source)?),
             None => None,
         };
         let glass = has_glass.then(|| Suit::new(&self.device, &corners, [[0.0; 4]; 2], None));
@@ -2061,7 +2057,7 @@ impl Painter {
     /// Puts our shadow under a window that is to have one and cuts its picture to the frame, or
     /// takes both away again.
     fn shade(&mut self, drawn: &mut Drawn) -> Result<()> {
-        let Some(kind) = self.shadow(drawn).filter(|_| drawn.content.is_some()) else {
+        let Some(source) = self.shadow(drawn).filter(|_| drawn.content.is_some()) else {
             return unshade(drawn);
         };
         let (shadows, Some(content)) = (&mut self.shadows, &drawn.content) else {
@@ -2076,7 +2072,7 @@ impl Painter {
                 none.insert(new)
             }
         };
-        shadows.dress(shadow, kind)?;
+        shadows.dress(shadow, source)?;
         shadow.place(inside(&drawn.window))?;
         if drawn.dress.is_some() {
             // Cut already.
@@ -2086,12 +2082,13 @@ impl Painter {
     }
 
     /// The one that a window is to have.
-    fn shadow(&self, drawn: &Drawn) -> Option<Kind> {
-        match drawn.window.shadow? {
-            Kind::Look(state) if drawn.pane.is_some() => Some(Kind::Glass(state)),
-            Kind::Dwm(_) if !self.interop => None,
-            kind => Some(kind),
-        }
+    fn shadow(&self, drawn: &Drawn) -> Option<shadow::Source> {
+        let kind = match drawn.window.shadow? {
+            Kind::Look(state) if drawn.pane.is_some() => Kind::Glass(state),
+            Kind::Dwm(_) if !self.interop => return None,
+            kind => kind,
+        };
+        Some(kind.source())
     }
 
     /// Public thumbnails lie in the order in which they were registered. Registers all again

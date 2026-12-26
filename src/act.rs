@@ -228,7 +228,7 @@ struct Layer {
 
 /// Its look, its shadow, whether it lets something through, and how long its shorter side is, as far as that makes a
 /// difference to its corners.
-pub type Worn = (Option<State>, Option<shadow::Kind>, bool, i32);
+pub type Worn = (Option<State>, Option<shadow::Source>, bool, i32);
 /// Its size, its colours, how opaque it is, and when its contents came.
 type Made = ((i32, i32), Mixture, f32, Option<Instant>);
 
