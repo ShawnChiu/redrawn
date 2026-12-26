@@ -34,8 +34,8 @@ the focus or for all others. Going from one look to the next can take as long as
 ### Draw the rest yourself
 
 For everything else there are HLSL files. They can change the whole picture of a window at any time, or draw how it
-opens, closes, moves or changes. The folder [shaders](shaders) has some to begin with, such as
-[burn.hlsl](shaders/open/burn.hlsl):
+opens, closes, moves or changes. The folder [docs/examples/shaders](docs/examples/shaders) has some to begin with, such
+as [burn.hlsl](docs/examples/shaders/open/burn.hlsl):
 
 ![Windows burn away when they close, and come back the same way](docs/shaders.webp)
 
@@ -59,7 +59,7 @@ Ctrl+Alt+Backspace hides redrawn and shows it again. Ctrl+C in its console ends 
 
 ## Settings
 
-redrawn begins with a look of its own. For another one, copy [config.example.toml](config.example.toml) to
+redrawn begins with a look of its own. For another one, copy [docs/examples/config.toml](docs/examples/config.toml) to
 `%APPDATA%\redrawn\config.toml`. That file has all settings and says what they do. If there is a mistake in it, redrawn
 says where, and windows stay as they are.
 
@@ -76,7 +76,7 @@ opacity = 0.72
 blur = 24
 ```
 
-To let windows burn, too, copy [burn.hlsl](shaders/open/burn.hlsl) to the same folder and add these lines:
+To let windows burn, too, copy [burn.hlsl](docs/examples/shaders/open/burn.hlsl) to the same folder and add these lines:
 
 ```toml
 open = { style = "burn.hlsl", time = 1, curve = "linear" }

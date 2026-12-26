@@ -32,7 +32,7 @@ fn window(camera: &mut Camera, color: Rgb, at: Place) -> TestWindow {
 /// The file that does the same as the built-in way.
 fn example() -> String {
     let folder = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let file = folder.join("shaders/resize/crop.hlsl");
+    let file = folder.join("docs/examples/shaders/resize/crop.hlsl");
     format!("[look]\nresize = '{}'", file.display())
 }
 

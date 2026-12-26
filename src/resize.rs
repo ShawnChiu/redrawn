@@ -157,7 +157,7 @@ mod tests {
 
     #[test]
     fn the_examples_are_good() {
-        let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/shaders");
+        let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/docs/examples/shaders");
         let mut names = vec![];
         for of in ["resize", "transition"] {
             for file in std::fs::read_dir(format!("{folder}/{of}")).unwrap() {

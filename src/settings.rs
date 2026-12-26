@@ -1758,7 +1758,7 @@ mod tests {
     /// are all rules.
     #[test]
     fn the_example_says_what_is_built_in() {
-        let text = include_str!("../config.example.toml");
+        let text = include_str!("../docs/examples/config.toml");
         let built_in = built_in(&Args::default());
         assert_eq!(of_all_cases(&parse(text).unwrap()), of_all_cases(&built_in));
         let is_name = |text: &str| {
