@@ -69,7 +69,7 @@ fn main() {
         std::process::exit(2);
     });
     if let Err(e) = run(args) {
-        eprintln!("desktop-stage stopped: {e}");
+        eprintln!("redrawn stopped: {e}");
         std::process::exit(1);
     }
 }
@@ -149,7 +149,7 @@ fn wait_for_frame(urgent: &Signal) -> bool {
 fn take_hotkey() -> Result<()> {
     let keys = MOD_CONTROL | MOD_ALT | MOD_NOREPEAT;
     unsafe { RegisterHotKey(None, 1, keys, VK_BACK.0 as u32) }
-        .inspect_err(|_| eprintln!("Ctrl+Alt+Backspace is taken, perhaps by another desktop-stage"))
+        .inspect_err(|_| eprintln!("Ctrl+Alt+Backspace is taken: perhaps redrawn runs already"))
 }
 
 /// A stage that no longer follows the desktop is a frozen picture over it. The main thread may
@@ -160,7 +160,7 @@ fn watchdog() {
         std::thread::sleep(WATCHDOG_TICK);
         if SILENT.fetch_add(1, Relaxed) >= WATCHDOG_TICKS {
             // From another thread: the main one may be stuck while it writes there itself.
-            let say = || eprintln!("desktop-stage stopped: its main thread was stuck for 3 s");
+            let say = || eprintln!("redrawn stopped: its main thread was stuck for 3 s");
             let _ = std::thread::Builder::new().spawn(say);
             std::thread::sleep(Duration::from_millis(100));
             unsafe {

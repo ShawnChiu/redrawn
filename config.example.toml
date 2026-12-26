@@ -1,4 +1,4 @@
-# How desktop-stage draws windows. Copy this file to %APPDATA%\desktop-stage\config.toml, or name another one with
+# How redrawn draws windows. Copy this file to %APPDATA%\redrawn\config.toml, or name another one with
 # --config. Windows change as soon as it is saved. What is not mentioned is as here: these are the built-in values.
 #
 # Settings that stand behind a # are not the same for all windows, for they go by the focus or by whether the window is

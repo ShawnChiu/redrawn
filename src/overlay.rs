@@ -21,8 +21,8 @@ impl Overlay {
     /// Both start cloaked, so nothing is on the screen yet.
     pub fn new(monitor: RECT, pretend: bool) -> Result<Self> {
         Ok(Self {
-            wallpaper: cover(w!("DesktopStageWallpaper"), monitor)?,
-            stage: cover(w!("DesktopStage"), monitor)?,
+            wallpaper: cover(w!("RedrawnWallpaper"), monitor)?,
+            stage: cover(w!("Redrawn"), monitor)?,
             stage_on: false,
             wallpaper_on: false,
             placed: false,
@@ -65,7 +65,7 @@ impl Overlay {
         // For tests: the number of the step, doubled, plus one when on.
         self.steps += 1;
         let note = HANDLE((self.steps * 2 + on as isize) as _);
-        unsafe { SetPropW(hwnd, w!("DesktopStageShown"), Some(note)) }
+        unsafe { SetPropW(hwnd, w!("RedrawnShown"), Some(note)) }
     }
 
     /// The windows below ours in `list`, or none when ours are not where they belong. Windows
@@ -172,7 +172,7 @@ fn cover(class: PCWSTR, at: RECT) -> Result<HWND> {
         let hwnd = CreateWindowExW(
             ex,
             class,
-            w!("desktop-stage"),
+            w!("redrawn"),
             WS_POPUP,
             at.left,
             at.top,

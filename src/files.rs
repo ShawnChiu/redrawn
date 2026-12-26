@@ -329,7 +329,7 @@ mod tests {
             D3D11CreateDevice(None, warp, none, flags, None, version, to, None, None).unwrap();
         }
         let device = device.unwrap();
-        let name = format!("desktop-stage-{}-costly.hlsl", std::process::id());
+        let name = format!("redrawn-{}-costly.hlsl", std::process::id());
         let file: &'static Path = Box::leak(std::env::temp_dir().join(name).into_boxed_path());
         let write = |color: u32| {
             let text = format!("float4 main() : SV_Target {{ return {color}; }}");

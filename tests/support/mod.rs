@@ -39,11 +39,11 @@ pub const GRAY: Rgb = (90, 90, 90);
 pub const MARK: Rgb = (255, 0, 255);
 pub const NOTHING: [u8; 4] = [0; 4];
 
-pub const IME_CLASS: PCWSTR = w!("DesktopStageTestIme");
+pub const IME_CLASS: PCWSTR = w!("RedrawnTestIme");
 
 /// The program takes a window of this class for the desktop.
 fn wallpaper_class() -> String {
-    format!("DesktopStageTestWallpaper{}", std::process::id())
+    format!("RedrawnTestWallpaper{}", std::process::id())
 }
 
 pub type Rgb = (u8, u8, u8);
@@ -63,7 +63,7 @@ pub fn alone() -> MutexGuard<'static, ()> {
         let class = WNDCLASSW {
             style: CS_HREDRAW | CS_VREDRAW,
             lpfnWndProc: Some(window_proc),
-            lpszClassName: w!("DesktopStageTest"),
+            lpszClassName: w!("RedrawnTest"),
             ..Default::default()
         };
         assert_ne!(RegisterClassW(&class), 0);
@@ -114,7 +114,7 @@ pub fn pump(time: Duration) {
         }
         // Neither these windows nor the program's may ever take the focus.
         let front = class_name(unsafe { GetForegroundWindow() });
-        assert!(!front.starts_with("DesktopStage"), "{front} took the focus");
+        assert!(!front.starts_with("Redrawn"), "{front} took the focus");
         if Instant::now() >= end {
             return;
         }
@@ -146,7 +146,7 @@ impl TestWindow {
     }
 
     pub fn with(color: Rgb, at: Place, style: WINDOW_STYLE, ex: WINDOW_EX_STYLE) -> Self {
-        Self::of_class(w!("DesktopStageTest"), color, at, style, ex)
+        Self::of_class(w!("RedrawnTest"), color, at, style, ex)
     }
 
     pub fn of_class(
@@ -194,7 +194,7 @@ impl TestWindow {
         // Tool windows are left alone by tiling window managers.
         let ex = ex | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
         unsafe {
-            let name = w!("desktop-stage test");
+            let name = w!("redrawn test");
             let hwnd = CreateWindowExW(ex, class, name, style, x, y, w, h, None, None, None, None);
             let hwnd = hwnd.unwrap();
             let on = TRUE;
@@ -217,7 +217,7 @@ impl TestWindow {
     /// One that is never shown at all.
     pub fn hidden(at: Place) -> Self {
         let (x, y, w, h) = at;
-        let (class, name) = (w!("DesktopStageTest"), w!("desktop-stage test"));
+        let (class, name) = (w!("RedrawnTest"), w!("redrawn test"));
         let ex = WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
         let hwnd = unsafe {
             CreateWindowExW(
@@ -297,7 +297,7 @@ unsafe extern "system" fn bare(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -
 /// public picture keeps the whole of that shadow.
 pub fn bare_window(color: Rgb, at: Place, style: WINDOW_STYLE, ex: WINDOW_EX_STYLE) -> TestWindow {
     // With the usual frame less would show of it, so it takes the frame before anybody sees it.
-    let window = TestWindow::not_shown_yet(w!("DesktopStageTest"), color, at, style, ex);
+    let window = TestWindow::not_shown_yet(w!("RedrawnTest"), color, at, style, ex);
     let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED;
     unsafe {
         let before = GetWindowLongPtrW(window.hwnd, GWLP_WNDPROC);
@@ -467,7 +467,7 @@ impl ShaderFile {
     }
 
     fn within(folder: &Path, name: &str, body: &str) -> Self {
-        let name = format!("desktop-stage-{}-{name}.hlsl", std::process::id());
+        let name = format!("redrawn-{}-{name}.hlsl", std::process::id());
         let new = Self(folder.join(name));
         new.write(body);
         new
@@ -552,14 +552,14 @@ impl Program {
 
     pub fn with_motion(more: &[&str]) -> Self {
         let desk = Self::new_desk(GRAY);
-        let child = Command::new(env!("CARGO_BIN_EXE_desktop-stage"))
+        let child = Command::new(env!("CARGO_BIN_EXE_redrawn"))
             .args(["--cloak", "--only-pid", &std::process::id().to_string()])
             // Should this process die, the program ends by itself.
             .args(["--seconds", "60"])
             .args(more)
             // For a run of all tests with something that they do not know of.
             .args(
-                std::env::var("DESKTOP_STAGE_ARGS")
+                std::env::var("REDRAWN_ARGS")
                     .iter()
                     .flat_map(|a| a.split(' ')),
             )
@@ -576,7 +576,7 @@ impl Program {
                 found.ok_or(format!("the program has no {class} window"))
             })
         };
-        let (wallpaper, stage) = (find("DesktopStageWallpaper"), find("DesktopStage"));
+        let (wallpaper, stage) = (find("RedrawnWallpaper"), find("Redrawn"));
         for hwnd in [wallpaper, stage] {
             wait_for(|| {
                 is_cloaked(hwnd)
@@ -678,7 +678,7 @@ impl Drop for Program {
 
 /// Which step of the program last switched this window, and whether on.
 fn note(hwnd: HWND) -> (isize, bool) {
-    let note = unsafe { GetPropW(hwnd, w!("DesktopStageShown")) }.0 as isize;
+    let note = unsafe { GetPropW(hwnd, w!("RedrawnShown")) }.0 as isize;
     (note / 2, note % 2 == 1)
 }
 
@@ -1045,9 +1045,9 @@ pub fn difference(seen: &Picture, ideal: &Picture) -> std::result::Result<(), St
     Err(format!("{wrong} wrong pixels, {first}"))
 }
 
-/// With DESKTOP_STAGE_PICTURES set to a folder, every checked picture is kept there as a BMP.
+/// With REDRAWN_PICTURES set to a folder, every checked picture is kept there as a BMP.
 pub fn save(picture: &Picture) {
-    let Some(folder) = std::env::var_os("DESKTOP_STAGE_PICTURES") else {
+    let Some(folder) = std::env::var_os("REDRAWN_PICTURES") else {
         return;
     };
     let test = std::thread::current().name().unwrap_or("test").to_string();

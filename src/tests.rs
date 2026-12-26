@@ -22,7 +22,7 @@ impl Test {
     fn window(ex: WINDOW_EX_STYLE) -> Self {
         let ex = ex | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
         unsafe {
-            let (class, name) = (w!("STATIC"), w!("desktop-stage test"));
+            let (class, name) = (w!("STATIC"), w!("redrawn test"));
             let hwnd = CreateWindowExW(
                 ex, class, name, WS_POPUP, 50, 60, 300, 200, None, None, None, None,
             );
@@ -902,7 +902,7 @@ struct File(std::path::PathBuf);
 
 impl File {
     fn new() -> Self {
-        let name = format!("desktop-stage-test-{}.hlsl", std::process::id());
+        let name = format!("redrawn-test-{}.hlsl", std::process::id());
         Self(std::env::temp_dir().join(name))
     }
 

@@ -64,7 +64,7 @@ pub fn monitor() -> Result<RECT> {
 /// The desktop's own window, which shows the wallpaper. Gone while Explorer restarts.
 pub fn progman(only_pid: Option<u32>) -> Option<HWND> {
     // A test may bring its own, so that it never has to look at the user's.
-    let own = only_pid.and_then(|pid| find(&format!("DesktopStageTestWallpaper{pid}")));
+    let own = only_pid.and_then(|pid| find(&format!("RedrawnTestWallpaper{pid}")));
     let found = own.or_else(|| find("Progman"))?;
     unsafe { IsWindowVisible(found) }.as_bool().then_some(found)
 }

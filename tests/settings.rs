@@ -472,10 +472,10 @@ fn the_program_rests_when_a_look_is_there() {
     assert!(two - none > 15, "{two}, and {none} without");
 }
 
-/// With DESKTOP_STAGE_HOST set to a window of another process, this one is a store app, whose contents are in there.
+/// With REDRAWN_HOST set to a window of another process, this one is a store app, whose contents are in there.
 #[test]
 fn guest() {
-    let Ok(host) = std::env::var("DESKTOP_STAGE_HOST") else {
+    let Ok(host) = std::env::var("REDRAWN_HOST") else {
         return;
     };
     let host = HWND(host.parse::<isize>().unwrap() as _);
@@ -489,7 +489,7 @@ fn guest() {
     };
     unsafe {
         RegisterClassW(&class);
-        let (name, ex) = (w!("desktop-stage test"), WS_EX_NOACTIVATE);
+        let (name, ex) = (w!("redrawn test"), WS_EX_NOACTIVATE);
         let class = class.lpszClassName;
         // Never visible.
         CreateWindowExW(
@@ -523,7 +523,7 @@ impl Guest {
         std::fs::copy(std::env::current_exe().unwrap(), file).unwrap();
         let new = Command::new(file)
             .args(["guest", "--exact"])
-            .env("DESKTOP_STAGE_HOST", (window.hwnd.0 as isize).to_string())
+            .env("REDRAWN_HOST", (window.hwnd.0 as isize).to_string())
             .creation_flags(CREATE_NO_WINDOW.0)
             .spawn();
         Self(new.unwrap())
