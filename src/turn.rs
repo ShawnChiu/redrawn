@@ -278,10 +278,10 @@ impl Way {
     }
 }
 
-/// The nearest of as many even steps as there are frames in that time, but not so few that they are seen, nor more
-/// pictures than are worth it.
+/// The nearest of so many even steps that none of them is seen, even at the end of the way, where it is slow. By them,
+/// windows that go the same way or back share their pictures, and nothing is drawn for what nobody could see.
 fn stepped(done: f32, time: f32) -> f32 {
-    let steps = (time * 60.0).round().clamp(16.0, 64.0);
+    let steps = (time * 144.0).round().clamp(64.0, 256.0);
     // What is left of 1 has to be exactly a step as well, for whoever comes from the other side. No part of a power of
     // two is rounded when it is taken from 1.
     const FINE: f32 = 65536.0;
@@ -609,12 +609,12 @@ mod tests {
     #[test]
     fn a_window_that_loses_the_focus_and_one_that_gets_it_share_their_pictures() {
         for (time, steps) in [
-            (0.05, 16),
-            (0.25, 16),
-            (0.3, 18),
-            (0.81, 49),
-            (1.0, 60),
-            (9.0, 64),
+            (0.05, 64),
+            (0.25, 64),
+            (0.5, 72),
+            (0.81, 117),
+            (1.0, 144),
+            (9.0, 256),
         ] {
             let text = format!(
                 "
