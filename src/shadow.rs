@@ -441,29 +441,31 @@ fn render(shadow: &Shadow, shapes: &Shapes, scale: f32) -> Picture {
         }
     };
 
-    // Per axis: where each column or row of the surface is in the model window, and how long the window is in there.
-    let axis = |model: f32, before: f32, after: f32| -> (Vec<f32>, f32) {
-        let middle = (model - 2.0 * cut).round().max(1.0);
-        let inner = 2.0 * cut + middle;
-        let at = (0..(before + inner + after) as usize).map(|i| {
-            let p = i as f32 + 0.5 - before;
-            if p < cut {
-                p
-            } else if p < cut + middle {
-                cut + (p - cut) * (model - 2.0 * cut) / middle
-            } else {
-                model - (inner - p)
-            }
-        });
-        (at.collect(), inner)
-    };
-    let (us, w) = axis(model[0], margin[0], margin[2]);
-    let (vs, h) = axis(model[1], margin[1], margin[3]);
+    let (us, w) = axis(model[0], cut, margin[0], margin[2]);
+    let (vs, h) = axis(model[1], cut, margin[1], margin[3]);
     let size = [us.len(), vs.len()];
     let side = shapes.border;
-    let hole = shapes.inner.around(w - 2.0 * side, h - 2.0 * side);
-    let from = Vector2::new(margin[0] + side, margin[1] + side);
-    let hole = coverage(&hole, from, size);
+    // Between its corners, all rows of the hole are alike and so are all columns, so one of each is worked out, and
+    // of what is around the hole only a ring of one pixel.
+    let round = shapes.inner.reach().ceil() as usize;
+    let inside = [w, h].map(|v| v - 2.0 * side);
+    let same = inside.map(|v| (v as usize).saturating_sub(2 * round + 2));
+    let hole = shapes
+        .inner
+        .around(inside[0] - same[0] as f32, inside[1] - same[1] as f32);
+    let small = [0, 1].map(|i| (inside[i] - same[i] as f32).ceil() as usize + 2);
+    let hole = coverage(&hole, Vector2::new(1.0, 1.0), small);
+    // Which of those a column or row of the picture is like. The hole begins at a whole pixel.
+    let like = |i: usize, axis: usize| {
+        let i = (i + 1).saturating_sub((margin[axis] + side) as usize);
+        let i = if i <= round {
+            i
+        } else {
+            (round + 1).max(i.saturating_sub(same[axis]))
+        };
+        i.min(small[axis] - 1)
+    };
+    let columns: Vec<usize> = (0..size[0]).map(|x| like(x, 0)).collect();
 
     let mut clear = vec![1.0f32; us.len() * vs.len()]; // what each layer lets through
     for layer in &layers {
@@ -474,14 +476,27 @@ fn render(shadow: &Shadow, shapes: &Shapes, scale: f32) -> Picture {
             .for_each(|(c, a)| *c *= 1.0 - layer.opacity * a);
     }
     let mut bgra = vec![0; clear.len() * 4];
-    for (i, pixel) in bgra.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-        let covered = hole[i];
-        if covered < 1.0 {
-            // As much as shows beside the picture, although the picture lies over all of the pixel.
-            let part = (1.0 - covered) / (1.0 - covered * shadow.cover);
-            let a = (1.0 - clear[i]) * part;
-            let [r, g, b] = shadow.color.map(|c| (c as f32 * a).round() as u8);
-            *pixel = [b, g, r, (a * 255.0).round() as u8];
+    let [r, g, b] = shadow.color.map(f32::from);
+    let shades = [b, g, r, 255.0];
+    let rows = bgra
+        .chunks_exact_mut(4 * size[0])
+        .zip(clear.chunks_exact(size[0]));
+    for (y, (row, clear)) in rows.enumerate() {
+        let hole = &hole[like(y, 1) * small[0]..];
+        let pixels = row.as_chunks_mut::<4>().0.iter_mut().zip(clear);
+        for ((pixel, clear), &x) in pixels.zip(&columns) {
+            let covered = hole[x];
+            if covered < 1.0 {
+                // As much as shows beside the picture, although the picture lies over all of the pixel.
+                let part = if covered > 0.0 {
+                    (1.0 - covered) / (1.0 - covered * shadow.cover)
+                } else {
+                    1.0
+                };
+                let a = (1.0 - clear) * part;
+                // Adding a half rounds what is not below 0, and is much faster than `round`.
+                *pixel = shades.map(|shade| (shade * a + 0.5) as u8);
+            }
         }
     }
     Picture {
@@ -490,6 +505,23 @@ fn render(shadow: &Shadow, shapes: &Shapes, scale: f32) -> Picture {
         margin,
         cut,
     }
+}
+
+/// Where each column or row of the surface is in the model window, and how long the window is in there.
+fn axis(model: f32, cut: f32, before: f32, after: f32) -> (Vec<f32>, f32) {
+    let middle = (model - 2.0 * cut).round().max(1.0);
+    let inner = 2.0 * cut + middle;
+    let at = (0..(before + inner + after) as usize).map(|i| {
+        let p = i as f32 + 0.5 - before;
+        if p < cut {
+            p
+        } else if p < cut + middle {
+            cut + (p - cut) * (model - 2.0 * cut) / middle
+        } else {
+            model - (inner - p)
+        }
+    });
+    (at.collect(), inner)
 }
 
 /// How much of the Gaussian around each point (us[i], vs[j]) falls into the layer's copy of the window, row by row.
@@ -505,31 +537,81 @@ fn blurred(
     let n = (2.0 * reach).ceil().max(1.0) as usize;
     let top = (0..=n).map(|i| reach * i as f32 / n as f32);
     let edges: Vec<f32> = top.clone().chain(top.map(|e| height - reach + e)).collect();
-    let slices = edges.windows(2);
-    let slices: Vec<_> = slices
-        .map(|e| spans(&outline, (e[0] + e[1]) / 2.0))
-        .collect();
-    let between =
-        |from: f32, to: f32, at: f32| phi((to - at) / layer.sigma) - phi((from - at) / layer.sigma);
-    let across: Vec<Vec<f32>> = us
+    // What differs by less than this changes nothing that can be seen.
+    let close = |a: f32, b: f32| (a - b).abs() <= 1e-4 * layer.sigma;
+    // Slices with the same spans, as those at the top and at the bottom that mirror each other, are of one kind. Where
+    // neighbours are, as in notches and between square corners, they are one slice.
+    let mut kinds: Vec<Vec<[f32; 2]>> = Vec::new();
+    let (mut which, mut cuts) = (Vec::new(), vec![edges[0]]);
+    for e in edges.windows(2) {
+        let slice = spans(&outline, (e[0] + e[1]) / 2.0);
+        let is_like = |kind: &Vec<[f32; 2]>| {
+            let mut both = kind.as_flattened().iter().zip(slice.as_flattened());
+            kind.len() == slice.len() && both.all(|(a, b)| close(*a, *b))
+        };
+        let kind = kinds.iter().position(is_like).unwrap_or_else(|| {
+            kinds.push(slice);
+            kinds.len() - 1
+        });
+        if which.last() == Some(&kind) {
+            cuts.pop();
+        } else {
+            which.push(kind);
+        }
+        cuts.push(e[1]);
+    }
+    // A window with the same corners on both sides needs only one half of the columns worked out.
+    let is_mirrored = us
         .iter()
-        .map(|u| {
-            let part = |[from, to]: &[f32; 2]| between(*from, *to, u - layer.x);
-            let slices = slices.iter();
-            slices.map(|s| s.iter().map(part).sum()).collect()
-        })
-        .collect();
-    let mut out = Vec::with_capacity(us.len() * vs.len());
-    for v in vs {
-        let down: Vec<f32> = edges
-            .windows(2)
-            .map(|e| between(e[0], e[1], v - layer.y))
-            .collect();
-        out.extend(
-            across
-                .iter()
-                .map(|a| a.iter().zip(&down).map(|(a, d)| a * d).sum::<f32>()),
-        );
+        .zip(us.iter().rev())
+        .all(|(a, b)| close(a + b - 2.0 * layer.x, width))
+        && kinds.iter().map(|k| k.as_flattened()).all(|k| {
+            k.iter()
+                .zip(k.iter().rev())
+                .all(|(a, b)| close(a + b, width))
+        });
+    let half = if is_mirrored {
+        us.len().div_ceil(2)
+    } else {
+        us.len()
+    };
+    // How much of each slice falls to each column, slice by slice.
+    let below = |edge: f32, at: f32| {
+        // Further out than this it is 0 or 1 as near as can be told.
+        let z = (edge - at) / layer.sigma;
+        if z.abs() < 5.5 {
+            phi(z)
+        } else {
+            f32::from(z > 0.0)
+        }
+    };
+    let mut across = Vec::with_capacity(kinds.len() * half);
+    for kind in &kinds {
+        across.extend(us[..half].iter().map(|u| {
+            let part = |&[from, to]: &[f32; 2]| below(to, u - layer.x) - below(from, u - layer.x);
+            kind.iter().map(part).sum::<f32>()
+        }));
+    }
+    // Whole rows are added up, so that the compiler does several pixels at once.
+    let mut out = vec![0.0; us.len() * vs.len()];
+    for (row, v) in out.chunks_exact_mut(us.len()).zip(vs) {
+        let down: Vec<f32> = cuts.iter().map(|&e| below(e, v - layer.y)).collect();
+        let mut weights = vec![0.0; kinds.len()];
+        for (ends, &kind) in down.windows(2).zip(&which) {
+            weights[kind] += ends[1] - ends[0];
+        }
+        for (&down, across) in weights.iter().zip(across.chunks_exact(half)) {
+            // Those far from the row would not change it.
+            if down.abs() > 1e-6 {
+                for (sum, part) in row.iter_mut().zip(across) {
+                    *sum += down * part;
+                }
+            }
+        }
+        let (left, right) = row.split_at_mut(half);
+        for (to, from) in right.iter_mut().rev().zip(left) {
+            *to = *from;
+        }
     }
     out
 }
@@ -596,6 +678,175 @@ pub fn upload(surface: &IDCompositionSurface, size: [usize; 2], bgra: &[u8]) -> 
 mod tests {
     use super::*;
     use crate::look::LOOK;
+
+    /// `blurred` as plainly as it can be written: for each pixel, all slices one after the other.
+    fn plain(
+        shape: &Shape,
+        [width, height]: [f32; 2],
+        layer: &Layer,
+        us: &[f32],
+        vs: &[f32],
+    ) -> Vec<f32> {
+        let (outline, reach) = (pieces(&shape.around(width, height)), shape.reach());
+        let n = (2.0 * reach).ceil().max(1.0) as usize;
+        let top = (0..=n).map(|i| reach * i as f32 / n as f32);
+        let edges: Vec<f32> = top.clone().chain(top.map(|e| height - reach + e)).collect();
+        let slices = edges.windows(2);
+        let slices: Vec<_> = slices
+            .map(|e| spans(&outline, (e[0] + e[1]) / 2.0))
+            .collect();
+        let between = |from: f32, to: f32, at: f32| {
+            phi((to - at) / layer.sigma) - phi((from - at) / layer.sigma)
+        };
+        let across: Vec<Vec<f32>> = us
+            .iter()
+            .map(|u| {
+                let part = |[from, to]: &[f32; 2]| between(*from, *to, u - layer.x);
+                let slices = slices.iter();
+                slices.map(|s| s.iter().map(part).sum()).collect()
+            })
+            .collect();
+        let mut out = Vec::with_capacity(us.len() * vs.len());
+        for v in vs {
+            let down: Vec<f32> = edges
+                .windows(2)
+                .map(|e| between(e[0], e[1], v - layer.y))
+                .collect();
+            out.extend(
+                across
+                    .iter()
+                    .map(|a| a.iter().zip(&down).map(|(a, d)| a * d).sum::<f32>()),
+            );
+        }
+        out
+    }
+
+    /// Draws the picture the plain way as well, and returns by how much the blur and the bytes differ at most.
+    fn differences(shadow: &Shadow, shapes: &Shapes, scale: f32) -> (f32, u8) {
+        let found = render(shadow, shapes, scale);
+        let ([columns, rows], margin) = (found.size, found.margin);
+        let w = columns as f32 - margin[0] - margin[2];
+        let h = rows as f32 - margin[1] - margin[3];
+        let model = shadow
+            .model
+            .map_or([w, h], |(model, _)| model.map(|v| v * scale));
+        let (us, _) = axis(model[0], found.cut, margin[0], margin[2]);
+        let (vs, _) = axis(model[1], found.cut, margin[1], margin[3]);
+        let side = shapes.border;
+        let hole = shapes.inner.around(w - 2.0 * side, h - 2.0 * side);
+        let from = Vector2::new(margin[0] + side, margin[1] + side);
+        let hole = coverage(&hole, from, found.size);
+
+        let mut clear = vec![1.0f32; columns * rows];
+        let mut blur = 0.0f32;
+        for l in shadow.layers.iter().filter(|l| l.opacity > 0.0) {
+            let layer = Layer {
+                sigma: (l.sigma * scale).max(0.01),
+                x: l.x * scale,
+                y: l.y * scale,
+                ..*l
+            };
+            let wanted = plain(&shapes.outer, model, &layer, &us, &vs);
+            let seen = blurred(&shapes.outer, model, &layer, &us, &vs);
+            assert_eq!(seen.len(), wanted.len());
+            for ((clear, seen), wanted) in clear.iter_mut().zip(seen).zip(wanted) {
+                blur = blur.max((seen - wanted).abs());
+                *clear *= 1.0 - l.opacity * wanted;
+            }
+        }
+        let mut bytes = 0;
+        for (i, pixel) in found.bgra.as_chunks::<4>().0.iter().enumerate() {
+            let mut wanted = [0; 4];
+            if hole[i] < 1.0 {
+                let a = (1.0 - clear[i]) * (1.0 - hole[i]) / (1.0 - hole[i] * shadow.cover);
+                let [r, g, b] = shadow.color.map(|c| (c as f32 * a).round() as u8);
+                wanted = [b, g, r, (a * 255.0).round() as u8];
+            }
+            let off = pixel.iter().zip(wanted).map(|(a, b)| a.abs_diff(b));
+            bytes = off.fold(bytes, u8::max);
+        }
+        (blur, bytes)
+    }
+
+    #[test]
+    fn a_picture_is_as_the_plain_way_draws_it() {
+        let [round, square, notched] = [2.0, f32::INFINITY, 0.0].map(Corner::Power);
+        let drawn = Corner::Drawn(vec![[0.0, 1.0], [0.6, 0.7], [0.3, 0.2], [1.0, 0.0]]);
+        let all = |corner: &Corner| std::array::from_fn(|_| corner.clone());
+        let mixed = [
+            round.clone(),
+            square.clone(),
+            notched.clone(),
+            drawn.clone(),
+        ];
+        // Corners, their radius, and of the shadow the size, how far to the right and down, and what covers its hole.
+        let cases = [
+            (all(&round), [13.0; 4], 11.3, 0.0, 4.0, 1.0),
+            (all(&round), [3.0; 4], 0.0, 0.0, 0.0, 1.0),
+            (all(&round), [30.0; 4], 3.0, 0.0, -20.0, 0.5),
+            (all(&square), [13.0; 4], 8.0, 7.5, 6.0, 0.0),
+            (all(&notched), [13.0; 4], 5.0, 0.0, 4.0, 1.0),
+            (all(&drawn), [20.0; 4], 4.0, 0.0, 4.0, 0.8),
+            (all(&drawn), [2.0; 4], 20.0, -5.0, 0.0, 1.0),
+            (mixed.clone(), [16.0; 4], 6.0, 0.0, 4.0, 1.0),
+            (mixed, [30.0, 0.0, 7.0, 18.0], 1.0, 3.0, 2.0, 0.9),
+            (all(&round), [24.0, 24.0, 6.0, 6.0], 10.0, 0.0, 4.0, 1.0),
+            (all(&round), [24.0, 6.0, 6.0, 24.0], 10.0, 0.0, 4.0, 1.0),
+            (all(&square), [0.0; 4], 0.3, 0.0, 0.5, 1.0),
+        ];
+        let mut most = (0.0f32, 0);
+        let mut check = |shadow: &Shadow, shapes: &Shapes, scale: f32, name: String| {
+            let (blur, bytes) = differences(shadow, shapes, scale);
+            assert!(blur <= 0.0005 && bytes <= 1, "{blur} and {bytes} in {name}");
+            most = (most.0.max(blur), most.1.max(bytes));
+        };
+        for (i, (corner, radius, size, x, y, cover)) in cases.into_iter().enumerate() {
+            let look: &'static look::Look = Box::leak(Box::new(look::Look {
+                corner,
+                radius,
+                shadow_size: size,
+                shadow_y: y,
+                ..LOOK.clone()
+            }));
+            let state = State {
+                look,
+                other: look,
+                dark: false,
+                active: true,
+                dpi: if i % 2 == 0 { 144 } else { 96 },
+                line: 1,
+            };
+            let source = Kind::Look(state).now();
+            let mut shadow = Shadow {
+                color: [200, 100, 3],
+                cover,
+                ..Shadow::of(source)
+            };
+            shadow.layers[0].x = x;
+            check(
+                &shadow,
+                &source.shapes(true),
+                state.scale(),
+                format!("case {i}"),
+            );
+        }
+        for small in [false, true] {
+            let source = Source::Dwm(DwmShadow {
+                dark: true,
+                active: true,
+                small,
+                dpi: 120,
+            });
+            let name = format!("DWM's, small: {small}");
+            check(
+                &Shadow::of(source),
+                &source.shapes(true),
+                source.scale(),
+                name,
+            );
+        }
+        println!("at most off: {most:?}");
+    }
 
     /// Of a pixel at the edge of the picture, only the part beside the picture may show the shadow, however much the
     /// picture lets through.
