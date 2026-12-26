@@ -131,7 +131,7 @@ fn the_example_opens_and_closes_a_window_as_without_it() {
 }
 
 fn the_example_does_the_same(way: &[&str]) {
-    let example = include_str!("../shaders/open/zoom.hlsl");
+    let example = include_str!("../docs/examples/shaders/open/zoom.hlsl");
     let (_, body) = example.split_once("SV_Target").unwrap();
     let body = body.trim().strip_prefix('{').unwrap();
     // It makes a mark beside the window, or nobody would know that it is the file that draws.

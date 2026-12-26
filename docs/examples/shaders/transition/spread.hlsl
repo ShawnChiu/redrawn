@@ -4,7 +4,7 @@
 //
 // Such a file draws what is in a window while its look changes, for example because it gets the focus. The border, the
 // shadow and what shows through go on by themselves. It is the same kind of file as for `resize`, and one file can be for
-// both. What is there for it is explained in shaders/resize/crop.hlsl, but some of it means something else here:
+// both. What is there for it is explained in "../resize/crop.hlsl", but some of it means something else here:
 //
 //   Old       the window as it was seen when the change began, with its shader and its colours. Nothing moves in it
 //   New       the window as it is now, with the shader and the colours that it will have

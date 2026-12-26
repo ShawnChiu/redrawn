@@ -1313,7 +1313,7 @@ mod tests {
 
     #[test]
     fn the_examples_are_good() {
-        let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/shaders");
+        let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/docs/examples/shaders");
         let mut moving = vec![];
         for file in std::fs::read_dir(folder).unwrap() {
             let file = file.unwrap();
@@ -1330,7 +1330,7 @@ mod tests {
             }
         }
         assert_eq!(moving, ["waves.hlsl"]);
-        let dim = include_bytes!("../shaders/dim.hlsl");
+        let dim = include_bytes!("../docs/examples/shaders/dim.hlsl");
         let dim = Compiled::new(dim, "dim.hlsl", DECLARATIONS);
         assert!(dim.unwrap().uses_amount);
         assert!(Compiled::new(COLOURS.as_bytes(), "colours", "").is_ok());
