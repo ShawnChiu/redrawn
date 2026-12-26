@@ -192,7 +192,7 @@ impl Shaders {
             now.is_some() || desktop::is_the_same(HWND(known.0 as _), known.1)
         });
         windows.retain_mut(|window| {
-            let [always, focus] = window.state.map_or([None; 2], |s| s.look.shaders());
+            let [always, focus] = window.state.map_or([None; 2], |s| s.choice.look.shaders());
             let is_for_focus = always.is_none() && focus.is_some();
             let is_active = window.state.is_some_and(|s| s.active);
             let to = is_active as u8 as f32;
@@ -324,7 +324,7 @@ impl Shaders {
 
 impl Shown {
     fn active(&self, window: &Window) -> f32 {
-        let done = &window.numbers().focus;
+        let done = &window.chosen().focus;
         let done = done.faded(self.begin.elapsed().as_secs_f32());
         self.from + (self.to - self.from) * done
     }

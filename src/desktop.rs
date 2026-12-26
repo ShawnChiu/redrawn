@@ -264,7 +264,7 @@ fn visible(
         alpha,
         shadow,
         look,
-        moves: state.is_some_and(|state| state.look.moves()),
+        moves: state.is_some_and(|state| state.choice.look.moves()),
         state,
         output: 0,
         kept: false,
@@ -310,9 +310,9 @@ pub fn title(hwnd: HWND) -> String {
 }
 
 impl Window {
-    /// Of its look, even while it has none.
-    pub fn numbers(&self) -> &'static Look {
-        self.state.map_or(&LOOK, |state| state.look)
+    /// The look that the settings make of it, even while it has none.
+    pub fn chosen(&self) -> &'static Look {
+        self.state.map_or(&LOOK, |state| &state.choice.look)
     }
 
     /// Its handle can come again, but not with the same thread.
@@ -338,7 +338,7 @@ impl Window {
     /// What it is like when it begins to open, or has closed. Without the file that is to draw that, it is as if nobody had
     /// asked for one.
     pub fn far(&self, act: Act) -> &'static Far {
-        let look = self.numbers();
+        let look = self.chosen();
         let far = if act == Act::Close {
             &look.closing
         } else {
@@ -439,7 +439,6 @@ pub fn state(
     let active = hwnd == front || (looks_active(&info) && (testing || goes_with(hwnd, front)));
     let choice = look(hwnd, dark, active)?;
     Some(State {
-        look: &choice.look,
         choice,
         numbers: choice.numbers,
         dark,

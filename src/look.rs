@@ -489,7 +489,6 @@ border_color = ["#00000014", "#00000008"]
 /// What a program window is like right now, as far as its look depends on it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct State {
-    pub look: &'static Look,
     /// What the settings make of it, even if not all of that is seen yet.
     pub choice: &'static Choice,
     /// What is seen of it now.
@@ -539,7 +538,6 @@ impl State {
     pub fn of(look: Look) -> Self {
         let choice = Choice::of(look);
         Self {
-            look: &choice.look,
             choice,
             numbers: choice.numbers,
             dark: false,

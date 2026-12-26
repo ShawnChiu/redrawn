@@ -440,7 +440,7 @@ fn numbers(scene: &Scene, bare: (i32, i32), edges: [f32; 4], screen: (i32, i32))
         [
             is(state.is_some_and(|s| s.active)),
             is(state.is_some_and(|s| s.dark)),
-            state.map_or(0.0, |s| s.look.radius[0] * scale),
+            state.map_or(0.0, |s| s.form().radius[0]),
             scene.opacity,
         ],
         [x, y, full_w, full_h],

@@ -430,8 +430,8 @@ impl Glass {
 /// How the glass of a window blurs what lies below it.
 fn kind(state: State) -> Kind {
     // Direct2D knows no wider blur.
-    let blur = (state.look.blur * state.scale()).min(250.0);
-    ([blur, state.look.blur_saturation], false)
+    let blur = (state.choice.look.blur * state.scale()).min(250.0);
+    ([blur, state.choice.look.blur_saturation], false)
 }
 
 impl Pane {

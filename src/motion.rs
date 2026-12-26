@@ -275,11 +275,11 @@ impl Track {
     }
 
     fn takes_time(&self, act: Act) -> bool {
-        self.window.numbers().change(act).time() > 0.0
+        self.window.chosen().change(act).time() > 0.0
     }
 
     fn is_over<T>(&self, way: &Way<T>, now: f64) -> bool {
-        (now - way.begin) as f32 >= self.window.numbers().change(way.act).time()
+        (now - way.begin) as f32 >= self.window.chosen().change(way.act).time()
     }
 
     fn away(&self, now: f64) -> Sides {
@@ -292,7 +292,7 @@ impl Track {
         if self.is_over(&self.sides, now) {
             return to; // Exactly there.
         }
-        let change = self.window.numbers().change(act);
+        let change = self.window.chosen().change(act);
         let done = change.done((now - begin) as f32);
         let left = |at: f64| change.left((at - begin) as f32).max(f32::MIN_POSITIVE);
         let (more, since) = self.more;
@@ -307,7 +307,7 @@ impl Track {
             from,
             to,
         } = self.opacity;
-        let done = self.window.numbers().change(act);
+        let done = self.window.chosen().change(act);
         let done = done.faded((now - begin) as f32);
         from * (1.0 - done) + to * done
     }
@@ -316,7 +316,7 @@ impl Track {
     fn doing(&self, now: f64) -> Option<Doing> {
         let (way, before) = self.own.as_ref().filter(|(w, _)| !self.is_over(w, now))?;
         let time = (now - way.begin) as f32;
-        let done = self.window.numbers().change(way.act).done(time);
+        let done = self.window.chosen().change(way.act).done(time);
         Some(Doing {
             act: way.act,
             progress: way.from * (1.0 - done) + way.to * done,

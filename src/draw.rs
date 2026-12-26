@@ -188,7 +188,7 @@ impl Drawn {
     /// Whether its contents keep their size on the way to another one.
     fn crops(&self) -> bool {
         let Window { kept, zooms, .. } = self.window;
-        !kept && !zooms && !self.window.numbers().stretch
+        !kept && !zooms && !self.window.chosen().stretch
     }
 
     /// How much of its contents is seen where its frame is as large as `shown`. If that is not the same, they are stretched:
@@ -879,7 +879,7 @@ impl Painter {
 
     /// Is there a file that is to draw a window while it does that, and can?
     fn can_act(&self, window: &Window, act: Act) -> bool {
-        let change = window.numbers().change(act);
+        let change = window.chosen().change(act);
         let Style::Own(file) = &change.style else {
             return false;
         };
@@ -1020,7 +1020,7 @@ impl Painter {
             if drawn.window.kept || !is_gone(drawn.window.hwnd) {
                 return true;
             }
-            let closes = drawn.window.numbers().close.time() > 0.0;
+            let closes = drawn.window.chosen().close.time() > 0.0;
             let closes = closes && self.closing && drawn.window.moves;
             let kept = if drawn.output.is_some() {
                 let _ = uncover(drawn);
@@ -1066,7 +1066,7 @@ impl Painter {
     fn cover(&mut self, drawn: &mut Drawn, new: (i32, i32)) -> Result<()> {
         let size = drawn.window.size;
         let is_covered = drawn.old.as_ref().is_some_and(|o| o.seen.size == size);
-        if new == size || is_covered || !drawn.window.numbers().snapshot {
+        if new == size || is_covered || !drawn.window.chosen().snapshot {
             return Ok(());
         }
         let (mut own, mut border) = (None, drawn.border());
@@ -1114,7 +1114,7 @@ impl Painter {
 
     /// None if the user has no file for that, or if it is no good.
     fn own(&self, drawn: &Drawn, last: &Contents, to: (i32, i32)) -> Option<Resizing> {
-        let Style::Own(file) = &drawn.window.numbers().resize.style else {
+        let Style::Own(file) = &drawn.window.chosen().resize.style else {
             return None;
         };
         let tools = self.resizers.tools(file)?;
@@ -1175,7 +1175,7 @@ impl Painter {
     /// Leaves what is still seen of the old contents of windows that change their size again.
     pub fn hold(&mut self, now: f64, resized: impl Fn(HWND) -> Option<(i32, i32)>) {
         for drawn in &mut self.drawn {
-            let (hwnd, look) = (drawn.window.hwnd, drawn.window.numbers());
+            let (hwnd, look) = (drawn.window.hwnd, drawn.window.chosen());
             if let Some(old) = &mut drawn.old
                 && now < old.begin + LONGEST
                 && let Some(new) = resized(hwnd)
@@ -1569,7 +1569,7 @@ impl Painter {
 
     fn has_captures(&self, drawn: &Drawn) -> bool {
         let window = &drawn.window;
-        let needs = window.doing.is_some() || window.numbers().needs_pictures();
+        let needs = window.doing.is_some() || window.chosen().needs_pictures();
         self.closing && window.moves && needs && drawn.way() == Way::Dwm
     }
 
@@ -1587,7 +1587,7 @@ impl Painter {
     /// Brings the picture of a window, which has the size of the real one, into the frame that is shown, and lets go of its old
     /// contents bit by bit. Its look depends on whether there still are any.
     fn fit(&mut self, drawn: &mut Drawn) -> Result<()> {
-        let (now, look) = (self.next_frame(), drawn.window.numbers());
+        let (now, look) = (self.next_frame(), drawn.window.chosen());
         let shown = size(&drawn.window.frame);
         let mut is_painted = true;
         let shaded = drawn.output.as_ref().and_then(|_| contents(drawn));
@@ -1824,7 +1824,7 @@ impl Painter {
     /// What is to be drawn of a window that is on its way, and the file that is to do so, if there is one.
     fn file(&self, window: &Window) -> Option<(Doing, Arc<Tools>)> {
         let doing = window.doing?;
-        match &window.numbers().change(doing.act).style {
+        match &window.chosen().change(doing.act).style {
             Style::Own(file) => Some((doing, self.actors.tools(file)?)),
             _ => None,
         }
@@ -1894,7 +1894,7 @@ impl Painter {
             monitor: *monitor,
             state: window.state,
             colours: colours(drawn),
-            opacity: glass.map_or(1.0, |state| state.look.opacity),
+            opacity: glass.map_or(1.0, |state| state.numbers.opacity),
         })?;
         let x = monitor.left - window.rect.left;
         let y = monitor.top - window.rect.top;
@@ -1992,10 +1992,10 @@ impl Painter {
         else {
             return unglaze(drawn);
         };
-        if state.look.opacity >= 1.0 {
+        if state.choice.look.opacity >= 1.0 {
             return unglaze(drawn);
         }
-        let shared = if state.look.xray {
+        let shared = if state.choice.look.xray {
             let (screen, captured) = (size(monitor), wallpaper.captured.clone());
             let glass = self.glass.as_mut();
             let known = glass.and_then(|g| g.known(wallpaper, screen, state));
@@ -2038,7 +2038,7 @@ impl Painter {
         glass.fit(pane, dresser, inside(&drawn.window), seen, state)?;
         let (x, y) = (rect.left - monitor.left, rect.top - monitor.top);
         pane.seen_from(x, y)?;
-        front.set_opacity(state.look.opacity)
+        front.set_opacity(state.choice.look.opacity)
     }
 
     /// Puts our shadow under a window that is to have one and cuts its picture to the frame, or
