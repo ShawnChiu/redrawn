@@ -508,7 +508,7 @@ impl Add {
                 .into_iter()
                 .enumerate()
                 .map(|(pos, (rule_i, name))| {
-                    div().max_w_full().child(
+                    div().max_w_full().flex().child(
                         link(("matched-rule", pos), name, cx)
                             .debug_selector(move || format!("matched rule {pos}"))
                             .min_h(dip(28.))
