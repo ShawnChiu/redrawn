@@ -440,7 +440,7 @@ fn rules_as_an_array_say_why_they_cannot_be_changed_here(cx: &mut TestAppContext
     assert_eq!(
         bench.spoken().as_deref(),
         Some(
-            "Rules written as rule = [...] cannot be moved, duplicated or deleted here; write them as [[rule]] instead."
+            "Rules written as rule = [...] cannot be added, moved, duplicated or deleted here; write them as [[rule]] instead."
         )
     );
 
@@ -577,7 +577,7 @@ fn rule_actions_speak_both_languages(cx: &mut TestAppContext) {
     assert_eq!(
         bench.spoken().as_deref(),
         Some(
-            "設定檔的規則寫成 rule = [...]，在這裡不能調整順序、複製或刪除；改成 [[rule]] 就可以。"
+            "設定檔的規則寫成 rule = [...]，在這裡不能新增、調整順序、複製或刪除；改成 [[rule]] 就可以。"
         )
     );
 }

@@ -89,7 +89,7 @@ words! {
     RuleMoved: "「{0}」移到第 {1} 個，共 {2} 個", "“{0}” is now {1} of {2}";
     RuleCopied: "已複製「{0}」", "Duplicated “{0}”";
     RuleDeleted: "已刪除「{0}」", "Deleted “{0}”";
-    RulesAreArray: "設定檔的規則寫成 rule = [...]，在這裡不能調整順序、複製或刪除；改成 [[rule]] 就可以。", "Rules written as rule = [...] cannot be moved, duplicated or deleted here; write them as [[rule]] instead.";
+    RulesAreArray: "設定檔的規則寫成 rule = [...]，在這裡不能新增、調整順序、複製或刪除；改成 [[rule]] 就可以。", "Rules written as rule = [...] cannot be added, moved, duplicated or deleted here; write them as [[rule]] instead.";
     // Editing the condition of a rule.
     CondTitle: "這條規則給哪些視窗", "Which windows this rule is for";
     CondSub: "全部符合才算。", "All of these have to be true.";
