@@ -10,10 +10,17 @@ every click and key. Nothing about them is changed, so when redrawn ends, all is
 
 ## What you can do
 
+### Change it all in a small panel
+
+The panel floats over your desktop. Move a slider or drag a point of a corner, and your real windows change while you do
+it. Every step can be undone, and with one button you see the windows as Windows draws them.
+
+![The panel, on the left with a corner that is drawn by dragging its points, on the right with a new rule for a window](docs/panel.png)
+
 ### Give windows another look
 
-All windows change as soon as you save the settings. Corners can be round, squircle, square, bevel, scoop, notch,
-anything in between, or a curve that you draw yourself.
+Corners can be round, squircle, square, bevel, scoop, notch, anything in between, or a curve that you draw yourself.
+Whoever would rather write settings can do so, too: windows change as soon as the file is saved.
 
 ![Settings are typed, and with every line the windows look different](docs/look.webp)
 
@@ -27,7 +34,8 @@ and its curve, or use a spring that swings as much as you want.
 ### Make rules
 
 Any setting can be for some windows only: by program, title or time of day, for dark or light windows, for the one with
-the focus or for all others. Going from one look to the next can take as long as you like.
+the focus or for all others. For a new rule, just click the window that it is for. Going from one look to the next can
+take as long as you like.
 
 ![Windows without the focus turn pale, but the music keeps its colours](docs/rules.webp)
 
@@ -45,23 +53,26 @@ Every part of all this can be switched off.
 
 redrawn needs Windows 11 24H2 or later. There is nothing to download yet, so you have to build it:
 
-1. Install [Rust](https://rustup.rs). On Windows, Rust needs Microsoft's C++ tools as well. If they are missing, its
+1. Install [Rust](https://rustup.rs) 1.100 or later. On Windows, Rust needs Microsoft's C++ tools as well. If they are missing, its
    installer offers to get them. By hand, they are "Desktop development with C++" in the
    [installer of Visual Studio](https://visualstudio.microsoft.com/downloads/).
 2. Run this in the folder of redrawn:
 
    ```
-   cargo build --release
-   target\release\redrawn.exe
+   cargo build --release --workspace
+   target\release\redrawn-gui.exe
    ```
 
-Ctrl+Alt+Backspace hides redrawn and shows it again. Ctrl+C in its console ends it.
+This opens the panel, which can start redrawn, also each time you sign in. While redrawn runs, it has an icon in the
+notification area: a click opens the panel, and its menu pauses or ends redrawn. Ctrl+Alt+Backspace hides redrawn and
+shows it again.
 
 ## Settings
 
-redrawn begins with a look of its own. For another one, copy [docs/examples/config.toml](docs/examples/config.toml) to
-`%APPDATA%\redrawn\config.toml`. That file has all settings and says what they do. If there is a mistake in it, redrawn
-says where, and windows stay as they are.
+redrawn begins with a look of its own. What you change in the panel is written to `%APPDATA%\redrawn\config.toml`. You
+can write that file yourself, too, and the panel leaves your comments and everything that it does not know in place.
+[docs/examples/config.toml](docs/examples/config.toml) has all settings and says what they do. If there is a mistake in
+your file, the panel and redrawn say where, and windows stay as they are.
 
 This is the look from the top of this page:
 
@@ -83,7 +94,7 @@ open = { style = "burn.hlsl", time = 1, curve = "linear" }
 close = { style = "burn.hlsl", time = 1, curve = "linear" }
 ```
 
-There are some options for the command line, too:
+`redrawn.exe` can also be started by itself, with these options:
 
 | Option | |
 |---|---|
