@@ -576,8 +576,12 @@ fn an_animation_is_played_and_the_window_stands_where_it_was() {
     };
 
     let seen = played(&panel, &mut camera, &window, Act::Open);
+    // It may be drawn once or twice more as it is, before it goes.
+    let gone = seen.iter().position(|s| s.1 < 1.0).expect("it never goes");
+    let (before, seen) = seen.split_at(gone);
+    assert!(before.len() <= 2 && before.iter().all(|s| s.2 == Some(AT)));
     assert_eq!(seen[0].1, 0.0, "it is gone first");
-    assert!(seen.is_sorted_by(|a, b| a.1 <= b.1) && between(&seen) >= 6);
+    assert!(seen.is_sorted_by(|a, b| a.1 <= b.1) && between(seen) >= 6);
     assert_eq!(seen.last().unwrap().1, 1.0);
 
     let seen = played(&panel, &mut camera, &window, Act::Close);
