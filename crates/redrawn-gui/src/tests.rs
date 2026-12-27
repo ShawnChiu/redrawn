@@ -1674,3 +1674,66 @@ fn failing_to_save_again_and_again_draws_nothing_anew(cx: &mut TestAppContext) {
     assert_eq!(notices.get(), 0);
     bench.set_readonly(false);
 }
+
+#[gpui::test]
+fn accessibility_tree_and_keyboard_gaps_are_fixed(cx: &mut TestAppContext) {
+    let mut bench = Bench::new("a11y", SAMPLE, cx);
+    bench.cx.simulate_accessibility_activation();
+    bench.frames();
+    let tree = bench.cx.update(|w, _| w.debug_a11y_tree_json()).unwrap();
+    assert!(tree.contains("\"role\": \"TabList\""), "{tree}");
+    assert!(tree.contains("\"label\": \"Pages\""), "{tree}");
+    assert!(tree.contains("\"role\": \"TabPanel\""), "{tree}");
+    assert!(tree.contains("\"label\": \"Shape\""), "{tree}");
+    assert!(tree.contains("\"Click\""), "{tree}");
+
+    // Segments radio group is horizontal and named.
+    bench.click_on("tab 1");
+    bench.frames();
+    let glass = bench.cx.update(|w, _| w.debug_a11y_tree_json()).unwrap();
+    assert!(glass.contains("\"role\": \"RadioGroup\""), "{glass}");
+    assert!(glass.contains("\"orientation\": \"Horizontal\""), "{glass}");
+    assert!(
+        glass.contains("\"label\": \"What shows through\""),
+        "{glass}"
+    );
+
+    // Settings has Region role, ignores Ctrl+Escape, and closes on plain Escape even from outside its body.
+    bench.click_on("gear");
+    bench.frames();
+    let settings = bench.cx.update(|w, _| w.debug_a11y_tree_json()).unwrap();
+    assert!(settings.contains("\"role\": \"Region\""), "{settings}");
+    assert!(settings.contains("\"label\": \"Settings\""), "{settings}");
+    bench.keys("ctrl-escape");
+    assert_eq!(bench.with(|s| s.view()), View::Settings);
+    bench.keys("shift-tab escape");
+    assert_eq!(bench.with(|s| s.view()), View::Pages);
+
+    // Disabled sliders and drawing dots are skipped by Tab when locked.
+    bench.click_on("tab 0");
+    bench.change(|s, cx| {
+        s.advanced = true;
+        cx.notify();
+    });
+    bench.frames();
+    fs::write(bench.folder.join("config.toml"), "[look]\nradius = nope\n").unwrap();
+    bench.wait(600);
+    assert!(bench.with(|s| s.is_locked()));
+    let focused = |bench: &mut Bench| {
+        bench
+            .cx
+            .update(|window, cx| window.focused(cx).map(|f| format!("{f:?}")))
+            .unwrap()
+    };
+    let start = focused(&mut bench);
+    let mut stops = 1;
+    for _ in 0..40 {
+        bench.keys("tab");
+        if focused(&mut bench) == start {
+            break;
+        }
+        stops += 1;
+    }
+    // The numbers can still be read, so their six fields stay.
+    assert!(stops <= 12, "disabled controls remained tab stops: {stops}");
+}

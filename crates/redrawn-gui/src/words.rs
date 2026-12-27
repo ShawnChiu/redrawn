@@ -179,6 +179,7 @@ words! {
     LaterMany: "有 {0} 條規則有自己的值", "{0} rules have their own value";
     Quoted: "「{0}」", "“{0}”";
     // Pages.
+    Pages: "頁面", "Pages";
     Shape: "形狀", "Shape";
     Glass: "玻璃", "Glass";
     Colour: "顏色", "Colour";

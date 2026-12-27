@@ -295,6 +295,7 @@ impl Render for Bar {
                 slider.set_value(value, window, cx);
             }
         });
+        self.focus = self.focus.clone().tab_stop(!now.disabled);
         let track = SliderTrack::new(&self.slider)
             .disabled(now.disabled)
             .relative()

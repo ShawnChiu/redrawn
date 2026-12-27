@@ -745,11 +745,12 @@ impl Drawing {
     fn draw_dot(
         &mut self,
         part: Part,
+        is_disabled: bool,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let theme = theme(cx);
-        let focus = self.dot(part, cx);
+        let focus = self.dot(part, cx).tab_stop(!is_disabled);
         let has_ring = has_ring(&focus, window);
         let is_chosen = self.chosen == Some(part);
         let is_point = matches!(part, Part::Point(_));
@@ -773,6 +774,9 @@ impl Drawing {
             .role(Role::Button)
             .aria_label(self.name_of(part, cx))
             .aria_selected(is_chosen)
+            .when(is_disabled, |dot| {
+                dot.a11y_synthetic_children(|builder| builder.parent_node().set_disabled())
+            })
             .on_key_down(cx.listener(Self::key))
             .absolute()
             .left(relative(x))
@@ -815,6 +819,7 @@ impl Drawing {
 
     fn draw_picture(
         &mut self,
+        is_disabled: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
@@ -827,7 +832,10 @@ impl Drawing {
         let parts = self.parts();
         let dots: Vec<_> = parts
             .into_iter()
-            .map(|part| self.draw_dot(part, window, cx).into_any_element())
+            .map(|part| {
+                self.draw_dot(part, is_disabled, window, cx)
+                    .into_any_element()
+            })
             .collect();
         let state = self.state.clone();
         div()
@@ -933,6 +941,11 @@ impl Drawing {
             Said::Good(what) => div()
                 .id("said")
                 .role(Role::Status)
+                .a11y_synthetic_children(|builder| {
+                    builder
+                        .parent_node()
+                        .set_live(gpui::accesskit::Live::Polite);
+                })
                 .text_size(dip(SMALL))
                 .line_height(dip(17.))
                 .child(t(what, cx))
@@ -1033,7 +1046,7 @@ impl Render for Drawing {
             .child(
                 div()
                     .when(is_disabled, |all| all.opacity(0.45))
-                    .child(self.draw_picture(window, cx)),
+                    .child(self.draw_picture(is_disabled, window, cx)),
             )
             .child(hint)
             .child(self.tools(is_disabled, cx))

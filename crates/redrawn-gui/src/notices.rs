@@ -132,6 +132,11 @@ impl Notices {
             .debug_selector(|| "other file".into())
             .role(Role::Status)
             .aria_label(title.clone())
+            .a11y_synthetic_children(|builder| {
+                builder
+                    .parent_node()
+                    .set_live(gpui::accesskit::Live::Polite);
+            })
             .flex()
             .flex_none()
             .gap(px(10.))
@@ -174,11 +179,19 @@ fn notice(
     let theme = theme(cx);
     let color = if is_bad { theme.bad } else { theme.text };
     let body = div().flex().flex_col().flex_1().min_w_0();
+    let live = if is_bad {
+        gpui::accesskit::Live::Assertive
+    } else {
+        gpui::accesskit::Live::Polite
+    };
     div()
         .id(title.clone())
         .debug_selector(|| "notice".into())
         .role(if is_bad { Role::Alert } else { Role::Status })
         .aria_label(title.clone())
+        .a11y_synthetic_children(move |builder| {
+            builder.parent_node().set_live(live);
+        })
         .flex()
         .flex_none()
         .gap(px(10.))

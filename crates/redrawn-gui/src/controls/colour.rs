@@ -176,7 +176,7 @@ impl Well {
         cx.notify();
     }
 
-    fn button(&self, cx: &App) -> impl FnOnce(bool, &Window, &App) -> AnyElement + use<> {
+    fn button(&self, cx: &Context<Self>) -> impl FnOnce(bool, &Window, &App) -> AnyElement + use<> {
         let (theme, shown) = (theme(cx), self.row.shown(cx));
         let mut all: Vec<String> = vec![];
         for value in shown.values() {
@@ -218,7 +218,7 @@ impl Well {
         let (pale, is_locked) = (shown.own.is_none(), self.row.is_locked(cx));
         let label = say(W::Says, &[&self.name(cx), &text], cx);
         let side = t([W::Top, W::Bottom][self.side], cx);
-        let (focus, place) = (self.focus.clone(), self.place.clone());
+        let (focus, place, this) = (self.focus.clone(), self.place.clone(), cx.weak_entity());
         let measure = canvas(move |it, _, _| place.set(it), |_, _, _, _| {});
         move |is_open, window, _| {
             let is_seen = has_ring(&focus, window);
@@ -229,7 +229,21 @@ impl Well {
                 .role(gpui::Role::Button)
                 .aria_label(label)
                 .aria_expanded(is_open)
-                .when(!is_locked, |well| well.track_focus(&focus.tab_stop(true)))
+                .when(!is_locked, |well| {
+                    well.track_focus(&focus.tab_stop(true)).on_a11y_action(
+                        gpui::AccessibleAction::Click,
+                        move |_, window, cx| {
+                            let _ = this.update(cx, |this, cx| {
+                                let open = this.picker.is_none();
+                                this.open(open, window, cx);
+                            });
+                        },
+                    )
+                })
+                .when(is_locked, |well| {
+                    well.opacity(0.45)
+                        .a11y_synthetic_children(|builder| builder.parent_node().set_disabled())
+                })
                 .flex()
                 .items_center()
                 .gap(px(6.))
@@ -241,7 +255,6 @@ impl Well {
                 .border_color(theme.outline)
                 .bg(theme.ground)
                 .when(pale, |well| well.text_color(theme.dim))
-                .when(is_locked, |well| well.opacity(0.45))
                 .hover(move |style| marked(style.bg(theme.hover), theme))
                 .child(
                     div()

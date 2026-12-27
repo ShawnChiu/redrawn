@@ -166,6 +166,7 @@ impl Head {
         div()
             .id("tabs")
             .role(Role::TabList)
+            .aria_label(t(W::Pages, cx))
             .track_focus(&self.tabs)
             .on_key_down(cx.listener(Self::tab_key))
             .flex()
