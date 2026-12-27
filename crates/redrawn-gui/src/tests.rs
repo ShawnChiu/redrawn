@@ -1568,6 +1568,17 @@ fn closing_picker_and_losing_activation_save_dragged_values(cx: &mut TestAppCont
 }
 
 #[gpui::test]
+fn the_button_of_the_narrow_list_closes_it_again(cx: &mut TestAppContext) {
+    let mut bench = Bench::new("scope-toggle", SAMPLE, cx);
+    bench.cx.simulate_resize(size(px(479.), px(720.)));
+    bench.frames();
+    bench.click_on("scope");
+    bench.place("scope 1");
+    bench.click_on("scope");
+    assert!(bench.cx.debug_bounds("scope 1").is_none());
+}
+
+#[gpui::test]
 fn undo_frame_reveals_once_and_allows_scrolling_away(cx: &mut TestAppContext) {
     let mut bench = Bench::new("undo-scroll-away", SAMPLE, cx);
     bench.change(|state, cx| state.open_advanced(Leaf::of("shadow_y"), cx));
