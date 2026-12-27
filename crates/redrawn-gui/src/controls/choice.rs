@@ -283,7 +283,11 @@ impl Menu {
 
     fn go(&mut self, by: isize, cx: &mut Context<Self>) {
         let count = (self.choices.items)(cx).len();
-        self.at = (self.at + count).saturating_add_signed(by) % count.max(1);
+        if count == 0 {
+            return;
+        }
+        let at = self.at.min(count - 1);
+        self.at = (at + count).saturating_add_signed(by) % count;
         self.reveal.ask();
         cx.notify();
     }
@@ -291,6 +295,10 @@ impl Menu {
     /// What the list does with other keys.
     fn key(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
         let items = (self.choices.items)(cx);
+        if items.is_empty() {
+            return;
+        }
+        let at = self.at.min(items.len() - 1);
         let key = event.keystroke.key.as_str();
         self.at = match key {
             _ if event.keystroke.modifiers.modified() => return,
@@ -298,7 +306,7 @@ impl Menu {
             "end" => items.len() - 1,
             letter if letter.chars().count() == 1 => {
                 let begins = |i: &usize| items[*i].name.to_lowercase().starts_with(letter);
-                let after = (self.at + 1..items.len()).chain(0..self.at);
+                let after = (at + 1..items.len()).chain(0..at);
                 match after.into_iter().find(begins) {
                     Some(found) => found,
                     None => return,
@@ -321,9 +329,10 @@ impl Menu {
         let place = self.place.get();
         let items = (self.choices.items)(cx);
         let count = items.len();
+        let at = self.at.min(count.saturating_sub(1));
         let has_pictures = items.iter().any(|item| item.picture.is_some());
         let all = items.into_iter().enumerate().map(|(i, item)| {
-            let is_here = i == self.at;
+            let is_here = i == at;
             let tick = item.is_chosen.then(|| icon(Icon::Check, theme.text));
             let picture = item.picture.map(|picture| picture(theme.text));
             let disabled = item.disabled;
