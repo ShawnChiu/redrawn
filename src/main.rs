@@ -23,6 +23,7 @@ mod shader;
 mod shadow;
 #[cfg(test)]
 mod tests;
+mod tray;
 mod tree;
 mod turn;
 
@@ -38,6 +39,7 @@ use play::Plays;
 use settings::Settings;
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::time::{Duration, Instant};
+use tray::Tray;
 use turn::Turns;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::DirectComposition::DCompositionWaitForCompositorClock;
@@ -189,6 +191,8 @@ struct App {
     pipe: Option<Pipe>,
     panel: Option<Panel>,
     plays: Plays,
+    /// The icon in the notification area. None for tests, or if there can be none.
+    tray: Option<Tray>,
     /// When it last looked at the desktop, and until when it stays away after a failure.
     last: Option<Instant>,
     retry: Option<Instant>,
@@ -219,6 +223,7 @@ impl App {
             pipe: args.pipe_name().map(|name| Pipe::new(name, reading)),
             panel: None,
             plays: Plays::default(),
+            tray: (!args.is_test()).then(|| Tray::new(&args)).flatten(),
             last: None,
             retry: None,
             trouble: String::new(),
@@ -308,6 +313,7 @@ impl App {
     fn update(&mut self) {
         CHANGED.clear();
         self.hear();
+        self.hear_tray();
         let start = Instant::now();
         self.last = Some(start);
         let waiting = self.retry.is_some_and(|t| t > start);

@@ -85,10 +85,15 @@ impl Args {
         }
     }
 
-    /// What `pipe` says. One for tests has none otherwise, for it must not stand in the way of the user's.
+    /// Is this one for tests? It must not stand in the way of the user's, nor show anything of its own.
+    pub fn is_test(&self) -> bool {
+        self.cloak || self.only_pid.is_some()
+    }
+
+    /// What `pipe` says. One for tests has none otherwise.
     pub fn pipe_name(&self) -> Option<String> {
-        let is_test = self.cloak || self.only_pid.is_some();
-        self.pipe.clone().or_else(|| (!is_test).then(pipe::name))
+        let usual = || (!self.is_test()).then(pipe::name);
+        self.pipe.clone().or_else(usual)
     }
 }
 

@@ -311,7 +311,7 @@ impl Settings {
 }
 
 /// The one that nobody has to name. No test may ever read it.
-fn own_file(args: &Args) -> Option<PathBuf> {
+pub fn own_file(args: &Args) -> Option<PathBuf> {
     let folder = std::env::var_os("APPDATA").filter(|_| args.only_pid.is_none())?;
     Some(Path::new(&folder).join("redrawn").join("config.toml"))
 }

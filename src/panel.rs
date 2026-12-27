@@ -136,10 +136,7 @@ impl App {
                     panel.holds = on;
                 }
             }),
-            Ask::Quit => {
-                unsafe { PostQuitMessage(0) };
-                CHANGED.set();
-            }
+            Ask::Quit => self.quit(),
             Ask::List => panel.lists = true,
             Ask::Play { window, act } => {
                 panel.plays.push((HWND(window as _), act, false));
@@ -254,6 +251,16 @@ impl App {
         if self.is_on() != before {
             self.go_or_rest();
         }
+        // A hold is no pause, so the icon hears only of this.
+        if let Some(tray) = &self.tray {
+            tray.show(self.on);
+        }
+        CHANGED.set();
+    }
+
+    /// Ends the main loop with its next round.
+    pub fn quit(&mut self) {
+        unsafe { PostQuitMessage(0) };
         CHANGED.set();
     }
 }
