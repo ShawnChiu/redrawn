@@ -55,24 +55,24 @@ pub struct Rule {
     /// What an argument names as a shader, whose name may end in any way.
     shader: Option<PathBuf>,
     /// What `what` says about how windows go from one look to another. Each counts more than those before it.
-    said: Vec<Said>,
+    pub said: Vec<Said>,
 }
 
 /// One thing that is said about that.
 #[derive(Clone, Debug)]
-struct Said {
+pub struct Said {
     /// None for all settings.
-    setting: Option<&'static str>,
+    pub setting: Option<&'static str>,
     /// Whether for a rule that begins, or else for one that ends. None for both.
-    begins: Option<bool>,
+    pub begins: Option<bool>,
     /// By `animation` or `curve`, which are for all animations. They take no time from a spring, and bring nothing back
     /// that is not to go slowly.
-    by_all: bool,
-    what: How,
+    pub by_all: bool,
+    pub what: How,
 }
 
 #[derive(Clone, Debug)]
-enum How {
+pub enum How {
     Style(Style),
     Time(f32),
     Curve(Curve),
@@ -219,7 +219,7 @@ impl Looks {
 }
 
 /// How a setting changes after all that is said about it.
-fn changed<'a>(all: impl Iterator<Item = &'a Said>) -> Change {
+pub fn changed<'a>(all: impl Iterator<Item = &'a Said>) -> Change {
     let mut change = CHANGE;
     let mut at_once = false;
     for said in all {
@@ -303,13 +303,13 @@ impl Rule {
 
     /// Whether its `transition` is for whatever changes in the windows that it is for, and not only for what it changes
     /// itself. That is so if it changes nothing: it has no setting for that, or always holds for a window.
-    fn is_general(&self) -> bool {
+    pub fn is_general(&self) -> bool {
         let changes = |name: &str| self.what.contains_key(name);
         let is_there = self.when.as_ref().is_none_or(|when| !when.can_change());
         is_there || !drawn().any(changes) && !changes("plain")
     }
 
-    fn set(&self, look: &mut Look) {
+    pub fn set(&self, look: &mut Look) {
         let _ = set_all(look, &self.folder, in_order(&self.what)); // See `new`.
         if self.shader.is_some() {
             look.shader = self.shader.clone();

@@ -18,7 +18,7 @@ pub struct Facts {
 
 /// Every name that can be asked for, whether it can change while a window is there, and its value, which also says of
 /// what kind it is.
-const NAMES: &[(&str, bool, Get)] = &[
+pub const NAMES: &[(&str, bool, Get)] = &[
     ("exe", STAYS, |f| Value::Text(Cow::Borrowed(&f.exe))),
     ("title", CHANGES, |f| Value::Text(Cow::Borrowed(&f.title))),
     ("focused", CHANGES, |f| Value::Bool(f.focused)),
@@ -29,7 +29,7 @@ const NAMES: &[(&str, bool, Get)] = &[
 const STAYS: bool = false;
 const CHANGES: bool = true;
 
-type Get = for<'a> fn(&'a Facts) -> Value<'a>;
+pub type Get = for<'a> fn(&'a Facts) -> Value<'a>;
 
 const METHODS: [&str; 4] = ["contains", "startsWith", "endsWith", "matches"];
 /// Those that stand between two parts, or around them. A longer one comes before its beginning.
@@ -45,7 +45,7 @@ const NUMBER: &str = "a number";
 const BOOL: &str = "true or false";
 
 #[derive(Clone, Debug, PartialEq, PartialOrd)]
-enum Value<'a> {
+pub enum Value<'a> {
     Text(Cow<'a, str>),
     Number(f64),
     Bool(bool),
@@ -62,7 +62,7 @@ impl Value<'_> {
 }
 
 #[derive(Clone, Debug)]
-struct Pattern(Regex);
+pub struct Pattern(Regex);
 
 impl PartialEq for Pattern {
     fn eq(&self, other: &Self) -> bool {
@@ -71,7 +71,7 @@ impl PartialEq for Pattern {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-enum Expr {
+pub enum Expr {
     Name(usize),
     Value(Value<'static>),
     /// In small letters, to be compared with the name of a program.
@@ -160,7 +160,7 @@ fn check_program(name: &Value) -> Result<(), String> {
 
 /// Which windows a rule is for, and when. With all of the `NAMES` that it asks for.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Condition(Expr, Vec<usize>);
+pub struct Condition(pub Expr, pub Vec<usize>);
 
 impl Condition {
     /// From what stands behind `match`: a table or an expression. A mistake is told with the byte of the file at which
@@ -284,7 +284,7 @@ fn from_table(table: &DeTable) -> Result<Condition, (usize, String)> {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-enum Token<'a> {
+pub enum Token<'a> {
     Word(&'a str),
     Value(Value<'static>),
     Sign(&'static str),
@@ -292,7 +292,7 @@ enum Token<'a> {
 }
 
 /// What is wrong in an expression, and at which byte of it.
-type Wrong = (usize, String);
+pub type Wrong = (usize, String);
 
 fn wrong<T>(at: usize, what: impl Into<String>) -> Result<T, Wrong> {
     Err((at, what.into()))
@@ -303,7 +303,7 @@ fn is_word(c: char) -> bool {
 }
 
 /// Each with the byte at which it begins.
-fn tokens(text: &str) -> Result<Vec<(usize, Token<'_>)>, Wrong> {
+pub fn tokens(text: &str) -> Result<Vec<(usize, Token<'_>)>, Wrong> {
     let mut all = vec![];
     let mut at = 0;
     // The end is told as at the last thing before it, which is in the line that lacks something.
