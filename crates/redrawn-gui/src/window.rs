@@ -114,8 +114,12 @@ unsafe extern "system" fn heard(
 pub fn pretend_dpi(hwnd: HWND, dpi: u16) {
     let mut to = RECT::default();
     unsafe {
+        let now = GetDpiForWindow(hwnd);
+        if now == 0 {
+            return;
+        }
         let _ = GetWindowRect(hwnd, &mut to);
-        let scaled = |length: i32| length * dpi as i32 / GetDpiForWindow(hwnd) as i32;
+        let scaled = |length: i32| length * dpi as i32 / now as i32;
         to.right = to.left + scaled(to.right - to.left);
         to.bottom = to.top + scaled(to.bottom - to.top);
         let both = WPARAM(dpi as usize | (dpi as usize) << 16);
@@ -134,7 +138,11 @@ fn seen(hwnd: HWND) -> Option<RECT> {
 
 fn placed(hwnd: HWND) -> Option<Place> {
     let seen = seen(hwnd)?;
-    let dpi = unsafe { GetDpiForWindow(hwnd) } as f32;
+    let dpi = unsafe { GetDpiForWindow(hwnd) };
+    if dpi == 0 {
+        return None;
+    }
+    let dpi = dpi as f32;
     let size = [seen.right - seen.left, seen.bottom - seen.top];
     Some(Place {
         at: [seen.left, seen.top],
@@ -221,5 +229,16 @@ pub fn hwnd(window: &Window) -> HWND {
     match HasWindowHandle::window_handle(window).map(|handle| handle.as_raw()) {
         Ok(RawWindowHandle::Win32(handle)) => HWND(handle.hwnd.get() as _),
         _ => unreachable!("this is Windows"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn zero_dpi_window_does_not_panic() {
+        pretend_dpi(HWND::default(), 144);
+        assert_eq!(placed(HWND::default()), None);
     }
 }
