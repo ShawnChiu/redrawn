@@ -10,6 +10,7 @@ mod names;
 mod pages;
 mod panel;
 mod picture;
+mod single;
 mod state;
 mod system;
 mod theme;
@@ -26,6 +27,7 @@ use gpui_base::Root;
 use link::Link;
 use model::{Language, Model, Page, Scope};
 use panel::Panel;
+use single::First;
 use state::State;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -116,10 +118,20 @@ fn main() {
     }) else {
         std::process::exit(2);
     };
-    gpui_platform::application().run(move |cx| run(args, settings, cx));
+    // A test without a pipe of its own must not call the user's panel to the front.
+    let is_test = args.cloak && args.pipe.is_none();
+    let first = match is_test {
+        true => None,
+        false => match single::claim(args.pipe.as_deref()) {
+            Ok(None) => return,
+            // Without knowing of others, the user still gets a panel.
+            first => first.ok().flatten(),
+        },
+    };
+    gpui_platform::application().run(move |cx| run(args, settings, first, cx));
 }
 
-fn run(args: Args, settings: PathBuf, cx: &mut App) {
+fn run(args: Args, settings: PathBuf, first: Option<First>, cx: &mut App) {
     gpui_base::init(cx);
     panel::bind_keys(cx);
     let system = theme::follow_system(&args, cx);
@@ -168,6 +180,18 @@ fn run(args: Args, settings: PathBuf, cx: &mut App) {
         };
         window::listen(hwnd, listeners);
         window::show(window, args.size, args.cloak, cx).await?;
+        let (again, mut agains) = unbounded();
+        if let Some(first) = first {
+            first.listen(move || _ = again.unbounded_send(()));
+        }
+        cx.spawn(async move |_| {
+            while agains.next().await.is_some() {
+                if !args.cloak {
+                    single::to_front(hwnd);
+                }
+            }
+        })
+        .detach();
         if let Some(dpi) = args.dpi {
             let wait = Duration::from_secs(2);
             cx.background_executor().timer(wait).await;
