@@ -49,7 +49,11 @@ pub struct Condition {
     scroll: ScrollHandle,
     reveal: Reveal,
     focused: Option<FocusHandle>,
-    sections: [FocusHandle; 4],
+    heading_focus: FocusHandle,
+    form_rows: [FocusHandle; 5],
+    text_rows: [FocusHandle; 2],
+    matching_focus: FocusHandle,
+    as_text_focus: FocusHandle,
     back: FocusHandle,
     focus_handles: [FocusHandle; 3],
     shade_handles: [FocusHandle; 3],
@@ -121,12 +125,11 @@ impl Condition {
             scroll: ScrollHandle::new(),
             reveal: Reveal::default(),
             focused: None,
-            sections: [
-                cx.focus_handle(),
-                cx.focus_handle(),
-                cx.focus_handle(),
-                cx.focus_handle(),
-            ],
+            heading_focus: cx.focus_handle(),
+            form_rows: [(); 5].map(|_| cx.focus_handle()),
+            text_rows: [(); 2].map(|_| cx.focus_handle()),
+            matching_focus: cx.focus_handle(),
+            as_text_focus: cx.focus_handle(),
             back: cx.focus_handle(),
             focus_handles: [cx.focus_handle(), cx.focus_handle(), cx.focus_handle()],
             shade_handles: [cx.focus_handle(), cx.focus_handle(), cx.focus_handle()],
@@ -198,7 +201,7 @@ impl Condition {
         }
     }
 
-    fn heading(&self, show_form: bool, cx: &mut Context<Self>) -> impl IntoElement {
+    fn heading(&self, show_form: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = theme(cx);
         let back = icon_button("cond-back", Icon::Left, t(W::Back, cx), theme.ground, cx)
             .debug_selector(|| "condition back".into())
@@ -237,7 +240,25 @@ impl Condition {
             )
     }
 
-    fn form_card(&self, form: &Form, cx: &mut Context<Self>) -> impl IntoElement {
+    fn place(
+        &self,
+        what: impl IntoElement,
+        focus: &FocusHandle,
+        window: &Window,
+        cx: &App,
+    ) -> gpui::Div {
+        let is_here = focus.contains_focused(window, cx);
+        div()
+            .relative()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .track_focus(focus)
+            .child(what)
+            .when(is_here, |all| all.child(self.reveal.draw(&self.scroll)))
+    }
+
+    fn form_card(&self, form: &Form, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = theme(cx);
         let is_locked = self.state.read(cx).is_locked();
         let has_open_exes = !open_programs(self.state.read(cx)).is_empty();
@@ -553,14 +574,14 @@ impl Condition {
             .children(hour_wrong);
 
         card(cx)
-            .child(exe_row)
-            .child(title_row)
-            .child(focus_row)
-            .child(shade_row)
-            .child(time_row)
+            .child(self.place(exe_row, &self.form_rows[0], window, cx))
+            .child(self.place(title_row, &self.form_rows[1], window, cx))
+            .child(self.place(focus_row, &self.form_rows[2], window, cx))
+            .child(self.place(shade_row, &self.form_rows[3], window, cx))
+            .child(self.place(time_row, &self.form_rows[4], window, cx))
     }
 
-    fn text_card(&self, is_odd: bool, cx: &mut Context<Self>) -> impl IntoElement {
+    fn text_card(&self, is_odd: bool, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = theme(cx);
         let odd_note = is_odd.then(|| {
             div()
@@ -595,21 +616,20 @@ impl Condition {
                     }
                 }))
         });
-        card(cx)
-            .children(odd_note)
+        let expr_row = div()
+            .flex()
+            .flex_col()
+            .gap(px(4.))
+            .child(div().child(t(W::CondExpr, cx)))
             .child(
                 div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(4.))
-                    .child(div().child(t(W::CondExpr, cx)))
-                    .child(
-                        div()
-                            .debug_selector(|| "expr field".into())
-                            .child(self.expr_field.clone()),
-                    )
-                    .children(expr_wrong),
+                    .debug_selector(|| "expr field".into())
+                    .child(self.expr_field.clone()),
             )
+            .children(expr_wrong);
+        card(cx)
+            .children(odd_note)
+            .child(self.place(expr_row, &self.text_rows[0], window, cx))
             .child(
                 div()
                     .max_w_full()
@@ -618,7 +638,7 @@ impl Condition {
                     .text_color(theme.dim)
                     .child(say(W::CondExprHelp, &["!"], cx)),
             )
-            .children(to_form)
+            .children(to_form.map(|btn| self.place(btn, &self.text_rows[1], window, cx)))
     }
 
     /// The windows this rule matches right now. Omitted when redrawn does not list windows, so nothing already in the
@@ -718,8 +738,8 @@ impl Render for Condition {
         let theme = theme(cx);
 
         let main_card: AnyElement = match (&form, show_text) {
-            (Some(form), false) => self.form_card(form, cx).into_any_element(),
-            _ => self.text_card(is_odd, cx).into_any_element(),
+            (Some(form), false) => self.form_card(form, window, cx).into_any_element(),
+            _ => self.text_card(is_odd, window, cx).into_any_element(),
         };
         let matching = self.matching_card(rule, cx);
         let as_text_btn = (!show_text).then(|| {
@@ -742,27 +762,14 @@ impl Render for Condition {
                 .into_any_element()
         });
 
-        let mut sections: Vec<AnyElement> =
-            vec![self.heading(!show_text, cx).into_any_element(), main_card];
-        if let Some(matching) = matching {
-            sections.push(matching);
-        }
-        if let Some(btn) = as_text_btn {
-            sections.push(btn);
-        }
-
-        let body = sections.into_iter().enumerate().map(|(i, section)| {
-            let focus = &self.sections[i];
-            let is_here = focus.contains_focused(window, cx);
-            div()
-                .relative()
-                .flex()
-                .flex_col()
-                .flex_none()
-                .track_focus(focus)
-                .child(section)
-                .when(is_here, |all| all.child(self.reveal.draw(&self.scroll)))
-        });
+        let heading = self.place(
+            self.heading(!show_text, cx),
+            &self.heading_focus,
+            window,
+            cx,
+        );
+        let matching = matching.map(|card| self.place(card, &self.matching_focus, window, cx));
+        let as_text_btn = as_text_btn.map(|btn| self.place(btn, &self.as_text_focus, window, cx));
         let above = (!self.above.is_empty()).then(|| {
             div()
                 .flex()
@@ -784,7 +791,10 @@ impl Render for Condition {
             .pl(px(14.))
             .pr(px(12.))
             .pb(px(16.))
-            .children(body);
+            .child(heading)
+            .child(main_card)
+            .children(matching)
+            .children(as_text_btn);
         let all = div()
             .id("cond-scroll")
             .size_full()

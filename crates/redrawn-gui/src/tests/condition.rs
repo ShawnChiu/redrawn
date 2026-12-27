@@ -978,3 +978,22 @@ fn deleting_or_replacing_the_rule_leaves_the_condition_page(cx: &mut TestAppCont
     bench.change(|s, cx| s.select(Scope::Rule(99), cx));
     assert_eq!(bench.with(|s| s.scope()), Scope::All);
 }
+
+#[gpui::test]
+fn tabbing_down_a_tall_condition_form_scrolls_each_row_into_sight(cx: &mut TestAppContext) {
+    let mut bench = Bench::new("cond-tall-reveal", SAMPLE, cx);
+    bench.click_on("scope 1");
+    bench.click_on("edit condition");
+    bench.cx.simulate_resize(size(px(540.), px(420.)));
+    bench.frames();
+    assert!(bench.place("time any").bottom() > px(420. - 44.));
+
+    // From Back: exe -> title op -> focus -> shade -> time.
+    bench.keys("tab tab tab tab tab");
+    bench.frames();
+    let time = bench.place("time any");
+    assert!(
+        time.top() >= px(40.) && time.bottom() <= px(420. - 44.),
+        "{time:?}"
+    );
+}
