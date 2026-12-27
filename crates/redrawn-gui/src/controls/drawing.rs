@@ -2,7 +2,7 @@
 //! come out of an SVG picture, and innermost, it can be typed.
 use super::field::{self, Entry, Field, Kind as Text};
 use super::switch::check;
-use super::{Read, Reveal, button, fold, has_ring, ringed, wrong};
+use super::{Read, button, fold, has_ring, ringed, wrong};
 use crate::line::svg::{self, Useless};
 use crate::line::{Kind, Line, Part, Place};
 use crate::model::{Gesture, Leaf, Refused, Scope, Value, look_of};
@@ -88,9 +88,8 @@ pub struct Drawing {
     found: Vec<Line>,
     said: Option<Said>,
     reading: Option<Task<()>>,
-    is_typed: bool,
+    is_svg: bool,
     field: Entity<Field<TextareaMode>>,
-    reveal: Reveal,
 }
 
 /// Where a place of the line is in the picture, in parts of its size, and the other way round.
@@ -210,9 +209,8 @@ impl Drawing {
             found: vec![],
             said: None,
             reading: None,
-            is_typed: false,
+            is_svg: false,
             field: cx.new(|cx| Field::new(state, entry, window, cx)),
-            reveal: Reveal::default(),
         }
     }
 
@@ -260,7 +258,6 @@ impl Drawing {
     /// Gives the focus to the first thing that can be moved.
     pub fn enter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.update(cx);
-        self.reveal.ask();
         if let Some(first) = self.parts().first().copied() {
             self.choose(first, window, cx);
         }
@@ -884,21 +881,34 @@ impl Drawing {
             .child(line().child(smooth).children(mirror))
     }
 
-    /// For whoever has a drawing already.
-    fn pictures(&self, is_disabled: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    /// For whoever has a drawing already, or wants to type a path.
+    fn svg(&self, is_disabled: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let card = theme(cx).card;
+        let faint = if is_disabled { 0.45 } else { 1. };
+        let fold = fold("svg", W::Svg, self.is_svg, card, cx)
+            .debug_selector(|| "svg".into())
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.is_svg = !this.is_svg;
+                cx.notify();
+            }));
         let one = |id: &'static str, name: W, cx: &App| {
             button(id, t(name, cx), card, cx).debug_selector(move || id.into())
         };
         let open = one("open svg", W::OpenSvg, cx)
             .disabled(is_disabled)
+            .opacity(faint)
             .on_click(cx.listener(|this, _, _, cx| this.choose_file(cx)));
         let paste = one("paste svg", W::PasteSvg, cx)
             .disabled(is_disabled)
+            .opacity(faint)
             .on_click(cx.listener(|this, _, _, cx| this.paste(cx)));
         let save = one("save svg", W::SaveTemplate, cx)
             .on_click(cx.listener(|this, _, _, cx| this.save(cx)));
-
+        let buttons = div()
+            .flex()
+            .flex_wrap()
+            .gap(px(8.))
+            .children([open, paste, save]);
         let said = self.said.map(|said| match said {
             Said::Wrong(what) => wrong(t(what, cx), cx).into_any_element(),
             Said::Good(what) => div()
@@ -909,19 +919,33 @@ impl Drawing {
                 .child(t(what, cx))
                 .into_any_element(),
         });
+        let wrong_text = self.field.read(cx).wrong();
+        let typed = div()
+            .flex()
+            .flex_col()
+            .gap(px(4.))
+            .child(
+                div()
+                    .text_size(dip(SMALL))
+                    .line_height(dip(17.))
+                    .text_color(theme(cx).dim)
+                    .child(t(W::AsText, cx)),
+            )
+            .child(
+                div()
+                    .debug_selector(|| "path".into())
+                    .child(self.field.clone()),
+            )
+            .children(wrong_text.map(|text| wrong(text, cx)));
         div()
             .flex()
             .flex_col()
-            .gap(px(6.))
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .gap(px(8.))
-                    .children([open, paste, save]),
-            )
+            .gap(px(8.))
+            .child(fold)
+            .when(self.is_svg, |all| all.child(buttons))
             .children(said)
             .when(!self.found.is_empty(), |all| all.child(self.choices(cx)))
+            .when(self.is_svg, |all| all.child(typed))
     }
 
     /// The lines of a picture that has several, to choose one.
@@ -955,29 +979,6 @@ impl Drawing {
                     .gap(px(6.))
                     .children(all.collect::<Vec<_>>()),
             )
-    }
-
-    fn typed(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let wrong_text = self.field.read(cx).wrong().filter(|_| self.is_typed);
-        let card = theme(cx).card;
-        let fold = fold("text", W::AsText, self.is_typed, card, cx)
-            .debug_selector(|| "as text".into())
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.is_typed = !this.is_typed;
-                cx.notify();
-            }));
-        div()
-            .flex()
-            .flex_col()
-            .child(fold)
-            .when(self.is_typed, |all| {
-                all.child(
-                    div()
-                        .debug_selector(|| "path".into())
-                        .child(self.field.clone()),
-                )
-            })
-            .children(wrong_text.map(|text| wrong(text, cx)))
     }
 }
 
@@ -1017,8 +1018,6 @@ impl Render for Drawing {
             )
             .child(hint)
             .child(self.tools(is_disabled, cx))
-            .child(self.pictures(is_disabled, cx))
-            .child(self.typed(cx))
-            .child(self.reveal.draw(&self.page))
+            .child(self.svg(is_disabled, cx))
     }
 }

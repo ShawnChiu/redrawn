@@ -181,7 +181,7 @@ impl<'a> Bench<'a> {
     /// To the field for the path of a corner.
     fn type_path(&mut self) {
         self.change(|state, cx| state.open_advanced(Leaf::of("corner"), cx));
-        self.click_on("as text");
+        self.click_on("svg");
         self.click_on("path");
     }
 
@@ -1155,4 +1155,87 @@ fn in_a_low_panel_the_head_scrolls_away(cx: &mut TestAppContext) {
     bench.change(|state, cx| state.turn_to(Page::Glass, cx));
     bench.frames();
     assert_eq!(bench.place("tab 0").top(), before);
+}
+
+#[gpui::test]
+fn narrow_panel_with_large_text_scrolls_without_overlapping(cx: &mut TestAppContext) {
+    let mut bench = Bench::new("narrow-large", SAMPLE, cx);
+    bench.change(|state, cx| state.hear(News::Gone(Why::NotRunning), cx));
+    bench.cx.update(|_, cx| {
+        let mut theme = theme::theme(cx);
+        theme.text_scale = 2.;
+        theme::set(theme, cx);
+    });
+    for height in [720., 800., 926.] {
+        bench.cx.simulate_resize(size(px(360.), px(height)));
+        bench.frames();
+        let notice = bench.place("notice");
+        let start = bench.place("start");
+        let scope = bench.place("scope");
+        let first_tab = bench.place("tab 0");
+        let last_tab = bench.place("tab 3");
+        let corner = bench.place("Corner");
+        assert!(
+            start.top() >= notice.top() && start.bottom() <= notice.bottom(),
+            "height {height}: {start:?} {notice:?}"
+        );
+        assert!(
+            notice.bottom() <= scope.top(),
+            "height {height}: {notice:?} {scope:?}"
+        );
+        assert!(
+            start.bottom() <= scope.top(),
+            "height {height}: {start:?} {scope:?}"
+        );
+        assert!(
+            scope.bottom() <= first_tab.top(),
+            "height {height}: {scope:?} {first_tab:?}"
+        );
+        assert!(
+            last_tab.bottom() <= corner.top(),
+            "height {height}: {last_tab:?} {corner:?}"
+        );
+    }
+    // The whole page, including the notice, scrolls.
+    let before = bench.place("notice").top();
+    let delta = gpui::ScrollDelta::Pixels(point(px(0.), px(-200.)));
+    bench.cx.simulate_event(gpui::ScrollEvent {
+        position: point(px(180.), px(300.)),
+        delta,
+        ..Default::default()
+    });
+    bench.frames();
+    assert_eq!(bench.place("notice").top(), before - px(200.));
+}
+
+#[gpui::test]
+fn more_has_room_for_its_focus_ring_and_gear_tip_sits_below_the_title_bar(cx: &mut TestAppContext) {
+    let mut bench = Bench::new("ring-and-tip", SAMPLE, cx);
+    bench.cx.simulate_resize(size(px(540.), px(720.)));
+    bench.frames();
+    let head = bench.place("head");
+    let more = bench.place("More");
+    assert!(more.top() >= head.top() + px(4.), "{more:?} {head:?}");
+    // Also when the head is at the top of the scrolled part.
+    bench.cx.simulate_resize(size(px(540.), px(450.)));
+    bench.frames();
+    let scroll = bench.place("scroll");
+    let more = bench.place("More");
+    assert!(more.top() >= scroll.top() + px(4.), "{more:?} {scroll:?}");
+    // Hovering the gear shows its tooltip below the title bar, not over the word beside the switch.
+    bench.cx.simulate_resize(size(px(540.), px(720.)));
+    bench.frames();
+    let gear = bench.place("gear").center();
+    bench
+        .cx
+        .simulate_mouse_move(gear, None, Modifiers::default());
+    bench.frames();
+    bench.wait(1000);
+    bench.frames();
+    let power = bench.place("power");
+    let tip = bench.place("tip");
+    assert!(
+        tip.top() >= power.bottom() && tip.top() >= px(40.),
+        "{tip:?} {power:?}"
+    );
 }

@@ -102,6 +102,8 @@ pub struct Sheet {
     hidden: Vec<Leaf>,
     scroll: ScrollHandle,
     reveal: Reveal,
+    /// Whether something under Advanced was asked for and is about to take the focus.
+    wanting: bool,
     /// What had the focus in the last frame.
     focused: Option<FocusHandle>,
     _changes: Subscription,
@@ -164,6 +166,7 @@ impl Sheet {
             hidden,
             scroll,
             reveal: Reveal::default(),
+            wanting: false,
             focused: None,
             _changes: changes,
         }
@@ -188,13 +191,25 @@ impl Sheet {
     /// Something that comes into sight when a key brings the focus into it.
     fn place(&self, what: impl IntoElement, focus: &FocusHandle, window: &Window, cx: &App) -> Div {
         let is_here = focus.contains_focused(window, cx);
-        let all = div().relative().track_focus(focus).child(what);
+        let all = div()
+            .relative()
+            .flex()
+            .flex_col()
+            .track_focus(focus)
+            .child(what);
         all.when(is_here, |all| all.child(self.reveal.draw(&self.scroll)))
     }
 }
 
 impl Render for Sheet {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let wanted = self.state.read(cx).wanted.is_some();
+        if wanted {
+            self.wanting = true;
+        } else if self.wanting {
+            self.wanting = false;
+            self.reveal.ask();
+        }
         let focused = window.focused(cx);
         if focused != self.focused {
             self.focused = focused;
@@ -216,7 +231,7 @@ impl Render for Sheet {
             self.place(fold, &self.fold, window, cx)
         });
         let above = (!self.above.is_empty()).then(|| {
-            let above = div().children(self.above.iter().cloned());
+            let above = div().flex().flex_col().children(self.above.iter().cloned());
             self.place(above, &self.top, window, cx).flex_none()
         });
         let page = div()
@@ -237,6 +252,7 @@ impl Render for Sheet {
             });
         let all = div()
             .id("all")
+            .debug_selector(|| "scroll".into())
             .size_full()
             .track_scroll(&self.scroll)
             .overflow_y_scroll()

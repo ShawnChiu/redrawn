@@ -75,10 +75,20 @@ pub fn icon_button(
     on: Hsla,
     cx: &App,
 ) -> Button {
+    silent_icon_button(id, picture, text.clone(), on, cx).tooltip(tip(text))
+}
+
+/// The same without its tooltip, for one that has it elsewhere: there can be only one.
+pub fn silent_icon_button(
+    id: impl Into<ElementId>,
+    picture: Icon,
+    text: SharedString,
+    on: Hsla,
+    cx: &App,
+) -> Button {
     plain(id, on, cx)
         .size(dip(28.))
-        .accessibility_label(text.clone())
-        .tooltip(tip(text))
+        .accessibility_label(text)
         .child(icon(picture, theme(cx).text))
 }
 
@@ -165,16 +175,41 @@ pub fn wrong(text: SharedString, cx: &App) -> impl IntoElement {
 pub fn tip(text: SharedString) -> impl Fn(&mut Window, &mut App) -> gpui::AnyView + 'static {
     move |_, cx| {
         use gpui::AppContext as _;
-        cx.new(|_| Tip(text.clone())).into()
+        cx.new(|_| Tip {
+            text: text.clone(),
+            down: px(0.),
+        })
+        .into()
     }
 }
 
-struct Tip(SharedString);
+/// The same, placed below a row of `below` DIP from the top of the window so nothing in that row is covered.
+pub fn tip_below(
+    text: SharedString,
+    below: f32,
+) -> impl Fn(&mut Window, &mut App) -> gpui::AnyView + 'static {
+    move |window, cx| {
+        use gpui::AppContext as _;
+        let row = window.rem_size() * (below / 16.);
+        let down = (row - window.mouse_position().y).max(px(0.));
+        cx.new(|_| Tip {
+            text: text.clone(),
+            down,
+        })
+        .into()
+    }
+}
+
+struct Tip {
+    text: SharedString,
+    down: Pixels,
+}
 
 impl gpui::Render for Tip {
     fn render(&mut self, _: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
         let theme = theme(cx);
-        div()
+        let tip = div()
+            .debug_selector(|| "tip".into())
             .font(crate::theme::ui_font())
             .text_size(dip(12.))
             .line_height(dip(17.))
@@ -186,7 +221,11 @@ impl gpui::Render for Tip {
             .border_1()
             .border_color(theme.outline)
             .max_w(dip(320.))
-            .child(self.0.clone())
+            .child(self.text.clone());
+        match self.down > px(0.) {
+            true => div().pt(self.down).child(tip).into_any_element(),
+            false => tip.into_any_element(),
+        }
     }
 }
 

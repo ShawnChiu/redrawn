@@ -139,7 +139,7 @@ words! {
     OwnCorner: "自己畫的角", "Your own corner";
     WhichCorner: "要畫哪個角", "Corner to draw";
     // The large pictures with a line to drag.
-    DrawHint: "拖曳圓點就能改。按一下線可以加一個點。", "Drag the dots. Click on the line to add one.";
+    DrawHint: "拖曳這些點來改形狀。在線上按一下可以加點。", "Drag the points to change the shape. Click on the line to add one.";
     AddPoint: "加一個點", "Add a point";
     RemovePoint: "拿掉這個點", "Remove this point";
     SmoothPoint: "這個點要平滑", "Smooth at this point";
@@ -151,6 +151,7 @@ words! {
     HandleAfter: "第 {0} 個點後面的把手", "Handle after point {0}";
     AcrossDown: "往右 {0}，往下 {1}", "{0} across, {1} down";
     TimeDone: "時間 {0}，完成 {1}", "time {0}, done {1}";
+    Svg: "SVG", "SVG";
     OpenSvg: "開啟 SVG 檔…", "Open SVG file…";
     PasteSvg: "貼上 SVG", "Paste SVG";
     SaveTemplate: "存成 SVG…", "Save as SVG…";
@@ -357,5 +358,18 @@ mod tests {
         for name in ["en-US", "zh-CN", "zh-Hans-SG", "ja-JP", ""] {
             assert_eq!(of_name(name), Tongue::English);
         }
+    }
+
+    #[test]
+    fn draw_hint_calls_them_points() {
+        assert_eq!(
+            W::DrawHint.in_tongue(Tongue::Chinese),
+            "拖曳這些點來改形狀。在線上按一下可以加點。"
+        );
+        let english = W::DrawHint.in_tongue(Tongue::English);
+        assert!(
+            english.contains("points") && !english.contains("dots"),
+            "{english}"
+        );
     }
 }

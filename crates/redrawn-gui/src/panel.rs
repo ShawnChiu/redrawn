@@ -1,7 +1,7 @@
 //! The panel as a whole: its title bar, the list, the tabs with their pages, and the buttons at the bottom.
 use crate::controls::field::finish_typing;
 use crate::controls::switch::switch;
-use crate::controls::{button, icon_button, marked};
+use crate::controls::{button, icon_button, marked, silent_icon_button, tip_below};
 use crate::head::{Head, PAGES};
 use crate::list::List;
 use crate::model::Page;
@@ -148,8 +148,10 @@ impl Panel {
                 None => state.update(cx, |state, cx| state.start(cx)),
             });
         let is_open = self.state.read(cx).view() == View::Settings;
-        let gear = icon_button("gear", Icon::Gear, t(W::Settings, cx), theme.ground, cx)
+        let gear = silent_icon_button("gear", Icon::Gear, t(W::Settings, cx), theme.ground, cx)
             .debug_selector(|| "gear".into())
+            // Below the 40 DIP title bar so it does not cover the word beside the switch.
+            .tooltip(tip_below(t(W::Settings, cx), 42.))
             .track_focus(&self.gear)
             .aria_expanded(is_open)
             .when(is_open, |gear| marked(gear.bg(theme.chosen), theme))
@@ -193,24 +195,25 @@ impl Panel {
         &mut self,
         is_narrow: bool,
         is_low: bool,
+        scrolls_all: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let page = self.state.read(cx).page();
         let sheet = PAGES.iter().position(|(p, _)| *p == page).unwrap_or(0);
         let sheet = self.sheets[sheet].clone();
-        let above: Vec<AnyView> = match (is_low, is_narrow) {
-            (false, _) => vec![],
-            (true, false) => vec![self.head.clone().into()],
-            (true, true) => vec![
+        let above: Vec<AnyView> = match (scrolls_all, is_low) {
+            (true, _) => vec![
                 self.notices.clone().into(),
                 self.list.clone().into(),
                 self.head.clone().into(),
             ],
+            (false, true) => vec![self.head.clone().into()],
+            (false, false) => vec![],
         };
         let is_new = std::mem::replace(&mut self.seen, page) != page;
         sheet.update(cx, |sheet, _| {
             // The tab that was pressed stays where it is.
-            if is_new && is_low {
+            if is_new && (is_low || scrolls_all) {
                 sheet.to_top();
             }
             sheet.above = above;
@@ -221,7 +224,9 @@ impl Panel {
             .flex_1()
             .min_w_0()
             .min_h_0()
-            .when(!is_low, |main| main.child(self.head.clone()))
+            .when(!is_low && !scrolls_all, |main| {
+                main.child(self.head.clone())
+            })
             .child(sheet);
         div()
             .flex()
@@ -229,7 +234,7 @@ impl Panel {
             .flex_1()
             .min_h_0()
             .overflow_hidden()
-            .when(!(is_low && is_narrow), |body| body.child(self.list.clone()))
+            .when(!scrolls_all, |body| body.child(self.list.clone()))
             .child(main)
     }
 
@@ -318,9 +323,8 @@ impl Render for Panel {
         let theme = theme(cx);
         window.set_rem_size(px(16. * theme.text_scale));
         let size = window.viewport_size();
-        let scaled = |room: f32| px(room * (0.5 + 0.5 * theme.text_scale));
-        let is_narrow = size.width < scaled(NARROW);
-        let is_low = size.height < scaled(LOW);
+        let is_narrow = size.width < px(NARROW * (0.5 + 0.5 * theme.text_scale));
+        let is_low = size.height < px(LOW * theme.text_scale);
         self.list.update(cx, |list, _| list.is_narrow = is_narrow);
         self.head.update(cx, |head, _| head.is_narrow = is_narrow);
         // Never so much that nothing else has room.
@@ -331,7 +335,11 @@ impl Render for Panel {
             .overflow_y_scroll()
             .child(self.notices.clone());
         let is_settings = self.state.read(cx).view() == View::Settings;
-        let scrolls_all = is_low && is_narrow && !is_settings;
+        // In a narrow panel with large text or little height, notices and the list scroll with the page rather than shrinking.
+        let scrolls_all = is_narrow && (is_low || theme.text_scale > 1.);
+        self.settings.update(cx, |settings, _| {
+            settings.notices = scrolls_all.then(|| self.notices.clone());
+        });
         div()
             .track_focus(&self.focus)
             .size_full()
@@ -348,7 +356,9 @@ impl Render for Panel {
             .when(!scrolls_all, |panel| panel.child(notices))
             .child(match is_settings {
                 true => self.settings.clone().into_any_element(),
-                false => self.body(is_narrow, is_low, cx).into_any_element(),
+                false => self
+                    .body(is_narrow, is_low, scrolls_all, cx)
+                    .into_any_element(),
             })
             .child(self.footer(cx))
     }

@@ -305,6 +305,8 @@ impl Render for List {
         });
         div()
             .relative()
+            .flex()
+            .flex_col()
             .flex_none()
             .mx(px(12.))
             .mb(px(8.))

@@ -3,6 +3,7 @@ use crate::controls::choice::{Choices, Item, Menu, Reading};
 use crate::controls::switch::switch;
 use crate::controls::{card, icon_button, link, wrong};
 use crate::model::{self, Language};
+use crate::notices::Notices;
 use crate::picture::Icon;
 use crate::start::Startup;
 use crate::state::{State, View};
@@ -35,6 +36,8 @@ pub struct Settings {
     with_windows: FocusHandle,
     /// Why Windows could not be asked or told about that.
     refused: Option<String>,
+    /// What scrolls away with the page when the panel is narrow and tight.
+    pub notices: Option<Entity<Notices>>,
 }
 
 impl Settings {
@@ -57,6 +60,7 @@ impl Settings {
             startup: Startup::default(),
             with_windows: cx.focus_handle(),
             refused: None,
+            notices: None,
         }
     }
 
@@ -249,6 +253,14 @@ impl Render for Settings {
             .gap(px(8.))
             .px(px(14.))
             .pb(px(16.))
+            .children(self.notices.clone().map(|notices| {
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_none()
+                    .mx(px(-14.))
+                    .child(notices)
+            }))
             .child(head)
             .child(
                 card(cx)
