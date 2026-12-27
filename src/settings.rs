@@ -143,8 +143,20 @@ impl Settings {
         if !is_first && stamp.elapsed().is_ok_and(|t| t < WRITING) {
             return;
         }
+        let bytes = match std::fs::read(file) {
+            Ok(bytes) => bytes,
+            Err(e) => {
+                // Somebody may have it for a moment. So it does not count as read, and is tried again.
+                let mistake = whole(e.to_string());
+                if self.mistake.as_ref() != Some(&mistake) {
+                    complain(&format!("{}: {e}", file.display()));
+                    self.mistake = Some(mistake);
+                }
+                return;
+            }
+        };
         (self.stamp, self.read) = (Some(stamp), Some(now));
-        match read(file, args) {
+        match read(file, bytes, args) {
             Ok(new) => {
                 self.mistake = None;
                 let is_seen = |came: &Moment| !came.is_before(stamp, self.unchanged);
@@ -326,12 +338,15 @@ fn facts(dark: bool, focused: bool) -> Facts {
     }
 }
 
+/// One of the file as a whole.
+fn whole(what: String) -> Mistake {
+    Mistake { at: None, what }
+}
+
 /// A mistake is told for the panel and for the console.
-fn read(file: &Path, args: &Args) -> Result<Looks, (Mistake, String)> {
+fn read(file: &Path, bytes: Vec<u8>, args: &Args) -> Result<Looks, (Mistake, String)> {
     let name = file.display();
-    let whole = |what: String| Mistake { at: None, what };
-    let text = std::fs::read(file).map_err(|e| (whole(e.to_string()), format!("{name}: {e}")))?;
-    let text = String::from_utf8(text).map_err(|_| {
+    let text = String::from_utf8(bytes).map_err(|_| {
         let what = "has to be saved as UTF-8";
         (whole(what.into()), format!("{name} {what}"))
     })?;
@@ -531,6 +546,20 @@ mod tests {
         assert_eq!(case.settings.mistake().unwrap().at, None);
         case.save(&radius(3));
         assert_eq!((case.seen(), case.settings.mistake()), (3.0, None));
+    }
+
+    /// As by a program that looks for viruses.
+    #[test]
+    fn a_file_that_could_not_be_read_for_a_moment_is_read_later() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let mut case = Case::new("held");
+        case.save(&radius(2));
+        let mut alone = std::fs::File::options();
+        let held = alone.read(true).share_mode(0).open(&case.file).unwrap();
+        assert_eq!(case.seen(), 1.0);
+        assert_eq!(case.settings.mistake().unwrap().at, None);
+        drop(held);
+        assert_eq!((case.seen(), case.settings.mistake()), (2.0, None));
     }
 
     #[test]
