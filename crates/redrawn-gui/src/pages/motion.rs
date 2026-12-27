@@ -30,6 +30,7 @@ use gpui::{point, prelude::FluentBuilder as _, px, relative};
 use gpui_base::input::InputMode;
 use redrawn_config::curve::Curve;
 use redrawn_config::look::{Act, SETTINGS};
+use std::cell::Cell;
 use std::rc::Rc;
 
 const CURVES: [&str; 9] = [
@@ -1249,6 +1250,8 @@ struct SingleItem {
     leaf: Leaf,
     name: W,
     field: Entity<Field<InputMode>>,
+    reveal: Reveal,
+    framed: Cell<u64>,
 }
 
 /// Per-setting times inside `transition` (`transition.<setting>`). 0 writes `"none"` when not a table.
@@ -1277,6 +1280,8 @@ impl SingleTimes {
                     leaf,
                     name,
                     field,
+                    reveal: Reveal::default(),
+                    framed: Cell::default(),
                 }
             })
             .collect();
@@ -1422,7 +1427,13 @@ impl SingleTimes {
         let theme = theme(cx);
         let state = self.state.read(cx);
         let is_locked = state.is_locked();
-        let is_framed = state.is_framed(item.leaf);
+        let frame = state.framed_seq(item.leaf);
+        if let Some(seq) = frame
+            && item.framed.replace(seq) != seq
+        {
+            item.reveal.ask();
+        }
+        let is_framed = frame.is_some();
         let is_spring = state.model().has_spring_beside(state.scope(), item.leaf);
         let setting = item.setting;
         let leaf = item.leaf;
@@ -1479,10 +1490,8 @@ impl SingleTimes {
             .rounded(px(4.))
             .when(is_framed, |row| {
                 let (outer, inner) = (halo(theme.accent, 7.), halo(theme.card, 5.));
-                let reveal = Reveal::default();
-                reveal.ask();
                 row.shadow(vec![outer, inner])
-                    .child(reveal.draw(&self.scroll))
+                    .child(item.reveal.draw(&self.scroll))
             })
             .child(line)
             .children(wrong_text.map(|text| wrong(text, cx)))
