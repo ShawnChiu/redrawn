@@ -49,6 +49,14 @@ pub struct Choices {
 }
 
 type Pictured = fn(&Value, &State) -> Option<Picture>;
+type Action = Rc<dyn Fn(&mut Window, &mut App)>;
+
+/// An extra entry at the bottom of a menu, after a line.
+#[derive(Clone)]
+struct Extra {
+    name: W,
+    act: Action,
+}
 
 /// The choices of a setting for which the file has names.
 #[derive(Clone)]
@@ -56,6 +64,7 @@ pub struct Named {
     names: Vec<&'static str>,
     pictured: Pictured,
     is_custom: bool,
+    extras: Vec<Extra>,
 }
 
 impl Named {
@@ -64,6 +73,7 @@ impl Named {
             names,
             pictured: |_, _| None,
             is_custom: false,
+            extras: vec![],
         }
     }
 
@@ -77,6 +87,15 @@ impl Named {
             is_custom: true,
             ..self
         }
+    }
+
+    /// An extra action at the bottom of the menu, below a line.
+    pub fn extra(mut self, name: W, act: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.extras.push(Extra {
+            name,
+            act: Rc::new(act),
+        });
+        self
     }
 
     /// What there is to choose from for a value. If it has no name it comes first, so that it can be kept.
@@ -118,21 +137,58 @@ impl Named {
                         is_chosen: false,
                         has_line: true,
                     });
-                    named.chain(custom).collect()
+                    let extras = how.extras.iter().enumerate().map(|(i, extra)| Item {
+                        name: t(extra.name, cx),
+                        picture: None,
+                        is_chosen: false,
+                        has_line: i == 0 && !how.is_custom,
+                    });
+                    named.chain(custom).chain(extras).collect()
                 }
             }),
-            choose: Rc::new(move |i, _, cx| {
-                state.update(cx, |state, cx| {
+            choose: Rc::new(move |i, window, cx| {
+                enum Pick {
+                    Nothing,
+                    Set(Value),
+                    Custom,
+                    Extra(Action),
+                }
+                let pick = {
+                    let state = state.read(cx);
                     let shown = state.shown(leaf);
                     let now = only(&shown);
-                    match how.all(now).into_iter().nth(i) {
-                        Some(value) if Some(&value) == now => {}
-                        Some(value) => {
-                            let _ = state.set(leaf, value, Gesture::Once, cx);
+                    let all = how.all(now);
+                    let base = all.len();
+                    if let Some(value) = all.into_iter().nth(i) {
+                        match Some(&value) == now {
+                            true => Pick::Nothing,
+                            false => Pick::Set(value),
                         }
-                        None => state.open_advanced(leaf, cx),
+                    } else {
+                        let rest = i - base;
+                        if how.is_custom && rest == 0 {
+                            Pick::Custom
+                        } else {
+                            let extra_i = rest - usize::from(how.is_custom);
+                            match how.extras.get(extra_i) {
+                                Some(extra) => Pick::Extra(extra.act.clone()),
+                                None => Pick::Nothing,
+                            }
+                        }
                     }
-                });
+                };
+                match pick {
+                    Pick::Nothing => {}
+                    Pick::Set(value) => {
+                        state.update(cx, |state, cx| {
+                            let _ = state.set(leaf, value, Gesture::Once, cx);
+                        });
+                    }
+                    Pick::Custom => {
+                        state.update(cx, |state, cx| state.open_advanced(leaf, cx));
+                    }
+                    Pick::Extra(act) => act(window, cx),
+                }
             }),
         }
     }

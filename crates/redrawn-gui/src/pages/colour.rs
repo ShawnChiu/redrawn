@@ -1,6 +1,7 @@
 //! What becomes of the colours of windows.
 use super::{Card, Maker};
 use crate::controls::choice::{Named, Picture};
+use crate::controls::file::Kind as FileKind;
 use crate::controls::number::Range;
 use crate::model::{Leaf, Value, look_of};
 use crate::picture;
@@ -11,14 +12,14 @@ use std::rc::Rc;
 
 const TINTS: [&str; 5] = ["", "warm", "dim", "invert", "gray"];
 
-// Phase 8: `advanced` with amounts, a mixture and a file goes below this, and `Named::custom` leads to it.
+// Phase 8: `advanced` with amounts and a mixture goes below this, and `Named::custom` leads to it.
 pub fn cards(make: &mut Maker) -> Vec<Card> {
     let saturation = make.row("saturation", W::Saturation);
     let tint = make.row("shader", W::Tint);
     let tints = Named::new(TINTS.into()).pictured(picture_of);
     vec![vec![
         make.slide(saturation, Range::new(0., 1., 0.01)),
-        make.choice(tint, |row| tints.of(row)),
+        make.file_choice(tint, FileKind::Tint, tints),
     ]]
 }
 

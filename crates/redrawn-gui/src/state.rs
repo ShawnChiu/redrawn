@@ -6,10 +6,12 @@ use crate::model::{
 };
 use crate::start::{self, Start, Startup};
 use crate::words::W;
-use gpui::{App, Context, Task};
+use futures::channel::oneshot;
+use gpui::{App, Context, PathPromptOptions, Task};
 use redrawn_config::look::Act;
 use redrawn_config::pipe::{Ask, Listed, Report, Said, Status};
 use std::io;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use windows::Win32::System::SystemInformation::GetLocalTime;
 
@@ -59,6 +61,28 @@ impl Reach {
             set_startup: |_| Ok(()),
             outside: false,
             ..Self::new(ask)
+        }
+    }
+
+    /// Asks the user to choose one file, unless the panel stays inside itself.
+    pub fn pick_file(
+        &self,
+        cx: &App,
+    ) -> Option<oneshot::Receiver<anyhow::Result<Option<Vec<PathBuf>>>>> {
+        self.outside.then(|| {
+            cx.prompt_for_paths(PathPromptOptions {
+                files: true,
+                directories: false,
+                multiple: false,
+                prompt: None,
+            })
+        })
+    }
+
+    /// Opens a file in the user's editor, unless the panel stays inside itself.
+    pub fn open_file(&self, path: &Path, cx: &App) {
+        if self.outside {
+            cx.open_with_system(path);
         }
     }
 }

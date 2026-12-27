@@ -3,6 +3,7 @@ pub mod choice;
 pub mod colour;
 pub mod drawing;
 pub mod field;
+pub mod file;
 pub mod number;
 pub mod row;
 pub mod segments;

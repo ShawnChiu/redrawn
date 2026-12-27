@@ -284,6 +284,11 @@ impl Model {
         &self.path
     }
 
+    /// The folder of `config.toml`, relative to which redrawn looks for files.
+    pub fn folder(&self) -> &Path {
+        &self.folder
+    }
+
     pub fn broken(&self) -> Option<&Mistake> {
         self.broken.as_ref()
     }

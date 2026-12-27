@@ -4,7 +4,8 @@ mod glass;
 mod motion;
 mod shape;
 
-use crate::controls::choice::{Choice, Choices};
+use crate::controls::choice::{Choice, Choices, Named};
+use crate::controls::file::{FileChoice, Kind as FileKind};
 use crate::controls::number::{How, Range, Slide};
 use crate::controls::row::{Control, Row};
 use crate::controls::segments::Segments;
@@ -72,6 +73,28 @@ impl Maker<'_, '_> {
         let window = &mut *self.window;
         self.cx
             .new(|cx| Choice::new(row, choices, window, cx))
+            .into()
+    }
+
+    /// A choice row that also accepts HLSL files and built-in examples.
+    pub fn file_choice(&mut self, row: Row, kind: FileKind, named: Named) -> AnyView {
+        let window = &mut *self.window;
+        self.cx
+            .new(|cx| FileChoice::new(row, kind, named, window, cx))
+            .into()
+    }
+
+    /// The same, with an extra control (such as ▶) right beside the menu button.
+    pub fn file_choice_beside(
+        &mut self,
+        row: Row,
+        kind: FileKind,
+        named: Named,
+        beside: impl Fn(&App) -> AnyElement + 'static,
+    ) -> AnyView {
+        let window = &mut *self.window;
+        self.cx
+            .new(|cx| FileChoice::new(row, kind, named, window, cx).beside(beside))
             .into()
     }
 

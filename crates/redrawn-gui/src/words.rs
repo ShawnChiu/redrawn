@@ -256,6 +256,16 @@ words! {
     NotOneLine: "要是一條開放的線，不能有 Z，也只能有一個 M", "Has to be one open line, without Z and with only one M";
     CrossesItself: "這條線不能和自己交叉", "The line must not cross itself";
     NoColour: "要像 #ff8000 或 #ff800080", "Has to be like #ff8000 or #ff800080";
+    // HLSL files.
+    FromFile: "從檔案選…", "From a file…";
+    StartFromExample: "從範例開始", "Start from an example";
+    OpenInEditor: "在編輯器開啟", "Open in editor";
+    ChooseAnother: "換一個檔案…", "Choose another…";
+    NotHlsl: "檔案要以 .hlsl 結尾。", "The file has to end in .hlsl.";
+    FileNotFound: "找不到這個檔案。", "This file cannot be found.";
+    FileMissing: "找不到檔案「{0}」。", "“{0}” cannot be found.";
+    FileNotUsed: "這個檔案用不上。", "This file cannot be used.";
+    ExampleNotSaved: "範例檔存不了。", "The example file cannot be saved.";
 }
 
 impl W {
