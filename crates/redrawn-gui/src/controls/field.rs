@@ -80,6 +80,8 @@ pub struct Field<M: Lines> {
     input: Entity<InputBaseState<M>>,
     /// What stood in it before anything was typed.
     shown: String,
+    /// What the value was then. A 2 while there is still "2." in the field.
+    value: String,
     hint: SharedString,
     /// The scope that this was for.
     scope: Scope,
@@ -125,6 +127,7 @@ impl<M: Lines> Field<M> {
             entry,
             input,
             shown: String::new(),
+            value: String::new(),
             hint: SharedString::default(),
             scope: state.read(cx).scope(),
             wrong: None,
@@ -194,6 +197,10 @@ impl<M: Lines> Field<M> {
                 // What is still being composed is not meant yet.
                 if !this.input.read(cx).is_composing() {
                     this.commit(cx);
+                    // The text stays as it was typed: there may be more to come, such as after a point.
+                    if this.wrong.is_none() {
+                        this.value = (this.entry.read)(cx).text;
+                    }
                 }
                 this.state.update(cx, |state, cx| state.settle(cx));
             });
@@ -214,6 +221,7 @@ impl<M: Lines> Field<M> {
             let gesture = self.session.unwrap_or(Gesture::Once);
             self.wrong = (self.entry.write.clone())(text.trim(), gesture, cx).err();
             if self.wrong.is_none() {
+                self.value = text.clone();
                 self.shown = text;
             }
         }
@@ -223,6 +231,7 @@ impl<M: Lines> Field<M> {
     /// Shows the value as it is.
     fn write_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.shown = (self.entry.read)(cx).text;
+        self.value = self.shown.clone();
         if self.is_typed(cx) {
             let text = self.shown.clone();
             self.input
@@ -262,7 +271,7 @@ impl<M: Lines> Render for Field<M> {
         let (theme, now) = (theme(cx), (self.entry.read)(cx));
         let scope = self.state.read(cx).scope();
         // What was typed stays only while it is about the same value.
-        if scope != self.scope || now.text != self.shown {
+        if scope != self.scope || now.text != self.value {
             self.scope = scope;
             self.write_text(window, cx);
         }
