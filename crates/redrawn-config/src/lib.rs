@@ -2,6 +2,7 @@
 //! redrawn and its panel go by this, and `pipe` is how they talk to each other. Nothing here draws or knows a window.
 pub mod condition;
 pub mod curve;
+pub mod language;
 pub mod look;
 pub mod mixture;
 pub mod path;
