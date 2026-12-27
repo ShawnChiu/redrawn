@@ -109,7 +109,7 @@ impl Panel {
         let (its, saves) = (state.clone(), state.clone());
         window.on_window_should_close(cx, move |_, cx| {
             finish_typing(cx);
-            saves.update(cx, |state, cx| state.save(cx));
+            saves.update(cx, |state, cx| state.save_at_last(cx));
             true
         });
         Self {
