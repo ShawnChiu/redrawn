@@ -205,6 +205,12 @@ fn any_shape_can_be_made_symmetrical() {
             assert!(length(minus(a.at, b.at)) < 1e-6, "{path}");
         }
     }
+    // A valid corner starting at y = 0 must not divide by zero or produce NaN.
+    let mut flat = read("M0,0 L1,0");
+    flat.make_symmetrical();
+    assert!(flat.is_symmetrical() && flat.is_good(), "{flat:?}");
+    let all = flat.points.iter().flat_map(|p| [p.at, p.before, p.after]);
+    assert!(all.flatten().all(|v| v.is_finite()), "{flat:?}");
 }
 
 #[test]

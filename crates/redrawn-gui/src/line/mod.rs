@@ -488,6 +488,11 @@ impl Line {
     pub fn make_symmetrical(&mut self) {
         // The other end is as far away then.
         let far = self.points[0].at[1];
+        if far < 1e-6 {
+            // A flat line along the top edge (`M0,0 L1,0`) is a square corner.
+            *self = Self::superellipse(f64::INFINITY);
+            return;
+        }
         for point in &mut self.points {
             for place in [&mut point.at, &mut point.before, &mut point.after] {
                 *place = place.map(|v| v / far);
