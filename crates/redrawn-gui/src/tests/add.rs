@@ -587,7 +587,7 @@ fn array_rules_refuse_adding_with_same_sentence_and_lose_nothing(cx: &mut TestAp
     assert_eq!(
         spoken.as_deref(),
         Some(
-            "Rules written as rule = [...] cannot be moved, duplicated or deleted here; write them as [[rule]] instead."
+            "Rules written as rule = [...] cannot be added, moved, duplicated or deleted here; write them as [[rule]] instead."
         )
     );
 
