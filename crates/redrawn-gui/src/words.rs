@@ -132,7 +132,6 @@ words! {
     RuleAdded: "已新增「{0}」", "Added “{0}”";
     AddTitle: "從視窗新增規則", "Add a rule from a window";
     AddPick: "點桌面上的視窗，或在這裡選。Esc 取消。", "Click a window on the desktop, or choose one here. Esc cancels.";
-    AddOther: "或從條件開始", "Or begin with a condition";
     AddAgain: "換一個視窗", "Another window";
     AddRules: "已經符合的規則", "Rules it matches already";
     AddNoRules: "沒有。它用的是所有視窗的樣子。", "None. It looks as all windows do.";
@@ -145,7 +144,6 @@ words! {
     AddAlways: "一直", "Always";
     AddFocus: "有焦點時", "With focus";
     AddNoFocus: "沒有焦點時", "Without focus";
-    AtNight: "晚上（21 點到 6 點）", "At night (21:00 to 6:00)";
     AddNoWindows: "現在沒有開著的視窗。", "There are no open windows.";
     AddNoRedrawn: "redrawn 執行後，這裡會列出開著的視窗。", "Once redrawn runs, the open windows are listed here.";
     AddNoList: "連不上 redrawn，所以看不到開著的視窗。", "redrawn cannot be reached, so open windows cannot be listed.";

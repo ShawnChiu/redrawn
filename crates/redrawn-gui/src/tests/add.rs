@@ -105,13 +105,11 @@ fn add_button_stays_in_sight_with_many_rules_empty_list_and_narrow_menu(cx: &mut
     assert_eq!(bench.place("add from window"), add_before);
 
     // Adding a new rule chooses it and scrolls it into sight in the list.
-    bench.click_on("add from window");
-    bench.click_on("preset 0");
-    assert_eq!(bench.with(|s| s.view()), View::Pages);
+    bench.click_on("add rule");
     assert_eq!(bench.with(|s| s.scope()), Scope::Rule(16));
     bench.frames();
     let new_item = bench.place("scope 17");
-    let add_now = bench.place("add from window");
+    let add_now = bench.place("add rule");
     assert!(
         new_item.top() >= px(40.) && new_item.bottom() <= add_now.top() + px(2.),
         "{new_item:?} {add_now:?}"
@@ -500,33 +498,7 @@ fn several_windows_of_one_program_and_untitled_windows_are_told_apart(cx: &mut T
 }
 
 #[gpui::test]
-fn the_three_presets_without_a_window_work(cx: &mut TestAppContext) {
-    let mut bench = Bench::new("add-presets", "[look]\nradius = 12\n", cx);
-    bench.connected(vec![]);
-
-    let expected = [
-        r#"match = { focused = false }"#,
-        r#"match = { dark = false }"#,
-        r#"match = "hour >= 21 || hour < 6""#,
-    ];
-    for (i, want) in expected.iter().enumerate() {
-        bench.click_on("add from window");
-        let preset = match i {
-            0 => "preset 0",
-            1 => "preset 1",
-            _ => "preset 2",
-        };
-        bench.click_on(preset);
-        assert_eq!(bench.with(|s| s.view()), View::Pages);
-        assert_eq!(bench.with(|s| s.scope()), Scope::Rule(i));
-        let saved = bench.file();
-        assert_redrawn_reads(&saved);
-        assert!(saved.contains(want), "preset {i}: {saved}");
-    }
-}
-
-#[gpui::test]
-fn without_redrawn_shows_start_button_and_still_offers_the_three_presets(cx: &mut TestAppContext) {
+fn without_redrawn_there_are_no_windows_to_add_from(cx: &mut TestAppContext) {
     let mut bench = Bench::new("add-no-redrawn", "[look]\nradius = 12\n", cx);
     bench.change(|state, cx| {
         state.reach.start = || Start::Started;
@@ -536,15 +508,12 @@ fn without_redrawn_shows_start_button_and_still_offers_the_three_presets(cx: &mu
     bench.click_on("add from window");
     assert_eq!(bench.with(|s| s.view()), View::Add);
     assert!(bench.cx.debug_bounds("pick window 0").is_none());
-    // The three starter conditions are still available.
-    bench.place("preset 0");
-    bench.place("preset 1");
-    bench.place("preset 2");
+    bench.click_on("add back");
 
-    // A preset still adds a rule even without redrawn running.
-    bench.click_on("preset 2");
-    assert_eq!(bench.with(|s| s.view()), View::Pages);
-    assert!(bench.file().contains(r#"match = "hour >= 21 || hour < 6""#));
+    // A rule can still be added by its condition.
+    bench.click_on("add rule");
+    assert_eq!(bench.with(|s| s.view()), View::Condition);
+    assert!(bench.file().contains("[[rule]]"));
 }
 
 #[gpui::test]
@@ -571,7 +540,7 @@ fn locked_panel_cannot_add_rules(cx: &mut TestAppContext) {
     assert_eq!(bench.with(|s| s.view()), View::Pages);
     assert_eq!(bench.file(), broken);
 
-    // If the file breaks while already on the Add page, presets and Add rule are disabled.
+    // If the file breaks while already on the Add page, its button is disabled.
     fs::write(bench.folder.join("config.toml"), SAMPLE).unwrap();
     bench.wait(600);
     bench.connected(vec![win(
@@ -586,9 +555,6 @@ fn locked_panel_cannot_add_rules(cx: &mut TestAppContext) {
     assert_eq!(bench.with(|s| s.view()), View::Add);
     fs::write(bench.folder.join("config.toml"), broken).unwrap();
     bench.wait(600);
-    bench.click_on("preset 0");
-    assert_eq!(bench.with(|s| s.view()), View::Add);
-    assert_eq!(bench.file(), broken);
     bench.click_on("pick window 0");
     bench.click_on("add confirm");
     assert_eq!(bench.with(|s| s.view()), View::Add);
@@ -625,9 +591,8 @@ fn array_rules_refuse_adding_with_same_sentence_and_lose_nothing(cx: &mut TestAp
         )
     );
 
-    // Preset also refuses cleanly without touching the file.
-    bench.click_on("add again");
-    bench.click_on("preset 0");
+    // The other way refuses it as well, without touching the file.
+    bench.click_on("add rule");
     assert_eq!(bench.file(), ARRAY_RULES);
     assert_eq!(bench.with(|s| s.model().rule_count()), 2);
 }
@@ -728,7 +693,7 @@ fn adding_a_rule_works_with_keys_only(cx: &mut TestAppContext) {
         "{saved}"
     );
 
-    // Narrow panel with keys only: open scope menu, Tab to From a window…, Enter, add preset.
+    // Narrow panel with keys only: open scope menu, Tab to From a window…, Enter, pick the window and add.
     bench.cx.simulate_resize(size(px(440.), px(720.)));
     bench.frames();
     bench.click_on("scope");
@@ -742,7 +707,10 @@ fn adding_a_rule_works_with_keys_only(cx: &mut TestAppContext) {
     bench.keys("tab tab");
     bench.press("enter");
     assert_eq!(bench.with(|s| s.view()), View::Add);
-    // Back -> window 0 -> preset 0 -> Enter.
+    // Back -> window 0 -> Enter -> When -> Add this rule -> Enter.
+    bench.keys("tab");
+    bench.press("enter");
+    bench.frames();
     bench.keys("tab tab");
     bench.press("enter");
     assert_eq!(bench.with(|s| s.view()), View::Pages);
@@ -760,13 +728,12 @@ fn add_page_speaks_both_languages(cx: &mut TestAppContext) {
         bench.cx.update(|_, cx| crate::names::what(What::Added, cx)),
         Some("Add rule".into())
     );
-    bench.click_on("add from window");
-    bench.click_on("preset 2");
+    bench.click_on("add rule");
     assert_eq!(
         bench
             .with(|s| s.announcement().map(|(_, t)| t.to_string()))
             .as_deref(),
-        Some("Added “21:00 to 6:00”")
+        Some("Added “Every window”")
     );
 
     // Switch to Traditional Chinese.
@@ -787,13 +754,12 @@ fn add_page_speaks_both_languages(cx: &mut TestAppContext) {
     assert!(labels[0].details.contains("第 1 個"), "{:?}", labels[0]);
     assert!(labels[1].details.contains("第 2 個"), "{:?}", labels[1]);
 
-    bench.click_on("add from window");
-    bench.click_on("preset 0");
+    bench.click_on("add rule");
     assert_eq!(
         bench
             .with(|s| s.announcement().map(|(_, t)| t.to_string()))
             .as_deref(),
-        Some("已新增「沒有焦點」")
+        Some("已新增「每個視窗」")
     );
 }
 
@@ -834,23 +800,19 @@ fn narrow_panel_with_200_percent_text_lays_out_add_page_without_overlapping(
         "{add_btn:?}"
     );
 
-    // Step 1 on Add page: scope button, back, windows, and presets do not overlap.
+    // Step 1 on Add page: scope button, back and windows do not overlap.
     bench.click_on("add from window");
     bench.frames();
     let scope_btn = bench.place("scope");
     let back = bench.place("add back");
     let w0 = bench.place("pick window 0");
     let w1 = bench.place("pick window 1");
-    let p0 = bench.place("preset 0");
-    let p2 = bench.place("preset 2");
     assert!(
         scope_btn.bottom() <= back.top() + px(2.),
         "{scope_btn:?} {back:?}"
     );
     assert!(back.bottom() <= w0.top() + px(2.), "{back:?} {w0:?}");
     assert!(w0.bottom() <= w1.top() + px(2.), "{w0:?} {w1:?}");
-    assert!(w1.bottom() <= p0.top() + px(2.), "{w1:?} {p0:?}");
-    assert!(p0.bottom() <= p2.top() + px(2.), "{p0:?} {p2:?}");
     assert!(w0.right() <= px(360.), "{w0:?}");
 
     // Step 2 on Add page: chosen window, radios and primary button stack cleanly and fit width.

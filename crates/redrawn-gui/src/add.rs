@@ -1,4 +1,4 @@
-//! Adding a rule from an open window (chosen in the list or clicked on the desktop) or from a starter condition.
+//! Adding a rule from an open window (chosen in the list or clicked on the desktop).
 use crate::controls::segments;
 use crate::controls::{Reveal, card, icon_button, link, marked};
 use crate::link::Why;
@@ -406,73 +406,7 @@ impl Add {
         card(cx).child(body)
     }
 
-    fn presets_card(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = theme(cx);
-        let is_locked = self.state.read(cx).is_locked();
-        let presets: [(W, Match); 3] = [
-            (
-                W::WithoutFocus,
-                Match::Form(Form {
-                    focused: Some(false),
-                    ..Default::default()
-                }),
-            ),
-            (
-                W::LightWindows,
-                Match::Form(Form {
-                    dark: Some(false),
-                    ..Default::default()
-                }),
-            ),
-            (
-                W::AtNight,
-                Match::Form(Form {
-                    hours: Some((21, 6)),
-                    ..Default::default()
-                }),
-            ),
-        ];
-        let items = presets
-            .into_iter()
-            .enumerate()
-            .map(|(i, (word, condition))| {
-                let label = t(word, cx);
-                Button::new(("preset", i))
-                    .debug_selector(move || format!("preset {i}"))
-                    .accessibility_label(label.clone())
-                    .disabled(is_locked)
-                    .when(is_locked, |b| b.opacity(0.45))
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(8.))
-                    .w_full()
-                    .min_h(dip(36.))
-                    .px(px(8.))
-                    .py(px(6.))
-                    .rounded(px(4.))
-                    .line_height(dip(20.))
-                    .hover(move |style| marked(style.bg(theme.hover), theme))
-                    .focus_visible(move |style| style.shadow(ring(theme.card, theme)))
-                    .child(div().flex_1().min_w_0().text_left().child(label))
-                    .child(icon(Icon::Right, theme.dim))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.add_rule(condition.clone(), window, cx);
-                    }))
-            });
-        card(cx).child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(2.))
-                .mx(px(-4.))
-                .my(px(-4.))
-                .children(items),
-        )
-    }
-
-    fn picked_view(&self, picked: &DeskWindow, cx: &mut Context<Self>) -> [AnyElement; 4] {
+    fn picked_view(&self, picked: &DeskWindow, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let theme = theme(cx);
         let state = self.state.read(cx);
         let is_locked = state.is_locked();
@@ -728,7 +662,7 @@ impl Add {
             )
             .child(confirm);
 
-        [
+        vec![
             self.heading(None, cx).into_any_element(),
             chosen_card.into_any_element(),
             rules_card.into_any_element(),
@@ -747,21 +681,14 @@ impl Render for Add {
             }
         }
         let picked = self.picked.clone();
-        let sections: [AnyElement; 4] = match &picked {
+        let sections = match &picked {
             Some(chosen) => self.picked_view(chosen, cx),
             None => {
                 let connected = matches!(self.state.read(cx).redrawn(), Redrawn::Here(_));
                 let subtitle = connected.then(|| t(W::AddPick, cx));
-                [
+                vec![
                     self.heading(subtitle, cx).into_any_element(),
                     self.windows_card(cx).into_any_element(),
-                    div()
-                        .pt(px(4.))
-                        .px(px(2.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(t(W::AddOther, cx))
-                        .into_any_element(),
-                    self.presets_card(cx).into_any_element(),
                 ]
             }
         };
