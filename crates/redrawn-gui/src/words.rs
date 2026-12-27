@@ -57,6 +57,10 @@ words! {
     NotUtf8: "檔案要存成 UTF-8", "The file has to be saved as UTF-8";
     NotSaved: "config.toml 存不了，會再試", "config.toml cannot be saved. The panel will try again.";
     Lost: "config.toml 在別處改過，這裡還沒存的改動沒有留下。", "config.toml was changed elsewhere. What was not saved here yet is gone.";
+    OtherFile: "redrawn 用的是另一個設定檔", "redrawn uses another settings file";
+    OtherFileRedrawn: "redrawn：{0}", "redrawn: {0}";
+    OtherFilePanel: "這個面板：{0}", "This panel: {0}";
+    DismissNotice: "關閉這則提示", "Dismiss notice";
     // Scopes and rules.
     Scopes: "要調整哪些視窗", "Windows to adjust";
     All: "所有視窗", "All windows";

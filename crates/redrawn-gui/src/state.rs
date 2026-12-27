@@ -142,6 +142,10 @@ pub struct State {
     trouble: Option<Trouble>,
     /// Whether the file writes rules as `rule = [...]`, so reordering, copying and deleting are refused.
     rule_form_refused: bool,
+    /// redrawn's settings file, normalized, if it is not ours. Kept, because telling it takes a look at the disk.
+    other_file: Option<String>,
+    /// The one of these that the user does not want to hear about any more in this visit.
+    other_file_dismissed: Option<String>,
     /// Spoken to screen readers after an action. Each gets a fresh id so repeating the same words still speaks.
     announcements: u64,
     announcement: Option<(u64, SharedString)>,
@@ -188,6 +192,8 @@ impl State {
             curve: Leaf::of("curve"),
             trouble: None,
             rule_form_refused: false,
+            other_file: None,
+            other_file_dismissed: None,
             announcements: 0,
             announcement: None,
             unplayed: None,
@@ -246,6 +252,23 @@ impl State {
 
     pub fn rule_form_refused(&self) -> bool {
         self.rule_form_refused
+    }
+
+    /// `(redrawn's file, panel's file)` when redrawn runs with another settings file than ours, unless dismissed.
+    pub fn other_file(&self) -> Option<(&str, &Path)> {
+        let Redrawn::Here(status) = &self.redrawn else {
+            return None;
+        };
+        if self.other_file.is_none() || self.other_file == self.other_file_dismissed {
+            return None;
+        }
+        Some((status.file.as_deref()?, self.model.path()))
+    }
+
+    /// Hides the other-file notice for this visit.
+    pub fn dismiss_other_file(&mut self, cx: &mut Context<Self>) {
+        self.other_file_dismissed = self.other_file.clone();
+        cx.notify();
     }
 
     pub fn announcement(&self) -> Option<(u64, &SharedString)> {
@@ -630,6 +653,13 @@ impl State {
             }
             News::Report(Report::Status(status)) => {
                 self.model.start_with(status.said.clone());
+                if !matches!(&self.redrawn, Redrawn::Here(old) if old.file == status.file) {
+                    let file = status.file.as_deref().filter(|file| !file.is_empty());
+                    let ours = normalized_path(self.model.path());
+                    self.other_file = file
+                        .map(|file| normalized_path(Path::new(file)))
+                        .filter(|file| *file != ours);
+                }
                 self.redrawn = Redrawn::Here(status);
                 (self.starting, self.unstarted) = (None, None);
             }
@@ -683,6 +713,72 @@ impl State {
             self.preview();
         }
     }
+}
+
+/// The same for all ways to name a file on Windows, regardless of case, slashes, relative segments or `\\?\`.
+pub(crate) fn normalized_path(path: &Path) -> String {
+    let resolved = canonical_or_absolute(path);
+    let raw = resolved.to_string_lossy().replace('/', "\\");
+    let stripped = if let Some(rest) = raw.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{rest}")
+    } else if let Some(rest) = raw.strip_prefix(r"\\?\") {
+        rest.to_string()
+    } else {
+        raw
+    };
+    let (prefix, rest) = if let Some(tail) = stripped.strip_prefix(r"\\") {
+        (r"\\", tail)
+    } else {
+        ("", stripped.as_str())
+    };
+    let mut parts: Vec<&str> = vec![];
+    for seg in rest.split('\\') {
+        match seg {
+            "" | "." => {}
+            ".." => {
+                // Keep the drive letter (e.g. `C:`) at index 0.
+                if parts.len() > 1 || (parts.len() == 1 && !parts[0].ends_with(':')) {
+                    parts.pop();
+                }
+            }
+            other => parts.push(other),
+        }
+    }
+    let joined = format!("{prefix}{}", parts.join("\\"));
+    joined.to_lowercase()
+}
+
+fn canonical_or_absolute(path: &Path) -> PathBuf {
+    if let Ok(real) = std::fs::canonicalize(path) {
+        return real;
+    }
+    if let (Some(parent), Some(name)) = (path.parent(), path.file_name())
+        && !parent.as_os_str().is_empty()
+        && let Ok(real_parent) = std::fs::canonicalize(parent)
+    {
+        return real_parent.join(name);
+    }
+    std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+/// Shortens a long file path in the middle with `…`, keeping its start and its distinguishing tail.
+pub(crate) fn shorten_middle(path: &str, max_chars: usize) -> String {
+    let clean = path.replace('/', "\\");
+    let clean = clean
+        .strip_prefix(r"\\?\UNC\")
+        .map(|rest| format!(r"\\{rest}"))
+        .or_else(|| clean.strip_prefix(r"\\?\").map(str::to_string))
+        .unwrap_or(clean);
+    let chars: Vec<char> = clean.chars().collect();
+    if chars.len() <= max_chars || max_chars < 5 {
+        return clean;
+    }
+    let keep = max_chars - 1;
+    let head = keep * 2 / 5;
+    let tail = keep - head;
+    let start: String = chars[..head].iter().collect();
+    let end: String = chars[chars.len() - tail..].iter().collect();
+    format!("{start}…{end}")
 }
 
 fn window(listed: Listed) -> Window {
