@@ -15,6 +15,10 @@ gpui = "=0.3.0"
 gpui-base = "=1.1.0"
 gpui_platform = "=0.3.0"
 raw-window-handle = "=0.6.2"
+redrawn-config = { path = "../redrawn-config" }
+# Those that redrawn-config reads with: the panel has to read what it gives back.
+toml = { version = "=1.2.3", default-features = false, features = ["std", "parse"] }
+toml_edit = { version = "=0.25.22", default-features = false, features = ["parse", "display"] }
 windows = { version = "=0.62.2", features = [
   "Foundation",
   "UI_ViewManagement",

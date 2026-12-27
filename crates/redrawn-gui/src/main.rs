@@ -2,6 +2,7 @@
 #![windows_subsystem = "windows"]
 
 mod log;
+mod model;
 mod panel;
 mod system;
 mod theme;
