@@ -800,7 +800,7 @@ impl Render for Add {
     }
 }
 
-fn window_line(dark: bool, label: &WindowLabel, cx: &App) -> gpui::Div {
+pub(crate) fn window_line(dark: bool, label: &WindowLabel, cx: &App) -> gpui::Div {
     let theme = theme(cx);
     let dot = div()
         .flex_none()

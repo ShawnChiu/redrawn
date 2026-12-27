@@ -80,7 +80,7 @@ pub fn what(what: What, cx: &App) -> Option<SharedString> {
         What::Copied => return Some(t(W::DuplicateRule, cx)),
         What::Removed => return Some(t(W::DeleteRule, cx)),
         What::Moved => return Some(t(W::RuleOrder, cx)),
-        What::Condition => return None,
+        What::Condition => return Some(t(W::Condition, cx)),
     };
     if let Some(word) = setting_word(leaf.name()) {
         return Some(t(word, cx));

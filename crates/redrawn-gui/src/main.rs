@@ -3,6 +3,7 @@
 
 mod add;
 mod caret;
+mod condition;
 mod controls;
 mod head;
 mod line;

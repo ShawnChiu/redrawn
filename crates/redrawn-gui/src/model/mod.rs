@@ -1,9 +1,6 @@
 //! The logic of the panel: what the settings are, where each value comes from, and how they are changed, undone and
 //! saved. Nothing here knows a window of the panel or a word for people.
 
-// Phase 9 uses the rest.
-#![allow(dead_code)]
-
 mod blocks;
 mod condition;
 mod file;
@@ -79,8 +76,6 @@ pub struct RuleInfo {
     pub name: Name,
     /// None if a form cannot say all of the condition.
     pub form: Option<Form>,
-    /// The condition as an expression, as it is written if it is one.
-    pub expression: String,
 }
 
 /// One change. All of it is one step.
@@ -143,7 +138,7 @@ pub enum Refused {
 #[derive(Debug)]
 pub enum SaveError {
     Broken,
-    Io(io::Error),
+    Io,
 }
 
 /// What came of looking at the file again.
@@ -300,10 +295,6 @@ impl Model {
         &self.text
     }
 
-    pub fn looks(&self) -> &Looks {
-        &self.read.looks
-    }
-
     fn places(&self) -> Places {
         self.places_in(&self.read.looks)
     }
@@ -361,15 +352,10 @@ impl Model {
         (0..self.rule_count())
             .map(|i| {
                 let form = self.form_of(i);
-                let expression = self.expression(i);
                 let name = form
                     .as_ref()
-                    .map_or_else(|| Name::Text(expression.clone()), Form::name);
-                RuleInfo {
-                    name,
-                    form,
-                    expression,
-                }
+                    .map_or_else(|| Name::Text(self.expression(i)), Form::name);
+                RuleInfo { name, form }
             })
             .collect()
     }
@@ -697,6 +683,7 @@ impl Model {
     }
 
     /// Changes the settings, but not yet the file. Gives the scope to be in after it, or None if nothing changed.
+    #[cfg(test)]
     pub fn apply(
         &mut self,
         op: Op,
@@ -875,7 +862,7 @@ impl Model {
     /// Writes the settings to the file, if they differ from it. If someone else has changed the file, that is read
     /// first, and only what can be put on top of it is written.
     pub fn save(&mut self) -> Result<Outside, SaveError> {
-        let now = file::read(&self.path).map_err(SaveError::Io)?;
+        let now = file::read(&self.path).map_err(|_| SaveError::Io)?;
         let mut outside = Outside::default();
         if now != self.disk || self.is_unreadable() {
             outside = Outside {
@@ -892,7 +879,7 @@ impl Model {
             None => self.text.is_empty(),
         };
         if !same {
-            file::write(&self.path, &bytes).map_err(SaveError::Io)?;
+            file::write(&self.path, &bytes).map_err(|_| SaveError::Io)?;
             self.disk = Some(bytes);
         }
         self.pending.clear();

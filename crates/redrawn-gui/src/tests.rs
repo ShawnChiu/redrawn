@@ -23,6 +23,7 @@ use std::{fs, io};
 
 mod add;
 mod colour;
+mod condition;
 mod drawing;
 mod hlsl;
 mod motion;
@@ -48,6 +49,7 @@ radius = 12
 struct Bench<'a> {
     folder: PathBuf,
     state: Entity<State>,
+    panel: Entity<Panel>,
     asked: Rc<RefCell<Vec<Ask>>>,
     cx: &'a mut VisualTestContext,
 }
@@ -87,10 +89,13 @@ impl<'a> Bench<'a> {
             State::new(model, Reach::only_asks(ask), cx)
         });
         let shown = state.clone();
+        let mut panel_entity = None;
         let (_, cx) = cx.add_window_view(|window, cx| {
             let panel = cx.new(|cx| Panel::new(shown, window, cx));
+            panel_entity = Some(panel.clone());
             Root::new(panel, window, cx)
         });
+        let panel = panel_entity.unwrap();
         // Fields are told of the focus only then.
         cx.update(|window, _| window.activate_window());
         cx.simulate_resize(size(px(540.), px(2400.)));
@@ -98,6 +103,7 @@ impl<'a> Bench<'a> {
         Self {
             folder,
             state,
+            panel,
             asked,
             cx,
         }
@@ -1359,8 +1365,14 @@ fn every_leaf_has_a_distinct_undo_name_in_both_languages(cx: &mut TestAppContext
                 leaf.name()
             );
         }
-        // Rule steps implemented in phase 9A and 9B have their own distinct undo names.
-        for step in [What::Added, What::Copied, What::Removed, What::Moved] {
+        // Every rule step has its own distinct undo name.
+        for step in [
+            What::Added,
+            What::Copied,
+            What::Removed,
+            What::Moved,
+            What::Condition,
+        ] {
             let label = bench
                 .cx
                 .update(|_, cx| crate::names::what(step, cx))
@@ -1371,13 +1383,6 @@ fn every_leaf_has_a_distinct_undo_name_in_both_languages(cx: &mut TestAppContext
                 "{tongue:?}: duplicate undo name {label:?} for {step:?}"
             );
         }
-        // Step for part C returns None until that page exists.
-        assert_eq!(
-            bench
-                .cx
-                .update(|_, cx| crate::names::what(What::Condition, cx)),
-            None
-        );
     }
 
     // Spot-check compound names in both languages, and live undo state after editing an advanced leaf.

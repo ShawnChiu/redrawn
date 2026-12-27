@@ -1549,7 +1549,7 @@ fn the_old_file_stays_if_saving_fails() {
     // In the way of the new file.
     let new = folder.join("config.toml.redrawn-new");
     fs::create_dir(&new).unwrap();
-    assert!(matches!(model.save(), Err(SaveError::Io(_))));
+    assert!(matches!(model.save(), Err(SaveError::Io)));
     assert_eq!(fs::read_to_string(model.path()).unwrap(), start);
     fs::remove_dir(&new).unwrap();
     // In the way of the old one: it may be read, but not replaced.
@@ -1558,7 +1558,7 @@ fn the_old_file_stays_if_saving_fails() {
         .share_mode(1)
         .open(model.path())
         .unwrap();
-    assert!(matches!(model.save(), Err(SaveError::Io(_))));
+    assert!(matches!(model.save(), Err(SaveError::Io)));
     assert_eq!(fs::read_to_string(model.path()).unwrap(), start);
     assert!(!new.exists());
     drop(held);
