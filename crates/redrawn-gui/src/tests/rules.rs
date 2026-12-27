@@ -663,3 +663,22 @@ fn a_locked_panel_cannot_reorder_duplicate_or_delete_rules(cx: &mut TestAppConte
     assert_eq!(bench.text(), RULES);
     assert_eq!(bench.file(), broken);
 }
+
+#[gpui::test]
+fn changing_the_rule_list_mid_drag_cancels_the_drag(cx: &mut TestAppContext) {
+    let mut bench = Bench::new("rules-drag-outside", RULES, cx);
+    let r1 = bench.place("scope 2");
+    let r2 = bench.place("scope 3");
+    let end = point(r2.center().x, r2.bottom() - px(4.));
+    bench.drag_rule_to(r1.center(), end);
+    bench.place("drop line");
+
+    // Externally delete rule 0 so rule 1 shifts to 0 while rule count is still 2 (> drag.from = 1).
+    let two = "[look]\nradius = 20\n\n[[rule]]\nmatch = { exe = [\"zen.exe\", \"photos.exe\"] }\nradius = 12\n\n[[rule]]\nmatch = { dark = false }\nopacity = 0.9\n";
+    fs::write(bench.folder.join("config.toml"), two).unwrap();
+    bench.wait(600);
+    assert!(bench.cx.debug_bounds("drop line").is_none());
+    bench.drop_rule_at(end);
+    assert_eq!(bench.file(), two);
+    assert_eq!(bench.rule_names(), ["zen.exe and 1 more", "Light windows"]);
+}
