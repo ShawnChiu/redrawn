@@ -163,6 +163,7 @@ fn run(args: Args, settings: PathBuf, first: Option<First>, cx: &mut App) {
         .detach();
     }
     let state = connected(&args, settings, cx);
+    let its = state.clone();
     let options = WindowOptions {
         titlebar: Some(TitlebarOptions {
             title: Some("redrawn".into()),
@@ -186,10 +187,12 @@ fn run(args: Args, settings: PathBuf, first: Option<First>, cx: &mut App) {
         let hwnd = window.update(cx, |_, window, _| window::hwnd(window))?;
         let (caret, mut carets) = unbounded();
         let (place, mut places) = unbounded();
+        let (in_sight, mut in_sights) = unbounded();
         let listeners = window::Listeners {
             settings: system,
             caret,
             place,
+            in_sight,
         };
         window::listen(hwnd, listeners);
         let wanted = window::Wanted {
@@ -197,6 +200,14 @@ fn run(args: Args, settings: PathBuf, first: Option<First>, cx: &mut App) {
             size: args.size,
         };
         window::show(window, wanted, args.cloak, cx).await?;
+        let is_in_sight = window::is_in_sight(hwnd);
+        cx.update(|cx| its.update(cx, |state, cx| state.set_in_sight(is_in_sight, cx)));
+        cx.spawn(async move |cx| {
+            while let Some(seen) = in_sights.next().await {
+                cx.update(|cx| its.update(cx, |state, cx| state.set_in_sight(seen, cx)));
+            }
+        })
+        .detach();
         cx.spawn(async move |_| {
             while let Some(place) = places.next().await {
                 // The next time will do if this cannot be written now.

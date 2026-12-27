@@ -65,6 +65,8 @@ pub struct Listeners {
     pub caret: UnboundedSender<Caret>,
     /// Where the user has moved the window to.
     pub place: UnboundedSender<Place>,
+    /// Whether the window is in sight (visible and not minimized).
+    pub in_sight: UnboundedSender<bool>,
 }
 
 /// GPUI still gets every message, and before the listeners.
@@ -105,9 +107,17 @@ unsafe extern "system" fn heard(
                 let _ = listeners.caret.unbounded_send(caret);
             }
         }
+        // Of those that say so, this one comes when it is done.
+        WM_WINDOWPOSCHANGED => {
+            let _ = listeners.in_sight.unbounded_send(is_in_sight(hwnd));
+        }
         _ => {}
     }
     result
+}
+
+pub fn is_in_sight(hwnd: HWND) -> bool {
+    unsafe { IsWindowVisible(hwnd).as_bool() && !IsIconic(hwnd).as_bool() }
 }
 
 /// Tells it what Windows does when it comes to a screen with another scale.
