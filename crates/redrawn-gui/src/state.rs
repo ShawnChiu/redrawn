@@ -309,8 +309,10 @@ impl State {
 
     /// Hides the other-file notice for this visit.
     pub fn dismiss_other_file(&mut self, cx: &mut Context<Self>) {
-        self.other_file_dismissed = self.other_file.clone();
-        cx.notify();
+        if self.other_file_dismissed != self.other_file {
+            self.other_file_dismissed = self.other_file.clone();
+            cx.notify();
+        }
     }
 
     pub fn announcement(&self) -> Option<(u64, &SharedString)> {
@@ -354,6 +356,9 @@ impl State {
         if view == View::Condition
             && !matches!(self.scope, Scope::Rule(i) if i < self.model.rule_count())
         {
+            return;
+        }
+        if view == self.view {
             return;
         }
         let was_needed = self.needs_windows();
@@ -802,6 +807,11 @@ impl State {
                 return;
             }
             News::Gone(why) => {
+                let changed = self.redrawn != Redrawn::Gone(why)
+                    || self.lists_windows
+                    || !self.desk.windows.is_empty()
+                    || (why != Why::NotRunning
+                        && (self.starting.is_some() || self.unstarted.is_some()));
                 self.previewing = false;
                 self.redrawn = Redrawn::Gone(why);
                 if why != Why::NotRunning {
@@ -813,8 +823,17 @@ impl State {
                 }
                 self.lists_windows = false;
                 self.desk.windows.clear();
+                if !changed {
+                    return;
+                }
             }
             News::Report(Report::Status(status)) => {
+                let same = matches!(&self.redrawn, Redrawn::Here(old) if *old == status)
+                    && self.starting.is_none()
+                    && self.unstarted.is_none();
+                if same {
+                    return;
+                }
                 self.model.start_with(status.said.clone());
                 if !matches!(&self.redrawn, Redrawn::Here(old) if old.file == status.file) {
                     let file = status.file.as_deref().filter(|file| !file.is_empty());
@@ -835,7 +854,11 @@ impl State {
                 self.desk.windows = all;
             }
             News::Report(Report::Played { act, begins, .. }) => {
-                self.unplayed = (!begins).then_some(act);
+                let unplayed = (!begins).then_some(act);
+                if self.unplayed == unplayed {
+                    return;
+                }
+                self.unplayed = unplayed;
             }
             News::Report(Report::Previewed { .. }) => return,
         }

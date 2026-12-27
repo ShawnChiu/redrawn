@@ -88,6 +88,7 @@ impl Condition {
                     this.was_active = false;
                     this.as_text = false;
                     this.hour_wrong = None;
+                    cx.notify();
                 }
             } else {
                 if !this.was_active || scope != this.seen_scope {
@@ -97,8 +98,8 @@ impl Condition {
                     this.hour_wrong = None;
                 }
                 this.as_text |= this.current_form(cx).is_none();
+                cx.notify();
             }
-            cx.notify();
         })
         .detach();
 
