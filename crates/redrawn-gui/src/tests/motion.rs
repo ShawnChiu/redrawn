@@ -1330,3 +1330,14 @@ fn numbers_of_a_style_do_not_say_that_they_follow_all_animations(cx: &mut TestAp
     assert_eq!(from("open.time"), "Same as all animations");
     assert_eq!(from("close.size"), "Built in");
 }
+
+#[gpui::test]
+fn bounce_keeps_its_start_and_end_handles_visible(cx: &mut TestAppContext) {
+    let mut bench = Bench::new("motion-bounce-handles", "[look]\ncurve = \"bounce\"\n", cx);
+    bench.open_curve();
+    bench.place("After(0)");
+    bench.place("Before(4)");
+    bench.click_on("Point(2)");
+    bench.place("After(0)");
+    bench.place("Before(4)");
+}
