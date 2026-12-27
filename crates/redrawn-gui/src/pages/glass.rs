@@ -29,7 +29,7 @@ fn solid(state: &Entity<State>, cx: &App) -> Option<Note> {
     let shown = state.read(cx).shown(Leaf::of("opacity"));
     let is_solid = shown.values() == [&Value::Number(1.)];
     is_solid.then_some(Note {
-        text: W::Solid,
+        text: Some(W::Solid),
         act: None,
     })
 }
@@ -38,7 +38,7 @@ fn cost(state: &Entity<State>, cx: &App) -> Option<Note> {
     let shown = state.read(cx).shown(Leaf::of("xray"));
     let has_more = shown.values().contains(&&Value::Bool(false));
     has_more.then_some(Note {
-        text: W::Cost,
+        text: Some(W::Cost),
         act: None,
     })
 }

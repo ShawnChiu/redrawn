@@ -6,7 +6,7 @@ use crate::controls::colour::Colours;
 use crate::controls::drawing::{self, Drawing, Subject};
 use crate::controls::field::{Entry, Field};
 use crate::controls::number::{How, Range};
-use crate::controls::row::{Control, Note, Parts, Row};
+use crate::controls::row::{Control, Note, Parts, Row, Then};
 use crate::controls::segments::{segment, track};
 use crate::controls::switch::{Toggle, switch};
 use crate::line::Kind;
@@ -131,24 +131,27 @@ fn gap(state: &Entity<State>, cx: &App) -> Option<Note> {
     let is_seen = !look.plain && has_gap(look.radius, look.corner, look.border);
     let scope = state.scope();
     is_seen.then(|| Note {
-        text: W::Gap,
+        text: Some(W::Gap),
         act: Some((
             W::HideGap,
-            Rc::new(move |_| Op::Set(scope, Leaf::of("border"), Value::Number(3.))),
+            Then::Change(Rc::new(move |_| {
+                Op::Set(scope, Leaf::of("border"), Value::Number(3.))
+            })),
         )),
     })
 }
 
 fn no_number(state: &Entity<State>, cx: &App) -> Option<Note> {
-    let shown = state.read(cx).shown(Leaf::of("corner"));
+    let leaf = Leaf::of("corner");
+    let shown = state.read(cx).shown(leaf);
     let has_number = |value: &Value| match value {
         Value::List(all) => all.iter().any(|one| power(one).is_some()),
         one => power(one).is_some(),
     };
     let is_drawn = !shown.values().into_iter().any(has_number);
     is_drawn.then_some(Note {
-        text: W::DrawnHasNone,
-        act: None,
+        text: Some(W::DrawnHasNone),
+        act: Some((W::EditCorner, Then::Open(leaf))),
     })
 }
 

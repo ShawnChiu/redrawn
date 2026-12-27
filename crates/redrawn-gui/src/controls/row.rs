@@ -15,9 +15,15 @@ type Notes = Rc<dyn Fn(&Entity<State>, &App) -> Option<Note>>;
 
 /// Something to say below a control, and what can be done about it.
 pub struct Note {
-    pub text: W,
-    /// What to press, and the change that this makes.
-    pub act: Option<(W, Read<Op>)>,
+    pub text: Option<W>,
+    /// What to press, and what this does.
+    pub act: Option<(W, Then)>,
+}
+
+pub enum Then {
+    Change(Read<Op>),
+    /// Goes to where there is more to this setting.
+    Open(Leaf),
 }
 
 #[derive(Clone)]
@@ -208,15 +214,21 @@ impl Row {
         }
         let note = self.notes.as_ref().and_then(|notes| notes(&self.state, cx));
         if let Some(Note { text, act }) = note {
-            let act = act.map(|(name, op)| {
+            let act = act.map(|(name, then)| {
                 let state = self.state.clone();
                 link("act", t(name, cx), cx)
+                    .debug_selector(move || format!("{name:?}"))
                     .disabled(self.is_locked(cx))
-                    .on_click(move |_, _, cx| {
-                        let op = op(cx);
-                        state.update(cx, |state, cx| {
-                            let _ = state.change(op, Gesture::Once, cx);
-                        });
+                    .on_click(move |_, _, cx| match &then {
+                        Then::Change(op) => {
+                            let op = op(cx);
+                            state.update(cx, |state, cx| {
+                                let _ = state.change(op, Gesture::Once, cx);
+                            });
+                        }
+                        Then::Open(leaf) => {
+                            state.update(cx, |state, cx| state.open_advanced(*leaf, cx));
+                        }
                     })
             });
             let line = div()
@@ -225,7 +237,7 @@ impl Row {
                 .gap_x(px(6.))
                 .when(act.is_some(), |line| line.text_color(theme(cx).text))
                 // Without a limit it does not break into lines there.
-                .child(div().max_w_full().child(t(text, cx)))
+                .children(text.map(|text| div().max_w_full().child(t(text, cx))))
                 .children(act);
             all.push(line.into_any_element());
         }
