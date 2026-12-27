@@ -134,6 +134,11 @@ impl<M: Lines> Field<M> {
         self.wrong.clone()
     }
 
+    /// Drops any unfinished edit and shows what is set.
+    pub fn reset(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.write_text(window, cx);
+    }
+
     fn text(&self, cx: &App) -> String {
         self.input.read(cx).value().to_string()
     }

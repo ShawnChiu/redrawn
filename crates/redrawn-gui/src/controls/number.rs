@@ -13,7 +13,7 @@ use gpui::{Subscription, Window, checkerboard, div, linear_color_stop, linear_gr
 use gpui::{prelude::FluentBuilder as _, px, relative, rgb};
 use gpui_base::input::InputMode;
 use gpui_base::slider::{SliderEvent, SliderState};
-use gpui_base::{Slider, SliderIndicator, SliderTrack};
+use gpui_base::{Slider, SliderIndicator, SliderTrack, ValueMapping};
 use std::rc::Rc;
 
 type Write = dyn Fn(f64, Gesture, &mut App);
@@ -27,6 +27,8 @@ pub struct Range {
     pub from: f64,
     pub to: f64,
     pub step: f64,
+    /// Whether the slider moves along a logarithmic scale.
+    pub log: bool,
 }
 
 impl Range {
@@ -39,7 +41,13 @@ impl Range {
             from,
             to,
             step,
+            log: false,
         }
+    }
+
+    /// With a slider that begins later.
+    pub const fn slides_from(self, from: f64) -> Self {
+        Self { from, ..self }
     }
 
     /// With a slider that ends earlier.
@@ -47,8 +55,17 @@ impl Range {
         Self { to, ..self }
     }
 
+    /// With a slider whose halves multiply the value by the same factor.
+    pub const fn logarithmic(self) -> Self {
+        Self { log: true, ..self }
+    }
+
     fn part(&self, value: f64) -> f32 {
-        ((value - self.from) / (self.to - self.from)).clamp(0., 1.) as f32
+        let part = match self.log {
+            true => (value.clamp(self.from, self.to) / self.from).ln() / (self.to / self.from).ln(),
+            false => (value - self.from) / (self.to - self.from),
+        };
+        part.clamp(0., 1.) as f32
     }
 
     /// So many steps from there.
@@ -102,10 +119,21 @@ impl Bar {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let Range { from, to, step, .. } = number.range;
+        let Range {
+            from,
+            to,
+            step,
+            log,
+            ..
+        } = number.range;
         let slider = cx.new(|_| {
             let new = SliderState::new().min(from as f32).max(to as f32);
-            new.step(step as f32)
+            let new = new.step(step as f32);
+            if log {
+                new.mapping(ValueMapping::Logarithmic)
+            } else {
+                new
+            }
         });
         let events = cx.subscribe_in(&slider, window, |this, _, event, _, cx| match event {
             SliderEvent::Change(value) => {
@@ -456,5 +484,31 @@ impl Render for Slide {
             ..Default::default()
         };
         self.row.draw(parts, &self.bar.read(cx).focus, cx)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn logarithmic_range_places_values_along_a_log_scale() {
+        let range = Range::new(1., 100_000., 10.)
+            .slides_from(50.)
+            .slides_to(3000.)
+            .logarithmic();
+        assert_eq!(range.part(50.), 0.);
+        assert_eq!(range.part(10.), 0.);
+        assert_eq!(range.part(3000.), 1.);
+        assert_eq!(range.part(50_000.), 1.);
+        // The geometric middle lies halfway along the slider.
+        let middle = (50.0_f64 * 3000.).sqrt();
+        assert!((range.part(middle) - 0.5).abs() < 1e-5);
+        assert!(range.part(800.) > 0.65 && range.part(800.) < 0.70);
+        // Keys still step beyond the slider up to the limits of the file.
+        assert_eq!(range.stepped(50., -1.), 40.);
+        assert_eq!(range.stepped(3000., 1.), 3010.);
+        assert_eq!(range.stepped(1., -1.), 1.);
+        assert_eq!(range.stepped(100_000., 1.), 100_000.);
     }
 }
