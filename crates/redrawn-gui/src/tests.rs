@@ -1,25 +1,25 @@
 //! What the panel does, in a window that is never drawn.
 use crate::caret::Caret;
 use crate::controls::field::{compose, put_caret};
-use crate::controls::row::Row;
-use crate::controls::segments::Segments;
 use crate::link::{News, Why};
 use crate::model::{Leaf, Model, Page, Scope, Value};
 use crate::panel::{Panel, bind_keys};
-use crate::state::{Redrawn, State, Trouble};
+use crate::start::{Start, Startup};
+use crate::state::{Reach, Redrawn, State, Trouble, Unstarted, View};
 use crate::system::System;
 use crate::theme::{self, Theme};
 use crate::words::{self, Tongue, W};
 use gpui::{AppContext as _, Bounds, Entity, KeyUpEvent, Keystroke, Modifiers};
-use gpui::{MouseButton, Pixels, Point, ScrollHandle, TestAppContext, VisualTestContext};
+use gpui::{MouseButton, Pixels, Point, TestAppContext, VisualTestContext};
 use gpui::{point, px, size};
 use gpui_base::Root;
-use redrawn_config::pipe::{Ask, Listed, Report, Status};
-use std::cell::RefCell;
-use std::fs;
+use redrawn_config::look::Act;
+use redrawn_config::pipe::{Ask, Listed, Report, Said, Status};
+use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
+use std::{fs, io};
 
 const SAMPLE: &str = r##"# Mine.
 [look]
@@ -75,7 +75,8 @@ impl<'a> Bench<'a> {
         let (its, file) = (asked.clone(), folder.join("config.toml"));
         let state = cx.new(|cx| {
             let model = Model::open(file);
-            State::new(model, move |ask| its.borrow_mut().push(ask), cx)
+            let ask = move |ask| its.borrow_mut().push(ask);
+            State::new(model, Reach::only_asks(ask), cx)
         });
         let shown = state.clone();
         let (_, cx) = cx.add_window_view(|window, cx| {
@@ -147,6 +148,11 @@ impl<'a> Bench<'a> {
         let row = self.place(row);
         let (from, to) = (row.left() + px(9.), row.right() - px(56. + 10. + 9.));
         point(from + (to - from) * part, row.top() + px(42.))
+    }
+
+    fn click_menu(&mut self, row: &'static str) {
+        let row = self.place(row);
+        self.click(point(row.left() + px(40.), row.top() + px(42.)));
     }
 
     fn click_field(&mut self, row: &'static str) {
@@ -411,11 +417,11 @@ fn what_a_key_goes_to_comes_into_sight(cx: &mut TestAppContext) {
         cx.notify();
     });
     bench.cx.simulate_resize(size(px(540.), px(500.)));
-    // From the list to the end of the page, over the button that closes the panel.
-    bench.keys("shift-tab shift-tab");
+    // From the list to the end of the page, over the buttons at the top.
+    bench.keys("shift-tab shift-tab shift-tab");
     bench.expect_seen("ShadowY");
-    // And around again: close, list, tabs, reset.
-    bench.keys("tab tab tab tab");
+    // And around again: the settings, close, list, more, tabs, reset.
+    bench.keys("tab tab tab tab tab tab");
     bench.expect_seen("Corner");
     // It stays away when the user has scrolled it there.
     let at = point(px(400.), px(400.));
@@ -608,9 +614,10 @@ fn everything_is_reached_with_tab(cx: &mut TestAppContext) {
         assert!(!seen.contains(&now), "a circle without the beginning");
         seen.push(now);
     }
-    // The list and the tabs; two for the corner and its reset, two for its number, three for its size, three for the
-    // border, three for its colours, the shadow, two for its strength; Advanced; and undo is off: peek, power, close.
-    assert_eq!(seen.len(), 2 + 2 + 2 + 3 + 3 + 3 + 1 + 2 + 1 + 3);
+    // The list, what else there is for it and the tabs; two for the corner and its reset, two for its number, three for its size, three for the
+    // border, three for its colours, the shadow, two for its strength; Advanced; and undo is off: peek, the
+    // settings, power, close.
+    assert_eq!(seen.len(), 3 + 2 + 2 + 3 + 3 + 3 + 1 + 2 + 1 + 4);
     for i in (0..seen.len()).rev() {
         bench.keys("shift-tab");
         assert_eq!(focused(&mut bench), seen[i]);
@@ -795,19 +802,337 @@ fn the_caret_moves_in_a_composition(cx: &mut TestAppContext) {
     assert_eq!(bench.own("corner"), Some(Value::text("squircle")));
 }
 
-/// No page has it yet.
 #[gpui::test]
-fn segments_choose_one_of_a_few(cx: &mut TestAppContext) {
-    let mut bench = Bench::new("segments", "[look]\nxray = true\n", cx);
-    let its = bench.state.clone();
-    let (_, cx) = bench.cx.add_window_view(|window, cx| {
-        let row = Row::new(&its, "xray", W::Glass, &ScrollHandle::new());
-        let choices = vec![(Value::Bool(true), W::On), (Value::Bool(false), W::Off)];
-        let segments = cx.new(|cx| Segments::new(row, choices, cx));
-        Root::new(segments, window, cx)
-    });
-    cx.run_until_parked();
-    // The first is the button that resets it.
-    cx.simulate_keystrokes("tab tab right");
+fn glass_says_what_a_choice_costs(cx: &mut TestAppContext) {
+    let mut bench = Bench::new("glass", SAMPLE, cx);
+    bench.click_on("tab 1");
+    // By default nothing shows through, and a note says so.
+    let solid = bench.place("Opacity").size.height;
+    bench.drag("Opacity", 0.9, 0.5);
+    bench.drop_at("Opacity", 0.5);
+    assert_eq!(bench.own("opacity"), number(0.5));
+    assert!(bench.place("Opacity").size.height < solid);
+    bench.click_field("Blur");
+    // Further than the slider goes.
+    bench.keys("8 0 enter");
+    bench.click_field("BlurSaturation");
+    bench.keys("1 . 5 enter");
+    assert_eq!(bench.own("blur"), number(80.));
+    assert_eq!(bench.own("blur_saturation"), number(1.5));
+    let cheap = bench.place("ShowsThrough");
+    // The second is below the first in the wide letters of a test.
+    bench.click(point(cheap.right() - px(40.), cheap.bottom() - px(14.)));
     assert_eq!(bench.own("xray"), Some(Value::Bool(false)));
+    assert!(bench.place("ShowsThrough").size.height > cheap.size.height);
+    bench.keys("left");
+    assert_eq!(bench.own("xray"), Some(Value::Bool(true)));
+    assert!(bench.file().contains("xray = true"));
+}
+
+#[gpui::test]
+fn colours_have_names(cx: &mut TestAppContext) {
+    let text = "[look]\nshader = \"mine/old film.hlsl\"\n";
+    let mut bench = Bench::new("tints", text, cx);
+    bench.click_on("tab 2");
+    let own = bench.own("shader");
+    let name = |bench: &mut Bench, value: &Value| {
+        let shader = Leaf::of("shader");
+        bench
+            .cx
+            .update(|_, cx| crate::names::value(shader, value, cx))
+    };
+    assert_eq!(name(&mut bench, own.as_ref().unwrap()), "old film.hlsl");
+    // What has no other name is the first in the list, and stays when it is chosen.
+    bench.click_menu("Tint");
+    bench.keys("home enter");
+    assert_eq!(bench.own("shader"), own);
+    assert_eq!(bench.file(), text);
+    bench.keys("enter down down enter");
+    assert_eq!(bench.own("shader"), Some(Value::text("warm")));
+    let rows = Value::List(vec![Value::List(vec![Value::Number(1.)])]);
+    assert_eq!(name(&mut bench, &rows), "Mixture");
+    let amounts = Value::List(vec![Value::Number(1.); 3]);
+    assert_eq!(name(&mut bench, &amounts), "Own red, green, blue");
+}
+
+#[gpui::test]
+fn motion_is_chosen_by_name(cx: &mut TestAppContext) {
+    let text = "[look]\ncurve = [0.1, 0.2, 0.3, 1]\n";
+    let mut bench = Bench::new("motion", text, cx);
+    bench.click_on("tab 3");
+    bench.click_field("Time");
+    bench.keys("2 , 5 enter");
+    assert_eq!(bench.own("animation"), number(2.5));
+    // The own curve comes first.
+    bench.click_menu("Pace");
+    bench.keys("home enter");
+    assert!(bench.file().contains("curve = [0.1, 0.2, 0.3, 1]"));
+    bench.keys("enter down enter");
+    assert_eq!(bench.own("curve"), Some(Value::text("smooth")));
+    let rows = [
+        (
+            "Open",
+            "open.style",
+            ["zoom", "fade", "slide", "none"].as_slice(),
+        ),
+        ("CloseIt", "close.style", &["zoom", "fade", "slide", "none"]),
+        ("Move", "move.style", &["glide", "none"]),
+        ("Resize", "resize.style", &["crop", "stretch", "none"]),
+        ("Transition", "transition.style", &["fade", "none"]),
+    ];
+    for (row, leaf, names) in rows {
+        for (i, name) in names.iter().enumerate() {
+            bench.click_menu(row);
+            bench.keys("home");
+            for _ in 0..i {
+                bench.keys("down");
+            }
+            bench.keys("enter");
+            // What is chosen already need not be written.
+            let now = bench.with(|state| state.shown(Leaf::of(leaf)).values()[0].clone());
+            assert_eq!(now, Value::text(*name), "{leaf}");
+        }
+    }
+}
+
+#[gpui::test]
+fn an_animation_plays_on_the_front_window_that_has_it(cx: &mut TestAppContext) {
+    let text = format!("{SAMPLE}open.style = \"none\"\n");
+    let mut bench = Bench::new("play", &text, cx);
+    bench.click_on("tab 3");
+    let why = |bench: &mut Bench| bench.with(|state| state.to_play(Act::Open).map(|w| w.id));
+    assert_eq!(why(&mut bench), Err(W::Stopped));
+    bench.connected(vec![]);
+    assert_eq!(why(&mut bench), Err(W::NoPlay));
+    // Without anything to show it on, the button does nothing.
+    bench.asked.borrow_mut().clear();
+    bench.click_on("play Open");
+    assert_eq!(*bench.asked.borrow(), []);
+    let mut windows = vec![
+        listed("zen.exe", "A video", true),
+        listed("a.exe", "A", false),
+    ];
+    windows[1].window = 2;
+    bench.connected(windows);
+    // The one in front opens without an animation.
+    assert_eq!(why(&mut bench), Ok(2));
+    bench.click_field("Time");
+    bench.keys("1");
+    bench.asked.borrow_mut().clear();
+    bench.click_on("play Open");
+    let asked = bench.asked.borrow().clone();
+    // redrawn has to know what was typed before it plays.
+    assert!(matches!(asked[0], Ask::Preview { .. }));
+    let play = Ask::Play {
+        window: 2,
+        act: Act::Open,
+    };
+    assert_eq!(asked.last(), Some(&play));
+    bench.click_on("play Close");
+    let play = Ask::Play {
+        window: 1,
+        act: Act::Close,
+    };
+    assert_eq!(bench.asked.borrow().last(), Some(&play));
+    // It may still have nothing to play, which is said below the row.
+    let height = bench.place("CloseIt").size.height;
+    let said = |begins| Report::Played {
+        window: 1,
+        act: Act::Close,
+        begins,
+    };
+    bench.change(|state, cx| state.hear(News::Report(said(false)), cx));
+    assert!(bench.place("CloseIt").size.height > height);
+    bench.click_on("play Close");
+    assert_eq!(bench.place("CloseIt").size.height, height);
+    bench.click_on("scope 2");
+    assert_eq!(why(&mut bench), Err(W::NoSuchAnimation));
+    bench.change(|state, cx| {
+        state.hear(News::Report(Report::Status(Status::default())), cx);
+    });
+    assert_eq!(why(&mut bench), Err(W::Paused));
+}
+
+#[gpui::test]
+fn windows_can_be_left_as_they_are(cx: &mut TestAppContext) {
+    let mut bench = Bench::new("plain", SAMPLE, cx);
+    bench.connected(vec![listed("a.exe", "A", true)]);
+    let other = |bench: &mut Bench| {
+        bench.click_on("More");
+        bench.keys("home enter");
+    };
+    let is_plain = |bench: &mut Bench| bench.with(|state| state.is_plain());
+    other(&mut bench);
+    assert_eq!(bench.own("plain"), Some(Value::Bool(true)));
+    let play = bench.with(|state| state.to_play(Act::Open).err());
+    assert_eq!(play, Some(W::NoSuchAnimation));
+    // A rule can still be for windows that are drawn.
+    bench.click_on("scope 2");
+    assert!(is_plain(&mut bench));
+    bench.click_on("redraw");
+    assert_eq!(bench.own("plain"), Some(Value::Bool(false)));
+    // Back to what it would be anyway.
+    other(&mut bench);
+    assert_eq!((bench.own("plain"), is_plain(&mut bench)), (None, true));
+    bench.click_on("scope 0");
+    bench.click_on("redraw");
+    assert_eq!(bench.own("plain"), None);
+    assert_eq!(bench.file(), SAMPLE);
+    assert!(bench.cx.debug_bounds("redraw").is_none());
+}
+
+#[gpui::test]
+fn the_panel_has_settings_of_its_own(cx: &mut TestAppContext) {
+    let mut bench = Bench::new("own", SAMPLE, cx);
+    let own = bench.folder.join("panel.toml");
+    bench.click_on("gear");
+    assert_eq!(bench.with(|state| state.view()), View::Settings);
+    assert!(bench.cx.debug_bounds("Corner").is_none());
+    bench.click_menu("language");
+    bench.keys("end enter");
+    let title = |bench: &mut Bench| bench.cx.update(|_, cx| words::t(W::Settings, cx));
+    assert_eq!(title(&mut bench), "設定");
+    assert_eq!(
+        fs::read_to_string(&own).unwrap().trim(),
+        "language = \"zh-TW\""
+    );
+    bench.keys("enter home down enter");
+    assert_eq!(title(&mut bench), "Settings");
+    // It is none of the changes that can be undone.
+    assert!(bench.with(|state| state.model().undoes().is_none()));
+    // The list closes first, then the page, and the gear has the focus again.
+    bench.keys("enter escape");
+    assert_eq!(bench.with(|state| state.view()), View::Settings);
+    bench.keys("escape");
+    assert_eq!(bench.with(|state| state.view()), View::Pages);
+    bench.press("enter");
+    assert_eq!(bench.with(|state| state.view()), View::Settings);
+    bench.press("enter");
+    assert_eq!(bench.with(|state| state.view()), View::Pages);
+    assert_eq!(bench.file(), SAMPLE);
+}
+
+thread_local! {
+    /// What a test has instead of the registry.
+    static STARTUP: Cell<bool> = const { Cell::new(false) };
+}
+
+#[gpui::test]
+fn redrawn_can_start_with_windows(cx: &mut TestAppContext) {
+    let mut bench = Bench::new("startup", SAMPLE, cx);
+    bench.change(|state, _| {
+        state.reach.startup = || {
+            Ok(Startup {
+                on: STARTUP.get(),
+                ..Default::default()
+            })
+        };
+        state.reach.set_startup = |on| {
+            STARTUP.set(on);
+            Ok(())
+        };
+    });
+    let turn = |bench: &mut Bench| {
+        let row = bench.place("with windows");
+        bench.click(point(row.right() - px(20.), row.top() + px(14.)));
+    };
+    bench.click_on("gear");
+    turn(&mut bench);
+    assert!(STARTUP.get());
+    turn(&mut bench);
+    assert!(!STARTUP.get());
+    // Why it cannot be done stands below.
+    let height = bench.place("with windows").size.height;
+    bench.change(|state, _| state.reach.set_startup = |_| Err(io::Error::other("no")));
+    turn(&mut bench);
+    assert!(bench.place("with windows").size.height > height);
+    assert!(!STARTUP.get());
+    // Only Windows itself can turn it on again, so the switch does nothing.
+    bench.change(|state, _| {
+        state.reach.set_startup = |_| panic!("the switch is off");
+        state.reach.startup = || {
+            Ok(Startup {
+                on: true,
+                off_in_windows: true,
+                ..Default::default()
+            })
+        };
+    });
+    bench.click_on("back");
+    bench.click_on("gear");
+    turn(&mut bench);
+}
+
+#[gpui::test]
+fn redrawn_is_started(cx: &mut TestAppContext) {
+    let mut bench = Bench::new("start", SAMPLE, cx);
+    let gone = |bench: &mut Bench| {
+        bench.change(|state, cx| state.hear(News::Gone(Why::NotRunning), cx));
+    };
+    gone(&mut bench);
+    bench.click_on("start");
+    let unstarted = |bench: &mut Bench| bench.with(|state| state.unstarted().cloned());
+    assert_eq!(unstarted(&mut bench), Some(Unstarted::Missing));
+    bench.change(|state, _| state.reach.start = || Start::Started);
+    // The switch does the same.
+    bench.click_on("power");
+    assert!(bench.with(|state| state.is_starting()));
+    assert_eq!(unstarted(&mut bench), None);
+    assert!(bench.cx.debug_bounds("start").is_none());
+    bench.wait(10_100);
+    assert_eq!(unstarted(&mut bench), Some(Unstarted::Silent));
+    bench.click_on("start");
+    bench.connected(vec![]);
+    assert!(!bench.with(|state| state.is_starting()));
+    bench.wait(10_100);
+    assert_eq!(unstarted(&mut bench), None);
+    // Now that it is there, the switch only stops the drawing.
+    bench.asked.borrow_mut().clear();
+    bench.click_on("power");
+    assert_eq!(*bench.asked.borrow(), [Ask::On(false)]);
+}
+
+#[gpui::test]
+fn what_redrawn_was_started_with_counts(cx: &mut TestAppContext) {
+    let mut bench = Bench::new("given", SAMPLE, cx);
+    let said = Said {
+        plain: true,
+        ..Default::default()
+    };
+    let status = Status {
+        on: true,
+        said,
+        ..Default::default()
+    };
+    bench.change(|state, cx| state.hear(News::Report(Report::Status(status)), cx));
+    assert!(bench.with(|state| state.is_plain()));
+    let from = bench.cx.update(|_, cx| {
+        let (state, leaf) = (bench.state.read(cx), Leaf::of("plain"));
+        let from = crate::names::from(leaf, &state.shown(leaf), state, cx);
+        from.unwrap().short.to_string()
+    });
+    assert_eq!(from, "How redrawn was started");
+    bench.change(|state, cx| state.hear(News::Gone(Why::NotRunning), cx));
+    assert!(!bench.with(|state| state.is_plain()));
+}
+
+#[gpui::test]
+fn in_a_low_panel_the_head_scrolls_away(cx: &mut TestAppContext) {
+    let mut bench = Bench::new("low", SAMPLE, cx);
+    bench.change(|state, cx| state.hear(News::Gone(Why::NotRunning), cx));
+    bench.cx.simulate_resize(size(px(360.), px(420.)));
+    bench.frames();
+    let before = bench.place("tab 0").top();
+    let delta = gpui::ScrollDelta::Pixels(point(px(0.), px(-200.)));
+    bench.cx.simulate_event(gpui::ScrollEvent {
+        position: point(px(180.), px(300.)),
+        delta,
+        ..Default::default()
+    });
+    bench.frames();
+    assert_eq!(bench.place("tab 0").top(), before - px(200.));
+    // Another page begins at its top.
+    bench.change(|state, cx| state.turn_to(Page::Glass, cx));
+    bench.frames();
+    assert_eq!(bench.place("tab 0").top(), before);
 }

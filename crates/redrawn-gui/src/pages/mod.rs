@@ -1,11 +1,15 @@
 //! The pages. Each is a list of cards with rows, so a new setting is one more line in its page.
+mod colour;
+mod glass;
+mod motion;
 mod shape;
 
 use crate::controls::choice::{Choice, Choices};
 use crate::controls::number::{How, Range, Slide};
 use crate::controls::row::{Control, Row};
+use crate::controls::segments::Segments;
 use crate::controls::{Reveal, card, fold};
-use crate::model::{Leaf, Page};
+use crate::model::{Leaf, Page, Value};
 use crate::state::State;
 use crate::words::W;
 use gpui::{AnyElement, AnyView, App, AppContext as _, Context, Div, Entity, FocusHandle};
@@ -63,11 +67,16 @@ impl Maker<'_, '_> {
             .into()
     }
 
-    pub fn choice(&mut self, row: Row, choices: impl Fn(&Row) -> Choices) -> AnyView {
+    pub fn choice(&mut self, row: Row, choices: impl FnOnce(&Row) -> Choices) -> AnyView {
         let window = &mut *self.window;
         self.cx
             .new(|cx| Choice::new(row, choices, window, cx))
             .into()
+    }
+
+    /// For a setting with few values, each with its name.
+    pub fn segments(&mut self, row: Row, choices: Vec<(Value, W)>) -> AnyView {
+        self.cx.new(|cx| Segments::new(row, choices, cx)).into()
     }
 
     /// Any other control, by its type.
@@ -81,6 +90,9 @@ impl Maker<'_, '_> {
 pub struct Sheet {
     state: Entity<State>,
     page: Page,
+    /// What scrolls away with the page, as there is no room for it otherwise.
+    pub above: Vec<AnyView>,
+    top: FocusHandle,
     cards: Vec<Placed>,
     /// What is opened with a button of that name.
     advanced: Vec<Placed>,
@@ -111,7 +123,10 @@ impl Sheet {
         };
         let cards = match page {
             Page::Shape => shape::cards(&mut make),
-            _ => vec![],
+            Page::Glass => glass::cards(&mut make),
+            Page::Colour => colour::cards(&mut make),
+            Page::Motion => motion::cards(&mut make),
+            Page::Condition => vec![],
         };
         let seen = std::mem::take(&mut make.leaves);
         let advanced = match page {
@@ -140,6 +155,8 @@ impl Sheet {
         Self {
             state: state.clone(),
             page,
+            above: vec![],
+            top: cx.focus_handle(),
             cards,
             advanced,
             fold: cx.focus_handle(),
@@ -153,6 +170,10 @@ impl Sheet {
 }
 
 impl Sheet {
+    pub fn to_top(&self) {
+        self.scroll.set_offset(Default::default());
+    }
+
     fn drawn(&self, cards: &[Placed], window: &Window, cx: &App) -> Vec<AnyElement> {
         let one = |rows: &Placed| {
             let rows = rows
@@ -190,12 +211,14 @@ impl Render for Sheet {
             }));
             self.place(fold, &self.fold, window, cx)
         });
+        let above = (!self.above.is_empty()).then(|| {
+            let above = div().children(self.above.iter().cloned());
+            self.place(above, &self.top, window, cx).flex_none()
+        });
         let page = div()
             .id("page")
             .role(Role::TabPanel)
-            .size_full()
-            .track_scroll(&self.scroll)
-            .overflow_y_scroll()
+            .flex_none()
             .flex()
             .flex_col()
             .gap(px(8.))
@@ -208,10 +231,19 @@ impl Render for Sheet {
             .when(is_open, |page| {
                 page.children(self.drawn(&self.advanced, window, cx))
             });
+        let all = div()
+            .id("all")
+            .size_full()
+            .track_scroll(&self.scroll)
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .children(above)
+            .child(page);
         let handle = Rc::new(self.scroll.clone());
         let around = div().relative().flex_1().min_h_0();
         Scrollbar::bind_scroll_parent(around, handle, ScrollbarAxis::Vertical)
-            .child(page)
+            .child(all)
             .child(Scrollbar::vertical(&self.scroll))
     }
 }

@@ -2,7 +2,8 @@
 use crate::theme::dip;
 use gpui::{Background, Bounds, Hsla, IntoElement, Path, PathBuilder, Pixels, Point, Rgba, Window};
 use gpui::{BoxShadow, Corners, Styled as _, Svg, black, canvas, fill, point, px, rgb, size, svg};
-use gpui::{ContentMask, linear_color_stop, linear_gradient};
+use gpui::{ContentMask, ParentElement as _, div, linear_color_stop, linear_gradient};
+use redrawn_config::curve::Curve;
 use redrawn_config::look::{Corner, Look};
 use redrawn_config::mixture::Mixture;
 
@@ -19,6 +20,10 @@ pub enum Icon {
     Right,
     Alert,
     Check,
+    More,
+    Play,
+    Gear,
+    Left,
 }
 
 impl Icon {
@@ -32,14 +37,26 @@ impl Icon {
             Icon::Right => "M7 4.5 11.5 9 7 13.5",
             Icon::Alert => "M9 2.5 16.5 15.5H1.5zM9 7v4M9 13.2v.1",
             Icon::Check => "M3.5 9.5 7 13l7.5-8",
+            Icon::More => "M4 9h.01M9 9h.01M14 9h.01",
+            Icon::Play => "M6 4v10l8-5z",
+            Icon::Gear => {
+                "M7.6 2h2.8l.4 2 1.5.9 2-.7 1.4 2.4-1.6 1.4v2l1.6 1.4-1.4 2.4-2-.7-1.5.9-.4 2H7.6l-.4-2-1.5-.9-2 .7-1.4-2.4L3.9 10V8L2.3 6.6l1.4-2.4 2 .7 1.5-.9zM11.3 9a2.3 2.3 0 1 1-4.6 0 2.3 2.3 0 0 1 4.6 0"
+            }
+            Icon::Left => "M11 4.5 6.5 9l4.5 4.5",
         }
+    }
+
+    fn width(self) -> f32 {
+        if self == Icon::More { 2.6 } else { 1.5 }
     }
 }
 
 pub fn icon(icon: Icon, color: Hsla) -> Svg {
+    let fill = if icon == Icon::Play { "black" } else { "none" };
     let data = format!(
-        r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 18 18"><path d="{}" fill="none" stroke="black" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>"#,
-        icon.path()
+        r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 18 18"><path d="{}" fill="{fill}" stroke="black" stroke-width="{}" stroke-linecap="round" stroke-linejoin="round"/></svg>"#,
+        icon.path(),
+        icon.width()
     );
     svg()
         .data(data.as_bytes())
@@ -84,6 +101,44 @@ pub fn corner(corner: Corner, color: Hsla) -> impl IntoElement {
     )
     .size(dip(20.))
     .flex_none()
+}
+
+/// How something goes on, from the lower left to the upper right.
+pub fn curve(curve: Curve, color: Hsla) -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _| {
+            let unit = bounds.size.width / 20.;
+            let mut line = PathBuilder::stroke(unit * 1.6);
+            for i in 0..=POINTS {
+                let part = i as f32 / POINTS as f32;
+                let (x, y) = (2. + part * 16., 16. - curve.at(part) * 11.);
+                let at = bounds.origin + point(unit * x, unit * y);
+                match i {
+                    0 => line.move_to(at),
+                    _ => line.line_to(at),
+                }
+            }
+            paint(line, color, window);
+        },
+    )
+    .size(dip(20.))
+    .flex_none()
+}
+
+/// What becomes of three colours.
+pub fn tint(colours: Mixture) -> impl IntoElement {
+    let stripe = |color| div().flex_1().h_full().bg(mixed(&colours, color));
+    let stripes = [0xed544f, 0xfaedcc, 0x3373cc].map(stripe);
+    let all = div().flex().w(dip(16.)).h(dip(12.)).children(stripes);
+    // As high as a line, so that it is in the middle of one.
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(dip(20.))
+        .child(all)
 }
 
 /// The upper left corner of a window on a wallpaper, in real size with the real look.

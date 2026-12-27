@@ -1,6 +1,6 @@
 //! The shape of windows: corners, border and shadow.
 use super::{Card, Maker};
-use crate::controls::choice::{Choice, Choices, Item, Menu, Picture, Reading};
+use crate::controls::choice::{Choices, Item, Menu, Named, Picture, Reading};
 use crate::controls::colour::Colours;
 use crate::controls::field::{self, Entry, Field, Kind};
 use crate::controls::number::{How, Range};
@@ -88,7 +88,7 @@ fn power(value: &Value) -> Option<f64> {
 }
 
 /// The small picture of a corner. Only the settings as a whole know what is drawn.
-fn picture_of(value: &Value, state: &State) -> Picture {
+fn picture_of(value: &Value, state: &State) -> Option<Picture> {
     let corner = match value {
         // The upper left one is seen in the picture.
         Value::List(all) if !all.is_empty() => return picture_of(&all[0], state),
@@ -100,73 +100,14 @@ fn picture_of(value: &Value, state: &State) -> Picture {
             }
         },
     };
-    Rc::new(move |color| picture::corner(corner.clone(), color).into_any_element())
+    Some(Rc::new(move |color| {
+        picture::corner(corner.clone(), color).into_any_element()
+    }))
 }
 
 fn corners(row: &Row) -> Choices {
-    let (its, list) = (row.clone(), row.clone());
-    let state = row.state.clone();
-    let leaf = row.leaf;
-    let names = || CORNERS.iter().map(|(name, _)| Value::text(*name));
-    Choices {
-        name: Choice::name(row),
-        read: Rc::new(move |cx| {
-            let shown = its.shown(cx);
-            let (name, picture) = match shown.values()[..] {
-                [one] => {
-                    let picture = picture_of(one, its.state.read(cx));
-                    (names::corner(one, cx), Some(picture))
-                }
-                _ => (t(W::Several, cx), None),
-            };
-            Reading {
-                name,
-                picture,
-                pale: shown.own.is_none(),
-                disabled: its.is_locked(cx),
-            }
-        }),
-        items: Rc::new(move |cx| {
-            let shown = list.shown(cx);
-            let now = match shown.values()[..] {
-                [one] => Some(one),
-                _ => None,
-            };
-            // What has no name comes first, so that it can be kept.
-            let other = now.filter(|now| !names().any(|name| name == **now));
-            let named = other.cloned().into_iter().chain(names()).map(|value| Item {
-                name: names::corner(&value, cx),
-                picture: Some(picture_of(&value, list.state.read(cx))),
-                is_chosen: now == Some(&value),
-                has_line: false,
-            });
-            let custom = Item {
-                name: t(W::Custom, cx),
-                picture: None,
-                is_chosen: false,
-                has_line: true,
-            };
-            named.chain([custom]).collect()
-        }),
-        choose: Rc::new(move |i, _, cx| {
-            state.update(cx, |state, cx| {
-                let shown = state.shown(leaf);
-                let other = match shown.values()[..] {
-                    [one] => !names().any(|name| name == *one),
-                    _ => false,
-                };
-                let Some(at) = i.checked_sub(other as usize) else {
-                    return;
-                };
-                match names().nth(at) {
-                    Some(name) => {
-                        let _ = state.set(leaf, name, Gesture::Once, cx);
-                    }
-                    None => state.open_advanced(leaf, cx),
-                }
-            });
-        }),
-    }
+    let names = CORNERS.iter().map(|(name, _)| *name).collect();
+    Named::new(names).pictured(picture_of).custom().of(row)
 }
 
 /// How far a corner stays away from that of the frame, along the diagonal.
@@ -358,7 +299,7 @@ impl Four {
         let (its, list) = (state.clone(), state.clone());
         let named = |cx: &App, value: &Value, state: &State| Item {
             name: names::corner(value, cx),
-            picture: Some(picture_of(value, state)),
+            picture: picture_of(value, state),
             is_chosen: false,
             has_line: false,
         };
@@ -369,7 +310,7 @@ impl Four {
                 let now = of_four(state, leaf, i);
                 Reading {
                     name: names::corner(&now, cx),
-                    picture: Some(picture_of(&now, state)),
+                    picture: picture_of(&now, state),
                     pale: false,
                     disabled: state.is_locked(),
                 }

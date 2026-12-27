@@ -1,10 +1,15 @@
 //! What the panel knows and where in it the user is. Whatever changes a setting goes through here.
 use crate::link::{News, Why};
 use crate::model::{
-    At, Desk, Gesture, KEYS, Leaf, Model, Op, Page, Refused, SaveError, Scope, Shown, What, Window,
+    At, Desk, Gesture, KEYS, Leaf, Model, Op, Page, Refused, SaveError, Scope, Shown, Value, What,
+    Window,
 };
+use crate::start::{self, Start, Startup};
+use crate::words::W;
 use gpui::{App, Context, Task};
-use redrawn_config::pipe::{Ask, Listed, Report, Status};
+use redrawn_config::look::Act;
+use redrawn_config::pipe::{Ask, Listed, Report, Said, Status};
+use std::io;
 use std::time::{Duration, Instant};
 use windows::Win32::System::SystemInformation::GetLocalTime;
 
@@ -12,6 +17,8 @@ use windows::Win32::System::SystemInformation::GetLocalTime;
 const LOOK: Duration = Duration::from_millis(500);
 /// A row that an undo has changed is framed for so long.
 const FLASH: Duration = Duration::from_millis(1200);
+/// Whoever starts redrawn hears of it long before that, or never.
+const PATIENCE: Duration = Duration::from_secs(10);
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Redrawn {
@@ -19,6 +26,56 @@ pub enum Redrawn {
     Unknown,
     Gone(Why),
     Here(Status),
+}
+
+/// What the panel does beyond itself and the settings file.
+pub struct Reach {
+    /// How redrawn is asked for something. What it says comes through `State::hear`.
+    pub ask: Box<dyn Fn(Ask)>,
+    pub start: fn() -> Start,
+    /// Whether redrawn starts with Windows, and how to change that.
+    pub startup: fn() -> io::Result<Startup>,
+    pub set_startup: fn(bool) -> io::Result<()>,
+}
+
+impl Reach {
+    pub fn new(ask: impl Fn(Ask) + 'static) -> Self {
+        Self {
+            ask: Box::new(ask),
+            start: start::start,
+            startup: start::startup,
+            set_startup: start::set_startup,
+        }
+    }
+
+    /// For tests, which must neither start the user's redrawn nor change how Windows starts.
+    pub fn only_asks(ask: impl Fn(Ask) + 'static) -> Self {
+        Self {
+            start: || Start::Missing,
+            startup: || Ok(Startup::default()),
+            set_startup: |_| Ok(()),
+            ..Self::new(ask)
+        }
+    }
+}
+
+/// Why redrawn has not started.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Unstarted {
+    /// It is not where the panel is.
+    Missing,
+    /// What Windows says.
+    Failed(String),
+    /// It was started, but nobody has heard of it since.
+    Silent,
+}
+
+/// What there is beside the list, or instead of all.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum View {
+    Pages,
+    /// The settings of the panel itself.
+    Settings,
 }
 
 /// What went wrong with the file, other than a mistake in it.
@@ -31,19 +88,25 @@ pub enum Trouble {
 
 pub struct State {
     model: Model,
-    ask: Box<dyn Fn(Ask)>,
+    pub reach: Reach,
     redrawn: Redrawn,
+    /// As long as redrawn is awaited, which was started a moment ago.
+    starting: Option<Task<()>>,
+    unstarted: Option<Unstarted>,
     /// Without the windows as long as redrawn has not listed them.
     desk: Desk,
     lists_windows: bool,
     scope: Scope,
     page: Page,
+    view: View,
     /// Whether what is under Advanced is open.
     pub advanced: bool,
     flash: Option<Leaf>,
     /// The setting that the user is to go on with under Advanced.
     pub wanted: Option<Leaf>,
     trouble: Option<Trouble>,
+    /// The animation that redrawn could not show when it was asked to.
+    unplayed: Option<Act>,
     start: Instant,
     gestures: u64,
     previews: u32,
@@ -55,8 +118,7 @@ pub struct State {
 }
 
 impl State {
-    /// `ask` is how redrawn is asked for something. What it says comes through `hear`.
-    pub fn new(model: Model, ask: impl Fn(Ask) + 'static, cx: &mut Context<Self>) -> Self {
+    pub fn new(model: Model, reach: Reach, cx: &mut Context<Self>) -> Self {
         let looking = cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(LOOK).await;
@@ -67,8 +129,10 @@ impl State {
         });
         Self {
             model,
-            ask: Box::new(ask),
+            reach,
             redrawn: Redrawn::Unknown,
+            starting: None,
+            unstarted: None,
             desk: Desk {
                 hour: hour(),
                 ..Default::default()
@@ -76,10 +140,12 @@ impl State {
             lists_windows: false,
             scope: Scope::All,
             page: Page::Shape,
+            view: View::Pages,
             advanced: false,
             flash: None,
             wanted: None,
             trouble: None,
+            unplayed: None,
             start: cx.background_executor().now(),
             gestures: 0,
             previews: 0,
@@ -96,6 +162,37 @@ impl State {
 
     pub fn redrawn(&self) -> &Redrawn {
         &self.redrawn
+    }
+
+    pub fn is_starting(&self) -> bool {
+        self.starting.is_some()
+    }
+
+    pub fn unstarted(&self) -> Option<&Unstarted> {
+        self.unstarted.as_ref()
+    }
+
+    /// Whether redrawn is not there, so that the panel can start it.
+    pub fn can_start(&self) -> bool {
+        self.redrawn == Redrawn::Gone(Why::NotRunning) && !self.is_starting()
+    }
+
+    pub fn start(&mut self, cx: &mut Context<Self>) {
+        self.unstarted = match (self.reach.start)() {
+            Start::Started => None,
+            Start::Missing => Some(Unstarted::Missing),
+            Start::Failed(e) => Some(Unstarted::Failed(e.to_string())),
+        };
+        if self.unstarted.is_none() {
+            self.starting = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(PATIENCE).await;
+                let _ = this.update(cx, |this, cx| {
+                    (this.starting, this.unstarted) = (None, Some(Unstarted::Silent));
+                    cx.notify();
+                });
+            }));
+        }
+        cx.notify();
     }
 
     pub fn trouble(&self) -> Option<Trouble> {
@@ -123,6 +220,15 @@ impl State {
 
     pub fn page(&self) -> Page {
         self.page
+    }
+
+    pub fn view(&self) -> View {
+        self.view
+    }
+
+    pub fn go(&mut self, view: View, cx: &mut Context<Self>) {
+        self.view = view;
+        cx.notify();
     }
 
     pub fn is_wanted(&self, leaf: Leaf) -> bool {
@@ -155,14 +261,14 @@ impl State {
 
     pub fn select(&mut self, scope: Scope, cx: &mut Context<Self>) {
         if scope != self.scope {
-            (self.scope, self.flash) = (scope, None);
+            (self.scope, self.flash, self.unplayed) = (scope, None, None);
             cx.notify();
         }
     }
 
     pub fn turn_to(&mut self, page: Page, cx: &mut Context<Self>) {
         if page != self.page {
-            (self.page, self.flash) = (page, None);
+            (self.page, self.flash, self.unplayed) = (page, None, None);
             cx.notify();
         }
     }
@@ -187,7 +293,7 @@ impl State {
         let Some(scope) = self.model.apply(op, self.page, gesture)? else {
             return Ok(());
         };
-        (self.scope, self.flash) = (scope, None);
+        (self.scope, self.flash, self.unplayed) = (scope, None, None);
         self.unsaved = true;
         if self.trouble == Some(Trouble::Lost) {
             self.trouble = None;
@@ -207,7 +313,7 @@ impl State {
     pub fn set(
         &mut self,
         leaf: Leaf,
-        value: crate::model::Value,
+        value: Value,
         gesture: Gesture,
         cx: &mut Context<Self>,
     ) -> Result<(), Refused> {
@@ -265,7 +371,8 @@ impl State {
         let Some(At { scope, page, what }) = at else {
             return;
         };
-        (self.scope, self.page) = (scope, page);
+        (self.scope, self.page, self.view) = (scope, page, View::Pages);
+        self.unplayed = None;
         self.unsaved = true;
         self.preview();
         self.save(cx);
@@ -285,7 +392,7 @@ impl State {
 
     fn preview(&mut self) {
         self.previews = self.previews.wrapping_add(1);
-        (self.ask)(Ask::Preview {
+        (self.reach.ask)(Ask::Preview {
             number: self.previews,
             text: self.model.text().to_string(),
         });
@@ -293,12 +400,64 @@ impl State {
 
     /// Whether redrawn is to draw.
     pub fn power(&self, on: bool) {
-        (self.ask)(Ask::On(on));
+        (self.reach.ask)(Ask::On(on));
     }
 
     /// Whether windows are to be seen as they are, for as long as a button is held.
     pub fn peek(&self, on: bool) {
-        (self.ask)(Ask::Hold(on));
+        (self.reach.ask)(Ask::Hold(on));
+    }
+
+    /// Whether the windows of the scope are left as Windows draws them.
+    pub fn is_plain(&self) -> bool {
+        let shown = self.shown(Leaf::of("plain"));
+        shown.values().iter().all(|v| **v == Value::Bool(true))
+    }
+
+    pub fn set_plain(&mut self, on: bool, cx: &mut Context<Self>) {
+        let leaf = Leaf::of("plain");
+        let inherited = &self.shown(leaf).inherited;
+        // As little as that takes.
+        let op = match inherited.iter().all(|(v, _)| *v == Value::Bool(on)) {
+            true => Op::Reset(self.scope, leaf),
+            false => Op::Set(self.scope, leaf, Value::Bool(on)),
+        };
+        let _ = self.change(op, Gesture::Once, cx);
+    }
+
+    /// The window to show an animation on: of those that the scope is for, the front one that has it. Or why there is none.
+    pub fn to_play(&self, act: Act) -> Result<&Window, W> {
+        match &self.redrawn {
+            Redrawn::Here(status) if status.on => {}
+            Redrawn::Here(_) => return Err(W::Paused),
+            _ => return Err(W::Stopped),
+        }
+        let all = match self.scope {
+            Scope::All => self.desk.windows.iter().collect(),
+            Scope::Rule(i) => self.windows_of(i).unwrap_or_default(),
+        };
+        if all.is_empty() {
+            return Err(W::NoPlay);
+        }
+        let has_it = |window: &&Window| {
+            let look = self.model.look(window, self.desk.hour);
+            !look.plain && look.change(act).time() > 0.
+        };
+        all.into_iter().find(has_it).ok_or(W::NoSuchAnimation)
+    }
+
+    /// By the settings as they are now, which redrawn has been told of with every change.
+    pub fn play(&mut self, act: Act, cx: &mut Context<Self>) {
+        self.unplayed = None;
+        if let Ok(window) = self.to_play(act) {
+            let window = window.id;
+            (self.reach.ask)(Ask::Play { window, act });
+        }
+        cx.notify();
+    }
+
+    pub fn unplayed(&self) -> Option<Act> {
+        self.unplayed
     }
 
     pub fn hear(&mut self, news: News, cx: &mut Context<Self>) {
@@ -308,15 +467,26 @@ impl State {
                 if self.unsaved {
                     self.preview();
                 }
-                (self.ask)(Ask::List);
+                (self.reach.ask)(Ask::List);
                 return;
             }
             News::Gone(why) => {
                 self.redrawn = Redrawn::Gone(why);
+                if why != Why::NotRunning {
+                    (self.starting, self.unstarted) = (None, None);
+                }
+                if why == Why::NotRunning {
+                    // The next one is started without any arguments, as far as the panel knows.
+                    self.model.start_with(Said::default());
+                }
                 self.lists_windows = false;
                 self.desk.windows.clear();
             }
-            News::Report(Report::Status(status)) => self.redrawn = Redrawn::Here(status),
+            News::Report(Report::Status(status)) => {
+                self.model.start_with(status.said.clone());
+                self.redrawn = Redrawn::Here(status);
+                (self.starting, self.unstarted) = (None, None);
+            }
             News::Report(Report::Windows(all)) => {
                 let all: Vec<_> = all.into_iter().map(window).collect();
                 if self.lists_windows && all == self.desk.windows {
@@ -325,7 +495,10 @@ impl State {
                 self.lists_windows = true;
                 self.desk.windows = all;
             }
-            News::Report(Report::Previewed { .. } | Report::Played { .. }) => return,
+            News::Report(Report::Played { act, begins, .. }) => {
+                self.unplayed = (!begins).then_some(act);
+            }
+            News::Report(Report::Previewed { .. }) => return,
         }
         cx.notify();
     }
@@ -333,7 +506,7 @@ impl State {
     /// At the file, the windows and the clock.
     fn look(&mut self, cx: &mut Context<Self>) {
         if matches!(self.redrawn, Redrawn::Here(_)) {
-            (self.ask)(Ask::List);
+            (self.reach.ask)(Ask::List);
         }
         let outside = self.model.check();
         if outside.changed {
@@ -367,6 +540,7 @@ impl State {
 
 fn window(listed: Listed) -> Window {
     Window {
+        id: listed.window,
         exe: listed.exe,
         title: listed.title,
         dark: listed.dark,

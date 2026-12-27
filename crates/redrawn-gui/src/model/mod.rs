@@ -1,7 +1,7 @@
 //! The logic of the panel: what the settings are, where each value comes from, and how they are changed, undone and
 //! saved. Nothing here knows a window of the panel or a word for people.
 
-// Phase 7b and 9 use the rest.
+// Phase 9 uses the rest.
 #![allow(dead_code)]
 
 mod blocks;
@@ -15,13 +15,14 @@ mod value;
 
 pub use condition::{Form, Match, Name, NamePart};
 pub use history::{At, Gesture, KEYS, Page, Scope, What};
-pub use own::{Language, language};
+pub use own::{Language, Place, language, place, set_language, set_place};
 pub use source::Source;
 pub use value::{Leaf, Value};
 
 use history::History;
 use redrawn_config::condition::Facts;
 use redrawn_config::look::Look;
+use redrawn_config::pipe::Said;
 use redrawn_config::settings::{Given, Looks, Rule, built_in, parse};
 use source::{Places, facts};
 use std::cell::{OnceCell, RefCell};
@@ -34,6 +35,8 @@ use value::Kind;
 /// A window that is open, as redrawn lists them.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Window {
+    /// By which redrawn knows it.
+    pub id: i64,
     pub exe: String,
     pub title: String,
     pub dark: bool,
@@ -172,8 +175,17 @@ fn match_of(text: &str, rule: usize) -> Option<Value> {
     text::get(text, &match_path(rule))
 }
 
-fn read_text(text: &str, folder: &Path) -> Result<Looks, Mistake> {
-    parse(text, folder, &Given::default()).map_err(|(at, what)| {
+/// What a setting makes of a window for which nothing else is said, for a picture of it.
+pub fn look_of(leaf: Leaf, value: &Value) -> Option<Look> {
+    let text = set_leaf("", Scope::All, leaf, value);
+    let looks = parse(&text, Path::new(""), &Given::default()).ok()?;
+    // Those that are built in are for some windows only.
+    let holding: Vec<_> = looks.rules.iter().map(|r| r.when.is_none()).collect();
+    Some(looks.look(&holding))
+}
+
+fn read_text(text: &str, folder: &Path, said: &Said) -> Result<Looks, Mistake> {
+    parse(text, folder, &said.given()).map_err(|(at, what)| {
         let line = text.bytes().take(at).filter(|b| *b == b'\n').count();
         Mistake {
             line: line + 1,
@@ -212,6 +224,8 @@ impl Read {
 pub struct Model {
     path: PathBuf,
     folder: PathBuf,
+    /// What redrawn was started with.
+    said: Said,
     /// The bytes of the file as last read or written. None if there was none.
     disk: Option<Vec<u8>>,
     /// The settings as they are now, without a byte order mark. The last good ones if the file has a mistake.
@@ -236,6 +250,7 @@ impl Model {
         let mut model = Self {
             path,
             folder,
+            said: Said::default(),
             disk: None,
             text: String::new(),
             bom: false,
@@ -273,7 +288,27 @@ impl Model {
     }
 
     fn places(&self) -> Places {
-        Places::new(&self.read.looks, self.built_in)
+        self.places_in(&self.read.looks)
+    }
+
+    fn places_in(&self, looks: &Looks) -> Places {
+        let of_programs = self.said.shaders.iter().filter(|(p, _)| p.is_some());
+        Places::new(looks, self.built_in, of_programs.count())
+    }
+
+    fn parsed(&self, text: &str) -> Result<Looks, Mistake> {
+        read_text(text, &self.folder, &self.said)
+    }
+
+    /// Takes in what redrawn was started with, which counts where the file says nothing else.
+    pub fn start_with(&mut self, said: Said) {
+        if said == self.said {
+            return;
+        }
+        self.said = said;
+        if let Ok(looks) = self.parsed(&self.text) {
+            self.take(self.text.clone(), looks);
+        }
     }
 
     pub fn rule_count(&self) -> usize {
@@ -429,7 +464,7 @@ impl Model {
             .filter(|rule| own.is_some() && source::reaches(rule, leaf))
             .and_then(|_| self.reduced(scope, leaf));
         let (read, places, skip) = match &reduced {
-            Some(read) => (&**read, Places::new(&read.looks, self.built_in), None),
+            Some(read) => (&**read, self.places_in(&read.looks), None),
             None => (&self.read, places, own_rule.filter(|_| own.is_some())),
         };
         let looks = &read.looks;
@@ -474,7 +509,7 @@ impl Model {
         }
         let path = leaf_path(scope, leaf);
         let text = text::remove(&self.text, &path, scope_path(scope).len());
-        let read = Rc::new(Read::new(read_text(&text, &self.folder).ok()?));
+        let read = Rc::new(Read::new(self.parsed(&text).ok()?));
         self.without
             .borrow_mut()
             .insert((scope, leaf), read.clone());
@@ -506,6 +541,12 @@ impl Model {
                 }
             })
             .collect()
+    }
+
+    /// What a window looks like now.
+    pub fn look(&self, window: &Window, hour: u32) -> Look {
+        let facts = Self::window_facts(window, window.focused, hour);
+        self.read.looks.look(&self.read.looks.holding(&facts))
     }
 
     /// What a scope itself makes of a window, for a small picture of it, and the open window that it is taken from: one
@@ -638,7 +679,7 @@ impl Model {
         if new == self.text {
             return Ok(None);
         }
-        let looks = read_text(&new, &self.folder).map_err(Refused::Wrong)?;
+        let looks = self.parsed(&new).map_err(Refused::Wrong)?;
         let count = self.rule_count();
         let target = target_of(&self.text, &op);
         let (before, after, what) = whereabouts(&op, count);
@@ -698,7 +739,7 @@ impl Model {
         }
         let (text, at) = go(&mut self.history, &self.text)?;
         // It was good when it was there.
-        let looks = read_text(&text, &self.folder).ok()?;
+        let looks = self.parsed(&text).ok()?;
         self.take(text, looks);
         self.pending.push(Pending {
             op: None,
@@ -749,7 +790,7 @@ impl Model {
                 return 0;
             }
         };
-        let looks = match read_text(text, &self.folder) {
+        let looks = match self.parsed(text) {
             Ok(looks) => looks,
             // What is not saved waits until the file is good again.
             Err(mistake) => {
@@ -774,7 +815,7 @@ impl Model {
             let op = op.and_then(|op| found_again(&self.text, op, target.as_ref()));
             let done = op.and_then(|op| {
                 let text = self.run(&self.text, &op).ok()?;
-                let looks = read_text(&text, &self.folder).ok()?;
+                let looks = self.parsed(&text).ok()?;
                 self.take(text, looks);
                 Some(op)
             });

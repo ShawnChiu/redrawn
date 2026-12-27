@@ -1,27 +1,10 @@
-//! The settings of the panel itself, in panel.toml beside those of redrawn: so far only its language.
+//! The settings of the panel itself, in panel.toml beside those of redrawn.
 use super::file;
 use super::text::{self, path};
 use super::value::Value;
+pub use redrawn_config::language::Language;
 use std::io;
 use std::path::Path;
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Language {
-    #[default]
-    System,
-    English,
-    TraditionalChinese,
-}
-
-impl Language {
-    fn code(self) -> Option<&'static str> {
-        match self {
-            Language::System => None,
-            Language::English => Some("en"),
-            Language::TraditionalChinese => Some("zh-TW"),
-        }
-    }
-}
 
 /// The text of the file, if it is one that can be read.
 fn read(file: &Path) -> Option<String> {
@@ -30,21 +13,58 @@ fn read(file: &Path) -> Option<String> {
     Some(text)
 }
 
-/// The default if there is no file, or one that cannot be read.
+/// The default if there is no file, or one that cannot be read. redrawn reads it with the same.
 pub fn language(file: &Path) -> Language {
-    let found = read(file).and_then(|text| text::get(&text, &path(&["language"])));
-    [Language::English, Language::TraditionalChinese]
-        .into_iter()
-        .find(|language| found == language.code().map(Value::text))
-        .unwrap_or_default()
+    Language::of_file(file)
 }
 
 /// There is no file as long as nothing differs from the default.
 pub fn set_language(file: &Path, language: Language) -> io::Result<()> {
+    write(file, "language", language.code().map(Value::text))
+}
+
+/// Where the window of the panel is, and how large.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Place {
+    /// The upper left corner, in pixels of all screens.
+    pub at: [i32; 2],
+    /// Width and height in DIP, so that it is as large on a screen with another scale.
+    pub size: [i32; 2],
+}
+
+/// None if nobody has moved it yet.
+pub fn place(file: &Path) -> Option<Place> {
+    let Some(Value::List(all)) = text::get(&read(file)?, &path(&["window"])) else {
+        return None;
+    };
+    match all[..] {
+        [
+            Value::Number(x),
+            Value::Number(y),
+            Value::Number(w),
+            Value::Number(h),
+        ] => Some(Place {
+            at: [x as i32, y as i32],
+            size: [w as i32, h as i32],
+        }),
+        _ => None,
+    }
+}
+
+pub fn set_place(file: &Path, place: Place) -> io::Result<()> {
+    let Place {
+        at: [x, y],
+        size: [w, h],
+    } = place;
+    let all = [x, y, w, h].map(|n| Value::Number(n.into()));
+    write(file, "window", Some(Value::List(all.into())))
+}
+
+fn write(file: &Path, name: &str, value: Option<Value>) -> io::Result<()> {
     let old = read(file).unwrap_or_default();
-    let at = path(&["language"]);
-    let new = match language.code() {
-        Some(code) => text::set(&old, &at, 0, &Value::text(code)),
+    let at = path(&[name]);
+    let new = match value {
+        Some(value) => text::set(&old, &at, 0, &value),
         None => text::remove(&old, &at, 0),
     };
     if new.trim().is_empty() {

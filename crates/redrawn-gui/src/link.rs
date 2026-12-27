@@ -6,7 +6,9 @@ use std::thread;
 use std::time::Duration;
 
 /// Between two tries. One that finds nobody costs next to nothing.
-const AGAIN: Duration = Duration::from_secs(2);
+const AGAIN: Duration = Duration::from_millis(500);
+/// So often another panel has to be in the way before that is said. One that has just been closed is for a moment.
+const BUSY: u32 = 4;
 /// After a connection has ended, so that one that always ends does not keep a processor busy.
 const SOON: Duration = Duration::from_millis(200);
 
@@ -22,6 +24,10 @@ pub enum News {
 pub enum Why {
     NotRunning,
     OtherVersion,
+    /// Another panel has it.
+    Busy,
+    /// It is not the user's own.
+    Stranger,
     Unreachable,
 }
 
@@ -46,7 +52,7 @@ impl Link {
     }
 
     fn stay(&self, name: Option<&str>, tell: &UnboundedSender<News>) {
-        let mut said = None;
+        let (mut said, mut busy) = (None, 0);
         while !tell.is_closed() {
             let found = match name {
                 Some(name) => Client::connect_to(name),
@@ -67,9 +73,12 @@ impl Link {
                 }
                 Err(Failed::Absent) => Why::NotRunning,
                 Err(Failed::Version(_)) => Why::OtherVersion,
-                Err(Failed::Busy | Failed::Stranger | Failed::Broken(_)) => Why::Unreachable,
+                Err(Failed::Busy) => Why::Busy,
+                Err(Failed::Stranger) => Why::Stranger,
+                Err(Failed::Broken(_)) => Why::Unreachable,
             };
-            if said != Some(why) {
+            busy = if why == Why::Busy { busy + 1 } else { 0 };
+            if said != Some(why) && !(1..BUSY).contains(&busy) {
                 said = Some(why);
                 let _ = tell.unbounded_send(News::Gone(why));
             }

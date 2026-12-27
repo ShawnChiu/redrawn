@@ -1,0 +1,259 @@
+//! The settings of the panel itself, on a page of their own. They are about no windows, so there is no undo for them.
+use crate::controls::choice::{Choices, Item, Menu, Reading};
+use crate::controls::switch::switch;
+use crate::controls::{card, icon_button, link, wrong};
+use crate::model::{self, Language};
+use crate::picture::Icon;
+use crate::start::Startup;
+use crate::state::{State, View};
+use crate::theme::{SMALL, dip, theme};
+use crate::words::{self, W, say, t};
+use gpui::{AppContext as _, Context, Entity, FocusHandle, FontWeight, InteractiveElement as _};
+use gpui::{IntoElement, KeyDownEvent, ParentElement as _, Render, Role, Styled as _, WeakEntity};
+use gpui::{StatefulInteractiveElement as _, Window, div, prelude::FluentBuilder as _, px};
+use std::path::PathBuf;
+use std::rc::Rc;
+
+/// Each in its own language.
+const LANGUAGES: [(Language, W); 3] = [
+    (Language::System, W::SystemLanguage),
+    (Language::English, W::English),
+    (Language::TraditionalChinese, W::TraditionalChinese),
+];
+
+pub struct Settings {
+    state: Entity<State>,
+    /// Where they are kept.
+    file: PathBuf,
+    language: Language,
+    languages: Entity<Menu>,
+    back: FocusHandle,
+    /// The button that leads here.
+    from: FocusHandle,
+    is_unsaved: bool,
+    startup: Startup,
+    with_windows: FocusHandle,
+    /// Why Windows could not be asked or told about that.
+    refused: Option<String>,
+}
+
+impl Settings {
+    pub fn new(
+        state: &Entity<State>,
+        from: &FocusHandle,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let file = state.read(cx).model().path().with_file_name("panel.toml");
+        let choices = languages(cx.weak_entity());
+        Self {
+            state: state.clone(),
+            language: model::language(&file),
+            file,
+            languages: cx.new(|cx| Menu::new(choices, window, cx)),
+            back: cx.focus_handle(),
+            from: from.clone(),
+            is_unsaved: false,
+            startup: Startup::default(),
+            with_windows: cx.focus_handle(),
+            refused: None,
+        }
+    }
+
+    pub fn enter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.look(cx);
+        self.back.focus(window, cx);
+        self.state
+            .update(cx, |state, cx| state.go(View::Settings, cx));
+    }
+
+    pub fn leave(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.from.focus(window, cx);
+        self.state.update(cx, |state, cx| state.go(View::Pages, cx));
+    }
+
+    /// At whether redrawn starts with Windows, which others may have changed.
+    fn look(&mut self, cx: &mut Context<Self>) {
+        let found = (self.state.read(cx).reach.startup)();
+        self.refused = found.as_ref().err().map(|e| e.to_string());
+        self.startup = found.unwrap_or_default();
+        cx.notify();
+    }
+
+    fn start_with_windows(&mut self, on: bool, cx: &mut Context<Self>) {
+        let done = (self.state.read(cx).reach.set_startup)(on);
+        self.look(cx);
+        if let Err(e) = done {
+            self.refused = Some(e.to_string());
+        }
+    }
+
+    fn speak(&mut self, language: Language, cx: &mut Context<Self>) {
+        self.language = language;
+        self.is_unsaved = model::set_language(&self.file, language).is_err();
+        words::speak(language, cx);
+        cx.notify();
+    }
+
+    fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if event.keystroke.key == "escape" {
+            cx.stop_propagation();
+            self.leave(window, cx);
+        }
+    }
+}
+
+fn languages(settings: WeakEntity<Settings>) -> Choices {
+    let its = settings.clone();
+    let now = move |cx: &gpui::App| {
+        let now = its.upgrade().map(|its| its.read(cx).language);
+        now.unwrap_or_default()
+    };
+    let read = now.clone();
+    Choices {
+        name: Rc::new(|cx| t(W::Language, cx)),
+        read: Rc::new(move |cx| {
+            let now = read(cx);
+            let name = LANGUAGES.iter().find(|(language, _)| *language == now);
+            Reading {
+                name: name.map(|(_, name)| t(*name, cx)).unwrap_or_default(),
+                picture: None,
+                pale: false,
+                disabled: false,
+            }
+        }),
+        items: Rc::new(move |cx| {
+            let item = |(language, name)| Item {
+                name: t(name, cx),
+                picture: None,
+                is_chosen: language == now(cx),
+                has_line: false,
+            };
+            LANGUAGES.map(item).into()
+        }),
+        choose: Rc::new(move |i, _, cx| {
+            let _ = settings.update(cx, |settings, cx| settings.speak(LANGUAGES[i].0, cx));
+        }),
+    }
+}
+
+impl Settings {
+    fn with_windows(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let Startup {
+            on,
+            elsewhere,
+            off_in_windows,
+        } = self.startup;
+        let theme = theme(cx);
+        let name = t(W::WithWindows, cx);
+        let is_on = on && !off_in_windows;
+        let its = cx.weak_entity();
+        let switch = switch(
+            name.clone(),
+            is_on,
+            false,
+            theme.card,
+            &self.with_windows,
+            window,
+            cx,
+        )
+        .disabled(off_in_windows)
+        .when(off_in_windows, |all| all.opacity(0.45))
+        .on_change(move |on, _, _, cx| {
+            let _ = its.update(cx, |this, cx| this.start_with_windows(on, cx));
+        });
+        let this_one = link("this one", t(W::StartThisOne, cx), cx)
+            .on_click(cx.listener(|this, _, _, cx| this.start_with_windows(true, cx)));
+        let note = |text| div().max_w_full().child(t(text, cx));
+        let note = match () {
+            _ if off_in_windows => Some(div().child(note(W::OffInWindows))),
+            _ if elsewhere => Some(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap_x(px(6.))
+                    .child(note(W::Elsewhere))
+                    .child(this_one),
+            ),
+            _ => None,
+        };
+        let refused = self.refused.as_ref();
+        let refused = refused.map(|why| wrong(say(W::NotChanged, &[why], cx), cx));
+        div()
+            .id("with windows")
+            .debug_selector(|| "with windows".into())
+            .role(Role::Group)
+            .aria_label(name.clone())
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .min_h(dip(28.))
+                    .child(div().flex_1().min_w_0().child(name))
+                    .child(switch),
+            )
+            .children(note.map(|note| {
+                note.text_size(dip(SMALL))
+                    .line_height(dip(17.))
+                    .text_color(theme.dim)
+            }))
+            .children(refused)
+    }
+}
+
+impl Render for Settings {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = theme(cx);
+        let back = icon_button("back", Icon::Left, t(W::Back, cx), theme.ground, cx)
+            .debug_selector(|| "back".into())
+            .track_focus(&self.back)
+            .on_click(cx.listener(|this, _, window, cx| this.leave(window, cx)));
+        let head = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(6.))
+            .ml(px(-6.))
+            .child(back)
+            .child(
+                div()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_size(dip(16.))
+                    .line_height(dip(22.))
+                    .child(t(W::Settings, cx)),
+            );
+        let unsaved = self.is_unsaved.then(|| wrong(t(W::PanelNotSaved, cx), cx));
+        let language = div()
+            .id("language")
+            .debug_selector(|| "language".into())
+            .role(Role::Group)
+            .aria_label(t(W::Language, cx))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .min_h(dip(28.))
+                    .child(t(W::Language, cx)),
+            )
+            .child(self.languages.clone())
+            .children(unsaved);
+        div()
+            .id("settings")
+            .on_key_down(cx.listener(Self::key))
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .gap(px(8.))
+            .px(px(14.))
+            .pb(px(16.))
+            .child(head)
+            .child(
+                card(cx)
+                    .child(language)
+                    .child(self.with_windows(window, cx)),
+            )
+    }
+}

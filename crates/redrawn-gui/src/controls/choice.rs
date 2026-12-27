@@ -1,9 +1,12 @@
 //! A choice out of a list that drops down.
 use super::row::{Parts, Row};
-use super::{Read, Reveal, beside, has_ring, marked, ringed, sheet};
+use super::{Read, Reveal, beside, has_ring, marked, ringed, sheet, tip};
+use crate::model::{Gesture, Shown, Value};
+use crate::names;
 use crate::picture::{Icon, icon};
+use crate::state::State;
 use crate::theme::{dip, ring, theme};
-use crate::words::t;
+use crate::words::{W, t};
 use gpui::{AnyElement, App, Bounds, Context, Entity, FocusHandle, Hsla, IntoElement, Pixels};
 use gpui::{AppContext as _, KeyDownEvent, ParentElement as _, Render, Role, ScrollHandle};
 use gpui::{InteractiveElement as _, SharedString, StatefulInteractiveElement as _, Styled as _};
@@ -45,8 +48,108 @@ pub struct Choices {
     pub choose: Rc<Choose>,
 }
 
+type Pictured = fn(&Value, &State) -> Option<Picture>;
+
+/// The choices of a setting for which the file has names.
+#[derive(Clone)]
+pub struct Named {
+    names: Vec<&'static str>,
+    pictured: Pictured,
+    is_custom: bool,
+}
+
+impl Named {
+    pub fn new(names: Vec<&'static str>) -> Self {
+        Self {
+            names,
+            pictured: |_, _| None,
+            is_custom: false,
+        }
+    }
+
+    pub fn pictured(self, pictured: Pictured) -> Self {
+        Self { pictured, ..self }
+    }
+
+    /// With an entry that leads to where more can be said, under Advanced.
+    pub fn custom(self) -> Self {
+        Self {
+            is_custom: true,
+            ..self
+        }
+    }
+
+    /// What there is to choose from for a value. If it has no name it comes first, so that it can be kept.
+    fn all(&self, now: Option<&Value>) -> Vec<Value> {
+        let names = self.names.iter().map(|name| Value::text(*name));
+        let other = now.filter(|now| !names.clone().any(|name| name == **now));
+        other.cloned().into_iter().chain(names).collect()
+    }
+
+    pub fn of(self, row: &Row) -> Choices {
+        let (its, list, how) = (row.clone(), row.clone(), self.clone());
+        let (state, leaf) = (row.state.clone(), row.leaf);
+        Choices {
+            name: Choice::name(row),
+            read: Rc::new(move |cx| {
+                let shown = its.shown(cx);
+                let now = only(&shown);
+                Reading {
+                    name: now.map_or(t(W::Several, cx), |now| names::value(leaf, now, cx).into()),
+                    picture: now.and_then(|now| (self.pictured)(now, its.state.read(cx))),
+                    pale: shown.own.is_none(),
+                    disabled: its.is_locked(cx),
+                }
+            }),
+            items: Rc::new({
+                let how = how.clone();
+                move |cx| {
+                    let shown = list.shown(cx);
+                    let now = only(&shown);
+                    let named = how.all(now).into_iter().map(|value| Item {
+                        name: names::value(leaf, &value, cx).into(),
+                        picture: (how.pictured)(&value, list.state.read(cx)),
+                        is_chosen: now == Some(&value),
+                        has_line: false,
+                    });
+                    let custom = how.is_custom.then(|| Item {
+                        name: t(W::Custom, cx),
+                        picture: None,
+                        is_chosen: false,
+                        has_line: true,
+                    });
+                    named.chain(custom).collect()
+                }
+            }),
+            choose: Rc::new(move |i, _, cx| {
+                state.update(cx, |state, cx| {
+                    let shown = state.shown(leaf);
+                    let now = only(&shown);
+                    match how.all(now).into_iter().nth(i) {
+                        Some(value) if Some(&value) == now => {}
+                        Some(value) => {
+                            let _ = state.set(leaf, value, Gesture::Once, cx);
+                        }
+                        None => state.open_advanced(leaf, cx),
+                    }
+                });
+            }),
+        }
+    }
+}
+
+/// The value of a setting. None if it goes by the window.
+fn only(shown: &Shown) -> Option<&Value> {
+    match shown.values()[..] {
+        [one] => Some(one),
+        _ => None,
+    }
+}
+
 pub struct Menu {
     choices: Choices,
+    /// What its button shows instead of what is chosen.
+    icon: Option<Icon>,
     pub focus: FocusHandle,
     /// Of the list.
     inside: FocusHandle,
@@ -68,6 +171,7 @@ impl Menu {
         });
         Self {
             choices,
+            icon: None,
             focus: cx.focus_handle(),
             inside,
             is_open: false,
@@ -76,6 +180,14 @@ impl Menu {
             reveal: Reveal::default(),
             place: Rc::default(),
             _leaving: leaving,
+        }
+    }
+
+    /// Behind a small button with a picture.
+    pub fn behind(self, icon: Icon) -> Self {
+        Self {
+            icon: Some(icon),
+            ..self
         }
     }
 
@@ -234,24 +346,38 @@ impl Render for Menu {
             .relative()
             .flex()
             .items_center()
-            .gap(px(8.))
-            .min_h(dip(28.))
-            .px(px(7.))
-            .py(px(3.))
             .rounded(px(4.))
-            .border_1()
-            .border_color(theme.outline)
-            .bg(theme.ground)
-            .text_color(color)
             .hover(move |style| marked(style.bg(theme.hover), theme))
             .map(|button| {
                 let is_seen = has_ring(&self.focus, window);
-                ringed(button, is_seen, theme.card, theme)
+                let on = if self.icon.is_some() {
+                    theme.ground
+                } else {
+                    theme.card
+                };
+                ringed(button, is_seen, on, theme)
             })
             .child(measure.absolute().inset_0())
-            .children(now.picture.map(|picture| picture(color)))
-            .child(div().flex_1().min_w_0().truncate().child(now.name.clone()))
-            .child(icon(Icon::Down, color).size(dip(14.)))
+            .map(|button| match self.icon {
+                Some(picture) => button
+                    .debug_selector(move || format!("{picture:?}"))
+                    .size(dip(28.))
+                    .justify_center()
+                    .tooltip(tip((self.choices.name)(cx)))
+                    .child(icon(picture, theme.text)),
+                None => button
+                    .gap(px(8.))
+                    .min_h(dip(28.))
+                    .px(px(7.))
+                    .py(px(3.))
+                    .border_1()
+                    .border_color(theme.outline)
+                    .bg(theme.ground)
+                    .text_color(color)
+                    .children(now.picture.map(|picture| picture(color)))
+                    .child(div().flex_1().min_w_0().truncate().child(now.name.clone()))
+                    .child(icon(Icon::Down, color).size(dip(14.))),
+            })
             .when(!now.disabled, |button| {
                 button.on_click(cx.listener(|this, _, window, cx| {
                     this.open(!this.is_open, window, cx);
@@ -267,7 +393,7 @@ impl Render for Menu {
         }
         let confirmed = this.clone();
         Select::new("menu")
-            .w_full()
+            .when(self.icon.is_none(), |all| all.w_full())
             .focus_handle(&self.focus)
             .content_focus_handle(&self.inside)
             .open(self.is_open)
@@ -294,7 +420,7 @@ pub struct Choice {
 impl Choice {
     pub fn new(
         row: Row,
-        choices: impl Fn(&Row) -> Choices,
+        choices: impl FnOnce(&Row) -> Choices,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {

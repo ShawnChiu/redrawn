@@ -37,11 +37,16 @@ impl Drop for Folder {
 
 fn window(exe: &str, title: &str, dark: bool, focused: bool) -> Window {
     Window {
+        id: 0,
         exe: exe.into(),
         title: title.into(),
         dark,
         focused,
     }
+}
+
+fn read_text(text: &str, folder: &Path) -> Result<Looks, Mistake> {
+    super::read_text(text, folder, &Said::default())
 }
 
 fn desk() -> Desk {
@@ -645,7 +650,7 @@ fn the_values_of_a_scope_are_those_that_redrawn_gives_its_windows() {
                 // Without what the scope says, as redrawn would read that.
                 let without = text::remove(&settings, &leaf_path(scope, leaf), len);
                 let without = read_text(&without, &folder.0).unwrap();
-                let places = Places::new(&without, model.built_in);
+                let places = Places::new(&without, model.built_in, 0);
                 let upto = Model::upto(places, scope);
                 let wanted = distinct(
                     kinds
@@ -1619,4 +1624,47 @@ fn the_language_has_a_file_only_when_it_is_not_that_of_the_system() {
         fs::read_to_string(&file).unwrap(),
         "# mine\nsomething = 1\n"
     );
+}
+
+#[test]
+fn the_place_of_the_window_is_kept_beside_the_language() {
+    let folder = Folder::new("place");
+    let file = folder.join("panel.toml");
+    assert_eq!(place(&file), None);
+    set_language(&file, Language::English).unwrap();
+    // A screen on the left of the first one has places below zero.
+    let left = Place {
+        at: [-1200, 40],
+        size: [540, 720],
+    };
+    set_place(&file, left).unwrap();
+    assert_eq!(place(&file), Some(left));
+    assert_eq!(language(&file), Language::English);
+    set_language(&file, Language::System).unwrap();
+    assert_eq!(place(&file), Some(left));
+    fs::write(&file, "window = [1, 2, 3]\n").unwrap();
+    assert_eq!(place(&file), None);
+}
+
+#[test]
+fn what_redrawn_was_started_with_is_a_source() {
+    let folder = Folder::new("said");
+    let file = folder.join("config.toml");
+    fs::write(&file, "[look]\nradius = 5\n").unwrap();
+    let mut model = Model::open(file);
+    let desk = desk();
+    let leaf = Leaf::of("shader");
+    model.start_with(Said {
+        shaders: vec![(None, "warm".into())],
+        ..Default::default()
+    });
+    let shown = model.shown(Scope::All, leaf, &desk);
+    assert_eq!(shown.inherited[..], [(Value::text("warm"), Source::Given)]);
+    // The settings are still those of the file.
+    assert_eq!(model.rule_count(), 0);
+    let radius = model.shown(Scope::All, Leaf::of("radius"), &desk);
+    assert_eq!(radius.own, Some(Value::Number(5.)));
+    model.start_with(Said::default());
+    let shown = model.shown(Scope::All, leaf, &desk);
+    assert_eq!(shown.inherited[..], [(Value::text(""), Source::BuiltIn)]);
 }

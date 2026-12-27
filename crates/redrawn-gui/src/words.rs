@@ -36,12 +36,20 @@ words! {
     Redo: "重做", "Redo";
     UndoWhat: "復原：{0}（Ctrl+Z）", "Undo: {0} (Ctrl+Z)";
     RedoWhat: "重做：{0}（Ctrl+Y）", "Redo: {0} (Ctrl+Y)";
+    Back: "返回", "Back";
     Peek: "按住看原樣", "Hold to see original";
     // States of the whole panel.
     Paused: "已關閉重畫，桌面是 Windows 原本的樣子。", "Redrawing is off. You see windows as Windows draws them.";
     Stopped: "redrawn 沒有在執行", "redrawn is not running";
     StoppedMore: "設定照樣會存，但桌面上看不到改變。", "Settings are still saved, but nothing changes on the desktop.";
+    Start: "啟動 redrawn", "Start redrawn";
+    Starting: "正在啟動 redrawn…", "Starting redrawn…";
+    StartMissing: "找不到 redrawn.exe。它要和這個面板放在同一個資料夾。", "There is no redrawn.exe. It has to be in the same folder as this panel.";
+    StartFailed: "啟動不了：{0}", "It cannot be started: {0}";
+    StartSilent: "已經啟動了，但一直沒有回應。", "It was started, but does not answer.";
     Unreachable: "連不上 redrawn", "redrawn cannot be reached";
+    Busy: "另一個設定面板正在使用 redrawn", "Another settings panel is using redrawn";
+    Stranger: "執行中的 redrawn 不是你啟動的，所以沒有連上它", "The redrawn that is running was not started by you, so the panel stays away from it";
     OtherVersion: "redrawn 是另一個版本，請重新啟動它", "redrawn is of another version. Start it again.";
     FileWrong: "config.toml 第 {0} 行有錯", "There is a mistake in line {0} of config.toml";
     FileUnreadable: "讀不到 config.toml", "config.toml cannot be read";
@@ -60,6 +68,10 @@ words! {
     OneWindow: "現在有 1 個視窗", "1 window now";
     NoWindow: "現在沒有視窗", "No window now";
     NowFor: "現在是 {0}", "Now for {0}";
+    More: "更多", "More";
+    LeaveAsIs: "照 Windows 原樣，不重畫", "Leave as Windows draws them";
+    PlainOn: "這些視窗照 Windows 原樣，下面的設定先不套用。", "These windows are left as Windows draws them. The settings below have no effect.";
+    RedrawAgain: "改回重畫", "Redraw them";
     NowMany: "現在是 {0} 等 {1} 個視窗", "Now for {0} and {1} more";
     // Names of conditions.
     Every: "每個視窗", "Every window";
@@ -73,6 +85,7 @@ words! {
     Join: "・", " · ";
     // Where a value is from.
     BuiltIn: "內建", "Built in";
+    Given: "啟動 redrawn 時的參數", "How redrawn was started";
     From: "來自{0}", "From {0}";
     Nth: "第 {0} 條規則", "Rule {0}";
     SameTime: "跟著上面的時間", "Same as the time above";
@@ -132,6 +145,72 @@ words! {
     LowerLeft: "左下", "Lower left";
     Gap: "角比 Windows 的還尖，角落可能露出縫。邊框設 3 可以蓋住。", "This corner is sharper than that of Windows, so there may be a gap. A border of 3 hides it.";
     HideGap: "邊框設 3", "Set border to 3";
+    // The page Glass.
+    Opacity: "不透明度", "Opacity";
+    Solid: "不透明度是 1 時，背景不會透出來。", "With an opacity of 1, nothing shows through.";
+    Blur: "背景模糊", "Backdrop blur";
+    BlurSaturation: "背景鮮豔度", "Backdrop saturation";
+    ShowsThrough: "透出什麼", "What shows through";
+    OnlyWallpaper: "只有桌布", "Only the wallpaper";
+    WindowsToo: "後面的視窗也透出", "Windows behind, too";
+    Cost: "視窗很多時，顯示卡的工作會變成 3 到 7 倍。", "With many windows, this is 3 to 7 times the work for the graphics card.";
+    // The page Colour.
+    Saturation: "鮮豔度", "Saturation";
+    Tint: "色調", "Tint";
+    AsTheyAre: "原本的顏色", "As they are";
+    Warm: "暖色", "Warm";
+    Dim: "變暗", "Dim";
+    Invert: "反相", "Invert";
+    Grey: "灰階", "Grey";
+    OwnAmounts: "自訂紅綠藍", "Own red, green, blue";
+    Mixture: "混色表", "Mixture";
+    // The page Motion.
+    Time: "時間（秒）", "Time in seconds";
+    SpringTime: "彈簧自己決定要多久。", "The spring takes the time it needs.";
+    Pace: "節奏", "Pace";
+    Smooth: "平滑", "Smooth";
+    Linear: "等速", "Linear";
+    Ease: "緩和", "Ease";
+    EaseIn: "慢慢開始", "Ease in";
+    EaseOut: "慢慢停下", "Ease out";
+    EaseInOut: "慢起慢停", "Ease in and out";
+    Overshoot: "衝過頭再回來", "Overshoot";
+    Bounce: "彈跳", "Bounce";
+    Spring: "彈簧", "Spring";
+    OwnCurve: "自訂曲線", "Your own curve";
+    OwnSpring: "自訂彈簧", "Your own spring";
+    Open: "開啟", "Open";
+    CloseIt: "關閉", "Close";
+    Move: "移動", "Move";
+    Resize: "改變大小", "Resize";
+    Transition: "換外觀", "Change of look";
+    TransitionMore: "視窗換到另一條規則時，例如失去焦點。", "When another rule begins to be for a window, such as when it loses the focus.";
+    Zoom: "縮放", "Zoom";
+    Fade: "淡入淡出", "Fade";
+    SlideIn: "從下方滑入", "Slide from below";
+    SlideDown: "往下方滑出", "Slide down";
+    Glide: "滑過去", "Glide";
+    Crop: "裁切", "Crop";
+    Stretch: "拉伸", "Stretch";
+    NoAnimation: "沒有動畫", "None";
+    Gradually: "慢慢變", "Fade";
+    AtOnce: "立刻變", "At once";
+    Play: "播放「{0}」", "Play “{0}”";
+    NoPlay: "沒有符合的視窗可以示範。", "There is no window to show it on.";
+    NoSuchAnimation: "這裡的視窗沒有這個動畫。", "None of these windows has this animation.";
+    NotPlayed: "redrawn 現在沒辦法播放。可能有全螢幕程式在前面，或它是用 --no-motion 啟動的。", "redrawn cannot play it now. A full-screen program may be in front, or it was started with --no-motion.";
+    // The settings of the panel itself.
+    Settings: "設定", "Settings";
+    Language: "語言", "Language";
+    SystemLanguage: "系統預設", "System default";
+    English: "English", "English";
+    TraditionalChinese: "繁體中文", "繁體中文";
+    WithWindows: "開機時啟動", "Start with Windows";
+    Elsewhere: "現在啟動的是另一個資料夾裡的 redrawn。", "A redrawn in another folder is started now.";
+    StartThisOne: "改成這一個", "Start this one";
+    OffInWindows: "Windows 設定裡的「啟動應用程式」把它關掉了，要在那裡打開。", "It is switched off under Startup apps in the settings of Windows. Switch it on there.";
+    NotChanged: "改不了：{0}", "It cannot be changed: {0}";
+    PanelNotSaved: "panel.toml 存不了，這項設定只到面板關掉為止。", "panel.toml cannot be saved, so this lasts only until the panel is closed.";
     // Mistakes in fields. The last sentence says what still counts.
     NotInRange: "要是 {0} 到 {1} 的數字。現在仍是 {2}。", "Has to be a number from {0} to {1}. It is still {2}.";
     NoCorner: "要是從左邊畫到上邊的路徑，例如 M0,1 C0,0.3 0.3,0 1,0", "Has to be a path from the left side to the top, such as M0,1 C0,0.3 0.3,0 1,0";
@@ -197,9 +276,7 @@ fn of_windows() -> Tongue {
 }
 
 fn of_name(name: &str) -> Tongue {
-    let name = name.to_ascii_lowercase();
-    let traditional = ["zh-tw", "zh-hk", "zh-mo", "zh-hant"];
-    match traditional.iter().any(|one| name.starts_with(one)) {
+    match Language::System.is_chinese(name) {
         true => Tongue::Chinese,
         false => Tongue::English,
     }
@@ -219,11 +296,9 @@ mod tests {
         for [chinese, english] in TABLE {
             assert!(!chinese.is_empty() && !english.is_empty());
             assert_eq!(places(chinese), places(english), "{english}");
-            assert!(
-                english
-                    .chars()
-                    .all(|c| !('\u{3000}'..'\u{a000}').contains(&c))
-            );
+            let has_none = |c| !('\u{3000}'..'\u{a000}').contains(&c);
+            // A language is named in itself.
+            assert!(english.chars().all(has_none) || *english == "繁體中文");
             // A half-width mark in Chinese text would have been forgotten.
             let is_chinese = chinese
                 .chars()

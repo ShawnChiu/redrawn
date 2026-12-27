@@ -65,6 +65,20 @@ pub fn what(what: What) -> Option<W> {
         "shadow_opacity" => W::ShadowOpacity,
         "shadow_size" => W::ShadowSize,
         "shadow_y" => W::ShadowY,
+        "opacity" => W::Opacity,
+        "blur" => W::Blur,
+        "blur_saturation" => W::BlurSaturation,
+        "xray" => W::ShowsThrough,
+        "saturation" => W::Saturation,
+        "shader" => W::Tint,
+        "animation" => W::Time,
+        "curve" => W::Pace,
+        "open.style" => W::Open,
+        "close.style" => W::CloseIt,
+        "move.style" => W::Move,
+        "resize.style" => W::Resize,
+        "transition.style" => W::Transition,
+        "plain" => W::LeaveAsIs,
         _ => return None,
     })
 }
@@ -87,10 +101,84 @@ pub fn corner(value: &Value, cx: &App) -> SharedString {
     t(name, cx)
 }
 
+fn curve(value: &Value, cx: &App) -> SharedString {
+    let name = match value {
+        Value::Text(name) => match name.as_str() {
+            "smooth" => W::Smooth,
+            "linear" => W::Linear,
+            "ease" => W::Ease,
+            "ease-in" => W::EaseIn,
+            "ease-out" => W::EaseOut,
+            "ease-in-out" => W::EaseInOut,
+            "overshoot" => W::Overshoot,
+            "bounce" => W::Bounce,
+            "spring" => W::Spring,
+            _ => W::OwnCurve,
+        },
+        Value::Table(_) => W::OwnSpring,
+        _ => W::OwnCurve,
+    };
+    t(name, cx)
+}
+
+fn tint(value: &Value, cx: &App) -> SharedString {
+    let name = match value {
+        Value::Text(name) => match name.as_str() {
+            "" => W::AsTheyAre,
+            "warm" => W::Warm,
+            "dim" => W::Dim,
+            "invert" => W::Invert,
+            "gray" => W::Grey,
+            file => return file_name(file),
+        },
+        Value::List(all) if matches!(all.first(), Some(Value::List(_))) => W::Mixture,
+        _ => W::OwnAmounts,
+    };
+    t(name, cx)
+}
+
+fn style(act: &str, value: &Value, cx: &App) -> SharedString {
+    let Value::Text(name) = value else {
+        return SharedString::default();
+    };
+    let name = match (act, name.as_str()) {
+        ("transition", "none") => W::AtOnce,
+        ("transition", "fade") => W::Gradually,
+        ("close", "slide") => W::SlideDown,
+        (_, "slide") => W::SlideIn,
+        (_, "zoom") => W::Zoom,
+        (_, "fade") => W::Fade,
+        (_, "glide") => W::Glide,
+        (_, "crop") => W::Crop,
+        (_, "stretch") => W::Stretch,
+        (_, "none") => W::NoAnimation,
+        (_, file) => return file_name(file),
+    };
+    t(name, cx)
+}
+
+/// Without its folders, which nobody has room for.
+fn file_name(path: &str) -> SharedString {
+    let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
+    name.to_string().into()
+}
+
 /// As the control of the setting has it.
 pub fn value(leaf: Leaf, value: &Value, cx: &App) -> String {
+    match (leaf.name(), value) {
+        ("corner", _) => return corner(value, cx).into(),
+        ("shader", _) => return tint(value, cx).into(),
+        ("xray", Value::Bool(on)) => {
+            let word = if *on { W::OnlyWallpaper } else { W::WindowsToo };
+            return t(word, cx).into();
+        }
+        (name, _) => match name.rsplit_once('.').unwrap_or(("", name)) {
+            (_, "curve") => return curve(value, cx).into(),
+            (act, "style") => return style(act, value, cx).into(),
+            _ => {}
+        },
+    }
     match value {
-        _ if leaf == Leaf::of("corner") => corner(value, cx).into(),
         Value::Number(n) => number(*n),
         Value::Bool(on) => t(if *on { W::On } else { W::Off }, cx).into(),
         Value::Text(text) => text.clone(),
@@ -128,6 +216,7 @@ pub fn from(leaf: Leaf, shown: &Shown, state: &State, cx: &App) -> Option<From> 
             let from = match source {
                 Source::SameTime => return Some(both(t(W::SameTime, cx))),
                 Source::BuiltIn => t(W::BuiltIn, cx),
+                Source::Given => t(W::Given, cx),
                 Source::All if state.scope() == Scope::All => t(W::Follows, cx),
                 Source::All => say(W::From, &[&say(W::Quoted, &[&t(W::All, cx)], cx)], cx),
                 Source::Rule(i) if state.scope() == Scope::Rule(*i) => t(W::Follows, cx),
