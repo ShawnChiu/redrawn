@@ -8,12 +8,14 @@ use crate::theme::{dip, theme};
 use gpui::{
     App, AppContext as _, Context, Entity, EntityInputHandler as _, Focusable as _, Global,
 };
-use gpui::{FocusHandle, Styled as _, Subscription, Task, TextAlign, Window, div, px};
+use gpui::{Bounds, FocusHandle, Hsla, Pixels, Styled as _, Subscription, Task, TextAlign, Window};
 use gpui::{InteractiveElement as _, IntoElement, ParentElement as _, Render, Role, SharedString};
-use gpui::{WeakEntity, prelude::FluentBuilder as _};
-use gpui_base::input::{Escape, IndentInline, OutdentInline};
-use gpui_base::input::{InputAccessibility, InputBaseState, InputEvent, InputMode, InputModeKind};
-use gpui_base::input::{InputState, MoveDown, MoveUp, TextareaMode, TextareaState};
+use gpui::{WeakEntity, canvas, div, fill, point, prelude::FluentBuilder as _, px, size};
+use gpui_base::input::{
+    Escape, IndentInline, InputAccessibility, InputBaseState, InputEditorStyle,
+};
+use gpui_base::input::{InputEvent, InputMode, InputModeKind, InputState, MoveDown, MoveUp};
+use gpui_base::input::{OutdentInline, TextareaMode, TextareaState};
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -247,13 +249,18 @@ impl<M: Lines> Render for Field<M> {
         }
         let name =
             InputAccessibility::new(Some(Role::TextInput)).with_label(Some((self.entry.name)(cx)));
-        let focused = self.input.update(cx, |input, cx| {
+        let (focused, composes) = self.input.update(cx, |input, cx| {
             input.set_accessibility(name);
+            let composes = input.is_composing();
+            input.set_editor_style(InputEditorStyle {
+                caret: if composes { HIDDEN } else { theme.text },
+                ..Default::default()
+            });
             input.set_disabled(now.disabled, cx);
             if self.hint != now.hint {
                 input.set_placeholder(now.hint.clone(), window, cx);
             }
-            input.focus_handle(cx).is_focused(window)
+            (input.focus_handle(cx).is_focused(window), composes)
         });
         self.hint = now.hint;
         let border = match () {
@@ -263,6 +270,15 @@ impl<M: Lines> Render for Field<M> {
         };
         let is_strong = focused || self.wrong.is_some();
         let is_code = self.entry.kind == Kind::Code;
+        let input = self.input.clone();
+        let caret = canvas(
+            |_, _, _| (),
+            move |_, _, window, cx| {
+                if let Some(caret) = composed_caret(&input, window, cx) {
+                    window.paint_quad(fill(caret, theme.text));
+                }
+            },
+        );
         div()
             .w_full()
             .flex()
@@ -294,8 +310,44 @@ impl<M: Lines> Render for Field<M> {
                 cx.stop_propagation();
                 window.focus_prev(cx);
             })
-            .child(div().flex_1().min_w_0().child(self.input.clone()))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .child(self.input.clone())
+                    // After the text, whose places it needs.
+                    .when(composes, |text| text.child(caret.absolute().size_0())),
+            )
     }
+}
+
+/// Not quite transparent, which would stand for the usual colour.
+const HIDDEN: Hsla = Hsla {
+    h: 0.,
+    s: 0.,
+    l: 0.,
+    a: f32::MIN_POSITIVE,
+};
+
+/// The caret in what an input method composes. The one of `gpui-base` stays at the end there, wherever it should be, so
+/// that one is hidden and this one is drawn.
+fn composed_caret<M: Lines>(
+    input: &Entity<InputBaseState<M>>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<Bounds<Pixels>> {
+    let line = input.update(cx, |input, cx| {
+        let at = input.selected_text_range(true, window, cx)?.range.end;
+        input.bounds_for_range(at..at, input.text_bounds()?, window, cx)
+    })?;
+    // Whole pixels of the screen, or it would be pale. As high as the usual one.
+    let scale = window.scale_factor();
+    let whole = |length: Pixels| (length * scale).round() / scale;
+    let height = 0.85 * line.size.height;
+    let top = line.top() + (line.size.height - height) / 2.;
+    let size = size(whole(px(1.)).max(px(1. / scale)), height);
+    Some(Bounds::new(point(whole(line.left()), top), size))
 }
 
 /// The field that the user is in, for what comes from outside of it.
@@ -322,6 +374,9 @@ trait Active {
         window: &mut Window,
         cx: &mut App,
     ) -> std::ops::Range<usize>;
+    /// Where the caret of a composition is drawn, and where `gpui-base` has it.
+    #[cfg(test)]
+    fn carets(&self, window: &mut Window, cx: &mut App) -> [Bounds<Pixels>; 2];
 }
 
 impl<M: Lines> Active for WeakEntity<Field<M>> {
@@ -373,6 +428,14 @@ impl<M: Lines> Active for WeakEntity<Field<M>> {
             selected.unwrap().range
         })
     }
+
+    #[cfg(test)]
+    fn carets(&self, window: &mut Window, cx: &mut App) -> [Bounds<Pixels>; 2] {
+        let input = self.upgrade().unwrap().read(cx).input.clone();
+        let theirs = input.read(cx).prepaint_caret_geometry().unwrap();
+        let ours = composed_caret(&input, window, cx).unwrap();
+        [ours, theirs.cursor_bounds()]
+    }
 }
 
 /// Applies what is being typed, before something else happens to the settings or to what is shown. False if it is wrong or
@@ -385,6 +448,12 @@ pub fn finish_typing(cx: &mut App) -> bool {
 pub fn compose(text: Option<&str>, window: &mut Window, cx: &mut App) -> std::ops::Range<usize> {
     let typing = Typing::now(cx).expect("somebody types");
     typing.compose(text, window, cx)
+}
+
+#[cfg(test)]
+pub fn carets(window: &mut Window, cx: &mut App) -> [Bounds<Pixels>; 2] {
+    let typing = Typing::now(cx).expect("somebody types");
+    typing.carets(window, cx)
 }
 
 /// The caret goes there in what an input method composes.
