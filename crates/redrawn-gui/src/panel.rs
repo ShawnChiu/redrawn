@@ -6,7 +6,7 @@ use crate::controls::switch::switch;
 use crate::controls::{button, icon_button, marked, silent_icon_button, tip_below};
 use crate::head::{Head, PAGES};
 use crate::list::List;
-use crate::model::Page;
+use crate::model::{Form, Match, Page};
 use crate::notices::Notices;
 use crate::pages::Sheet;
 use crate::picture::{Icon, icon};
@@ -58,9 +58,13 @@ impl Panel {
     pub fn new(state: Entity<State>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let weak = cx.weak_entity();
         let on_add = move |window: &mut Window, cx: &mut App| {
+            let _ = weak.update(cx, |panel, cx| panel.add_rule(window, cx));
+        };
+        let weak = cx.weak_entity();
+        let on_pick = move |window: &mut Window, cx: &mut App| {
             let _ = weak.update(cx, |panel, cx| panel.start_adding(window, cx));
         };
-        let list = cx.new(|cx| List::new(&state, on_add, window, cx));
+        let list = cx.new(|cx| List::new(&state, on_add, on_pick, window, cx));
         let sheets = PAGES.map(|(page, _)| cx.new(|cx| Sheet::new(&state, page, window, cx)));
         let (focus, peek, gear) = (cx.focus_handle(), cx.focus_handle(), cx.focus_handle());
         let weak_cond = cx.weak_entity();
@@ -74,7 +78,7 @@ impl Panel {
         let add = cx.new(|cx| {
             Add::new(
                 &state,
-                move |window, cx| leave_list.read(cx).add_focus_handle().focus(window, cx),
+                move |window, cx| leave_list.read(cx).pick_focus_handle().focus(window, cx),
                 move |window, cx| added_list.read(cx).scope_focus_handle().focus(window, cx),
                 window,
                 cx,
@@ -157,6 +161,16 @@ impl Panel {
             self.is_peeking = on;
             self.state.read(cx).peek(on);
             cx.notify();
+        }
+    }
+
+    /// It is there at once, as all that is done here, and the user says next what it is for.
+    fn add_rule(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        finish_typing(cx);
+        let every = Match::Form(Form::default());
+        if self.state.update(cx, |state, cx| state.add_rule(every, cx)) {
+            self.condition
+                .update(cx, |condition, cx| condition.begin(window, cx));
         }
     }
 

@@ -25,6 +25,7 @@ pub enum Icon {
     Gear,
     Left,
     Plus,
+    Window,
 }
 
 impl Icon {
@@ -45,6 +46,9 @@ impl Icon {
             }
             Icon::Left => "M11 4.5 6.5 9l4.5 4.5",
             Icon::Plus => "M9 3.5v11M3.5 9h11",
+            Icon::Window => {
+                "M4 4h10a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1zM3 7.5h12"
+            }
         }
     }
 

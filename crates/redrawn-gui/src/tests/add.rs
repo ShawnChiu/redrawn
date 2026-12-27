@@ -34,6 +34,52 @@ fn assert_redrawn_reads(text: &str) {
 }
 
 #[gpui::test]
+fn a_new_rule_begins_with_its_condition(cx: &mut TestAppContext) {
+    let start = "[look]\nradius = 20\n";
+    let mut bench = Bench::new("add-new", start, cx);
+    bench.click_on("add rule");
+    assert_eq!(
+        bench.with(|s| (s.view(), s.scope())),
+        (View::Condition, Scope::Rule(0))
+    );
+    // It is there already, for every window, and what is typed now is the program.
+    assert_eq!(bench.file(), format!("{start}\n[[rule]]\nmatch = {{}}\n"));
+    bench.keys("z e n . e x e enter");
+    assert!(
+        bench.file().ends_with("match = { exe = \"zen.exe\" }\n"),
+        "{}",
+        bench.file()
+    );
+    bench.click_on("condition back");
+    assert_eq!(
+        bench.with(|s| (s.view(), s.scope())),
+        (View::Pages, Scope::Rule(0))
+    );
+    bench.keys("ctrl-z ctrl-z");
+    assert_eq!(bench.file(), start);
+    assert_eq!(
+        bench.with(|s| (s.view(), s.scope())),
+        (View::Pages, Scope::All)
+    );
+
+    // From the menu of a narrow panel, which is out of the way then.
+    bench.cx.simulate_resize(size(px(440.), px(720.)));
+    bench.frames();
+    bench.click_on("scope");
+    bench.click_on("add rule");
+    assert_eq!(bench.with(|s| s.view()), View::Condition);
+    assert!(bench.cx.debug_bounds("scope 0").is_none());
+
+    // Not into a file with a mistake.
+    let wrong = "[look]\nradius = nope\n";
+    bench.cx.simulate_resize(size(px(540.), px(720.)));
+    fs::write(bench.folder.join("config.toml"), wrong).unwrap();
+    bench.wait(600);
+    bench.click_on("add rule");
+    assert_eq!(bench.file(), wrong);
+}
+
+#[gpui::test]
 fn add_button_stays_in_sight_with_many_rules_empty_list_and_narrow_menu(cx: &mut TestAppContext) {
     // 1. With many rules in a short panel, the button stays outside the scrollable list and in sight.
     let mut many = String::from("[look]\nradius = 20\n");
@@ -43,7 +89,7 @@ fn add_button_stays_in_sight_with_many_rules_empty_list_and_narrow_menu(cx: &mut
     let mut bench = Bench::new("add-btn-many", &many, cx);
     bench.cx.simulate_resize(size(px(540.), px(420.)));
     bench.frames();
-    let add_before = bench.place("add rule");
+    let add_before = bench.place("add from window");
     assert!(
         add_before.top() >= px(40.) && add_before.bottom() <= px(420. - 44.),
         "{add_before:?}"
@@ -56,16 +102,16 @@ fn add_button_stays_in_sight_with_many_rules_empty_list_and_narrow_menu(cx: &mut
         ..Default::default()
     });
     bench.frames();
-    assert_eq!(bench.place("add rule"), add_before);
+    assert_eq!(bench.place("add from window"), add_before);
 
     // Adding a new rule chooses it and scrolls it into sight in the list.
-    bench.click_on("add rule");
+    bench.click_on("add from window");
     bench.click_on("preset 0");
     assert_eq!(bench.with(|s| s.view()), View::Pages);
     assert_eq!(bench.with(|s| s.scope()), Scope::Rule(16));
     bench.frames();
     let new_item = bench.place("scope 17");
-    let add_now = bench.place("add rule");
+    let add_now = bench.place("add from window");
     assert!(
         new_item.top() >= px(40.) && new_item.bottom() <= add_now.top() + px(2.),
         "{new_item:?} {add_now:?}"
@@ -76,21 +122,21 @@ fn add_button_stays_in_sight_with_many_rules_empty_list_and_narrow_menu(cx: &mut
     let mut bench = Bench::new("add-btn-empty", "[look]\nradius = 20\n", cx);
     bench.cx.simulate_resize(size(px(540.), px(500.)));
     bench.frames();
-    let add = bench.place("add rule");
+    let add = bench.place("add from window");
     assert!(add.bottom() <= px(500. - 44.), "{add:?}");
 
     // 3. In a narrow panel, the button is at the end of the narrow list menu.
     bench.cx.simulate_resize(size(px(440.), px(720.)));
     bench.frames();
-    assert!(bench.cx.debug_bounds("add rule").is_none());
+    assert!(bench.cx.debug_bounds("add from window").is_none());
     bench.click_on("scope");
     let all_item = bench.place("scope 0");
-    let narrow_add = bench.place("add rule");
+    let narrow_add = bench.place("add from window");
     assert!(
         narrow_add.top() >= all_item.bottom(),
         "{all_item:?} {narrow_add:?}"
     );
-    bench.click_on("add rule");
+    bench.click_on("add from window");
     assert_eq!(bench.with(|s| s.view()), View::Add);
     assert!(bench.cx.debug_bounds("scope 0").is_none());
 }
@@ -120,7 +166,7 @@ fn window_list_puts_front_one_first_and_choosing_in_list_adds_rule_and_undoes(
         (Scope::Rule(0), Page::Glass)
     );
 
-    bench.click_on("add rule");
+    bench.click_on("add from window");
     assert_eq!(bench.with(|s| s.view()), View::Add);
     // Front window (code.exe) is above the second (zen.exe), which is above the third (notepad.exe).
     let w0 = bench.place("pick window 0");
@@ -167,7 +213,7 @@ fn window_list_puts_front_one_first_and_choosing_in_list_adds_rule_and_undoes(
     assert_eq!(bench.with(|s| s.scope()), Scope::Rule(2));
 
     // Clicking an already-matching rule link jumps straight to that rule.
-    bench.click_on("add rule");
+    bench.click_on("add from window");
     bench.click_on("pick window 1");
     bench.click_on("matched rule 1");
     assert_eq!(bench.with(|s| s.view()), View::Pages);
@@ -184,7 +230,7 @@ fn desktop_click_chooses_newly_focused_window_without_taking_focus(cx: &mut Test
 
     // Window 10 was already focused before the panel opened.
     bench.connected(vec![code_focused.clone(), zen_unfocused.clone()]);
-    bench.click_on("add rule");
+    bench.click_on("add from window");
     assert_eq!(bench.with(|s| s.view()), View::Add);
     // Must not take the pre-existing focused window by itself while active.
     assert!(bench.cx.debug_bounds("add confirm").is_none());
@@ -266,7 +312,7 @@ fn the_window_that_was_used_last_can_be_clicked_too(cx: &mut TestAppContext) {
         win(20, "zen.exe", "Docs", true, false, [50, 50, 1050, 750]),
     ];
     bench.connected(all.clone());
-    bench.click_on("add rule");
+    bench.click_on("add from window");
     bench.cx.deactivate_window();
     // Something else has been clicked, such as the taskbar, which the list does not have.
     bench.wait(160);
@@ -290,7 +336,7 @@ fn desktop_click_chooses_nothing_after_one_second(cx: &mut TestAppContext) {
     let zen_focused = win(20, "zen.exe", "Docs", true, true, [50, 50, 1050, 750]);
 
     bench.connected(vec![code_focused.clone(), zen_unfocused.clone()]);
-    bench.click_on("add rule");
+    bench.click_on("add from window");
     bench.cx.deactivate_window();
 
     // Wait over 1 second (e.g. user clicked the taskbar or desktop background).
@@ -349,7 +395,7 @@ fn every_choice_combination_is_written_as_redrawn_reads_it(cx: &mut TestAppConte
     ];
 
     for (by, when, expected) in cases {
-        bench.click_on("add rule");
+        bench.click_on("add from window");
         bench.click_on("pick window 0");
         bench.click_on(by);
         bench.click_on(when);
@@ -367,7 +413,7 @@ fn every_choice_combination_is_written_as_redrawn_reads_it(cx: &mut TestAppConte
     }
 
     // A title with quotes and backslashes round-trips through TOML and matches the window.
-    bench.click_on("add rule");
+    bench.click_on("add from window");
     bench.click_on("pick window 1");
     bench.click_on("by title");
     bench.click_on("add confirm");
@@ -387,7 +433,7 @@ fn every_choice_combination_is_written_as_redrawn_reads_it(cx: &mut TestAppConte
     }));
 
     // Untitled window offers only the program choice (no empty title written).
-    bench.click_on("add rule");
+    bench.click_on("add from window");
     bench.click_on("pick window 2");
     bench.place("by exe");
     assert!(bench.cx.debug_bounds("by title").is_none());
@@ -464,7 +510,7 @@ fn the_three_presets_without_a_window_work(cx: &mut TestAppContext) {
         r#"match = "hour >= 21 || hour < 6""#,
     ];
     for (i, want) in expected.iter().enumerate() {
-        bench.click_on("add rule");
+        bench.click_on("add from window");
         let preset = match i {
             0 => "preset 0",
             1 => "preset 1",
@@ -487,7 +533,7 @@ fn without_redrawn_shows_start_button_and_still_offers_the_three_presets(cx: &mu
         state.hear(News::Gone(Why::NotRunning), cx);
     });
 
-    bench.click_on("add rule");
+    bench.click_on("add from window");
     assert_eq!(bench.with(|s| s.view()), View::Add);
     assert!(bench.cx.debug_bounds("pick window 0").is_none());
     // The three starter conditions are still available.
@@ -521,7 +567,7 @@ fn locked_panel_cannot_add_rules(cx: &mut TestAppContext) {
     assert!(bench.with(|s| s.is_locked()));
 
     // Add button in wide list is disabled and does nothing.
-    bench.click_on("add rule");
+    bench.click_on("add from window");
     assert_eq!(bench.with(|s| s.view()), View::Pages);
     assert_eq!(bench.file(), broken);
 
@@ -536,7 +582,7 @@ fn locked_panel_cannot_add_rules(cx: &mut TestAppContext) {
         true,
         [0, 0, 800, 600],
     )]);
-    bench.click_on("add rule");
+    bench.click_on("add from window");
     assert_eq!(bench.with(|s| s.view()), View::Add);
     fs::write(bench.folder.join("config.toml"), broken).unwrap();
     bench.wait(600);
@@ -564,7 +610,7 @@ fn array_rules_refuse_adding_with_same_sentence_and_lose_nothing(cx: &mut TestAp
         [0, 0, 800, 600],
     )]);
 
-    bench.click_on("add rule");
+    bench.click_on("add from window");
     bench.click_on("pick window 0");
     bench.click_on("add confirm");
     assert!(bench.with(|s| s.rule_form_refused()));
@@ -599,25 +645,25 @@ fn escape_and_back_leave_the_add_page(cx: &mut TestAppContext) {
     )]);
 
     // Back from step 1.
-    bench.click_on("add rule");
+    bench.click_on("add from window");
     assert_eq!(bench.with(|s| s.view()), View::Add);
     bench.click_on("add back");
     assert_eq!(bench.with(|s| s.view()), View::Pages);
 
     // Esc from step 1.
-    bench.click_on("add rule");
+    bench.click_on("add from window");
     bench.keys("escape");
     assert_eq!(bench.with(|s| s.view()), View::Pages);
 
     // Esc from step 2 (after picking a window).
-    bench.click_on("add rule");
+    bench.click_on("add from window");
     bench.click_on("pick window 0");
     bench.place("add confirm");
     bench.keys("escape");
     assert_eq!(bench.with(|s| s.view()), View::Pages);
 
     // Back from step 2.
-    bench.click_on("add rule");
+    bench.click_on("add from window");
     bench.click_on("pick window 0");
     bench.click_on("add back");
     assert_eq!(bench.with(|s| s.view()), View::Pages);
@@ -626,7 +672,7 @@ fn escape_and_back_leave_the_add_page(cx: &mut TestAppContext) {
     bench.cx.simulate_resize(size(px(440.), px(720.)));
     bench.frames();
     bench.click_on("scope");
-    bench.click_on("add rule");
+    bench.click_on("add from window");
     assert_eq!(bench.with(|s| s.view()), View::Add);
     bench.click_on("scope");
     bench.place("scope 0");
@@ -650,8 +696,8 @@ fn adding_a_rule_works_with_keys_only(cx: &mut TestAppContext) {
         [0, 0, 900, 600],
     )]);
 
-    // Starts on the list -> Tab to "Add from a window…" -> Enter.
-    bench.keys("tab");
+    // Starts on the list -> Tab past "Add rule" to "From a window…" -> Enter.
+    bench.keys("tab tab");
     bench.press("enter");
     assert_eq!(bench.with(|s| s.view()), View::Add);
 
@@ -669,7 +715,7 @@ fn adding_a_rule_works_with_keys_only(cx: &mut TestAppContext) {
     bench.frames();
     bench.keys("right");
     bench.frames();
-    // Tab to "Add rule" -> Enter.
+    // Tab to "Add this rule" -> Enter.
     bench.keys("tab");
     bench.press("enter");
 
@@ -682,18 +728,18 @@ fn adding_a_rule_works_with_keys_only(cx: &mut TestAppContext) {
         "{saved}"
     );
 
-    // Narrow panel with keys only: open scope menu, Tab to Add from a window…, Enter, add preset.
+    // Narrow panel with keys only: open scope menu, Tab to From a window…, Enter, add preset.
     bench.cx.simulate_resize(size(px(440.), px(720.)));
     bench.frames();
     bench.click_on("scope");
-    bench.keys("tab");
+    bench.keys("tab tab");
     bench.press("enter");
     assert_eq!(bench.with(|s| s.view()), View::Add);
     // Esc returns focus to the narrow scope button; from there everything works with keys alone.
     bench.keys("escape");
     assert_eq!(bench.with(|s| s.view()), View::Pages);
     bench.press("enter");
-    bench.keys("tab");
+    bench.keys("tab tab");
     bench.press("enter");
     assert_eq!(bench.with(|s| s.view()), View::Add);
     // Back -> window 0 -> preset 0 -> Enter.
@@ -714,7 +760,7 @@ fn add_page_speaks_both_languages(cx: &mut TestAppContext) {
         bench.cx.update(|_, cx| crate::names::what(What::Added, cx)),
         Some("Add rule".into())
     );
-    bench.click_on("add rule");
+    bench.click_on("add from window");
     bench.click_on("preset 2");
     assert_eq!(
         bench
@@ -741,7 +787,7 @@ fn add_page_speaks_both_languages(cx: &mut TestAppContext) {
     assert!(labels[0].details.contains("第 1 個"), "{:?}", labels[0]);
     assert!(labels[1].details.contains("第 2 個"), "{:?}", labels[1]);
 
-    bench.click_on("add rule");
+    bench.click_on("add from window");
     bench.click_on("preset 0");
     assert_eq!(
         bench
@@ -778,7 +824,7 @@ fn narrow_panel_with_200_percent_text_lays_out_add_page_without_overlapping(
     // Narrow list menu has Add from a window… below the rules without overlapping.
     bench.click_on("scope");
     let first_scope = bench.place("scope 0");
-    let add_btn = bench.place("add rule");
+    let add_btn = bench.place("add from window");
     assert!(
         first_scope.bottom() <= add_btn.top() + px(1.),
         "{first_scope:?} {add_btn:?}"
@@ -789,7 +835,7 @@ fn narrow_panel_with_200_percent_text_lays_out_add_page_without_overlapping(
     );
 
     // Step 1 on Add page: scope button, back, windows, and presets do not overlap.
-    bench.click_on("add rule");
+    bench.click_on("add from window");
     bench.frames();
     let scope_btn = bench.place("scope");
     let back = bench.place("add back");

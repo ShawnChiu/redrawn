@@ -460,8 +460,8 @@ fn what_a_key_goes_to_comes_into_sight(cx: &mut TestAppContext) {
     // From the list to the end of the page, over the buttons at the top.
     bench.keys("shift-tab shift-tab shift-tab");
     bench.expect_seen("ShadowY");
-    // And around again: the settings, close, list, add rule, more, tabs, reset.
-    bench.keys("tab tab tab tab tab tab tab");
+    // And around again: the settings, close, list, both ways to add a rule, more, tabs, reset.
+    bench.keys("tab tab tab tab tab tab tab tab");
     bench.expect_seen("Corner");
     // It stays away when the user has scrolled it there.
     let at = point(px(400.), px(400.));
@@ -654,10 +654,10 @@ fn everything_is_reached_with_tab(cx: &mut TestAppContext) {
         assert!(!seen.contains(&now), "a circle without the beginning");
         seen.push(now);
     }
-    // The list, add rule, what else there is for it and the tabs; two for the corner and its reset, two for its number, three for its size, three for the
-    // border, three for its colours, the shadow, two for its strength; Advanced; and undo is off: peek, the
-    // settings, power, close.
-    assert_eq!(seen.len(), 4 + 2 + 2 + 3 + 3 + 3 + 1 + 2 + 1 + 4);
+    // The list, both ways to add a rule, what else there is for it and the tabs; two for the corner and its reset, two
+    // for its number, three for its size, three for the border, three for its colours, the shadow, two for its strength;
+    // Advanced; and undo is off: peek, the settings, power, close.
+    assert_eq!(seen.len(), 5 + 2 + 2 + 3 + 3 + 3 + 1 + 2 + 1 + 4);
     for i in (0..seen.len()).rev() {
         bench.keys("shift-tab");
         assert_eq!(focused(&mut bench), seen[i]);

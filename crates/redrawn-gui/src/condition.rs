@@ -155,6 +155,12 @@ impl Condition {
         cx.notify();
     }
 
+    /// For a new rule, which has no condition yet.
+    pub fn begin(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.enter(false, window, cx);
+        self.exe_field.read(cx).focus(cx).focus(window, cx);
+    }
+
     pub fn leave(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         finish_typing(cx);
         self.as_text = false;
@@ -207,7 +213,11 @@ impl Condition {
             .debug_selector(|| "condition back".into())
             .track_focus(&self.back)
             .on_click(cx.listener(|this, _, window, cx| this.leave(window, cx)));
-        let subtitle = show_form.then(|| t(W::CondSub, cx));
+        let is_empty = self.current_form(cx) == Some(Form::default());
+        let subtitle = show_form.then(|| match is_empty {
+            true => t(W::CondEvery, cx),
+            false => t(W::CondSub, cx),
+        });
         div()
             .flex()
             .flex_none()

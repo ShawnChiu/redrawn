@@ -686,7 +686,7 @@ impl Add {
             dark: None,
             hours: None,
         };
-        let confirm_label = t(W::AddRule, cx);
+        let confirm_label = t(W::AddThis, cx);
         let confirm = Button::new("add-confirm")
             .debug_selector(|| "add confirm".into())
             .track_focus(&self.confirm)
