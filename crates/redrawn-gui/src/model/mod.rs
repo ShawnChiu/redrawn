@@ -313,14 +313,18 @@ impl Model {
         if said == self.said {
             return;
         }
-        self.said = said;
-        if let Ok(looks) = self.parsed(&self.text) {
+        if let Ok(looks) = read_text(&self.text, &self.folder, &said) {
+            self.said = said;
             self.take(self.text.clone(), looks);
         }
     }
 
     pub fn rule_count(&self) -> usize {
-        self.read.looks.rules.len() - self.places().first_rule()
+        self.read
+            .looks
+            .rules
+            .len()
+            .saturating_sub(self.places().first_rule())
     }
 
     fn rule(&self, i: usize) -> Option<&Rule> {

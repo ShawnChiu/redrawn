@@ -1760,6 +1760,19 @@ fn child_header_before_parent_does_not_misplace_root_keys_or_headers() {
         "{added}"
     );
 }
+
+#[test]
+fn invalid_start_with_does_not_break_rule_count() {
+    let folder = Folder::new("invalid-said");
+    let mut model = folder.model("");
+    model.start_with(Said {
+        shaders: vec![(Some("notepad".into()), "a.hlsl".into())],
+        ..Default::default()
+    });
+    assert_eq!(model.rule_count(), 0);
+    assert_eq!(model.shown(ALL, Leaf::of("radius"), &desk()).own, None);
+}
+
 #[test]
 fn the_place_of_the_window_is_kept_beside_the_language() {
     let folder = Folder::new("place");
