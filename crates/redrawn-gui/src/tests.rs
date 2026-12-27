@@ -1,6 +1,6 @@
 //! What the panel does, in a window that is never drawn.
 use crate::caret::Caret;
-use crate::controls::field::{compose, put_caret};
+use crate::controls::field::{carets, compose, put_caret};
 use crate::link::{News, Why};
 use crate::model::{Leaf, Model, Page, Scope, Value};
 use crate::panel::{Panel, bind_keys};
@@ -792,8 +792,19 @@ fn the_caret_moves_in_a_composition(cx: &mut TestAppContext) {
     bench.cx.update(|window, cx| compose(text, window, cx));
     bench.cx.run_until_parked();
     assert_eq!(selected(&mut bench), 6..6);
+    // What is drawn counts, not only what is selected.
+    let drawn = |bench: &mut Bench| bench.cx.update(carets);
+    let [at_end, usual] = drawn(&mut bench);
+    let off = at_end.origin - usual.origin;
+    assert!(off.x.abs() <= px(1.) && off.y.abs() <= px(1.), "{off:?}");
     put(&mut bench, 1, 4);
     assert_eq!(selected(&mut bench), 3..3);
+    let [after_one, _] = drawn(&mut bench);
+    put(&mut bench, 0, 4);
+    let [at_start, _] = drawn(&mut bench);
+    assert!(at_start.left() < after_one.left() && after_one.left() < at_end.left());
+    assert_eq!(after_one.top(), at_end.top());
+    put(&mut bench, 1, 4);
     // About another text than there is by now.
     put(&mut bench, 2, 3);
     assert_eq!(selected(&mut bench), 3..3);
