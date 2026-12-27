@@ -21,6 +21,7 @@ use std::rc::Rc;
 use std::time::Duration;
 use std::{fs, io};
 
+mod colour;
 mod drawing;
 mod hlsl;
 mod motion;
@@ -1240,4 +1241,199 @@ fn more_has_room_for_its_focus_ring_and_gear_tip_sits_below_the_title_bar(cx: &m
         tip.top() >= power.bottom() && tip.top() >= px(40.),
         "{tip:?} {power:?}"
     );
+}
+
+#[gpui::test]
+fn every_kept_look_key_survives_edits_beside_it(cx: &mut TestAppContext) {
+    let start = "\
+# Kept subtables and comments
+[look]
+radius = 12
+transition.border_color = { time = 0.5, curve = \"bounce\" }
+
+[look.transition.in]
+style = \"fade\"
+curve = \"ease-out\"
+opacity = \"none\"
+radius = { time = 0.4, curve = \"linear\" }
+
+[look.transition.out]
+style = \"none\"
+curve = \"ease-in\"
+shadow = 0.6
+corner = { time = 0.3, curve = \"overshoot\" }
+
+[look.transition.blur]
+curve = { stiffness = 800, damping = 0.8 }
+";
+    let check_kept = |text: &str| {
+        redrawn_config::settings::parse(text, std::path::Path::new(""), &Default::default())
+            .unwrap_or_else(|e| panic!("{e:?}\n{text}"));
+        assert!(text.contains("# Kept subtables and comments"), "{text}");
+        let doc: toml_edit::DocumentMut = text.parse().unwrap();
+        let trans = &doc["look"]["transition"];
+        assert_eq!(trans["border_color"]["curve"].as_str(), Some("bounce"));
+        assert_eq!(trans["in"]["style"].as_str(), Some("fade"));
+        assert_eq!(trans["in"]["curve"].as_str(), Some("ease-out"));
+        assert_eq!(trans["in"]["opacity"].as_str(), Some("none"));
+        assert_eq!(trans["in"]["radius"]["time"].as_float(), Some(0.4));
+        assert_eq!(trans["in"]["radius"]["curve"].as_str(), Some("linear"));
+        assert_eq!(trans["out"]["style"].as_str(), Some("none"));
+        assert_eq!(trans["out"]["curve"].as_str(), Some("ease-in"));
+        assert_eq!(trans["out"]["shadow"].as_float(), Some(0.6));
+        assert_eq!(trans["out"]["corner"]["time"].as_float(), Some(0.3));
+        assert_eq!(trans["out"]["corner"]["curve"].as_str(), Some("overshoot"));
+        assert_eq!(trans["blur"]["curve"]["stiffness"].as_integer(), Some(800));
+        assert_eq!(trans["blur"]["curve"]["damping"].as_float(), Some(0.8));
+    };
+
+    let mut bench = Bench::new("kept-look-keys", start, cx);
+    check_kept(&bench.file());
+
+    // Edit Shape (radius) beside them.
+    bench.click_field("Radius");
+    bench.keys("ctrl-a 1 6 enter");
+    check_kept(&bench.file());
+
+    // Edit Motion -> Advanced -> Change of look beside them.
+    bench.click_on("tab 3");
+    bench.change(|state, cx| {
+        state.advanced = true;
+        cx.notify();
+    });
+    bench.frames();
+    bench.click_on("fold transition");
+    bench.frames();
+
+    // Edit and reset transition.in.time and transition.out.time inside the headers.
+    let click_low = |bench: &mut Bench, row: &'static str| {
+        let r = bench.place(row);
+        bench.click(point(r.right() - px(28.), r.bottom() - px(14.)));
+    };
+    click_low(&mut bench, "row transition.in.time");
+    bench.keys("ctrl-a 0 . 3 5 enter");
+    check_kept(&bench.file());
+    bench.click_on("reset transition.in.time");
+    check_kept(&bench.file());
+
+    click_low(&mut bench, "row transition.out.time");
+    bench.keys("ctrl-a 0 . 2 enter");
+    check_kept(&bench.file());
+    bench.click_on("reset transition.out.time");
+    check_kept(&bench.file());
+
+    // Edit transition.border_color time: keeps border_color.curve intact.
+    bench.click_on("single border_color field");
+    bench.keys("ctrl-a 0 . 7 enter");
+    check_kept(&bench.file());
+
+    // Blur has a spring curve beside its time, so typing into its disabled field changes nothing.
+    let before_blur = bench.file();
+    bench.click_on("single blur field");
+    bench.keys("0 . 3 enter");
+    assert_eq!(bench.file(), before_blur);
+    check_kept(&bench.file());
+}
+
+#[gpui::test]
+fn every_leaf_has_a_distinct_undo_name_in_both_languages(cx: &mut TestAppContext) {
+    use crate::model::What;
+    use std::collections::HashSet;
+
+    let mut bench = Bench::new("undo-names", SAMPLE, cx);
+    for tongue in [Tongue::Chinese, Tongue::English] {
+        bench.cx.update(|_, cx| cx.set_global(tongue));
+        let mut seen = HashSet::new();
+        for leaf in Leaf::all() {
+            let label = bench
+                .cx
+                .update(|_, cx| crate::names::what(What::Setting(leaf), cx))
+                .unwrap_or_else(|| panic!("{tongue:?}: {} has no undo name", leaf.name()));
+            assert!(!label.is_empty(), "{tongue:?}: {} is empty", leaf.name());
+            assert!(
+                seen.insert(label.to_string()),
+                "{tongue:?}: duplicate undo name {label:?} for {}",
+                leaf.name()
+            );
+        }
+        // Non-setting steps return None without panicking.
+        for other in [
+            What::Added,
+            What::Copied,
+            What::Removed,
+            What::Moved,
+            What::Condition,
+        ] {
+            assert_eq!(bench.cx.update(|_, cx| crate::names::what(other, cx)), None);
+        }
+    }
+
+    // Spot-check compound names in both languages, and live undo state after editing an advanced leaf.
+    bench.cx.update(|_, cx| cx.set_global(Tongue::English));
+    let label_of = |bench: &mut Bench, leaf: &str| {
+        bench
+            .cx
+            .update(|_, cx| crate::names::what(What::Setting(Leaf::of(leaf)), cx))
+            .unwrap()
+            .to_string()
+    };
+    assert_eq!(label_of(&mut bench, "open.time"), "Open, Time in seconds");
+    assert_eq!(
+        label_of(&mut bench, "close.opacity"),
+        "Close, Opacity at the end"
+    );
+    assert_eq!(
+        label_of(&mut bench, "resize.snapshot"),
+        "Resize, Keep old picture"
+    );
+    assert_eq!(
+        label_of(&mut bench, "transition.in.time"),
+        "Change of look, When the rule begins (s)"
+    );
+    assert_eq!(
+        label_of(&mut bench, "transition.opacity"),
+        "Change of look, Opacity"
+    );
+    assert_eq!(
+        label_of(&mut bench, "transition.shader"),
+        "Change of look, Tint"
+    );
+
+    bench.cx.update(|_, cx| cx.set_global(Tongue::Chinese));
+    assert_eq!(label_of(&mut bench, "open.time"), "開啟，時間（秒）");
+    assert_eq!(
+        label_of(&mut bench, "close.opacity"),
+        "關閉，結束的不透明度"
+    );
+    assert_eq!(
+        label_of(&mut bench, "resize.snapshot"),
+        "改變大小，留著舊畫面"
+    );
+    assert_eq!(
+        label_of(&mut bench, "transition.in.time"),
+        "換外觀，規則開始時（秒）"
+    );
+    assert_eq!(
+        label_of(&mut bench, "transition.opacity"),
+        "換外觀，不透明度"
+    );
+    assert_eq!(label_of(&mut bench, "transition.shader"), "換外觀，色調");
+
+    // Live edit on an advanced leaf populates model.undoes() with a named step.
+    bench.click_on("tab 3");
+    bench.change(|state, cx| {
+        state.advanced = true;
+        cx.notify();
+    });
+    bench.frames();
+    bench.click_on("fold resize");
+    bench.frames();
+    bench.click_on("toggle resize.snapshot");
+    let step = bench.with(|s| s.model().undoes()).expect("undo step");
+    assert_eq!(step.what, What::Setting(Leaf::of("resize.snapshot")));
+    let undo_name = bench
+        .cx
+        .update(|_, cx| crate::names::what(step.what, cx))
+        .unwrap();
+    assert_eq!(undo_name, "改變大小，留著舊畫面");
 }

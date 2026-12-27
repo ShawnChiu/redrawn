@@ -195,6 +195,18 @@ words! {
     Grey: "灰階", "Grey";
     OwnAmounts: "自訂紅綠藍", "Own red, green, blue";
     Mixture: "混色表", "Mixture";
+    KindOfTint: "自訂的方式", "Kind of tint";
+    Amounts: "紅綠藍", "Amounts";
+    RedAmount: "紅色留多少", "How much red";
+    GreenAmount: "綠色留多少", "How much green";
+    BlueAmount: "藍色留多少", "How much blue";
+    MixRed: "紅", "Red";
+    MixGreen: "綠", "Green";
+    MixBlue: "藍", "Blue";
+    MixAdd: "加", "Add";
+    MixCell: "新的{0}：{1}", "New {0}: {1}";
+    MixHint: "每一列是新的紅、綠、藍，由舊的紅、綠、藍各取多少，再加上最後一欄。", "Each row is the new red, green or blue: how much of the old red, green and blue, and what is added.";
+    FileInUse: "現在用的是檔案，選一種方式才會換掉它。", "A file is in use. Choose one to replace it.";
     // The page Motion.
     Time: "時間（秒）", "Time in seconds";
     SpringTime: "彈簧自己決定要多久。", "The spring takes the time it needs.";

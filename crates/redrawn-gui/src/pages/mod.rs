@@ -190,6 +190,7 @@ impl Sheet {
         let seen = std::mem::take(&mut make.leaves);
         let advanced = match page {
             Page::Shape => shape::advanced(&mut make),
+            Page::Colour => colour::advanced(&mut make),
             Page::Motion => motion::advanced(&mut make),
             _ => vec![],
         };
