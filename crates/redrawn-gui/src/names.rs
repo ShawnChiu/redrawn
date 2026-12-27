@@ -198,6 +198,14 @@ pub struct From {
     pub long: SharedString,
 }
 
+/// What a value comes from that the same scope gives to another setting.
+fn of_the_scope(leaf: Leaf) -> W {
+    match leaf.name().split_once('.') {
+        Some(("open" | "close", "size" | "x" | "y" | "opacity")) => W::ByStyle,
+        _ => W::Follows,
+    }
+}
+
 /// None if that cannot be told without knowing which windows there are.
 pub fn from(leaf: Leaf, shown: &Shown, state: &State, cx: &App) -> Option<From> {
     if let Scope::Rule(i) = state.scope()
@@ -217,9 +225,9 @@ pub fn from(leaf: Leaf, shown: &Shown, state: &State, cx: &App) -> Option<From> 
                 Source::SameTime => return Some(both(t(W::SameTime, cx))),
                 Source::BuiltIn => t(W::BuiltIn, cx),
                 Source::Given => t(W::Given, cx),
-                Source::All if state.scope() == Scope::All => t(W::Follows, cx),
+                Source::All if state.scope() == Scope::All => t(of_the_scope(leaf), cx),
                 Source::All => say(W::From, &[&say(W::Quoted, &[&t(W::All, cx)], cx)], cx),
-                Source::Rule(i) if state.scope() == Scope::Rule(*i) => t(W::Follows, cx),
+                Source::Rule(i) if state.scope() == Scope::Rule(*i) => t(of_the_scope(leaf), cx),
                 Source::Rule(i) => say(W::From, &[&called(*i, state, cx)], cx),
             };
             From {

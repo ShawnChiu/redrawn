@@ -134,6 +134,8 @@ pub struct State {
     pub wanted: Option<Leaf>,
     /// The corner that is drawn by hand, if the four are not the same.
     pub corner: usize,
+    /// The curve that the curve editor on Motion is about (`curve` or `<act>.curve`).
+    pub curve: Leaf,
     trouble: Option<Trouble>,
     /// The animation that redrawn could not show when it was asked to.
     unplayed: Option<Act>,
@@ -175,6 +177,7 @@ impl State {
             flash: None,
             wanted: None,
             corner: 0,
+            curve: Leaf::of("curve"),
             trouble: None,
             unplayed: None,
             start: cx.background_executor().now(),
@@ -268,6 +271,9 @@ impl State {
 
     /// Goes on with a setting where there is more to it.
     pub fn open_advanced(&mut self, leaf: Leaf, cx: &mut Context<Self>) {
+        if leaf.name().rsplit('.').next() == Some("curve") {
+            self.curve = leaf;
+        }
         (self.advanced, self.wanted) = (true, Some(leaf));
         cx.notify();
     }

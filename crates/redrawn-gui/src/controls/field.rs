@@ -139,6 +139,10 @@ impl<M: Lines> Field<M> {
         self.write_text(window, cx);
     }
 
+    pub fn focus(&self, cx: &App) -> gpui::FocusHandle {
+        self.input.read(cx).focus_handle(cx)
+    }
+
     fn text(&self, cx: &App) -> String {
         self.input.read(cx).value().to_string()
     }

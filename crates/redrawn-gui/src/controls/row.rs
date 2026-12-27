@@ -81,10 +81,15 @@ impl Row {
         let state = self.state.read(cx);
         let is_framed = !self.is_second && state.is_framed(self.leaf);
         let id = SharedString::from(format!("{:?} {}", self.name, self.leaf.name()));
+        let has_beside = parts.beside.is_some();
+        let source = self.source(&shown, focus, cx);
+        let has_source = source.is_some();
         let head = div()
             .flex()
+            .flex_wrap()
             .items_center()
-            .gap(px(8.))
+            .gap_x(px(8.))
+            .gap_y(px(4.))
             .min_h(dip(28.))
             .child(div().flex_none().max_w_full().child(t(self.name, cx)))
             .child(
@@ -92,8 +97,11 @@ impl Row {
                     .flex()
                     .flex_1()
                     .min_w_0()
+                    .when(has_beside && has_source, |all| {
+                        all.min_w(dip(if shown.own.is_some() { 28. } else { 48. }))
+                    })
                     .justify_end()
-                    .children(self.source(&shown, focus, cx)),
+                    .children(source),
             )
             .children(parts.beside);
         let notes = self.notes(&shown, cx);
@@ -161,6 +169,7 @@ impl Row {
         };
         let (state, leaf, focus) = (self.state.clone(), self.leaf, focus.clone());
         let reset = icon_button("reset", Icon::Reset, label, theme.card, cx)
+            .debug_selector(move || format!("reset {}", leaf.name()))
             .mr(px(-4.))
             .disabled(self.is_locked(cx))
             .on_click(move |_, window, cx| {

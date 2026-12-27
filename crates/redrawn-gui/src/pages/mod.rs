@@ -49,6 +49,39 @@ impl Maker<'_, '_> {
         self.cx.new(|cx| Slide::new(row, range, window, cx)).into()
     }
 
+    pub fn slide_disabled_when(
+        &mut self,
+        row: Row,
+        range: Range,
+        when: impl Fn(&Entity<State>, &App) -> bool + 'static,
+    ) -> AnyView {
+        let window = &mut *self.window;
+        self.cx
+            .new(|cx| Slide::disabled_when(row, range, when, window, cx))
+            .into()
+    }
+
+    /// Registers a leaf owned by a composite control so undo opens Advanced for it.
+    pub fn owns(&mut self, leaf: Leaf) {
+        self.leaves.push(leaf);
+    }
+
+    pub fn state(&self) -> Entity<State> {
+        self.state.clone()
+    }
+
+    pub fn scroll(&self) -> ScrollHandle {
+        self.scroll.clone()
+    }
+
+    pub fn view<V: Render>(
+        &mut self,
+        build: impl FnOnce(&mut Window, &mut Context<V>) -> V,
+    ) -> AnyView {
+        let window = &mut *self.window;
+        self.cx.new(|cx| build(window, cx)).into()
+    }
+
     /// For what is a number only in some way.
     pub fn slide_with(
         &mut self,

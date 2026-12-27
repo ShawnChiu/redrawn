@@ -511,3 +511,822 @@ fn both_languages_work_for_the_curve_editor(cx: &mut TestAppContext) {
         );
     }
 }
+
+const PLAIN_LOOK: &str = "[look]\nradius = 12\n";
+
+fn parse_look(text: &str) -> redrawn_config::look::Look {
+    let looks = redrawn_config::settings::parse(
+        text,
+        std::path::Path::new(""),
+        &redrawn_config::settings::Given::default(),
+    )
+    .unwrap_or_else(|e| panic!("redrawn-config refused config:\n{text}\nerror: {e:?}"));
+    let holding: Vec<_> = looks.rules.iter().map(|r| r.when.is_none()).collect();
+    looks.look(&holding)
+}
+
+impl Bench<'_> {
+    /// Of a row with nothing below the field. Its name may take two lines.
+    fn click_low_field(&mut self, row: &'static str) {
+        let row = self.place(row);
+        self.click(point(row.right() - px(28.), row.bottom() - px(14.)));
+    }
+
+    fn open_motion_advanced(&mut self) {
+        self.click_on("tab 3");
+        self.change(|state, cx| {
+            state.advanced = true;
+            cx.notify();
+        });
+        self.frames();
+    }
+}
+
+#[gpui::test]
+fn open_close_move_and_resize_have_their_own_time_and_pace(cx: &mut TestAppContext) {
+    let mut bench = Bench::new("motion-per-action", PLAIN_LOOK, cx);
+    bench.connected(vec![listed("a.exe", "A", true)]);
+    bench.open_motion_advanced();
+    // All five action folds start closed.
+    for fold in ["open", "close", "move", "resize", "transition"] {
+        bench.place(match fold {
+            "open" => "fold open",
+            "close" => "fold close",
+            "move" => "fold move",
+            "resize" => "fold resize",
+            _ => "fold transition",
+        });
+    }
+    assert!(bench.cx.debug_bounds("body open").is_none());
+    assert!(bench.cx.debug_bounds("body transition").is_none());
+
+    let cases = [
+        (
+            "fold open",
+            "row open.time",
+            "reset open.time",
+            "open.time",
+            "row open.curve",
+            "reset open.curve",
+            "open.curve",
+            Act::Open,
+        ),
+        (
+            "fold close",
+            "row close.time",
+            "reset close.time",
+            "close.time",
+            "row close.curve",
+            "reset close.curve",
+            "close.curve",
+            Act::Close,
+        ),
+        (
+            "fold move",
+            "row move.time",
+            "reset move.time",
+            "move.time",
+            "row move.curve",
+            "reset move.curve",
+            "move.curve",
+            Act::Move,
+        ),
+        (
+            "fold resize",
+            "row resize.time",
+            "reset resize.time",
+            "resize.time",
+            "row resize.curve",
+            "reset resize.curve",
+            "resize.curve",
+            Act::Resize,
+        ),
+    ];
+
+    for (fold, time_row, time_reset, time_leaf, curve_row, curve_reset, curve_leaf, act) in cases {
+        bench.click_on(fold);
+        bench.frames();
+        // Set time and verify redrawn-config reads it, then remove it again.
+        bench.click_field(time_row);
+        bench.keys("ctrl-a 0 . 4 enter");
+        assert_eq!(bench.own(time_leaf), number(0.4), "{time_leaf}");
+        assert_eq!(parse_look(&bench.file()).change(act).time, 0.4, "{act:?}");
+        bench.click_on(time_reset);
+        assert_eq!(bench.own(time_leaf), None, "{time_leaf}");
+        assert_eq!(bench.file(), PLAIN_LOOK, "{time_leaf} reset");
+
+        // Choose a pace from the menu (0 = Same as all animations, 1 = smooth, 2 = linear, 3 = ease).
+        bench.click_menu(curve_row);
+        bench.click_on("choice 3");
+        bench.frames();
+        assert_eq!(
+            bench.own(curve_leaf),
+            Some(Value::text("ease")),
+            "{curve_leaf}"
+        );
+        assert_eq!(
+            parse_look(&bench.file()).change(act).curve,
+            redrawn_config::curve::Curve::named("ease").unwrap(),
+            "{act:?}"
+        );
+        // Going back to "Same as all animations" removes the key.
+        bench.click_menu(curve_row);
+        bench.click_on("choice 0");
+        bench.frames();
+        assert_eq!(bench.own(curve_leaf), None, "{curve_leaf}");
+        assert_eq!(bench.file(), PLAIN_LOOK, "{curve_leaf} back to all");
+
+        // "Custom…" opens the same curve editor for this action and plays this action.
+        bench.click_menu(curve_row);
+        bench.keys("end enter");
+        bench.frames();
+        assert_eq!(bench.with(|s| s.curve), Leaf::of(curve_leaf));
+        bench.place("curve target");
+        bench.asked.borrow_mut().clear();
+        bench.click_on("play curve");
+        assert_eq!(
+            bench.asked.borrow().last(),
+            Some(&Ask::Play { window: 1, act })
+        );
+        let from = bench.place("After(0)").center();
+        let to = bench.curve_spot(0.6, 0.8);
+        bench.drag_between(from, to);
+        bench.release();
+        assert!(bench.own(curve_leaf).is_some(), "{curve_leaf} drawn");
+        assert_eq!(bench.own("curve"), None, "main curve untouched");
+        parse_look(&bench.file());
+
+        // Switching back to all animations hides the target strip and leaves this action's curve intact.
+        bench.click_on("curve back");
+        bench.frames();
+        assert_eq!(bench.with(|s| s.curve), Leaf::of("curve"));
+        assert!(bench.cx.debug_bounds("curve target").is_none());
+        bench.click_on(curve_reset);
+        assert_eq!(bench.own(curve_leaf), None);
+        assert_eq!(bench.file(), PLAIN_LOOK);
+
+        bench.click_on(fold);
+        bench.frames();
+    }
+}
+
+#[gpui::test]
+fn time_beside_a_spring_is_disabled_and_says_why(cx: &mut TestAppContext) {
+    let start = "[look]\nopen = { time = 0.5 }\n";
+    let mut bench = Bench::new("motion-spring-time", start, cx);
+    bench.open_motion_advanced();
+    bench.click_on("fold open");
+    bench.frames();
+    let normal_h = bench.place("row open.time").size.height;
+
+    // Switch open.curve to a spring via Custom…: open.time is removed, disabled, and explains why.
+    bench.click_menu("row open.curve");
+    bench.keys("end enter");
+    bench.frames();
+    bench.click_on("mode 1");
+    bench.frames();
+    assert!(matches!(bench.own("open.curve"), Some(Value::Table(_))));
+    assert_eq!(bench.own("open.time"), None);
+    let with_spring = bench.file();
+    parse_look(&with_spring);
+    assert!(
+        bench.place("row open.time").size.height > normal_h,
+        "expected spring note below open.time"
+    );
+
+    // Dragging or typing into disabled open.time does nothing and leaves the file valid.
+    bench.drag("row open.time", 0.2, 0.8);
+    bench.drop_at("row open.time", 0.8);
+    bench.click_field("row open.time");
+    bench.keys("0 . 3 enter");
+    assert_eq!(bench.own("open.time"), None);
+    assert_eq!(bench.file(), with_spring);
+
+    // Going back to "Same as all animations" re-enables open.time and removes the note.
+    bench.click_menu("row open.curve");
+    bench.click_on("choice 0");
+    bench.frames();
+    assert_eq!(bench.place("row open.time").size.height, normal_h);
+    bench.click_field("row open.time");
+    bench.keys("ctrl-a 0 . 6 enter");
+    assert_eq!(bench.own("open.time"), number(0.6));
+
+    // Also check transition.time, transition.in.time, and transition.<setting> beside spring tables.
+    drop(bench);
+    let trans_spring = "[look]\ntransition = { curve = { stiffness = 800, damping = 0.7 }, in = { curve = { stiffness = 600 } }, opacity = { curve = { stiffness = 500 } } }\n";
+    let mut bench = Bench::new("motion-trans-spring", trans_spring, cx);
+    parse_look(trans_spring);
+    bench.open_motion_advanced();
+    bench.click_on("fold transition");
+    bench.frames();
+    let out_h = bench.place("row transition.out.time").size.height;
+    assert!(bench.place("row transition.time").size.height > out_h);
+    assert!(bench.place("row transition.in.time").size.height > out_h);
+    // Disabled fields ignore typing while transition.out.time (no spring) still works.
+    bench.click_field("row transition.time");
+    bench.keys("0 . 4 enter");
+    bench.click_low_field("row transition.in.time");
+    bench.keys("0 . 4 enter");
+    bench.click_on("single opacity field");
+    bench.keys("0 . 4 enter");
+    assert_eq!(bench.file(), trans_spring);
+    bench.click_low_field("row transition.out.time");
+    bench.keys("ctrl-a 0 . 3 enter");
+    assert_eq!(bench.own("transition.out.time"), number(0.3));
+    parse_look(&bench.file());
+}
+
+#[gpui::test]
+fn open_and_close_numbers_and_resize_snapshot(cx: &mut TestAppContext) {
+    let mut bench = Bench::new("motion-numbers", PLAIN_LOOK, cx);
+    bench.open_motion_advanced();
+    // Open numbers (including values beyond the slider).
+    bench.click_on("fold open");
+    bench.frames();
+    for (row, keys, leaf, wanted) in [
+        ("row open.size", "ctrl-a 2 . 5 enter", "open.size", 2.5),
+        ("row open.x", "ctrl-a - 3 5 0 enter", "open.x", -350.),
+        ("row open.y", "ctrl-a 4 0 0 enter", "open.y", 400.),
+        (
+            "row open.opacity",
+            "ctrl-a 0 . 5 enter",
+            "open.opacity",
+            0.5,
+        ),
+    ] {
+        bench.click_field(row);
+        bench.keys(keys);
+        assert_eq!(bench.own(leaf), number(wanted), "{leaf}");
+    }
+    let look = parse_look(&bench.file());
+    assert_eq!(look.opening.size, 2.5);
+    assert_eq!(look.opening.away, [-350., 400.]);
+    assert_eq!(look.opening.opacity, 0.5);
+    // Out-of-range value is refused with an inline error and never written.
+    let op_h = bench.place("row open.opacity").size.height;
+    let good = bench.file();
+    bench.click_field("row open.opacity");
+    bench.keys("ctrl-a 2 enter");
+    assert_eq!(bench.file(), good);
+    assert!(bench.place("row open.opacity").size.height > op_h);
+    bench.click_field("row open.opacity");
+    bench.keys("ctrl-a 0 . 5 enter");
+    assert_eq!(bench.place("row open.opacity").size.height, op_h);
+    // Resetting all four removes open from the file.
+    for reset in [
+        "reset open.size",
+        "reset open.x",
+        "reset open.y",
+        "reset open.opacity",
+    ] {
+        bench.click_on(reset);
+    }
+    assert_eq!(bench.file(), PLAIN_LOOK);
+    bench.click_on("fold open");
+    bench.frames();
+
+    // Close numbers.
+    bench.click_on("fold close");
+    bench.frames();
+    for (row, keys, leaf, wanted) in [
+        ("row close.size", "ctrl-a 0 . 8 enter", "close.size", 0.8),
+        ("row close.x", "ctrl-a 1 2 0 enter", "close.x", 120.),
+        ("row close.y", "ctrl-a - 8 0 enter", "close.y", -80.),
+        (
+            "row close.opacity",
+            "ctrl-a 0 . 2 enter",
+            "close.opacity",
+            0.2,
+        ),
+    ] {
+        bench.click_field(row);
+        bench.keys(keys);
+        assert_eq!(bench.own(leaf), number(wanted), "{leaf}");
+    }
+    let look = parse_look(&bench.file());
+    assert_eq!(look.closing.size, 0.8);
+    assert_eq!(look.closing.away, [120., -80.]);
+    assert_eq!(look.closing.opacity, 0.2);
+    bench.click_on("fold close");
+    bench.frames();
+
+    // resize.snapshot toggle and reset.
+    bench.click_on("fold resize");
+    bench.frames();
+    bench.click_on("toggle resize.snapshot");
+    assert_eq!(bench.own("resize.snapshot"), Some(Value::Bool(false)));
+    assert!(!parse_look(&bench.file()).snapshot);
+    bench.click_on("toggle resize.snapshot");
+    assert_eq!(bench.own("resize.snapshot"), Some(Value::Bool(true)));
+    assert!(parse_look(&bench.file()).snapshot);
+    bench.click_on("reset resize.snapshot");
+    assert_eq!(bench.own("resize.snapshot"), None);
+    assert!(!bench.file().contains("snapshot"));
+}
+
+#[gpui::test]
+fn transition_in_out_and_single_settings_with_zero_as_none(cx: &mut TestAppContext) {
+    let mut bench = Bench::new("motion-transition", PLAIN_LOOK, cx);
+    bench.open_motion_advanced();
+    bench.click_on("fold transition");
+    bench.frames();
+
+    // transition.time, transition.curve, transition.in.time, transition.out.time.
+    bench.click_field("row transition.time");
+    bench.keys("ctrl-a 0 . 6 enter");
+    assert_eq!(bench.own("transition.time"), number(0.6));
+    bench.click_menu("row transition.curve");
+    bench.click_on("choice 5"); // ease-out
+    bench.frames();
+    assert_eq!(bench.own("transition.curve"), Some(Value::text("ease-out")));
+    bench.click_low_field("row transition.in.time");
+    bench.keys("ctrl-a 0 . 2 enter");
+    assert_eq!(bench.own("transition.in.time"), number(0.2));
+    bench.click_low_field("row transition.out.time");
+    bench.keys("ctrl-a 0 . 8 enter");
+    assert_eq!(bench.own("transition.out.time"), number(0.8));
+    parse_look(&bench.file());
+
+    // Custom… on transition.curve opens CurveEditor without a play button (transition has no Act).
+    bench.click_menu("row transition.curve");
+    bench.keys("end enter");
+    bench.frames();
+    assert_eq!(bench.with(|s| s.curve), Leaf::of("transition.curve"));
+    bench.place("curve target");
+    assert!(bench.cx.debug_bounds("play curve").is_none());
+    bench.click_on("curve back");
+    bench.frames();
+
+    // Single settings: add opacity (index 8 in SETTINGS), set 0 -> writes "none", then 0.4, then remove.
+    bench.click_on("single add");
+    bench.click_on("choice 8");
+    bench.frames();
+    assert_eq!(bench.own("transition.opacity"), number(0.25));
+    bench.place("single opacity");
+
+    bench.click_on("single opacity field");
+    bench.keys("ctrl-a 0 enter");
+    assert_eq!(bench.own("transition.opacity"), Some(Value::text("none")));
+    assert!(
+        bench.file().contains("opacity = \"none\""),
+        "{}",
+        bench.file()
+    );
+    parse_look(&bench.file());
+
+    bench.click_on("single opacity field");
+    bench.keys("ctrl-a 0 . 4 enter");
+    assert_eq!(bench.own("transition.opacity"), number(0.4));
+
+    // Invalid number in single setting is refused and shown inline.
+    let single_h = bench.place("single opacity").size.height;
+    let good = bench.file();
+    bench.click_on("single opacity field");
+    bench.keys("ctrl-a 1 5 enter");
+    assert_eq!(bench.file(), good);
+    assert!(bench.place("single opacity").size.height > single_h);
+    bench.click_on("single opacity field");
+    bench.keys("ctrl-a 0 enter");
+    assert_eq!(bench.own("transition.opacity"), Some(Value::text("none")));
+
+    // Add radius (index 0) and remove opacity: radius stays while opacity disappears.
+    bench.click_on("single add");
+    bench.click_on("choice 0");
+    bench.frames();
+    assert_eq!(bench.own("transition.radius"), number(0.25));
+    bench.click_on("single opacity remove");
+    bench.frames();
+    assert_eq!(bench.own("transition.opacity"), None);
+    assert!(bench.cx.debug_bounds("single opacity").is_none());
+    assert_eq!(bench.own("transition.radius"), number(0.25));
+
+    // Resetting all transition settings returns the file cleanly to PLAIN_LOOK.
+    bench.click_on("single radius remove");
+    bench.click_on("reset transition.in.time");
+    bench.click_on("reset transition.out.time");
+    bench.click_on("reset transition.curve");
+    bench.click_on("reset transition.time");
+    assert_eq!(bench.file(), PLAIN_LOOK);
+}
+
+#[gpui::test]
+fn hand_written_keys_without_controls_survive_edits_beside_them(cx: &mut TestAppContext) {
+    let start = "\
+# User notes
+[look]
+open = { style = \"zoom\", time = 0.3 } # keep comment
+transition = { style = \"fade\", in = { style = \"fade\", curve = \"ease-out\", blur = 0.5 }, out = { style = \"none\", curve = \"linear\", shadow = \"none\" }, opacity = { time = 0.3, curve = \"ease-in\" } }
+";
+    let check_kept = |text: &str| {
+        parse_look(text);
+        assert!(text.contains("# User notes"), "{text}");
+        assert!(text.contains("# keep comment"), "{text}");
+        let doc: toml_edit::DocumentMut = text.parse().unwrap();
+        let trans = &doc["look"]["transition"];
+        assert_eq!(trans["in"]["style"].as_str(), Some("fade"), "{text}");
+        assert_eq!(trans["in"]["curve"].as_str(), Some("ease-out"), "{text}");
+        assert_eq!(trans["in"]["blur"].as_float(), Some(0.5), "{text}");
+        assert_eq!(trans["out"]["style"].as_str(), Some("none"), "{text}");
+        assert_eq!(trans["out"]["curve"].as_str(), Some("linear"), "{text}");
+        assert_eq!(trans["out"]["shadow"].as_str(), Some("none"), "{text}");
+        assert_eq!(
+            trans["opacity"]["curve"].as_str(),
+            Some("ease-in"),
+            "{text}"
+        );
+    };
+
+    let mut bench = Bench::new("motion-survive", start, cx);
+    check_kept(&bench.file());
+    bench.open_motion_advanced();
+    bench.click_on("fold transition");
+    bench.frames();
+
+    // Edit and reset transition.time, transition.curve, transition.in.time, transition.out.time.
+    bench.click_field("row transition.time");
+    bench.keys("ctrl-a 0 . 7 enter");
+    check_kept(&bench.file());
+    bench.click_on("reset transition.time");
+    check_kept(&bench.file());
+
+    bench.click_menu("row transition.curve");
+    bench.click_on("choice 7"); // overshoot
+    bench.frames();
+    check_kept(&bench.file());
+    bench.click_menu("row transition.curve");
+    bench.click_on("choice 0");
+    bench.frames();
+    check_kept(&bench.file());
+
+    bench.click_low_field("row transition.in.time");
+    bench.keys("ctrl-a 0 . 3 5 enter");
+    check_kept(&bench.file());
+    bench.click_on("reset transition.in.time");
+    check_kept(&bench.file());
+
+    bench.click_low_field("row transition.out.time");
+    bench.keys("ctrl-a 0 . 1 5 enter");
+    check_kept(&bench.file());
+    bench.click_on("reset transition.out.time");
+    check_kept(&bench.file());
+
+    // Editing opacity's time (including to 0) keeps opacity.curve intact.
+    bench.click_on("single opacity field");
+    bench.keys("ctrl-a 0 . 6 enter");
+    check_kept(&bench.file());
+    bench.click_on("single opacity field");
+    bench.keys("ctrl-a 0 enter");
+    check_kept(&bench.file());
+    let doc: toml_edit::DocumentMut = bench.file().parse().unwrap();
+    assert_eq!(
+        doc["look"]["transition"]["opacity"]["time"].as_integer(),
+        Some(0)
+    );
+
+    // Adding, editing to "none", and removing another single setting beside opacity keeps everything.
+    bench.click_on("single add");
+    bench.click_on("choice 0"); // radius
+    bench.frames();
+    check_kept(&bench.file());
+    bench.click_on("single radius field");
+    bench.keys("ctrl-a 0 enter");
+    check_kept(&bench.file());
+    bench.click_on("single radius remove");
+    bench.frames();
+    check_kept(&bench.file());
+
+    // Short form `in = "fade"` expands to `{ style = "fade", time = ... }` without losing style.
+    drop(bench);
+    let short_in = "[look]\ntransition = { in = \"fade\" }\n";
+    let mut bench = Bench::new("motion-short-in", short_in, cx);
+    bench.open_motion_advanced();
+    bench.click_on("fold transition");
+    bench.frames();
+    bench.click_low_field("row transition.in.time");
+    bench.keys("ctrl-a 0 . 4 enter");
+    let text = bench.file();
+    parse_look(&text);
+    let doc: toml_edit::DocumentMut = text.parse().unwrap();
+    assert_eq!(
+        doc["look"]["transition"]["in"]["style"].as_str(),
+        Some("fade"),
+        "{text}"
+    );
+    assert_eq!(
+        doc["look"]["transition"]["in"]["time"].as_float(),
+        Some(0.4),
+        "{text}"
+    );
+}
+
+#[gpui::test]
+fn motion_advanced_undo_reopens_folds_and_restores_replaced_time(cx: &mut TestAppContext) {
+    let mut bench = Bench::new("motion-adv-undo", PLAIN_LOOK, cx);
+    bench.open_motion_advanced();
+
+    // 1. Set open.time, then switch open.curve to Spring (removing open.time): undo brings open.time back.
+    bench.click_on("fold open");
+    bench.frames();
+    bench.click_field("row open.time");
+    bench.keys("ctrl-a 0 . 5 enter");
+    let with_open_time = bench.file();
+    bench.click_menu("row open.curve");
+    bench.keys("end enter");
+    bench.frames();
+    bench.click_on("mode 1");
+    bench.frames();
+    assert_eq!(bench.own("open.time"), None);
+    bench.keys("ctrl-z");
+    assert_eq!(bench.file(), with_open_time);
+    assert_eq!(bench.own("open.time"), number(0.5));
+    bench.click_on("fold open");
+    bench.frames();
+
+    // 2. Toggle resize.snapshot, add & zero transition.opacity, then close both folds and Advanced.
+    bench.click_on("fold resize");
+    bench.frames();
+    bench.click_on("toggle resize.snapshot");
+    assert_eq!(bench.own("resize.snapshot"), Some(Value::Bool(false)));
+    bench.click_on("fold resize");
+    bench.frames();
+
+    bench.click_on("fold transition");
+    bench.frames();
+    bench.click_on("single add");
+    bench.click_on("choice 8"); // opacity
+    bench.frames();
+    bench.click_on("single opacity field");
+    bench.keys("ctrl-a 0 enter");
+    assert_eq!(bench.own("transition.opacity"), Some(Value::text("none")));
+    bench.click_on("fold transition");
+    bench.frames();
+    bench.change(|state, cx| {
+        state.advanced = false;
+        cx.notify();
+    });
+    bench.frames();
+    assert!(bench.cx.debug_bounds("body transition").is_none());
+
+    // Undo opens Advanced and the transition fold automatically.
+    bench.keys("ctrl-z");
+    bench.frames();
+    assert!(bench.with(|s| s.advanced));
+    bench.place("body transition");
+    assert_eq!(bench.own("transition.opacity"), number(0.25));
+    // Redo puts "none" back.
+    bench.keys("ctrl-y");
+    assert_eq!(bench.own("transition.opacity"), Some(Value::text("none")));
+
+    // Undo back past opacity addition to resize.snapshot while closed: opens Advanced and resize fold.
+    bench.keys("ctrl-z ctrl-z");
+    bench.click_on("fold resize");
+    bench.frames();
+    bench.change(|state, cx| {
+        state.advanced = false;
+        cx.notify();
+    });
+    bench.frames();
+    bench.keys("ctrl-z");
+    bench.frames();
+    assert!(bench.with(|s| s.advanced));
+    bench.place("body resize");
+    assert_eq!(bench.own("resize.snapshot"), None);
+}
+
+#[gpui::test]
+fn motion_advanced_works_with_keys_only(cx: &mut TestAppContext) {
+    let mut bench = Bench::new("motion-adv-keys", PLAIN_LOOK, cx);
+    // From list -> More -> Tabs -> Motion.
+    bench.keys("tab tab right right right");
+    bench.frames();
+    assert_eq!(bench.with(|s| s.page()), Page::Motion);
+    // Time bar, Time field, Pace, Open, Close, Move, Resize, Transition, Advanced fold.
+    bench.keys("tab tab tab tab tab tab tab tab tab");
+    bench.press("space");
+    bench.frames();
+    assert!(bench.with(|s| s.advanced));
+
+    // Back to list (11 shift-tabs), then wrap over close & gear to the last fold (transition).
+    for _ in 0..14 {
+        bench.keys("shift-tab");
+    }
+    bench.press("space");
+    bench.frames();
+    bench.place("body transition");
+
+    // Inside transition: time bar/field (2), curve (1), in.time bar/field (2), out.time bar/field (2), add single (1).
+    bench.keys("tab tab tab tab tab");
+    bench.keys("0 . 2 enter");
+    assert_eq!(bench.own("transition.in.time"), number(0.2));
+    bench.keys("tab tab");
+    bench.keys("0 . 6 enter");
+    assert_eq!(bench.own("transition.out.time"), number(0.6));
+    bench.keys("tab enter enter");
+    bench.frames();
+    assert_eq!(bench.own("transition.radius"), number(0.25));
+    // Focus moved to the new radius field: type 0 to write "none", then Tab to remove it.
+    bench.keys("0 enter");
+    assert_eq!(bench.own("transition.radius"), Some(Value::text("none")));
+    bench.keys("tab");
+    bench.press("space");
+    bench.frames();
+    assert_eq!(bench.own("transition.radius"), None);
+
+    // Focus returned to "Add one": 10 shift-tabs back to fold transition, close it, then step to fold resize.
+    for _ in 0..10 {
+        bench.keys("shift-tab");
+    }
+    bench.press("space");
+    bench.frames();
+    assert!(bench.cx.debug_bounds("body transition").is_none());
+
+    bench.keys("shift-tab");
+    bench.press("space");
+    bench.frames();
+    bench.place("body resize");
+    // resize.time bar/field (2), resize.curve (1), resize.snapshot switch (1).
+    bench.keys("tab tab tab tab");
+    bench.press("space");
+    assert_eq!(bench.own("resize.snapshot"), Some(Value::Bool(false)));
+    // Close fold resize (5 shift-tabs: snapshot reset, curve, time field, time bar, fold resize).
+    bench.keys("shift-tab shift-tab shift-tab shift-tab shift-tab");
+    bench.press("space");
+    bench.frames();
+    assert!(bench.cx.debug_bounds("body resize").is_none());
+
+    // Step over move and close folds to fold open and open it.
+    bench.keys("shift-tab shift-tab shift-tab");
+    bench.press("space");
+    bench.frames();
+    bench.place("body open");
+    bench.keys("tab right right");
+    bench.wait(900);
+    assert_eq!(bench.own("open.time"), number(0.27));
+    bench.keys("tab ctrl-a 0 . 5 enter");
+    assert_eq!(bench.own("open.time"), number(0.5));
+    bench.keys("tab enter down down down enter");
+    bench.frames();
+    assert_eq!(bench.own("open.curve"), Some(Value::text("ease")));
+    bench.keys("enter home enter");
+    bench.frames();
+    assert_eq!(bench.own("open.curve"), None);
+    // Open Custom… for open.curve with keys only and move the first handle.
+    bench.keys("enter end enter");
+    bench.frames();
+    assert_eq!(bench.with(|s| s.curve), Leaf::of("open.curve"));
+    bench.keys("right right");
+    bench.wait(900);
+    assert!(bench.own("open.curve").is_some());
+    assert_eq!(bench.own("curve"), None);
+}
+
+#[gpui::test]
+fn both_languages_and_narrow_large_text_work_for_motion_advanced(cx: &mut TestAppContext) {
+    let words_to_check = [
+        W::CurveFor,
+        W::AllAnimations,
+        W::SizeStart,
+        W::SizeEnd,
+        W::OffsetX,
+        W::OffsetY,
+        W::OpacityStart,
+        W::OpacityEnd,
+        W::Snapshot,
+        W::SnapshotHint,
+        W::TransitionIn,
+        W::TransitionOut,
+        W::SingleTimes,
+        W::SingleHint,
+        W::AddSingle,
+        W::SingleTime,
+        W::RemoveSingle,
+    ];
+    let start = "\
+[look]
+open = { curve = { stiffness = 800, damping = 0.7 } }
+resize = { snapshot = false }
+transition = { opacity = \"none\", blur_saturation = 0.4 }
+";
+    for (name, tongue) in [
+        ("motion-adv-lang-zh", Tongue::Chinese),
+        ("motion-adv-lang-en", Tongue::English),
+    ] {
+        let mut bench = Bench::new(name, start, cx);
+        bench.cx.update(|_, cx| cx.set_global(tongue));
+        for word in words_to_check {
+            let text = bench.cx.update(|_, cx| words::t(word, cx));
+            assert!(!text.is_empty(), "{tongue:?} {word:?}");
+        }
+        bench.open_motion_advanced();
+        // Open from bottom to top so every fold stays inside the 2400 DIP test viewport when clicked.
+        for fold in [
+            "fold transition",
+            "fold resize",
+            "fold move",
+            "fold close",
+            "fold open",
+        ] {
+            bench.click_on(fold);
+        }
+        bench.click_menu("row open.curve");
+        bench.keys("end enter");
+        bench.frames();
+
+        // Narrow (360 DIP) with 200% text scale: nothing overlaps vertically or clips past 360 DIP.
+        bench.cx.update(|_, cx| {
+            let system = System {
+                dark: true,
+                accents: [gpui::rgb(0x60cdff).into(); 3],
+                text_scale: 2.,
+                contrast: None,
+            };
+            theme::set(Theme::new(system), cx);
+        });
+        bench.cx.simulate_resize(size(px(360.), px(720.)));
+        bench.frames();
+
+        let stacked = |bench: &mut Bench, names: &[&'static str]| {
+            for pair in names.windows(2) {
+                let (a, b) = (bench.place(pair[0]), bench.place(pair[1]));
+                assert!(
+                    a.bottom() <= b.top() + px(0.5),
+                    "{tongue:?} {} ({a:?}) overlaps {} ({b:?})",
+                    pair[0],
+                    pair[1]
+                );
+            }
+        };
+        stacked(
+            &mut bench,
+            &[
+                "row open.time",
+                "row open.curve",
+                "row open.size",
+                "row open.x",
+                "row open.y",
+                "row open.opacity",
+            ],
+        );
+        stacked(
+            &mut bench,
+            &[
+                "row close.time",
+                "row close.curve",
+                "row close.size",
+                "row close.x",
+                "row close.y",
+                "row close.opacity",
+            ],
+        );
+        stacked(&mut bench, &["row move.time", "row move.curve"]);
+        stacked(
+            &mut bench,
+            &["row resize.time", "row resize.curve", "row resize.snapshot"],
+        );
+        stacked(
+            &mut bench,
+            &[
+                "row transition.time",
+                "row transition.curve",
+                "row transition.in.time",
+                "row transition.out.time",
+                "single times",
+            ],
+        );
+        stacked(
+            &mut bench,
+            &["single opacity", "single blur_saturation", "single add"],
+        );
+        for item in [
+            "curve target",
+            "toggle resize.snapshot",
+            "single opacity remove",
+            "single blur_saturation remove",
+            "single add",
+        ] {
+            let bounds = bench.place(item);
+            assert!(
+                bounds.right() <= px(360.5),
+                "{tongue:?} {item} overflows 360 wide: {bounds:?}"
+            );
+        }
+    }
+}
+
+#[gpui::test]
+fn numbers_of_a_style_do_not_say_that_they_follow_all_animations(cx: &mut TestAppContext) {
+    let text = "[look]\nopen = 'slide'\nanimation = 0.4\n";
+    let bench = Bench::new("motion-by-style", text, cx);
+    let state = bench.state.clone();
+    let mut from = |leaf| {
+        let leaf = Leaf::of(leaf);
+        bench.cx.update(|_, cx| {
+            let state = state.read(cx);
+            let from = crate::names::from(leaf, &state.shown(leaf), state, cx);
+            from.unwrap().short.to_string()
+        })
+    };
+    assert_eq!(from("open.y"), "Set by the style");
+    assert_eq!(from("open.time"), "Same as all animations");
+    assert_eq!(from("close.size"), "Built in");
+}

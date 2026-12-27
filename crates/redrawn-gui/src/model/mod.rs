@@ -564,6 +564,20 @@ impl Model {
         self.read.looks.look(&self.read.looks.holding(&facts))
     }
 
+    /// Whether a spring table stands in the same table as this time, so redrawn refuses a time beside it.
+    pub fn has_spring_beside(&self, scope: Scope, leaf: Leaf) -> bool {
+        let mut path = leaf_path(scope, leaf);
+        match leaf.kind() {
+            Kind::Act(_, "time") | Kind::Fade("time", _) => {
+                path.pop();
+                path.push("curve".into());
+            }
+            Kind::Single(_) => path.push("curve".into()),
+            _ => return false,
+        }
+        matches!(text::get(&self.text, &path), Some(Value::Table(_)))
+    }
+
     /// What a scope itself makes of a window, for a small picture of it, and the open window that it is taken from: one
     /// that other rules leave alone if there is any. Rules after it do not count.
     pub fn picture(&self, scope: Scope, desk: &Desk) -> (Look, Option<usize>) {

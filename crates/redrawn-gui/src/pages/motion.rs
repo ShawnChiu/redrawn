@@ -1,30 +1,35 @@
 //! How windows open, close, move and change their size, and how they go from one look to another.
 use super::{Card, Maker};
-use crate::controls::choice::{Named, Picture};
+use crate::controls::choice::{
+    Choice, Choices, Item, Menu, Named, Picture, Reading as ChoiceReading,
+};
 use crate::controls::drawing::{self, Drawing, Subject};
-use crate::controls::field::{Field, finish_typing};
+use crate::controls::field::{self, Entry, Field, Kind as FieldKind, finish_typing};
 use crate::controls::file::Kind as FileKind;
 use crate::controls::number::{Bar, Number, Range, Reading, entry};
 use crate::controls::row::{Control, Note, Parts, Row};
 use crate::controls::segments::{segment, track};
-use crate::controls::{icon_button, wrong};
+use crate::controls::switch::Toggle;
+use crate::controls::{Reveal, fold, icon_button, link, wrong};
 use crate::line::{Kind, Line};
-use crate::model::{Gesture, Leaf, Op, Scope, Shown, Value, look_of};
+use crate::model::{Gesture, Leaf, Op, Page, Scope, Shown, Value, look_of};
+use crate::names;
 use crate::picture::{self, Icon};
 use crate::state::State;
-use crate::theme::{SMALL, dip, theme};
+use crate::theme::{SMALL, dip, halo, theme};
 use crate::words::{W, say, t};
 use gpui::{
-    App, AppContext as _, Axis, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
+    AnyElement, AnyView, App, AppContext as _, Axis, Context, Entity, FocusHandle,
+    InteractiveElement as _, IntoElement,
 };
 use gpui::{
-    ParentElement as _, PathBuilder, Render, Role, StatefulInteractiveElement as _, Styled as _,
-    Window, canvas, div,
+    ParentElement as _, PathBuilder, Render, Role, ScrollHandle, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Window, canvas, div,
 };
 use gpui::{point, prelude::FluentBuilder as _, px, relative};
 use gpui_base::input::InputMode;
 use redrawn_config::curve::Curve;
-use redrawn_config::look::Act;
+use redrawn_config::look::{Act, SETTINGS};
 use std::rc::Rc;
 
 const CURVES: [&str; 9] = [
@@ -41,6 +46,12 @@ const CURVES: [&str; 9] = [
 
 const PLAYABLE: [Act; 4] = [Act::Open, Act::Move, Act::Resize, Act::Close];
 
+const TIME: Range = Range::new(0., 10., 0.01).slides_to(1.);
+const SIZE: Range = Range::new(0., 10., 0.01).slides_to(2.);
+const AWAY: Range = Range::new(-10_000., 10_000., 5.)
+    .slides_from(-200.)
+    .slides_to(200.);
+const PART: Range = Range::new(0., 1., 0.01);
 const STIFFNESS: Range = Range::new(1., 100_000., 10.)
     .slides_from(50.)
     .slides_to(3000.)
@@ -72,7 +83,7 @@ pub fn cards(make: &mut Maker) -> Vec<Card> {
     let ways = Named::new(vec!["fade", "none"]);
     vec![
         vec![
-            make.slide(time, Range::new(0., 10., 0.01).slides_to(1.)),
+            make.slide(time, TIME),
             make.choice(curve, |row| curves.of(row)),
         ],
         acts.into(),
@@ -82,7 +93,121 @@ pub fn cards(make: &mut Maker) -> Vec<Card> {
 
 pub fn advanced(make: &mut Maker) -> Vec<Card> {
     let own = make.row("curve", W::OwnCurve).second().note(unplayed_curve);
-    vec![vec![make.make::<CurveEditor>(own)]]
+    let open = action_fold(make, "open", W::Open, |make| {
+        vec![
+            time_row(make, "open.time", W::Time),
+            pace_row(make, "open.curve"),
+            slide_row(make, "open.size", W::SizeStart, SIZE),
+            slide_row(make, "open.x", W::OffsetX, AWAY),
+            slide_row(make, "open.y", W::OffsetY, AWAY),
+            slide_row(make, "open.opacity", W::OpacityStart, PART),
+        ]
+    });
+    let close = action_fold(make, "close", W::CloseIt, |make| {
+        vec![
+            time_row(make, "close.time", W::Time),
+            pace_row(make, "close.curve"),
+            slide_row(make, "close.size", W::SizeEnd, SIZE),
+            slide_row(make, "close.x", W::OffsetX, AWAY),
+            slide_row(make, "close.y", W::OffsetY, AWAY),
+            slide_row(make, "close.opacity", W::OpacityEnd, PART),
+        ]
+    });
+    let moving = action_fold(make, "move", W::Move, |make| {
+        vec![
+            time_row(make, "move.time", W::Time),
+            pace_row(make, "move.curve"),
+        ]
+    });
+    let resize = action_fold(make, "resize", W::Resize, |make| {
+        let snapshot = make.row("resize.snapshot", W::Snapshot).note(|_, _| {
+            Some(Note {
+                text: W::SnapshotHint,
+                act: None,
+            })
+        });
+        let leaf = snapshot.leaf;
+        vec![
+            time_row(make, "resize.time", W::Time),
+            pace_row(make, "resize.curve"),
+            (leaf, make.make::<Toggle>(snapshot)),
+        ]
+    });
+    let transition = action_fold(make, "transition", W::Transition, |make| {
+        let single_leaves: Vec<Leaf> = SETTINGS
+            .iter()
+            .map(|s| Leaf::of(&format!("transition.{}", s.name)))
+            .collect();
+        for &leaf in &single_leaves {
+            make.owns(leaf);
+        }
+        let state = make.state();
+        let scroll = make.scroll();
+        let single = make.view(|window, cx| SingleTimes::new(state, scroll, window, cx));
+        vec![
+            time_row(make, "transition.time", W::Time),
+            pace_row(make, "transition.curve"),
+            time_row(make, "transition.in.time", W::TransitionIn),
+            time_row(make, "transition.out.time", W::TransitionOut),
+            (Leaf::of("transition.radius"), single),
+        ]
+    });
+    vec![
+        vec![make.make::<CurveEditor>(own)],
+        vec![open, close, moving, resize, transition],
+    ]
+}
+
+fn time_row(make: &mut Maker, leaf: &str, name: W) -> (Leaf, AnyView) {
+    let key = Leaf::of(leaf);
+    let row = make.row(leaf, name).note(move |state, cx| {
+        let state = state.read(cx);
+        state
+            .model()
+            .has_spring_beside(state.scope(), key)
+            .then_some(Note {
+                text: W::SpringTime,
+                act: None,
+            })
+    });
+    let view = make.slide_disabled_when(row, TIME, move |state, cx| {
+        let state = state.read(cx);
+        state.model().has_spring_beside(state.scope(), key)
+    });
+    (key, view)
+}
+
+fn pace_row(make: &mut Maker, leaf: &str) -> (Leaf, AnyView) {
+    let row = make.row(leaf, W::Pace);
+    let key = row.leaf;
+    (key, make.choice(row, act_curves))
+}
+
+fn slide_row(make: &mut Maker, leaf: &str, name: W, range: Range) -> (Leaf, AnyView) {
+    let row = make.row(leaf, name);
+    let key = row.leaf;
+    (key, make.slide(row, range))
+}
+
+fn action_fold(
+    make: &mut Maker,
+    id: &'static str,
+    name: W,
+    build: impl FnOnce(&mut Maker) -> Vec<(Leaf, AnyView)>,
+) -> AnyView {
+    let rows = build(make);
+    let mut leaves: Vec<Leaf> = rows.iter().map(|(leaf, _)| *leaf).collect();
+    if id == "transition" {
+        for setting in SETTINGS {
+            let leaf = Leaf::of(&format!("transition.{}", setting.name));
+            if !leaves.contains(&leaf) {
+                leaves.push(leaf);
+            }
+        }
+    }
+    let state = make.state();
+    let scroll = make.scroll();
+    make.view(|_, cx| ActionFold::new(state, id, name, leaves, rows, scroll, cx))
 }
 
 fn picture_of(value: &Value, _: &State) -> Option<Picture> {
@@ -147,20 +272,48 @@ fn unplayed(act: Act) -> impl Fn(&Entity<State>, &App) -> Option<Note> {
     }
 }
 
-/// The animation to play from the curve editor: prefers one that uses `curve` itself, then any playable one.
-fn play_act(state: &State) -> Act {
-    let uses_curve =
-        |act: &Act| state.to_play(*act).is_ok() && state.shown(act_curve_leaf(*act)).own.is_none();
-    PLAYABLE
-        .into_iter()
-        .find(uses_curve)
-        .or_else(|| PLAYABLE.into_iter().find(|act| state.to_play(*act).is_ok()))
-        .unwrap_or(Act::Open)
+/// The animation to play from the curve editor: for a single action's curve, that action; for `curve`, one that uses it.
+fn curve_play_act(state: &State) -> Option<Act> {
+    match state.curve.name() {
+        "open.curve" => Some(Act::Open),
+        "close.curve" => Some(Act::Close),
+        "move.curve" => Some(Act::Move),
+        "resize.curve" => Some(Act::Resize),
+        "transition.curve" => None,
+        _ => {
+            let uses_curve = |act: &Act| {
+                state.to_play(*act).is_ok() && state.shown(act_curve_leaf(*act)).own.is_none()
+            };
+            Some(
+                PLAYABLE
+                    .into_iter()
+                    .find(uses_curve)
+                    .or_else(|| PLAYABLE.into_iter().find(|act| state.to_play(*act).is_ok()))
+                    .unwrap_or(Act::Open),
+            )
+        }
+    }
+}
+
+fn is_curve_leaf(leaf: Leaf) -> bool {
+    leaf.name().rsplit('.').next() == Some("curve")
+}
+
+fn curve_target_word(leaf: Leaf) -> Option<W> {
+    Some(match leaf.name() {
+        "open.curve" => W::Open,
+        "close.curve" => W::CloseIt,
+        "move.curve" => W::Move,
+        "resize.curve" => W::Resize,
+        "transition.curve" => W::Transition,
+        _ => return None,
+    })
 }
 
 fn unplayed_curve(state: &Entity<State>, cx: &App) -> Option<Note> {
     let state = state.read(cx);
-    let is_so = state.unplayed() == Some(play_act(state));
+    let act = curve_play_act(state)?;
+    let is_so = state.unplayed() == Some(act);
     is_so.then_some(Note {
         text: W::NotPlayed,
         act: None,
@@ -320,12 +473,13 @@ impl SpringPart {
             hint,
             selectors: [row_selector, bar_selector, field_selector],
         } = spec;
-        let (its, state, leaf) = (row.clone(), row.state.clone(), row.leaf);
+        let (its, state) = (row.clone(), row.state.clone());
         let number = Number {
             name: Rc::new(move |cx| t(name, cx)),
             range,
             read: Rc::new(move |cx| {
-                let shown = its.shown(cx);
+                let state = its.state.read(cx);
+                let shown = state.shown(state.curve);
                 let values = match classify(&shown) {
                     Current::Spring(v) => match spring_numbers(&v) {
                         Some((stiffness, damping)) => {
@@ -340,13 +494,14 @@ impl SpringPart {
                     _ => vec![],
                 };
                 Reading {
-                    disabled: its.is_locked(cx) || values.is_empty(),
+                    disabled: state.is_locked() || values.is_empty(),
                     values,
                     pale: shown.own.is_none(),
                 }
             }),
             write: Rc::new(move |value, gesture, cx| {
                 state.update(cx, |state, cx| {
+                    let leaf = state.curve;
                     let shown = state.shown(leaf);
                     let now = match classify(&shown) {
                         Current::Spring(v) => v,
@@ -511,47 +666,67 @@ struct CurveEditor {
     modes: [FocusHandle; 2],
     stiffness: SpringPart,
     damping: SpringPart,
-    /// Remembered for switching between own curve and spring within one visit to a scope.
+    /// Remembered for switching between own curve and spring within one visit to a scope and target.
     scope: Scope,
+    target: Leaf,
     saved_curve: Option<Saved>,
     saved_spring: Option<Saved>,
 }
 
 impl CurveEditor {
     fn subject(row: &Row) -> Subject {
-        let (its, state, leaf, name) = (row.clone(), row.state.clone(), row.leaf, row.name);
+        let (its, state, name) = (row.clone(), row.state.clone(), row.name);
         Subject {
             kind: Kind::Motion,
             name: Rc::new(move |cx| t(name, cx)),
             read: Rc::new(move |cx| {
-                let shown = its.shown(cx);
+                let state = its.state.read(cx);
+                let shown = state.shown(state.curve);
                 let value = match classify(&shown) {
                     Current::Line(value) => Some(value),
                     _ => None,
                 };
                 drawing::Reading {
                     value,
-                    disabled: its.is_locked(cx),
+                    disabled: state.is_locked(),
                 }
             }),
             write: Rc::new(move |value, gesture, cx| {
-                state.update(cx, |state, cx| state.set(leaf, value, gesture, cx))
+                state.update(cx, |state, cx| {
+                    let leaf = state.curve;
+                    state.set(leaf, value, gesture, cx)
+                })
             }),
         }
     }
 
-    fn sync_scope(&mut self, cx: &App) {
-        let scope = self.row.state.read(cx).scope();
-        if scope != self.scope {
+    fn shown(&self, cx: &App) -> Shown {
+        let state = self.row.state.read(cx);
+        state.shown(state.curve)
+    }
+
+    fn sync_target(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (scope, target) = {
+            let state = self.row.state.read(cx);
+            (state.scope(), state.curve)
+        };
+        if scope != self.scope || target != self.target {
             self.scope = scope;
+            self.target = target;
             self.saved_curve = None;
             self.saved_spring = None;
+            self.stiffness
+                .field
+                .update(cx, |field, cx| field.reset(window, cx));
+            self.damping
+                .field
+                .update(cx, |field, cx| field.reset(window, cx));
         }
     }
 
     fn enter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.sync_scope(cx);
-        match classify(&self.row.shown(cx)) {
+        self.sync_target(window, cx);
+        match classify(&self.shown(cx)) {
             Current::Line(_) => self
                 .drawing
                 .update(cx, |drawing, cx| drawing.enter(window, cx)),
@@ -562,11 +737,11 @@ impl CurveEditor {
 
     fn switch(&mut self, to_spring: bool, window: &mut Window, cx: &mut Context<Self>) {
         finish_typing(cx);
-        self.sync_scope(cx);
+        self.sync_target(window, cx);
         if self.row.is_locked(cx) {
             return;
         }
-        let shown = self.row.shown(cx);
+        let shown = self.shown(cx);
         let current = classify(&shown);
         let save_now = || match &shown.own {
             Some(value) => Saved::Own(value.clone()),
@@ -598,9 +773,9 @@ impl CurveEditor {
         self.damping
             .field
             .update(cx, |field, cx| field.reset(window, cx));
-        let (state, leaf) = (self.row.state.clone(), self.row.leaf);
+        let state = self.row.state.clone();
         state.update(cx, |state, cx| {
-            let scope = state.scope();
+            let (scope, leaf) = (state.scope(), state.curve);
             let op = match saved {
                 Some(Saved::Inherited) => Op::Reset(scope, leaf),
                 Some(Saved::Own(value)) => Op::Set(scope, leaf, value),
@@ -639,15 +814,15 @@ impl CurveEditor {
             .children(items)
     }
 
-    fn play_button(&self, cx: &App) -> impl IntoElement + use<> {
+    fn play_button(&self, cx: &App) -> Option<AnyElement> {
         let (state, theme) = (self.row.state.clone(), theme(cx));
-        let act = play_act(state.read(cx));
+        let act = curve_play_act(state.read(cx))?;
         let why = state.read(cx).to_play(act).err();
         let label = match why {
             Some(why) => t(why, cx),
             None => say(W::Play, &[&t(act_word(act), cx)], cx),
         };
-        icon_button("play-curve", Icon::Play, label, theme.card, cx)
+        let button = icon_button("play-curve", Icon::Play, label, theme.card, cx)
             .debug_selector(|| "play curve".into())
             .border_1()
             .border_color(theme.outline)
@@ -656,12 +831,43 @@ impl CurveEditor {
             .on_click(move |_, _, cx| {
                 finish_typing(cx);
                 state.update(cx, |state, cx| state.play(act, cx));
-            })
+            });
+        Some(button.into_any_element())
+    }
+
+    fn target_strip(&self, cx: &App) -> Option<AnyElement> {
+        let word = curve_target_word(self.target)?;
+        let state = self.row.state.clone();
+        let label = say(W::CurveFor, &[&t(word, cx)], cx);
+        let back = link("curve-back", t(W::AllAnimations, cx), cx)
+            .debug_selector(|| "curve back".into())
+            .on_click(move |_, _, cx| {
+                state.update(cx, |state, cx| {
+                    state.curve = Leaf::of("curve");
+                    cx.notify();
+                });
+            });
+        Some(
+            div()
+                .debug_selector(|| "curve target".into())
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .justify_between()
+                .gap_x(px(8.))
+                .gap_y(px(4.))
+                .text_size(dip(SMALL))
+                .line_height(dip(17.))
+                .text_color(theme(cx).dim)
+                .child(label)
+                .child(back)
+                .into_any_element(),
+        )
     }
 
     fn spring_body(&self, value: &Value, is_locked: bool, cx: &App) -> impl IntoElement + use<> {
         let theme = theme(cx);
-        let curve = look_of(self.row.leaf, value).map(|look| look.open.curve);
+        let curve = look_of(Leaf::of("curve"), value).map(|look| look.open.curve);
         let time = curve.as_ref().and_then(|curve| curve.time);
         let plot = curve.map(|curve| curve_plot(curve, is_locked, "spring plot", cx));
         let duration = time.map(|seconds| {
@@ -691,7 +897,7 @@ impl CurveEditor {
     ) -> impl IntoElement + use<> {
         let theme = theme(cx);
         let plot = value
-            .and_then(|value| look_of(self.row.leaf, value))
+            .and_then(|value| look_of(Leaf::of("curve"), value))
             .map(|look| curve_plot(look.open.curve, is_locked, "curve plot", cx));
         let word = match value {
             Some(_) => W::CurveNotDrawn,
@@ -720,7 +926,10 @@ impl Control for CurveEditor {
         let drawing = cx.new(|cx| Drawing::new(&row.state, subject, &row.page, window, cx));
         let stiffness = SpringPart::new(&row, STIFFNESS_SPEC, window, cx);
         let damping = SpringPart::new(&row, DAMPING_SPEC, window, cx);
-        let scope = row.state.read(cx).scope();
+        let (scope, target) = {
+            let state = row.state.read(cx);
+            (state.scope(), state.curve)
+        };
         Self {
             row,
             drawing,
@@ -728,6 +937,7 @@ impl Control for CurveEditor {
             stiffness,
             damping,
             scope,
+            target,
             saved_curve: None,
             saved_spring: None,
         }
@@ -736,16 +946,16 @@ impl Control for CurveEditor {
 
 impl Render for CurveEditor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.sync_scope(cx);
-        let state = self.row.state.read(cx);
-        if state.is_wanted(self.row.leaf) {
+        self.sync_target(window, cx);
+        let is_wanted = self.row.state.read(cx).wanted.is_some_and(is_curve_leaf);
+        if is_wanted {
             let (state, this) = (self.row.state.clone(), cx.entity());
             window.defer(cx, move |window, cx| {
                 state.update(cx, |state, _| state.wanted = None);
                 this.update(cx, |this, cx| this.enter(window, cx));
             });
         }
-        let shown = self.row.shown(cx);
+        let shown = self.shown(cx);
         let pale = shown.own.is_none();
         let is_locked = self.row.is_locked(cx);
         let current = classify(&shown);
@@ -766,13 +976,554 @@ impl Render for CurveEditor {
             .flex()
             .flex_col()
             .gap(px(8.))
+            .children(self.target_strip(cx))
             .child(self.mode_bar(chosen, pale, is_locked, cx))
             .child(body);
         let parts = Parts {
-            beside: Some(self.play_button(cx).into_any_element()),
+            beside: self.play_button(cx),
             below: Some(below.into_any_element()),
             ..Default::default()
         };
         self.row.draw(parts, &self.modes[0], cx)
+    }
+}
+
+/// The value of a setting, or None if it varies by window.
+fn only(shown: &Shown) -> Option<&Value> {
+    match shown.values()[..] {
+        [one] => Some(one),
+        _ => None,
+    }
+}
+
+/// Named curves for a single action, with a custom own value first if any.
+fn act_curve_values(own: Option<&Value>) -> Vec<Value> {
+    let names = CURVES.into_iter().map(Value::text);
+    let other = own.filter(|own| !names.clone().any(|name| name == **own));
+    other.cloned().into_iter().chain(names).collect()
+}
+
+/// Pace menu for one action: "Same as all animations" removes the key; "Custom…" opens the curve editor for that action.
+fn act_curves(row: &Row) -> Choices {
+    let (its, list) = (row.clone(), row.clone());
+    let (state, leaf) = (row.state.clone(), row.leaf);
+    Choices {
+        name: Choice::name(row),
+        read: Rc::new(move |cx| {
+            let shown = its.shown(cx);
+            let now = only(&shown);
+            ChoiceReading {
+                name: now.map_or(t(W::Several, cx), |now| names::value(leaf, now, cx).into()),
+                picture: now.and_then(|now| picture_of(now, its.state.read(cx))),
+                pale: shown.own.is_none(),
+                disabled: its.is_locked(cx),
+            }
+        }),
+        items: Rc::new(move |cx| {
+            let state = list.state.read(cx);
+            let shown = list.shown(cx);
+            let follows = Item {
+                name: t(W::Follows, cx),
+                picture: None,
+                is_chosen: shown.own.is_none(),
+                has_line: false,
+            };
+            let values = act_curve_values(shown.own.as_ref());
+            let named = values.into_iter().enumerate().map(|(i, value)| Item {
+                name: names::value(leaf, &value, cx).into(),
+                picture: picture_of(&value, state),
+                is_chosen: shown.own.as_ref() == Some(&value),
+                has_line: i == 0,
+            });
+            let custom = Item {
+                name: t(W::Custom, cx),
+                picture: None,
+                is_chosen: false,
+                has_line: true,
+            };
+            std::iter::once(follows)
+                .chain(named)
+                .chain(std::iter::once(custom))
+                .collect()
+        }),
+        choose: Rc::new(move |i, _, cx| {
+            enum Pick {
+                Nothing,
+                Reset,
+                Set(Value),
+                Custom,
+            }
+            let pick = {
+                let state = state.read(cx);
+                let shown = state.shown(leaf);
+                let values = act_curve_values(shown.own.as_ref());
+                if i == 0 {
+                    match shown.own.is_some() {
+                        true => Pick::Reset,
+                        false => Pick::Nothing,
+                    }
+                } else if let Some(value) = values.get(i - 1) {
+                    match shown.own.as_ref() == Some(value) {
+                        true => Pick::Nothing,
+                        false => Pick::Set(value.clone()),
+                    }
+                } else if i == values.len() + 1 {
+                    Pick::Custom
+                } else {
+                    Pick::Nothing
+                }
+            };
+            match pick {
+                Pick::Nothing => {}
+                Pick::Reset => {
+                    state.update(cx, |state, cx| {
+                        let op = Op::Reset(state.scope(), leaf);
+                        let _ = state.change(op, Gesture::Once, cx);
+                    });
+                }
+                Pick::Set(value) => {
+                    state.update(cx, |state, cx| {
+                        let _ = state.set(leaf, value, Gesture::Once, cx);
+                    });
+                }
+                Pick::Custom => {
+                    state.update(cx, |state, cx| state.open_advanced(leaf, cx));
+                }
+            }
+        }),
+    }
+}
+
+/// One action's advanced rows folded together, closed by default and opened automatically on undo.
+struct ActionFold {
+    id: &'static str,
+    name: W,
+    leaves: Vec<Leaf>,
+    rows: Vec<(Leaf, AnyView, FocusHandle)>,
+    open: bool,
+    scroll: ScrollHandle,
+    reveal: Reveal,
+    focused: Option<FocusHandle>,
+    _changes: Subscription,
+}
+
+impl ActionFold {
+    fn new(
+        state: Entity<State>,
+        id: &'static str,
+        name: W,
+        leaves: Vec<Leaf>,
+        rows: Vec<(Leaf, AnyView)>,
+        scroll: ScrollHandle,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let changes = cx.observe(&state, |this, state, cx| {
+            let state = state.read(cx);
+            let framed = state.framed().filter(|_| state.page() == Page::Motion);
+            if framed.is_some_and(|leaf| this.leaves.contains(&leaf)) && !this.open {
+                this.open = true;
+                cx.notify();
+            }
+        });
+        let rows = rows
+            .into_iter()
+            .map(|(leaf, view)| (leaf, view, cx.focus_handle()))
+            .collect();
+        Self {
+            id,
+            name,
+            leaves,
+            rows,
+            open: false,
+            scroll,
+            reveal: Reveal::default(),
+            focused: None,
+            _changes: changes,
+        }
+    }
+}
+
+impl Render for ActionFold {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let focused = window.focused(cx);
+        if focused != self.focused {
+            self.focused = focused;
+            if window.last_input_was_keyboard() {
+                self.reveal.ask();
+            }
+        }
+        let theme = theme(cx);
+        let id = self.id;
+        let header = fold(
+            SharedString::from(format!("fold-{id}")),
+            self.name,
+            self.open,
+            theme.card,
+            cx,
+        )
+        .debug_selector(move || format!("fold {id}"))
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.open = !this.open;
+            cx.notify();
+        }));
+        let body = self.open.then(|| {
+            let children = self.rows.iter().map(|(leaf, view, focus)| {
+                let leaf_name = leaf.name();
+                let is_here = focus.contains_focused(window, cx);
+                div()
+                    .debug_selector(move || format!("row {leaf_name}"))
+                    .relative()
+                    .flex()
+                    .flex_col()
+                    .track_focus(focus)
+                    .child(view.clone())
+                    .when(is_here, |row| row.child(self.reveal.draw(&self.scroll)))
+            });
+            div()
+                .debug_selector(move || format!("body {id}"))
+                .flex()
+                .flex_col()
+                .gap(px(12.))
+                .mt(px(4.))
+                .pl(px(10.))
+                .border_l_2()
+                .border_color(theme.line)
+                .children(children)
+        });
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(4.))
+            .child(header)
+            .children(body)
+    }
+}
+
+fn setting_word(name: &str) -> W {
+    match name {
+        "radius" => W::Radius,
+        "corner" => W::Corner,
+        "border" => W::Border,
+        "border_color" => W::BorderColour,
+        "shadow" => W::Shadow,
+        "shadow_size" => W::ShadowSize,
+        "shadow_y" => W::ShadowY,
+        "shadow_opacity" => W::ShadowOpacity,
+        "opacity" => W::Opacity,
+        "xray" => W::ShowsThrough,
+        "blur" => W::Blur,
+        "blur_saturation" => W::BlurSaturation,
+        "saturation" => W::Saturation,
+        "shader" => W::Tint,
+        other => unreachable!("unknown setting {other}"),
+    }
+}
+
+fn single_inherited(shown: &Shown) -> Option<f64> {
+    match shown.inherited.first().map(|(v, _)| v) {
+        Some(Value::Number(n)) => Some(*n),
+        Some(Value::Text(s)) if s == "none" => Some(0.),
+        _ => None,
+    }
+}
+
+struct SingleItem {
+    setting: &'static str,
+    leaf: Leaf,
+    name: W,
+    field: Entity<Field<InputMode>>,
+}
+
+/// Per-setting times inside `transition` (`transition.<setting>`). 0 writes `"none"` when not a table.
+struct SingleTimes {
+    state: Entity<State>,
+    scroll: ScrollHandle,
+    items: Vec<SingleItem>,
+    add: Entity<Menu>,
+}
+
+impl SingleTimes {
+    fn new(
+        state: Entity<State>,
+        scroll: ScrollHandle,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let items: Vec<SingleItem> = SETTINGS
+            .iter()
+            .map(|setting| {
+                let leaf = Leaf::of(&format!("transition.{}", setting.name));
+                let name = setting_word(setting.name);
+                let field = Self::field(&state, leaf, name, window, cx);
+                SingleItem {
+                    setting: setting.name,
+                    leaf,
+                    name,
+                    field,
+                }
+            })
+            .collect();
+        let add = Self::add_menu(&state, &items, window, cx);
+        Self {
+            state,
+            scroll,
+            items,
+            add,
+        }
+    }
+
+    fn field(
+        state: &Entity<State>,
+        leaf: Leaf,
+        name: W,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<Field<InputMode>> {
+        let read_state = state.clone();
+        let read: crate::controls::Read<field::Reading> = Rc::new(move |cx| {
+            let state = read_state.read(cx);
+            let scope = state.scope();
+            let shown = state.shown(leaf);
+            if state.model().has_spring_beside(scope, leaf) {
+                return field::Reading {
+                    text: String::new(),
+                    hint: SharedString::default(),
+                    pale: true,
+                    disabled: true,
+                };
+            }
+            let (value, pale) = match &shown.own {
+                Some(Value::Number(n)) => (Some(*n), false),
+                Some(Value::Text(s)) if s == "none" => (Some(0.), false),
+                Some(Value::Table(_)) => match shown.own.as_ref().and_then(|v| v.get("time")) {
+                    Some(Value::Number(n)) => (Some(*n), false),
+                    _ => (single_inherited(&shown), true),
+                },
+                _ => (None, true),
+            };
+            field::Reading {
+                text: value.map(names::number).unwrap_or_default(),
+                hint: SharedString::default(),
+                pale,
+                disabled: state.is_locked(),
+            }
+        });
+        let read_now = read.clone();
+        let write_state = state.clone();
+        let entry = Entry {
+            name: Rc::new(move |cx| say(W::SingleTime, &[&t(name, cx)], cx)),
+            kind: FieldKind::Number,
+            read,
+            write: Rc::new(move |text, gesture, cx| {
+                let parsed = text
+                    .trim()
+                    .replace(',', ".")
+                    .parse::<f64>()
+                    .ok()
+                    .filter(|n| n.is_finite() && (0.0..=10.0).contains(n));
+                let Some(number) = parsed else {
+                    let now = (read_now)(cx).text;
+                    return Err(say(W::NotInRange, &["0", "10", &now], cx));
+                };
+                write_state.update(cx, |state, cx| {
+                    let _ = state.set(leaf, Value::Number(number), gesture, cx);
+                });
+                Ok(())
+            }),
+            step: Some(Rc::new(|text, steps| {
+                let n = text.trim().replace(',', ".").parse::<f64>().ok()?;
+                if !n.is_finite() {
+                    return None;
+                }
+                let next = (((n + steps * 0.05) / 0.05).round() * 0.05).clamp(0., 10.);
+                Some(names::number(next))
+            })),
+        };
+        cx.new(|cx| Field::new(state, entry, window, cx))
+    }
+
+    fn add_menu(
+        state: &Entity<State>,
+        items: &[SingleItem],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<Menu> {
+        type SingleTarget = (Leaf, W, Entity<Field<InputMode>>);
+        let targets: Rc<Vec<SingleTarget>> = Rc::new(
+            items
+                .iter()
+                .map(|item| (item.leaf, item.name, item.field.clone()))
+                .collect(),
+        );
+        let (read_state, list_state, pick_state) = (state.clone(), state.clone(), state.clone());
+        let (list_targets, pick_targets) = (targets.clone(), targets);
+        let choices = Choices {
+            name: Rc::new(|cx| t(W::AddSingle, cx)),
+            read: Rc::new(move |cx| ChoiceReading {
+                name: t(W::AddSingle, cx),
+                picture: None,
+                pale: false,
+                disabled: read_state.read(cx).is_locked(),
+            }),
+            items: Rc::new(move |cx| {
+                let state = list_state.read(cx);
+                list_targets
+                    .iter()
+                    .filter(|(leaf, _, _)| state.shown(*leaf).own.is_none())
+                    .map(|(_, name, _)| Item {
+                        name: t(*name, cx),
+                        picture: None,
+                        is_chosen: false,
+                        has_line: false,
+                    })
+                    .collect()
+            }),
+            choose: Rc::new(move |i, window, cx| {
+                let picked = {
+                    let state = pick_state.read(cx);
+                    pick_targets
+                        .iter()
+                        .filter(|(leaf, _, _)| state.shown(*leaf).own.is_none())
+                        .nth(i)
+                        .map(|(leaf, _, field)| (*leaf, field.clone()))
+                };
+                if let Some((leaf, field)) = picked {
+                    pick_state.update(cx, |state, cx| {
+                        let _ = state.set(leaf, Value::Number(0.25), Gesture::Once, cx);
+                    });
+                    // The focus selects all of it, so the text has to be there before.
+                    field.update(cx, |field, cx| field.reset(window, cx));
+                    field.read(cx).focus(cx).focus(window, cx);
+                }
+            }),
+        };
+        cx.new(|cx| Menu::new(choices, window, cx))
+    }
+
+    fn draw_item(&self, item: &SingleItem, cx: &App) -> impl IntoElement + use<> {
+        let theme = theme(cx);
+        let state = self.state.read(cx);
+        let is_locked = state.is_locked();
+        let is_framed = state.is_framed(item.leaf);
+        let is_spring = state.model().has_spring_beside(state.scope(), item.leaf);
+        let setting = item.setting;
+        let leaf = item.leaf;
+        let name = t(item.name, cx);
+        let remove_state = self.state.clone();
+        let add_focus = self.add.read(cx).focus.clone();
+        let remove = icon_button(
+            SharedString::from(format!("remove-{setting}")),
+            Icon::Close,
+            say(W::RemoveSingle, &[&name], cx),
+            theme.card,
+            cx,
+        )
+        .debug_selector(move || format!("single {setting} remove"))
+        .disabled(is_locked)
+        .when(is_locked, |button| button.opacity(0.45))
+        .on_click(move |_, window, cx| {
+            add_focus.focus(window, cx);
+            remove_state.update(cx, |state, cx| {
+                let op = Op::Reset(state.scope(), leaf);
+                let _ = state.change(op, Gesture::Once, cx);
+            });
+        });
+        let wrong_text = item.field.read(cx).wrong();
+        let controls = div()
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .flex_none()
+            .child(
+                div()
+                    .debug_selector(move || format!("single {setting} field"))
+                    .w(dip(56.))
+                    .flex_none()
+                    .child(item.field.clone()),
+            )
+            .child(remove);
+        let line = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_x(px(8.))
+            .gap_y(px(4.))
+            .child(div().flex_1().min_w(dip(90.)).child(name.clone()))
+            .child(controls);
+        div()
+            .id(SharedString::from(format!("single-{setting}")))
+            .debug_selector(move || format!("single {setting}"))
+            .role(Role::Group)
+            .aria_label(name)
+            .relative()
+            .flex()
+            .flex_col()
+            .rounded(px(4.))
+            .when(is_framed, |row| {
+                let (outer, inner) = (halo(theme.accent, 7.), halo(theme.card, 5.));
+                let reveal = Reveal::default();
+                reveal.ask();
+                row.shadow(vec![outer, inner])
+                    .child(reveal.draw(&self.scroll))
+            })
+            .child(line)
+            .children(wrong_text.map(|text| wrong(text, cx)))
+            .when(is_spring, |row| {
+                row.child(
+                    div()
+                        .pt(px(4.))
+                        .text_size(dip(SMALL))
+                        .line_height(dip(17.))
+                        .text_color(theme.dim)
+                        .child(t(W::SpringTime, cx)),
+                )
+            })
+    }
+}
+
+impl Render for SingleTimes {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = theme(cx);
+        let state = self.state.read(cx);
+        let active: Vec<&SingleItem> = self
+            .items
+            .iter()
+            .filter(|item| state.shown(item.leaf).own.is_some())
+            .collect();
+        let has_more = active.len() < self.items.len();
+        let has_any = !active.is_empty();
+        let rows: Vec<_> = active.into_iter().map(|i| self.draw_item(i, cx)).collect();
+        div()
+            .id("single-times")
+            .debug_selector(|| "single times".into())
+            .role(Role::Group)
+            .aria_label(t(W::SingleTimes, cx))
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .child(
+                div()
+                    .min_h(dip(28.))
+                    .flex()
+                    .items_center()
+                    .child(t(W::SingleTimes, cx)),
+            )
+            .children(rows)
+            .when(has_any, |all| {
+                all.child(
+                    div()
+                        .text_size(dip(SMALL))
+                        .line_height(dip(17.))
+                        .text_color(theme.dim)
+                        .child(t(W::SingleHint, cx)),
+                )
+            })
+            .when(has_more, |all| {
+                all.child(
+                    div()
+                        .debug_selector(|| "single add".into())
+                        .child(self.add.clone()),
+                )
+            })
     }
 }
