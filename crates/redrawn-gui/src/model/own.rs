@@ -6,11 +6,17 @@ pub use redrawn_config::language::Language;
 use std::io;
 use std::path::Path;
 
-/// The text of the file, if it is one that can be read.
-fn read(file: &Path) -> Option<String> {
-    let text = String::from_utf8(file::read(file).ok()??).ok()?;
-    text.parse::<toml_edit::DocumentMut>().ok()?;
-    Some(text)
+/// None if there is no file. Err if it cannot be read or understood.
+fn read(file: &Path) -> io::Result<Option<(bool, String)>> {
+    let Some(bytes) = file::read(file)? else {
+        return Ok(None);
+    };
+    let (bom, rest) = file::split_bom(&bytes);
+    let text =
+        std::str::from_utf8(rest).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+    text.parse::<toml_edit::DocumentMut>()
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+    Ok(Some((bom, text.to_string())))
 }
 
 /// The default if there is no file, or one that cannot be read. redrawn reads it with the same.
@@ -34,7 +40,8 @@ pub struct Place {
 
 /// None if nobody has moved it yet.
 pub fn place(file: &Path) -> Option<Place> {
-    let Some(Value::List(all)) = text::get(&read(file)?, &path(&["window"])) else {
+    let (_, text) = read(file).ok()??;
+    let Some(Value::List(all)) = text::get(&text, &path(&["window"])) else {
         return None;
     };
     match all[..] {
@@ -61,17 +68,23 @@ pub fn set_place(file: &Path, place: Place) -> io::Result<()> {
 }
 
 fn write(file: &Path, name: &str, value: Option<Value>) -> io::Result<()> {
-    let old = read(file).unwrap_or_default();
+    let (bom, old) = read(file)?.unwrap_or((false, String::new()));
     let at = path(&[name]);
     let new = match value {
         Some(value) => text::set(&old, &at, 0, &value),
         None => text::remove(&old, &at, 0),
     };
+    if new == old {
+        return Ok(());
+    }
     if new.trim().is_empty() {
+        if file::is_link(file) {
+            return file::write(file, &file::with_bom(bom, &new));
+        }
         return match std::fs::remove_file(file) {
             Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
             _ => Ok(()),
         };
     }
-    file::write(file, new.as_bytes())
+    file::write(file, &file::with_bom(bom, &new))
 }

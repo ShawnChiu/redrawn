@@ -1612,11 +1612,11 @@ fn the_language_has_a_file_only_when_it_is_not_that_of_the_system() {
     assert_eq!(fs::read_to_string(&file).unwrap(), "language = \"zh-TW\"\n");
     set_language(&file, Language::System).unwrap();
     assert!(!file.exists());
-    // One that cannot be read counts as none, and is written anew.
+    // One that cannot be understood is left untouched, never overwritten or deleted.
     fs::write(&file, "language = ").unwrap();
     assert_eq!(language(&file), Language::System);
-    set_language(&file, Language::English).unwrap();
-    assert_eq!(fs::read_to_string(&file).unwrap(), "language = \"en\"\n");
+    assert!(set_language(&file, Language::English).is_err());
+    assert_eq!(fs::read_to_string(&file).unwrap(), "language = ");
     // Others' lines stay.
     fs::write(&file, "# mine\nsomething = 1\n").unwrap();
     set_language(&file, Language::English).unwrap();
@@ -1627,6 +1627,97 @@ fn the_language_has_a_file_only_when_it_is_not_that_of_the_system() {
     );
 }
 
+#[test]
+fn unreadable_or_broken_panel_settings_are_not_wiped_or_rewritten() {
+    use std::os::windows::fs::OpenOptionsExt as _;
+    let folder = Folder::new("own-broken");
+    let file = folder.join("panel.toml");
+    let sample = Place {
+        at: [100, 100],
+        size: [540, 720],
+    };
+
+    // Syntax error: neither overwritten nor deleted.
+    let broken = "language = \n# keep me\n";
+    fs::write(&file, broken).unwrap();
+    assert!(set_language(&file, Language::System).is_err());
+    assert!(set_place(&file, sample).is_err());
+    assert_eq!(fs::read_to_string(&file).unwrap(), broken);
+
+    // Non-UTF-8 bytes: neither overwritten nor deleted.
+    let bad_utf8 = b"language = \xff\n";
+    fs::write(&file, bad_utf8).unwrap();
+    assert!(set_language(&file, Language::System).is_err());
+    assert!(set_place(&file, sample).is_err());
+    assert_eq!(fs::read(&file).unwrap(), bad_utf8);
+
+    // Locked by another process: fails without deleting or wiping.
+    let good = "language = \"zh-TW\"\n# mine\n";
+    fs::write(&file, good).unwrap();
+    let held = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(&file)
+        .unwrap();
+    assert!(set_language(&file, Language::System).is_err());
+    assert!(set_place(&file, sample).is_err());
+    drop(held);
+    assert_eq!(fs::read_to_string(&file).unwrap(), good);
+
+    // Unchanged content is not rewritten (succeeds even while read-only).
+    let before = fs::metadata(&file).unwrap().permissions();
+    let mut locked = before.clone();
+    locked.set_readonly(true);
+    fs::set_permissions(&file, locked).unwrap();
+    set_language(&file, Language::TraditionalChinese).unwrap();
+    fs::set_permissions(&file, before).unwrap();
+}
+
+#[test]
+fn panel_settings_keep_a_byte_order_mark() {
+    let folder = Folder::new("own-bom");
+    let file = folder.join("panel.toml");
+    let bom = b"\xef\xbb\xbf";
+    fs::write(&file, [bom, b"[extra]\nfoo = 1\n".as_slice()].concat()).unwrap();
+    set_language(&file, Language::English).unwrap();
+    let raw = fs::read(&file).unwrap();
+    assert!(raw.starts_with(bom), "{raw:?}");
+    let body = std::str::from_utf8(&raw[bom.len()..]).unwrap();
+    assert!(!body.contains('\u{feff}'), "{body:?}");
+    assert!(body.parse::<toml_edit::DocumentMut>().is_ok(), "{body:?}");
+    assert_eq!(language(&file), Language::English);
+
+    let where_it_is = Place {
+        at: [50, 60],
+        size: [540, 720],
+    };
+    set_place(&file, where_it_is).unwrap();
+    assert_eq!(place(&file), Some(where_it_is));
+    assert!(fs::read(&file).unwrap().starts_with(bom));
+
+    // Removing the only key in a BOM file deletes the empty file.
+    fs::write(&file, [bom, b"language = \"en\"\n".as_slice()].concat()).unwrap();
+    set_language(&file, Language::System).unwrap();
+    assert!(!file.exists());
+}
+
+#[test]
+fn symlinked_panel_settings_stay_a_link_when_cleared() {
+    use std::os::windows::fs::symlink_file;
+    let folder = Folder::new("own-link");
+    fs::create_dir(folder.join("dotfiles")).unwrap();
+    let target = folder.join("dotfiles").join("panel.toml");
+    let link = folder.join("panel.toml");
+    fs::write(&target, "language = \"en\"\n").unwrap();
+    if let Err(e) = symlink_file(Path::new("dotfiles").join("panel.toml"), &link) {
+        eprintln!("not tested, this account cannot make links: {e}");
+        return;
+    }
+    set_language(&link, Language::System).unwrap();
+    assert!(fs::symlink_metadata(&link).unwrap().is_symlink());
+    assert_eq!(fs::read_to_string(&target).unwrap(), "");
+    assert_eq!(language(&link), Language::System);
+}
 #[test]
 fn the_place_of_the_window_is_kept_beside_the_language() {
     let folder = Folder::new("place");
