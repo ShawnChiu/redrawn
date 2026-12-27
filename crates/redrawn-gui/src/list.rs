@@ -36,7 +36,15 @@ struct Drag {
     active: bool,
     /// Insertion place in `0..=rule_count`: before rule `slot`, or after the last one.
     slot: usize,
+    /// Snapshot of rule expressions when the drag began; any change cancels it.
+    rules: Vec<String>,
     scrolling: Option<Task<()>>,
+}
+
+fn rule_expressions(model: &crate::model::Model) -> Vec<String> {
+    (0..model.rule_count())
+        .map(|i| model.expression(i))
+        .collect()
 }
 
 pub struct List {
@@ -72,6 +80,16 @@ impl List {
         cx.on_focus_out(&sheet_focus, window, |this, _, _, cx| {
             this.is_open = false;
             cx.notify();
+        })
+        .detach();
+        cx.observe(state, |this, state, cx| {
+            let cancel = this.drag.as_ref().is_some_and(|drag| {
+                let state = state.read(cx);
+                state.is_locked() || rule_expressions(state.model()) != drag.rules
+            });
+            if cancel {
+                this.cancel_drag(cx);
+            }
         })
         .detach();
         cx.observe_window_activation(window, |this, window, cx| {
@@ -237,6 +255,7 @@ impl List {
             at: event.position,
             active: false,
             slot: rule,
+            rules: rule_expressions(state.model()),
             scrolling: None,
         });
     }
