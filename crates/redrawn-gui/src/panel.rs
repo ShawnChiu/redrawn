@@ -1,5 +1,6 @@
 //! The panel as a whole: its title bar, the list, the tabs with their pages, and the buttons at the bottom.
 use crate::add::Add;
+use crate::condition::Condition;
 use crate::controls::field::finish_typing;
 use crate::controls::switch::switch;
 use crate::controls::{button, icon_button, marked, silent_icon_button, tip_below};
@@ -40,6 +41,7 @@ pub struct Panel {
     head: Entity<Head>,
     notices: Entity<Notices>,
     add: Entity<Add>,
+    condition: Entity<Condition>,
     settings: Entity<Settings>,
     sheets: Vec<Entity<Sheet>>,
     /// Has the focus when nothing else has, so that keys are still heard.
@@ -61,7 +63,11 @@ impl Panel {
         let list = cx.new(|cx| List::new(&state, on_add, window, cx));
         let sheets = PAGES.map(|(page, _)| cx.new(|cx| Sheet::new(&state, page, window, cx)));
         let (focus, peek, gear) = (cx.focus_handle(), cx.focus_handle(), cx.focus_handle());
-        let head = cx.new(|cx| Head::new(&state, window, cx));
+        let weak_cond = cx.weak_entity();
+        let on_condition = move |from_more: bool, window: &mut Window, cx: &mut App| {
+            let _ = weak_cond.update(cx, |panel, cx| panel.edit_condition(from_more, window, cx));
+        };
+        let head = cx.new(|cx| Head::new(&state, on_condition, window, cx));
         let settings = cx.new(|cx| Settings::new(&state, &gear, window, cx));
         let leave_list = list.clone();
         let added_list = list.clone();
@@ -70,6 +76,21 @@ impl Panel {
                 &state,
                 move |window, cx| leave_list.read(cx).add_focus_handle().focus(window, cx),
                 move |window, cx| added_list.read(cx).scope_focus_handle().focus(window, cx),
+                window,
+                cx,
+            )
+        });
+        let leave_head = head.clone();
+        let condition = cx.new(|cx| {
+            Condition::new(
+                &state,
+                move |from_more, window, cx| {
+                    let handle = match from_more {
+                        true => leave_head.read(cx).more_focus_handle(cx),
+                        false => leave_head.read(cx).edit_condition_focus_handle(),
+                    };
+                    handle.focus(window, cx);
+                },
                 window,
                 cx,
             )
@@ -97,6 +118,7 @@ impl Panel {
             head,
             notices: cx.new(|_| Notices::new(&its)),
             add,
+            condition,
             settings,
             sheets: sheets.into(),
             focus,
@@ -135,6 +157,17 @@ impl Panel {
     fn start_adding(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         finish_typing(cx);
         self.add.update(cx, |add, cx| add.enter(window, cx));
+    }
+
+    fn edit_condition(&mut self, from_more: bool, window: &mut Window, cx: &mut Context<Self>) {
+        finish_typing(cx);
+        self.condition
+            .update(cx, |condition, cx| condition.enter(from_more, window, cx));
+    }
+
+    #[cfg(test)]
+    pub fn condition(&self) -> Entity<Condition> {
+        self.condition.clone()
     }
 
     fn toggle_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -221,51 +254,69 @@ impl Panel {
         scrolls_all: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let is_add = self.state.read(cx).view() == View::Add;
-        let main = if is_add {
-            let above: Vec<AnyView> = match scrolls_all {
-                true => vec![self.notices.clone().into(), self.list.clone().into()],
-                false => vec![],
-            };
-            self.add.update(cx, |add, _| add.above = above);
-            div()
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_w_0()
-                .min_h_0()
-                .child(self.add.clone())
-        } else {
-            let page = self.state.read(cx).page();
-            let sheet = PAGES.iter().position(|(p, _)| *p == page).unwrap_or(0);
-            let sheet = self.sheets[sheet].clone();
-            let above: Vec<AnyView> = match (scrolls_all, is_low) {
-                (true, _) => vec![
-                    self.notices.clone().into(),
-                    self.list.clone().into(),
-                    self.head.clone().into(),
-                ],
-                (false, true) => vec![self.head.clone().into()],
-                (false, false) => vec![],
-            };
-            let is_new = std::mem::replace(&mut self.seen, page) != page;
-            sheet.update(cx, |sheet, _| {
-                // The tab that was pressed stays where it is.
-                if is_new && (is_low || scrolls_all) {
-                    sheet.to_top();
-                }
-                sheet.above = above;
-            });
-            div()
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_w_0()
-                .min_h_0()
-                .when(!is_low && !scrolls_all, |main| {
-                    main.child(self.head.clone())
-                })
-                .child(sheet)
+        let view = self.state.read(cx).view();
+        let main = match view {
+            View::Add => {
+                let above: Vec<AnyView> = match scrolls_all {
+                    true => vec![self.notices.clone().into(), self.list.clone().into()],
+                    false => vec![],
+                };
+                self.add.update(cx, |add, _| add.above = above);
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .min_h_0()
+                    .child(self.add.clone())
+            }
+            View::Condition => {
+                let above: Vec<AnyView> = match scrolls_all {
+                    true => vec![self.notices.clone().into(), self.list.clone().into()],
+                    false => vec![],
+                };
+                self.condition
+                    .update(cx, |condition, _| condition.above = above);
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .min_h_0()
+                    .child(self.condition.clone())
+            }
+            View::Pages | View::Settings => {
+                let page = self.state.read(cx).page();
+                let sheet = PAGES.iter().position(|(p, _)| *p == page).unwrap_or(0);
+                let sheet = self.sheets[sheet].clone();
+                let above: Vec<AnyView> = match (scrolls_all, is_low) {
+                    (true, _) => vec![
+                        self.notices.clone().into(),
+                        self.list.clone().into(),
+                        self.head.clone().into(),
+                    ],
+                    (false, true) => vec![self.head.clone().into()],
+                    (false, false) => vec![],
+                };
+                let is_new = std::mem::replace(&mut self.seen, page) != page;
+                sheet.update(cx, |sheet, _| {
+                    // The tab that was pressed stays where it is.
+                    if is_new && (is_low || scrolls_all) {
+                        sheet.to_top();
+                    }
+                    sheet.above = above;
+                });
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .min_h_0()
+                    .when(!is_low && !scrolls_all, |main| {
+                        main.child(self.head.clone())
+                    })
+                    .child(sheet)
+            }
         };
         div()
             .flex()
@@ -415,12 +466,19 @@ impl Render for Panel {
                 }
             }))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                if event.keystroke.key == "escape"
-                    && !event.keystroke.modifiers.modified()
-                    && this.state.read(cx).view() == View::Add
-                {
-                    this.add.update(cx, |add, cx| add.leave(window, cx));
-                    cx.stop_propagation();
+                if event.keystroke.key == "escape" && !event.keystroke.modifiers.modified() {
+                    match this.state.read(cx).view() {
+                        View::Add => {
+                            this.add.update(cx, |add, cx| add.leave(window, cx));
+                            cx.stop_propagation();
+                        }
+                        View::Condition => {
+                            this.condition
+                                .update(cx, |condition, cx| condition.leave(window, cx));
+                            cx.stop_propagation();
+                        }
+                        View::Pages | View::Settings => {}
+                    }
                 }
             }))
             .child(self.title_bar(window, cx))

@@ -105,6 +105,8 @@ pub enum View {
     Pages,
     /// Adding a new rule from a window or a starter condition.
     Add,
+    /// Editing the condition of the chosen rule.
+    Condition,
     /// The settings of the panel itself.
     Settings,
 }
@@ -375,7 +377,17 @@ impl State {
         gesture: Gesture,
         cx: &mut Context<Self>,
     ) -> Result<(), Refused> {
-        let Some(scope) = self.model.apply_from(op, self.scope, self.page, gesture)? else {
+        self.change_on(op, self.page, gesture, cx)
+    }
+
+    fn change_on(
+        &mut self,
+        op: Op,
+        page: Page,
+        gesture: Gesture,
+        cx: &mut Context<Self>,
+    ) -> Result<(), Refused> {
+        let Some(scope) = self.model.apply_from(op, self.scope, page, gesture)? else {
             return Ok(());
         };
         (self.scope, self.flash, self.unplayed) = (scope, None, None);
@@ -392,6 +404,17 @@ impl State {
         }
         cx.notify();
         Ok(())
+    }
+
+    /// Changes the condition of a rule, keeping that rule chosen and remembering the condition page for undo.
+    pub fn set_condition(
+        &mut self,
+        rule: usize,
+        condition: Match,
+        gesture: Gesture,
+        cx: &mut Context<Self>,
+    ) -> Result<(), Refused> {
+        self.change_on(Op::Condition(rule, condition), Page::Condition, gesture, cx)
     }
 
     /// The same for one setting of the scope that is shown.
@@ -517,7 +540,7 @@ impl State {
             // What is wrong with it is said by itself.
             Err(SaveError::Broken) => None,
             // `look` tries again.
-            Err(SaveError::Io(_)) => Some(Trouble::NotSaved),
+            Err(SaveError::Io) => Some(Trouble::NotSaved),
         };
         if trouble != self.trouble {
             self.trouble = trouble;
@@ -540,7 +563,12 @@ impl State {
         let Some(At { scope, page, what }) = at else {
             return;
         };
-        (self.scope, self.page, self.view) = (scope, page, View::Pages);
+        self.scope = scope;
+        if page == Page::Condition {
+            self.view = View::Condition;
+        } else {
+            (self.page, self.view) = (page, View::Pages);
+        }
         self.unplayed = None;
         self.unsaved = true;
         self.preview();
@@ -705,6 +733,9 @@ impl State {
             && i >= self.model.rule_count()
         {
             self.scope = Scope::All;
+            if self.view == View::Condition {
+                self.view = View::Pages;
+            }
         }
         self.flash = None;
         self.rule_form_refused = false;

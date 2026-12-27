@@ -25,6 +25,8 @@ const REST: Duration = Duration::from_millis(700);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     Number,
+    /// Plain text in the UI font.
+    Text,
     /// Text as in a file.
     Code,
 }
@@ -85,6 +87,8 @@ pub struct Field<M: Lines> {
     /// All that is done from one focus to the next is one step to undo.
     session: Option<Gesture>,
     resting: Option<Task<()>>,
+    /// Whether a pause in the typing applies it.
+    takes_pauses: bool,
     _events: Subscription,
 }
 
@@ -126,8 +130,15 @@ impl<M: Lines> Field<M> {
             wrong: None,
             session: None,
             resting: None,
+            takes_pauses: true,
             _events: events,
         }
+    }
+
+    /// Only Enter and leaving it apply what was typed, but not a pause.
+    pub fn only_when_done(mut self) -> Self {
+        self.takes_pauses = false;
+        self
     }
 
     pub fn wrong(&self) -> Option<SharedString> {
@@ -174,6 +185,9 @@ impl<M: Lines> Field<M> {
     }
 
     fn rest(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.takes_pauses {
+            return;
+        }
         self.resting = Some(cx.spawn_in(window, async move |this, cx| {
             cx.background_executor().timer(REST).await;
             let _ = this.update(cx, |this, cx| {

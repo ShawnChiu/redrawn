@@ -1,7 +1,7 @@
 //! What is above a page: whose settings these are, what can be done with all of them, and the tabs.
 use crate::controls::choice::{Choices, Item, Menu, Reading};
 use crate::controls::field::finish_typing;
-use crate::controls::{button, code, has_ring};
+use crate::controls::{button, code, has_ring, link};
 use crate::list;
 use crate::model::{Page, Scope};
 use crate::names;
@@ -16,6 +16,8 @@ use gpui::{prelude::FluentBuilder as _, px};
 use gpui_base::StyledExt as _;
 use std::rc::Rc;
 
+type ConditionAction = Rc<dyn Fn(bool, &mut Window, &mut App)>;
+
 pub const PAGES: [(Page, W); 4] = [
     (Page::Shape, W::Shape),
     (Page::Glass, W::Glass),
@@ -26,20 +28,38 @@ pub const PAGES: [(Page, W); 4] = [
 pub struct Head {
     state: Entity<State>,
     tabs: FocusHandle,
+    edit_condition: FocusHandle,
     more: Entity<Menu>,
+    on_condition: ConditionAction,
     /// Whether the list, which hides then, says the name.
     pub is_narrow: bool,
 }
 
 impl Head {
-    pub fn new(state: &Entity<State>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let more = more(state);
+    pub fn new(
+        state: &Entity<State>,
+        on_condition: impl Fn(bool, &mut Window, &mut App) + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let on_condition: ConditionAction = Rc::new(on_condition);
+        let more = more(state, on_condition.clone());
         Self {
             state: state.clone(),
             tabs: cx.focus_handle().tab_stop(true),
+            edit_condition: cx.focus_handle(),
             more: cx.new(|cx| Menu::new(more, window, cx).behind(Icon::More)),
+            on_condition,
             is_narrow: false,
         }
+    }
+
+    pub fn edit_condition_focus_handle(&self) -> FocusHandle {
+        self.edit_condition.clone()
+    }
+
+    pub fn more_focus_handle(&self, cx: &App) -> FocusHandle {
+        self.more.read(cx).focus.clone()
     }
 
     fn turn_to(&mut self, page: Page, cx: &mut Context<Self>) {
@@ -183,8 +203,7 @@ impl Head {
 }
 
 /// What can be done with a scope as a whole.
-/// Part C will add "Edit condition…" right before Duplicate (shifting `has_line` onto it).
-fn more(state: &Entity<State>) -> Choices {
+fn more(state: &Entity<State>, on_condition: ConditionAction) -> Choices {
     let [read, list, its] = [(); 3].map(|_| state.clone());
     Choices {
         name: Rc::new(|cx| t(W::More, cx)),
@@ -207,10 +226,17 @@ fn more(state: &Entity<State>) -> Choices {
                 let count = state.model().rule_count();
                 items.extend([
                     Item {
-                        name: t(W::Duplicate, cx),
+                        name: t(W::EditConditionMenu, cx),
                         picture: None,
                         is_chosen: false,
                         has_line: true,
+                        disabled: false,
+                    },
+                    Item {
+                        name: t(W::Duplicate, cx),
+                        picture: None,
+                        is_chosen: false,
+                        has_line: false,
                         disabled: false,
                     },
                     Item {
@@ -238,14 +264,18 @@ fn more(state: &Entity<State>) -> Choices {
             }
             items
         }),
-        choose: Rc::new(move |pick, _, cx| {
+        choose: Rc::new(move |pick, window, cx| {
             finish_typing(cx);
+            if pick == 1 && matches!(its.read(cx).scope(), Scope::Rule(_)) {
+                on_condition(true, window, cx);
+                return;
+            }
             its.update(cx, |state, cx| match (pick, state.scope()) {
                 (0, _) => state.set_plain(!state.is_plain(), cx),
-                (1, Scope::Rule(i)) => state.copy_rule(i, cx),
-                (2, Scope::Rule(i)) if i > 0 => state.move_rule(i, i - 1, cx),
-                (3, Scope::Rule(i)) => state.move_rule(i, i + 1, cx),
-                (4, Scope::Rule(i)) => state.remove_rule(i, cx),
+                (2, Scope::Rule(i)) => state.copy_rule(i, cx),
+                (3, Scope::Rule(i)) if i > 0 => state.move_rule(i, i - 1, cx),
+                (4, Scope::Rule(i)) => state.move_rule(i, i + 1, cx),
+                (5, Scope::Rule(i)) => state.remove_rule(i, cx),
                 _ => {}
             });
         }),
@@ -254,12 +284,37 @@ fn more(state: &Entity<State>) -> Choices {
 
 impl Render for Head {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = theme(cx);
+        let (is_rule, is_locked) = {
+            let state = self.state.read(cx);
+            (matches!(state.scope(), Scope::Rule(_)), state.is_locked())
+        };
+        let on_condition = self.on_condition.clone();
+        let edit_condition = is_rule.then(|| {
+            link("edit-condition", t(W::EditCondition, cx), cx)
+                .debug_selector(|| "edit condition".into())
+                .track_focus(&self.edit_condition)
+                .disabled(is_locked)
+                .when(is_locked, |b| b.opacity(0.45))
+                .min_h(dip(28.))
+                .px(px(2.))
+                .flex()
+                .items_center()
+                .text_size(dip(SMALL))
+                .text_color(theme.dim)
+                .focus_visible(move |style| style.shadow(ring(theme.ground, theme)))
+                .on_click(move |_, window, cx| {
+                    finish_typing(cx);
+                    on_condition(false, window, cx);
+                })
+        });
         let who = div()
             .flex()
             .items_start()
             .when(self.is_narrow, |who| who.items_center())
             .gap(px(6.))
             .child(self.name(cx))
+            .children(edit_condition)
             .child(self.more.clone());
         let plain = self.state.read(cx).is_plain().then(|| self.plain(cx));
         div()
