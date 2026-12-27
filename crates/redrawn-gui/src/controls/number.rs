@@ -17,6 +17,7 @@ use gpui_base::{Slider, SliderIndicator, SliderTrack, ValueMapping};
 use std::rc::Rc;
 
 type Write = dyn Fn(f64, Gesture, &mut App);
+type Disabled = Rc<dyn Fn(&Entity<State>, &App) -> bool>;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Range {
@@ -375,16 +376,28 @@ pub struct Slide {
     ends: Option<[W; 2]>,
 }
 
+const NUMBER_HOW: How = How {
+    read: |value| match value {
+        Value::Number(n) => Some(*n),
+        _ => None,
+    },
+    write: Value::Number,
+};
+
 impl Slide {
     pub fn new(row: Row, range: Range, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let how = How {
-            read: |value| match value {
-                Value::Number(n) => Some(*n),
-                _ => None,
-            },
-            write: Value::Number,
-        };
-        Self::with(row, range, how, window, cx)
+        Self::with(row, range, NUMBER_HOW, window, cx)
+    }
+
+    /// A number row that is disabled while `when` holds (for example, a time beside a spring table).
+    pub fn disabled_when(
+        row: Row,
+        range: Range,
+        when: impl Fn(&Entity<State>, &App) -> bool + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self::build(row, range, NUMBER_HOW, Some(Rc::new(when)), window, cx)
     }
 
     pub fn with(
@@ -394,11 +407,32 @@ impl Slide {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        Self::build(row, range, how, None, window, cx)
+    }
+
+    fn build(
+        row: Row,
+        range: Range,
+        how: How,
+        disabled: Option<Disabled>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let (its, state, leaf, name) = (row.clone(), row.state.clone(), row.leaf, row.name);
         let number = Number {
             name: Rc::new(move |cx| t(name, cx)),
             range,
-            read: Rc::new(move |cx| reading(&its.shown(cx), how, its.is_locked(cx))),
+            read: Rc::new(move |cx| {
+                let shown = its.shown(cx);
+                if disabled.as_ref().is_some_and(|when| when(&its.state, cx)) {
+                    return Reading {
+                        values: vec![],
+                        pale: shown.own.is_none(),
+                        disabled: true,
+                    };
+                }
+                reading(&shown, how, its.is_locked(cx))
+            }),
             write: Rc::new(move |value, gesture, cx| {
                 state.update(cx, |state, cx| {
                     let done = state.set(leaf, (how.write)(value), gesture, cx);

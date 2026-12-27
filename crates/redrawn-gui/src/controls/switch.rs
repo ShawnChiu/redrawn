@@ -126,6 +126,7 @@ impl Render for Toggle {
         let is_locked = self.row.is_locked(cx);
         let (state, leaf) = (self.row.state.clone(), self.row.leaf);
         let switch = switch(name, is_on, pale, card, &self.focus, window, cx)
+            .debug_selector(move || format!("toggle {}", leaf.name()))
             .disabled(is_locked)
             .when(is_locked, |all| all.opacity(0.45))
             .on_change(move |on, _, _, cx| {
