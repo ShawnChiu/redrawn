@@ -54,3 +54,8 @@ windows = { version = "0.62", features = ["Win32_System_Com", "Win32_UI_HiDpi"] 
 # The tests compare whole screens of pixels.
 [profile.dev]
 opt-level = 1
+
+[workspace]
+members = ["crates/redrawn-gui"]
+# So that a plain `cargo build` or `cargo test` needs nothing of what the panel is built with.
+default-members = ["."]

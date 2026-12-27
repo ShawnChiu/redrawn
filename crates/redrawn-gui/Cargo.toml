@@ -1,0 +1,27 @@
+[package]
+name = "redrawn-gui"
+version = "0.1.0"
+edition = "2024"
+description = "The settings panel of redrawn"
+rust-version = "1.100" # What GPUI needs.
+license = "GPL-3.0-only"
+publish = false
+
+[dependencies]
+anyhow = "=1.0.105"
+futures = "=0.3.34"
+# None of these is at rest: any other version may differ.
+gpui = "=0.3.0"
+gpui-base = "=1.1.0"
+gpui_platform = "=0.3.0"
+raw-window-handle = "=0.6.2"
+windows = { version = "=0.62.2", features = [
+  "Foundation",
+  "UI_ViewManagement",
+  "Win32_Graphics_Dwm",
+  "Win32_UI_HiDpi",
+  "Win32_UI_WindowsAndMessaging",
+] }
+
+[dev-dependencies]
+gpui = { version = "=0.3.0", features = ["test-support"] }
