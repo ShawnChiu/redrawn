@@ -647,8 +647,8 @@ fn undo_goes_back_to_the_condition_page(cx: &mut TestAppContext) {
 #[gpui::test]
 fn condition_page_works_with_keys_only(cx: &mut TestAppContext) {
     let mut bench = Bench::new("cond-keys", SAMPLE, cx);
-    // From List: Down to Rule 0 -> Tab (Add rule) -> Tab (Edit condition link) -> Enter.
-    bench.keys("down tab tab");
+    // From List: Down to Rule 0 -> Tab (Add rule, From a window) -> Tab (Edit condition link) -> Enter.
+    bench.keys("down tab tab tab");
     bench.press("enter");
     assert_eq!(bench.with(|s| s.view()), View::Condition);
 
@@ -952,7 +952,7 @@ fn deleting_or_replacing_the_rule_leaves_the_condition_page(cx: &mut TestAppCont
     bench.click_on("scope 1");
     bench.click_on("edit condition");
     assert_eq!(bench.with(|s| s.view()), View::Condition);
-    bench.keys("shift-tab shift-tab delete");
+    bench.keys("shift-tab shift-tab shift-tab delete");
     assert_eq!(
         bench.with(|s| (s.view(), s.scope())),
         (View::Pages, Scope::All)

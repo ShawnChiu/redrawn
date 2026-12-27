@@ -93,6 +93,7 @@ words! {
     // Editing the condition of a rule.
     CondTitle: "這條規則給哪些視窗", "Which windows this rule is for";
     CondSub: "全部符合才算。", "All of these have to be true.";
+    CondEvery: "還沒有條件，所以是每個視窗。", "There is no condition yet, so it is for every window.";
     CondProgram: "程式", "Program";
     CondAnyProgram: "任何程式", "Any program";
     CondAddProgram: "加一個程式，例如 zen.exe", "Add a program, such as zen.exe";
@@ -126,7 +127,7 @@ words! {
     WrongHours: "開始和結束要不一樣", "The beginning and the end have to differ";
     CondInvalid: "這個運算式不能用。", "This expression cannot be used.";
     // Adding a rule.
-    AddFromWindow: "從視窗新增…", "Add from a window…";
+    AddFromWindow: "從視窗新增…", "From a window…";
     AddRule: "新增規則", "Add rule";
     RuleAdded: "已新增「{0}」", "Added “{0}”";
     AddTitle: "從視窗新增規則", "Add a rule from a window";
@@ -139,6 +140,7 @@ words! {
     AddProgram: "{0} 的所有視窗", "All windows of {0}";
     AddTitleOnly: "只有標題是「{0}」的", "Only those titled “{0}”";
     AddUntitledNote: "這個視窗沒有標題，所以規則會套用在 {0} 的所有視窗。", "This window has no title, so the rule is for all windows of {0}.";
+    AddThis: "加入這條規則", "Add this rule";
     AddWhen: "什麼時候", "When";
     AddAlways: "一直", "Always";
     AddFocus: "有焦點時", "With focus";

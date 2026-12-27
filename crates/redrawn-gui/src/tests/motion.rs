@@ -403,8 +403,8 @@ border = 1
 fn the_curve_editor_works_with_keys_only(cx: &mut TestAppContext) {
     let mut bench = Bench::new("motion-keys", EASE, cx);
     bench.connected(vec![listed("a.exe", "A", true)]);
-    // From the list, reach the tabs with Tab (over Add from a window and More), turn to Motion with arrows, then Tab to Pace.
-    bench.keys("tab tab tab right right right");
+    // From the list, reach the tabs with Tab (over both ways to add and More), turn to Motion with arrows, then Tab to Pace.
+    bench.keys("tab tab tab tab right right right");
     bench.frames();
     assert_eq!(bench.with(|state| state.page()), Page::Motion);
     // Time bar, Time field, Pace reset, Pace menu.
@@ -1096,8 +1096,8 @@ fn motion_advanced_undo_reopens_folds_and_restores_replaced_time(cx: &mut TestAp
 #[gpui::test]
 fn motion_advanced_works_with_keys_only(cx: &mut TestAppContext) {
     let mut bench = Bench::new("motion-adv-keys", PLAIN_LOOK, cx);
-    // From list -> Add rule -> More -> Tabs -> Motion.
-    bench.keys("tab tab tab right right right");
+    // From list -> Add rule -> From a window -> More -> Tabs -> Motion.
+    bench.keys("tab tab tab tab right right right");
     bench.frames();
     assert_eq!(bench.with(|s| s.page()), Page::Motion);
     // Time bar, Time field, Pace, Open, Close, Move, Resize, Transition, Advanced fold.
@@ -1106,8 +1106,8 @@ fn motion_advanced_works_with_keys_only(cx: &mut TestAppContext) {
     bench.frames();
     assert!(bench.with(|s| s.advanced));
 
-    // Back to list (12 shift-tabs), then wrap over close & gear to the last fold (transition).
-    for _ in 0..15 {
+    // Back to the list, then wrap over close & gear to the last fold (transition).
+    for _ in 0..16 {
         bench.keys("shift-tab");
     }
     bench.press("space");

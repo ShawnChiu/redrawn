@@ -300,7 +300,7 @@ fn mixture_cells_validate_convert_and_keep_three_by_three_until_edited(cx: &mut 
 fn colour_advanced_works_with_keys_only_and_both_languages(cx: &mut TestAppContext) {
     // 1. Keys-only navigation from list -> Colour -> Tint Custom… -> Amounts -> Mixture -> Amounts.
     let mut bench = Bench::new("colour-keys", "[look]\nradius = 12\n", cx);
-    bench.keys("tab tab tab right right");
+    bench.keys("tab tab tab tab right right");
     bench.frames();
     assert_eq!(bench.with(|s| s.page()), Page::Colour);
     // Saturation bar, Saturation field, Tint menu.

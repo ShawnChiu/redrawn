@@ -52,8 +52,10 @@ pub struct List {
     pub focus: FocusHandle,
     button: FocusHandle,
     add_focus: FocusHandle,
+    pick_focus: FocusHandle,
     sheet_focus: FocusHandle,
     on_add: Action,
+    on_pick: Action,
     scroll: ScrollHandle,
     reveal: Reveal,
     /// What was brought into sight last.
@@ -73,6 +75,7 @@ impl List {
     pub fn new(
         state: &Entity<State>,
         on_add: impl Fn(&mut Window, &mut App) + 'static,
+        on_pick: impl Fn(&mut Window, &mut App) + 'static,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -106,8 +109,10 @@ impl List {
             focus,
             button: cx.focus_handle(),
             add_focus: cx.focus_handle(),
+            pick_focus: cx.focus_handle(),
             sheet_focus,
             on_add: Box::new(on_add),
+            on_pick: Box::new(on_pick),
             scroll: ScrollHandle::new(),
             reveal: Reveal::default(),
             seen: Scope::All,
@@ -121,11 +126,11 @@ impl List {
         }
     }
 
-    pub fn add_focus_handle(&self) -> FocusHandle {
+    pub fn pick_focus_handle(&self) -> FocusHandle {
         if self.is_narrow {
             self.button.clone()
         } else {
-            self.add_focus.clone()
+            self.pick_focus.clone()
         }
     }
 
@@ -625,13 +630,41 @@ impl List {
             .children((0..count).map(|i| self.item(i + 1, Scope::Rule(i), window, cx)))
     }
 
-    fn add_button(&self, on: Hsla, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    /// Both ways to a new rule: by saying what it is for, and by a window that is open.
+    fn add_buttons(&self, on: Hsla, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let add = self.add_button("add rule", W::AddRule, Icon::Plus, on, cx);
+        let pick = self.add_button("add from window", W::AddFromWindow, Icon::Window, on, cx);
+        div()
+            .flex()
+            .flex_col()
+            .pt(px(4.))
+            .child(
+                add.track_focus(&self.add_focus)
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.close(cx);
+                        (this.on_add)(window, cx);
+                    })),
+            )
+            .child(pick.track_focus(&self.pick_focus).on_click(cx.listener(
+                |this, _, window, cx| {
+                    this.close(cx);
+                    (this.on_pick)(window, cx);
+                },
+            )))
+    }
+
+    fn close(&mut self, cx: &mut Context<Self>) {
+        finish_typing(cx);
+        self.is_open = false;
+        cx.notify();
+    }
+
+    fn add_button(&self, id: &'static str, name: W, picture: Icon, on: Hsla, cx: &App) -> Button {
         let theme = theme(cx);
         let is_locked = self.state.read(cx).is_locked();
-        let label = t(W::AddFromWindow, cx);
-        Button::new("add-rule")
-            .debug_selector(|| "add rule".into())
-            .track_focus(&self.add_focus)
+        let label = t(name, cx);
+        Button::new(id)
+            .debug_selector(move || id.into())
             .accessibility_label(label.clone())
             .disabled(is_locked)
             .when(is_locked, |button| button.opacity(0.45))
@@ -644,19 +677,12 @@ impl List {
             .min_h(dip(36.))
             .px(px(8.))
             .py(px(6.))
-            .mt(px(4.))
             .rounded(px(4.))
             .line_height(dip(20.))
             .hover(move |style| marked(style.bg(theme.hover), theme))
             .focus_visible(move |style| style.shadow(ring(on, theme)))
-            .child(icon(Icon::Plus, theme.text))
+            .child(icon(picture, theme.text))
             .child(div().flex_1().min_w_0().text_left().child(label))
-            .on_click(cx.listener(|this, _, window, cx| {
-                finish_typing(cx);
-                this.is_open = false;
-                (this.on_add)(window, cx);
-                cx.notify();
-            }))
     }
 
     /// What stands for the list in a narrow panel.
@@ -740,7 +766,7 @@ impl Render for List {
                     div()
                         .flex_none()
                         .px(px(4.))
-                        .child(self.add_button(ground, cx)),
+                        .child(self.add_buttons(ground, cx)),
                 )
                 .child(self.drag_listener(cx));
         }
@@ -779,7 +805,7 @@ impl Render for List {
                         .pb(px(4.))
                         .border_t_1()
                         .border_color(theme.line)
-                        .child(self.add_button(theme.card, cx)),
+                        .child(self.add_buttons(theme.card, cx)),
                 );
             gpui::deferred(place).with_priority(1)
         });
