@@ -77,14 +77,19 @@ fn points(corner: &Corner) -> Vec<[f32; 2]> {
         POINTS => [1., 0.],
         _ => {
             let angle = i as f32 / POINTS as f32 * std::f32::consts::FRAC_PI_2;
-            [angle.cos(), angle.sin()].map(|part| 1. - part.powf(2. / n))
+            let (sin, cos) = angle.sin_cos();
+            // Below 1, redrawn takes the mirror image of the one with 1/n.
+            match n < 1. {
+                true => [sin, cos].map(|part| part.powf(2. * n)),
+                false => [cos, sin].map(|part| 1. - part.powf(2. / n)),
+            }
         }
     };
     (0..=POINTS).map(at).collect()
 }
 
-/// The shape of a corner, for menus.
-pub fn corner(corner: Corner, color: Hsla) -> impl IntoElement {
+/// The shape of a corner, for menus. So many DIP large.
+pub fn corner(corner: Corner, color: Hsla, large: f32) -> impl IntoElement {
     canvas(
         |_, _, _| {},
         move |bounds, _, window, _| {
@@ -99,12 +104,12 @@ pub fn corner(corner: Corner, color: Hsla) -> impl IntoElement {
             paint(line, color, window);
         },
     )
-    .size(dip(20.))
+    .size(dip(large))
     .flex_none()
 }
 
 /// How something goes on, from the lower left to the upper right.
-pub fn curve(curve: Curve, color: Hsla) -> impl IntoElement {
+pub fn curve(curve: Curve, color: Hsla, large: f32) -> impl IntoElement {
     canvas(
         |_, _, _| {},
         move |bounds, _, window, _| {
@@ -122,7 +127,7 @@ pub fn curve(curve: Curve, color: Hsla) -> impl IntoElement {
             paint(line, color, window);
         },
     )
-    .size(dip(20.))
+    .size(dip(large))
     .flex_none()
 }
 
@@ -249,7 +254,7 @@ fn mixed(colours: &Mixture, color: u32) -> Hsla {
     Rgba { r, g, b, a: 1. }.into()
 }
 
-fn paint(path: PathBuilder, color: impl Into<Background>, window: &mut Window) {
+pub fn paint(path: PathBuilder, color: impl Into<Background>, window: &mut Window) {
     // Nothing is what is left of a path without any size.
     let path: Option<Path> = path.build().ok();
     if let Some(path) = path {
@@ -269,7 +274,10 @@ mod tests {
             let [x, y] = all[POINTS / 2];
             assert!((x - y).abs() < 1e-3, "{n}: {x} {y}");
             // Sharper with a larger number.
-            let wanted = 1. - 0.5_f32.powf(1. / n);
+            let wanted = match n < 1. {
+                true => 0.5_f32.powf(n),
+                false => 1. - 0.5_f32.powf(1. / n),
+            };
             assert!((x - wanted).abs() < 1e-3, "{n}: {x}");
         }
     }

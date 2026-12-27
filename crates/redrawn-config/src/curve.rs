@@ -82,6 +82,14 @@ impl Curve {
         }
     }
 
+    /// The two inner points, if it is a Bezier curve with no others.
+    pub fn handles(&self) -> Option<[f32; 4]> {
+        match self.shape {
+            Shape::Bezier(inner) => Some(inner),
+            Shape::Points(_) => None,
+        }
+    }
+
     /// How much is done after this part of the time.
     pub fn at(&self, t: f32) -> f32 {
         if t <= 0.0 || t >= 1.0 {
@@ -230,6 +238,9 @@ mod tests {
             assert_eq!(curve.time, None);
         }
         assert_eq!(Curve::named("swing"), None);
+        let handles = |name| Curve::named(name).unwrap().handles();
+        assert_eq!(handles("ease"), Some([0.25, 0.1, 0.25, 1.0]));
+        assert_eq!(handles("bounce"), None);
     }
 
     #[test]

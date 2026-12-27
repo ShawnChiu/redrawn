@@ -21,6 +21,8 @@ use std::rc::Rc;
 use std::time::Duration;
 use std::{fs, io};
 
+mod drawing;
+
 const SAMPLE: &str = r##"# Mine.
 [look]
 corner = "squircle"
@@ -85,7 +87,7 @@ impl<'a> Bench<'a> {
         });
         // Fields are told of the focus only then.
         cx.update(|window, _| window.activate_window());
-        cx.simulate_resize(size(px(540.), px(1600.)));
+        cx.simulate_resize(size(px(540.), px(2400.)));
         cx.run_until_parked();
         Self {
             folder,
@@ -174,6 +176,13 @@ impl<'a> Bench<'a> {
         let at = self.rail(row, part);
         let none = Modifiers::default();
         self.cx.simulate_mouse_up(at, MouseButton::Left, none);
+    }
+
+    /// To the field for the path of a corner.
+    fn type_path(&mut self) {
+        self.change(|state, cx| state.open_advanced(Leaf::of("corner"), cx));
+        self.click_on("as text");
+        self.click_on("path");
     }
 
     fn keys(&mut self, keys: &str) {
@@ -488,13 +497,13 @@ fn a_corner_is_chosen_with_keys(cx: &mut TestAppContext) {
     assert_eq!(bench.own("corner"), Some(Value::text("notch")));
     bench.keys("enter up escape");
     assert_eq!(bench.own("corner"), Some(Value::text("notch")));
-    // What is still another corner is a step to go on with.
+    // What is still another corner is drawn, and goes on from this one.
     bench.keys("enter end enter");
     assert!(bench.with(|state| state.advanced));
-    let input = "M0,1 L0.2,0.2 L1,0";
-    bench.cx.simulate_input(input);
-    bench.wait(750);
-    assert_eq!(bench.own("corner"), Some(Value::text(input)));
+    bench.keys("up");
+    bench.wait(900);
+    let path = "M0,1 C0.333,0.99 0.667,1 1,1 C1,0.667 0.99,0.333 1,0";
+    assert_eq!(bench.own("corner"), Some(Value::text(path)));
 }
 
 #[gpui::test]
@@ -522,7 +531,7 @@ fn squareness_is_the_number_of_the_corner(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_path_that_is_none_is_said(cx: &mut TestAppContext) {
     let mut bench = Bench::new("path", SAMPLE, cx);
-    bench.change(|state, cx| state.open_advanced(Leaf::of("corner"), cx));
+    bench.type_path();
     let height = bench.place("OwnCorner").size.height;
     for wrong in ["M 0 1 L", "round", "nothing"] {
         bench.keys("ctrl-a");
@@ -779,7 +788,7 @@ fn closing_saves_what_is_still_being_typed(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_caret_moves_in_a_composition(cx: &mut TestAppContext) {
     let mut bench = Bench::new("caret", SAMPLE, cx);
-    bench.change(|state, cx| state.open_advanced(Leaf::of("corner"), cx));
+    bench.type_path();
     bench.cx.simulate_input("ab");
     let put = |bench: &mut Bench, at: usize, length: usize| {
         bench.cx.update(|window, cx| {

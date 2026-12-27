@@ -136,8 +136,37 @@ words! {
     ShadowOpacity: "陰影濃度", "Shadow strength";
     ShadowSize: "陰影柔和度", "Shadow softness";
     ShadowY: "陰影往下移", "Shadow distance down";
-    OwnCorner: "自己畫的角（SVG 路徑）", "Your own corner (SVG path)";
-    OwnCornerMore: "畫左上角，從左邊畫到上邊。其他三個角會照著翻轉。", "Draw the upper left corner, from the left side to the top. The others are its mirror images.";
+    OwnCorner: "自己畫的角", "Your own corner";
+    WhichCorner: "要畫哪個角", "Corner to draw";
+    // The large pictures with a line to drag.
+    DrawHint: "拖曳圓點就能改。按一下線可以加一個點。", "Drag the dots. Click on the line to add one.";
+    AddPoint: "加一個點", "Add a point";
+    RemovePoint: "拿掉這個點", "Remove this point";
+    SmoothPoint: "這個點要平滑", "Smooth at this point";
+    Symmetrical: "兩邊對稱", "Same on both sides";
+    Beginning: "起點", "Beginning";
+    End: "終點", "End";
+    PointOf: "第 {0} 個點，共 {1} 個", "Point {0} of {1}";
+    HandleBefore: "第 {0} 個點前面的把手", "Handle before point {0}";
+    HandleAfter: "第 {0} 個點後面的把手", "Handle after point {0}";
+    AcrossDown: "往右 {0}，往下 {1}", "{0} across, {1} down";
+    TimeDone: "時間 {0}，完成 {1}", "time {0}, done {1}";
+    OpenSvg: "開啟 SVG 檔…", "Open SVG file…";
+    PasteSvg: "貼上 SVG", "Paste SVG";
+    SaveTemplate: "存成 SVG…", "Save as SVG…";
+    TemplateSaved: "存好了。可以用繪圖軟體改，再從這裡開啟。", "Saved. Change it in a drawing program, then open it here.";
+    TemplateNotSaved: "檔案存不了。", "The file cannot be saved.";
+    WhichLine: "檔案裡有好幾條線，要用哪一條？", "There are several lines in it. Which one?";
+    LineOf: "第 {0} 條線，共 {1} 條", "Line {0} of {1}";
+    FileNotRead: "讀不到這個檔案。", "The file cannot be read.";
+    FileTooLarge: "這個檔案太大了，上限是 2 MB。", "The file is too large. The limit is 2 MB.";
+    NoPicture: "這不是 SVG 圖。", "This is not an SVG picture.";
+    NoLine: "裡面沒有開放的線。封閉的形狀和文字用不上。", "There is no open line in it. Closed shapes and text cannot be used.";
+    NoCornerLine: "裡面的線都用不上。要從左邊畫到上邊，而且不和自己交叉。", "None of its lines can be used. One has to go from the left side to the top and not cross itself.";
+    NoCurveLine: "裡面的線都用不上。要從左下畫到右上，而且不往左折返。", "None of its lines can be used. One has to go from the lower left to the upper right and never back to the left.";
+    CornerHint: "畫左上角：從左邊到上邊的一條線。改好後在 redrawn 的設定面板開啟。", "The upper left corner of a window: one line from its left side to its top. Change it, then open it in the settings panel of redrawn.";
+    CurveHint: "動畫的節奏：從左下到右上的一條線。改好後在 redrawn 的設定面板開啟。", "The pace of an animation: one line from the lower left to the upper right. Change it, then open it in the settings panel of redrawn.";
+    AsText: "用文字編輯", "As text";
     Four: "四個角分開設定", "Each corner on its own";
     UpperLeft: "左上", "Upper left";
     UpperRight: "右上", "Upper right";
@@ -214,6 +243,10 @@ words! {
     // Mistakes in fields. The last sentence says what still counts.
     NotInRange: "要是 {0} 到 {1} 的數字。現在仍是 {2}。", "Has to be a number from {0} to {1}. It is still {2}.";
     NoCorner: "要是從左邊畫到上邊的路徑，例如 M0,1 C0,0.3 0.3,0 1,0", "Has to be a path from the left side to the top, such as M0,1 C0,0.3 0.3,0 1,0";
+    NoCurve: "要是從左下畫到右上、不往左折返的路徑，例如 M0,1 C0.3,1 0,0 1,0", "Has to be a path from the lower left to the upper right that never goes back to the left, such as M0,1 C0.3,1 0,0 1,0";
+    TooManyCurves: "路徑太長了，曲線要少於 20 段", "The path is too long. It may have less than 20 curves.";
+    NotOneLine: "要是一條開放的線，不能有 Z，也只能有一個 M", "Has to be one open line, without Z and with only one M";
+    CrossesItself: "這條線不能和自己交叉", "The line must not cross itself";
     NoColour: "要像 #ff8000 或 #ff800080", "Has to be like #ff8000 or #ff800080";
 }
 

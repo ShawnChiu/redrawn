@@ -4486,10 +4486,12 @@ dependencies = [
  "gpui",
  "gpui-base",
  "gpui_platform",
+ "kurbo",
  "raw-window-handle",
  "redrawn-config",
  "toml 1.2.3+spec-1.1.0",
  "toml_edit 0.25.22+spec-1.1.0",
+ "usvg",
  "windows 0.62.2",
 ]
 

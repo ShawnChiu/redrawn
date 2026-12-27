@@ -1,6 +1,7 @@
 //! The pieces that pages are made of. What a control is about, and its name, source and notes, is in `row`.
 pub mod choice;
 pub mod colour;
+pub mod drawing;
 pub mod field;
 pub mod number;
 pub mod row;
@@ -96,10 +97,10 @@ pub fn link(id: impl Into<ElementId>, text: SharedString, cx: &App) -> Button {
 }
 
 /// Opens and closes what is less often needed.
-pub fn fold(open: bool, cx: &App) -> Button {
+pub fn fold(id: impl Into<ElementId>, name: W, open: bool, on: Hsla, cx: &App) -> Button {
     let theme = theme(cx);
     let picture = if open { Icon::Down } else { Icon::Right };
-    plain("advanced", theme.ground, cx)
+    plain(id, on, cx)
         .self_start()
         .justify_start()
         .gap(px(6.))
@@ -107,9 +108,9 @@ pub fn fold(open: bool, cx: &App) -> Button {
         .pl(px(6.))
         .pr(px(8.))
         .aria_expanded(open)
-        .accessibility_label(t(W::Advanced, cx))
+        .accessibility_label(t(name, cx))
         .child(icon(picture, theme.text))
-        .child(t(W::Advanced, cx))
+        .child(t(name, cx))
 }
 
 pub fn card(cx: &App) -> Div {
