@@ -134,6 +134,7 @@ impl Sheet {
         let seen = std::mem::take(&mut make.leaves);
         let advanced = match page {
             Page::Shape => shape::advanced(&mut make),
+            Page::Motion => motion::advanced(&mut make),
             _ => vec![],
         };
         let mut hidden = make.leaves;

@@ -208,7 +208,14 @@ words! {
     Bounce: "彈跳", "Bounce";
     Spring: "彈簧", "Spring";
     OwnCurve: "自訂曲線", "Your own curve";
+    OwnCurveChoice: "自訂曲線", "Own curve";
     OwnSpring: "自訂彈簧", "Your own spring";
+    Stiffness: "硬度", "Stiffness";
+    Damping: "阻尼", "Damping";
+    DampingHint: "小於 1 會來回擺動。", "Less than 1 makes it swing.";
+    SpringTakes: "彈簧自己決定要多久：{0} 秒", "The spring takes the time it needs: {0} s";
+    CurveNotDrawn: "這條曲線不能拖點編輯，會原樣保留。", "This curve cannot be edited by dragging points. It is kept as it is.";
+    CurveMixed: "這些視窗用不同的曲線，不能在這裡畫，會原樣保留。", "These windows use different curves, so none can be drawn here. They are kept as they are.";
     Open: "開啟", "Open";
     CloseIt: "關閉", "Close";
     Move: "移動", "Move";

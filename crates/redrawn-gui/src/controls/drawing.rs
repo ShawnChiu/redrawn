@@ -61,6 +61,8 @@ struct Drag {
     gesture: Gesture,
     /// Where the picture was at first. What is above it may grow meanwhile.
     bounds: Bounds<Pixels>,
+    /// The part that was in the picture at first. It stays so until the end, or what is dragged would leave the mouse.
+    area: Area,
 }
 
 /// What there is to say below the buttons.
@@ -331,13 +333,19 @@ impl Drawing {
         self.dots.entry(part).or_insert_with(new).clone()
     }
 
+    /// What part of the line's surroundings is in the picture.
+    fn area(&self) -> Area {
+        let dragged = self.drag.as_ref().map(|drag| drag.area);
+        dragged.unwrap_or_else(|| Area::of(&self.line))
+    }
+
     fn down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         field::finish_typing(cx);
         self.update(cx);
         if (self.subject.read)(cx).disabled {
             return;
         }
-        let (area, bounds) = (Area::of(&self.line), self.place.get());
+        let (area, bounds) = (self.area(), self.place.get());
         let near = window.rem_size() * (NEAR / 16.);
         let away = |place: Place| {
             let off = area.at(place, bounds) - event.position;
@@ -371,6 +379,7 @@ impl Drawing {
             off: [at[0] - mouse[0], at[1] - mouse[1]],
             gesture,
             bounds,
+            area,
         });
         self.choose(part, window, cx);
     }
@@ -379,11 +388,11 @@ impl Drawing {
         let Some(drag) = &self.drag else {
             return;
         };
-        let (part, off, gesture) = (drag.part, drag.off, drag.gesture);
+        let (part, off, gesture, area) = (drag.part, drag.off, drag.gesture, drag.area);
         if event.pressed_button != Some(MouseButton::Left) {
             return self.up(cx);
         }
-        let mouse = Area::of(&self.line).from(event.position, drag.bounds);
+        let mouse = area.from(event.position, drag.bounds);
         let to = [mouse[0] + off[0], mouse[1] + off[1]];
         let mut line = self.line.clone();
         line.drag(part, to, self.is_mirrored);
@@ -639,7 +648,7 @@ impl Drawing {
 
     /// The line, and what it is about.
     fn lines(&self, cx: &App) -> impl IntoElement + use<> {
-        let (theme, line, area) = (theme(cx), self.line.clone(), Area::of(&self.line));
+        let (theme, line, area) = (theme(cx), self.line.clone(), self.area());
         let arms: Vec<_> = self
             .parts()
             .into_iter()
@@ -746,7 +755,7 @@ impl Drawing {
             })
             .when(is_chosen, |dot| dot.shadow(vec![halo(theme.text, 2.)]))
             .map(|dot| ringed(dot, has_ring, theme.ground, theme));
-        let [x, y] = Area::of(&self.line).part(self.line.place(part));
+        let [x, y] = self.area().part(self.line.place(part));
         div()
             .id(SharedString::from(format!("{part:?}")))
             .debug_selector(move || format!("{part:?}"))
@@ -774,7 +783,7 @@ impl Drawing {
 
     /// The ends of a corner that is the same on both sides, which stay where they are.
     fn fixed(&self, cx: &App) -> Vec<AnyElement> {
-        let area = Area::of(&self.line);
+        let area = self.area();
         let ends = [0, self.line.points.len() - 1].map(Part::Point);
         let ends = ends.into_iter();
         ends.filter(|part| !self.line.has(*part, self.is_mirrored))
