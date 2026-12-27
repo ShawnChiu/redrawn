@@ -1579,6 +1579,25 @@ fn the_button_of_the_narrow_list_closes_it_again(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_original_can_be_seen_again_after_redrawn_was_gone(cx: &mut TestAppContext) {
+    let mut bench = Bench::new("peek-gone", SAMPLE, cx);
+    bench.connected(vec![]);
+    let peek = bench.place("peek").center();
+    let (left, none) = (MouseButton::Left, Modifiers::default());
+    bench.cx.simulate_mouse_down(peek, left, none);
+    bench.cx.run_until_parked();
+    bench.change(|s, cx| s.hear(News::Gone(Why::NotRunning), cx));
+    bench.cx.simulate_mouse_up(peek, left, none);
+    bench.cx.run_until_parked();
+    bench.connected(vec![]);
+    bench.asked.borrow_mut().clear();
+    bench.cx.simulate_mouse_down(peek, left, none);
+    bench.cx.run_until_parked();
+    assert!(bench.asked.borrow().contains(&Ask::Hold(true)));
+    bench.cx.simulate_mouse_up(peek, left, none);
+}
+
+#[gpui::test]
 fn undo_frame_reveals_once_and_allows_scrolling_away(cx: &mut TestAppContext) {
     let mut bench = Bench::new("undo-scroll-away", SAMPLE, cx);
     bench.change(|state, cx| state.open_advanced(Leaf::of("shadow_y"), cx));
