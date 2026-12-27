@@ -78,8 +78,10 @@ impl List {
         let focus = cx.focus_handle().tab_stop(true);
         let sheet_focus = cx.focus_handle();
         cx.on_focus_out(&sheet_focus, window, |this, _, _, cx| {
-            this.is_open = false;
-            cx.notify();
+            if this.is_open {
+                this.is_open = false;
+                cx.notify();
+            }
         })
         .detach();
         cx.observe(state, |this, state, cx| {
