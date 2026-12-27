@@ -1,0 +1,278 @@
+//! Starting redrawn from the panel, and starting it with Windows. The latter is one value among those that Windows runs
+//! when the user signs in; nothing else in the registry is written.
+
+use std::io;
+use std::os::windows::process::CommandExt as _;
+use std::path::Path;
+use std::process::{Command, Stdio};
+use windows::Win32::Foundation::ERROR_FILE_NOT_FOUND;
+use windows::Win32::System::Registry::*;
+use windows::Win32::System::Threading::CREATE_NO_WINDOW;
+use windows::core::{HSTRING, Result};
+
+/// What became of a start.
+#[derive(Debug)]
+pub enum Start {
+    Started,
+    /// There is no redrawn.exe beside the panel.
+    Missing,
+    Failed(io::Error),
+}
+
+/// Starts redrawn.exe from the folder of the panel, without a console window. It goes on when the panel ends. If one
+/// runs already, the new one ends by itself.
+pub fn start() -> Start {
+    let own = std::env::current_exe();
+    match own {
+        Ok(own) => launch(&own.with_file_name("redrawn.exe")),
+        Err(e) => Start::Failed(e),
+    }
+}
+
+/// The exit code of `--background`, which does nothing but this.
+pub fn background() -> i32 {
+    match start() {
+        Start::Started => 0,
+        _ => 1,
+    }
+}
+
+fn launch(program: &Path) -> Start {
+    if !program.is_file() {
+        return Start::Missing;
+    }
+    let mut command = Command::new(program);
+    // A console of its own that nobody sees, and nothing of the panel's to hold on to.
+    command.creation_flags(CREATE_NO_WINDOW.0);
+    command.stdin(Stdio::null());
+    command.stdout(Stdio::null()).stderr(Stdio::null());
+    match command.spawn() {
+        Ok(_) => Start::Started,
+        Err(e) => Start::Failed(e),
+    }
+}
+
+/// What the registry says of starting with Windows. All false without it, which is how it is until the user asks.
+#[derive(Debug, Default, PartialEq)]
+pub struct Startup {
+    /// There is a value for redrawn.
+    pub on: bool,
+    /// It runs something else than this panel, as after the folder was moved. Switching it on again mends that.
+    pub elsewhere: bool,
+    /// Windows' own settings of startup apps have switched it off, and only they can switch it on again.
+    pub off_in_windows: bool,
+}
+
+/// Where it stands, below HKEY_CURRENT_USER. Tests have keys of their own.
+struct Keys {
+    run: String,
+    /// Where Windows notes what the user has switched off.
+    approved: String,
+}
+
+/// The name of the value.
+const NAME: &str = "redrawn";
+
+impl Keys {
+    fn of_windows() -> Self {
+        let current = r"Software\Microsoft\Windows\CurrentVersion";
+        Self {
+            run: format!(r"{current}\Run"),
+            approved: format!(r"{current}\Explorer\StartupApproved\Run"),
+        }
+    }
+}
+
+pub fn startup() -> io::Result<Startup> {
+    let panel = std::env::current_exe()?;
+    Ok(read(&Keys::of_windows(), &command_of(&panel)))
+}
+
+pub fn set_startup(on: bool) -> io::Result<()> {
+    let panel = std::env::current_exe()?;
+    let command = on.then(|| command_of(&panel));
+    Ok(write(&Keys::of_windows(), command.as_deref())?)
+}
+
+/// What Windows is to run. The quotes are for folders with spaces.
+fn command_of(panel: &Path) -> String {
+    format!("\"{}\" --background", panel.display())
+}
+
+fn read(keys: &Keys, command: &str) -> Startup {
+    let Some(set) = value(&keys.run, RRF_RT_REG_SZ) else {
+        return Startup::default();
+    };
+    let words: Vec<u16> = set
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|&pair| u16::from_le_bytes(pair))
+        .collect();
+    let set = String::from_utf16_lossy(&words);
+    // Windows does not tell capitals in paths apart.
+    let is_ours = set.trim_end_matches('\0').to_lowercase() == command.to_lowercase();
+    // Windows does not document this: an odd first byte has been what "disabled" looks like.
+    let noted = value(&keys.approved, RRF_RT_REG_BINARY);
+    Startup {
+        on: true,
+        elsewhere: !is_ours,
+        off_in_windows: noted.is_some_and(|noted| noted.first().is_some_and(|byte| byte & 1 == 1)),
+    }
+}
+
+/// None takes the value away.
+fn write(keys: &Keys, command: Option<&str>) -> Result<()> {
+    let (key, name) = (HSTRING::from(&keys.run), HSTRING::from(NAME));
+    let Some(command) = command else {
+        let gone = unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, &key, &name) };
+        return match gone {
+            ERROR_FILE_NOT_FOUND => Ok(()),
+            other => other.ok(),
+        };
+    };
+    let words: Vec<u16> = command.encode_utf16().chain([0]).collect();
+    let set = unsafe {
+        RegSetKeyValueW(
+            HKEY_CURRENT_USER,
+            &key,
+            &name,
+            REG_SZ.0,
+            Some(words.as_ptr().cast()),
+            size_of_val(&words[..]) as u32,
+        )
+    };
+    set.ok()
+}
+
+/// The bytes of the value, if there is one of that kind.
+fn value(key: &str, kind: REG_ROUTINE_FLAGS) -> Option<Vec<u8>> {
+    let (key, name) = (HSTRING::from(key), HSTRING::from(NAME));
+    let get = |to: Option<*mut u8>, size: &mut u32| unsafe {
+        let to = to.map(|to| to.cast());
+        RegGetValueW(HKEY_CURRENT_USER, &key, &name, kind, None, to, Some(size)).ok()
+    };
+    let mut size = 0;
+    get(None, &mut size).ok()?;
+    let mut data = vec![0; size as usize];
+    get(Some(data.as_mut_ptr()), &mut size).ok()?;
+    data.truncate(size as usize);
+    Some(data)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn only_a_program_that_is_there_is_started() {
+        // With spaces, as paths often have them.
+        let name = format!("redrawn start test {}", std::process::id());
+        let folder = std::env::temp_dir().join(name);
+        std::fs::create_dir_all(&folder).unwrap();
+        assert!(matches!(
+            launch(&folder.join("redrawn.exe")),
+            Start::Missing
+        ));
+        assert!(matches!(launch(&folder), Start::Missing));
+        // A program of our own, which only leaves a mark beside itself.
+        let program = folder.join("leave a mark.cmd");
+        std::fs::write(&program, "@echo off\r\necho done> \"%~dp0mark\"\r\n").unwrap();
+        assert!(matches!(launch(&program), Start::Started));
+        let end = Instant::now() + Duration::from_secs(5);
+        while !folder.join("mark").exists() {
+            assert!(Instant::now() < end, "it never ran");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        // It may still be closing its file.
+        std::thread::sleep(Duration::from_millis(200));
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn what_windows_runs_is_quoted() {
+        let panel = Path::new(r"C:\Program Files\redrawn\redrawn-gui.exe");
+        assert_eq!(
+            command_of(panel),
+            r#""C:\Program Files\redrawn\redrawn-gui.exe" --background"#
+        );
+    }
+
+    /// Below a key that nobody else has, which goes with it.
+    struct Own(String);
+
+    impl Own {
+        fn set(&self, key: &str, kind: REG_VALUE_TYPE, data: &[u8]) {
+            let (key, name) = (HSTRING::from(key), HSTRING::from(NAME));
+            unsafe {
+                RegSetKeyValueW(
+                    HKEY_CURRENT_USER,
+                    &key,
+                    &name,
+                    kind.0,
+                    Some(data.as_ptr().cast()),
+                    data.len() as u32,
+                )
+            }
+            .ok()
+            .unwrap();
+        }
+    }
+
+    impl Drop for Own {
+        fn drop(&mut self) {
+            let _ = unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, &HSTRING::from(&self.0)) };
+        }
+    }
+
+    #[test]
+    fn starting_with_windows_is_one_value() {
+        let own = Own(format!(r"Software\redrawn-test-{}", std::process::id()));
+        let keys = Keys {
+            run: format!(r"{}\Run", own.0),
+            approved: format!(r"{}\Approved", own.0),
+        };
+        let command = command_of(Path::new(r"C:\A Folder\redrawn-gui.exe"));
+        let now = || read(&keys, &command);
+        let on = Startup {
+            on: true,
+            ..Default::default()
+        };
+        assert_eq!(now(), Startup::default());
+        // Also when there is nothing to take away.
+        write(&keys, None).unwrap();
+        write(&keys, Some(&command)).unwrap();
+        assert_eq!(now(), on);
+        assert_eq!(read(&keys, &command.to_uppercase()), on);
+        write(
+            &keys,
+            Some(&command_of(Path::new(r"D:\old\redrawn-gui.exe"))),
+        )
+        .unwrap();
+        assert_eq!(
+            now(),
+            Startup {
+                elsewhere: true,
+                ..on
+            }
+        );
+        write(&keys, Some(&command)).unwrap();
+        for (first, off_in_windows) in [(2, false), (3, true), (6, false), (7, true)] {
+            own.set(
+                &keys.approved,
+                REG_BINARY,
+                &[first, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+            );
+            assert_eq!(
+                now(),
+                Startup {
+                    off_in_windows,
+                    ..on
+                }
+            );
+        }
+        write(&keys, None).unwrap();
+        assert_eq!(now(), Startup::default());
+    }
+}

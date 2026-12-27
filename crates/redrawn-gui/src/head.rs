@@ -1,0 +1,229 @@
+//! What is above a page: whose settings these are, what can be done with all of them, and the tabs.
+use crate::controls::choice::{Choices, Item, Menu, Reading};
+use crate::controls::field::finish_typing;
+use crate::controls::{button, code, has_ring};
+use crate::list;
+use crate::model::{Page, Scope};
+use crate::names;
+use crate::picture::Icon;
+use crate::state::State;
+use crate::theme::{SMALL, dip, ring, theme};
+use crate::words::{W, say, t};
+use gpui::{App, AppContext as _, Context, Entity, FocusHandle, FontWeight, Role, SharedString};
+use gpui::{InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Render};
+use gpui::{StatefulInteractiveElement as _, Styled as _, Window, div};
+use gpui::{prelude::FluentBuilder as _, px};
+use gpui_base::StyledExt as _;
+use std::rc::Rc;
+
+pub const PAGES: [(Page, W); 4] = [
+    (Page::Shape, W::Shape),
+    (Page::Glass, W::Glass),
+    (Page::Colour, W::Colour),
+    (Page::Motion, W::Motion),
+];
+
+pub struct Head {
+    state: Entity<State>,
+    tabs: FocusHandle,
+    more: Entity<Menu>,
+    /// Whether the list, which hides then, says the name.
+    pub is_narrow: bool,
+}
+
+impl Head {
+    pub fn new(state: &Entity<State>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let more = more(state);
+        Self {
+            state: state.clone(),
+            tabs: cx.focus_handle().tab_stop(true),
+            more: cx.new(|cx| Menu::new(more, window, cx).behind(Icon::More)),
+            is_narrow: false,
+        }
+    }
+
+    fn turn_to(&mut self, page: Page, cx: &mut Context<Self>) {
+        finish_typing(cx);
+        self.state.update(cx, |state, cx| state.turn_to(page, cx));
+    }
+
+    /// The name of the scope, and which windows it is for now.
+    fn name(&self, cx: &App) -> impl IntoElement + use<> {
+        let theme = theme(cx);
+        let state = self.state.read(cx);
+        let scope = state.scope();
+        let (name, is_text) = list::name(scope, state, cx);
+        let windows = match scope {
+            Scope::All => Some(t(W::AllMore, cx)),
+            Scope::Rule(i) => state.windows_of(i).map(|all| match all[..] {
+                [] => t(W::NoWindow, cx),
+                [one] => say(W::NowFor, &[&one.title], cx),
+                [first, ..] => names::many(W::NowMany, &first.title, all.len(), cx),
+            }),
+        };
+        let title = div()
+            .line_clamp(3)
+            .text_ellipsis()
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_size(dip(16.))
+            .line_height(dip(22.))
+            .when(is_text, |title| {
+                code(title).font_normal().text_size(dip(13.))
+            })
+            .child(name);
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .when(!self.is_narrow, |head| head.min_h(px(46.)).child(title))
+            .children(windows.map(|windows| {
+                div()
+                    .text_size(dip(SMALL))
+                    .line_height(dip(17.))
+                    .text_color(theme.dim)
+                    .line_clamp(2)
+                    .text_ellipsis()
+                    .child(windows)
+            }))
+    }
+
+    fn tab_key(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let page = self.state.read(cx).page();
+        let at = PAGES.iter().position(|(p, _)| *p == page).unwrap_or(0);
+        let to = match event.keystroke.key.as_str() {
+            _ if event.keystroke.modifiers.modified() => return,
+            "right" => (at + 1) % PAGES.len(),
+            "left" => (at + PAGES.len() - 1) % PAGES.len(),
+            "home" => 0,
+            "end" => PAGES.len() - 1,
+            _ => return,
+        };
+        cx.stop_propagation();
+        self.turn_to(PAGES[to].0, cx);
+    }
+
+    fn tabs(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let theme = theme(cx);
+        let now = self.state.read(cx).page();
+        let is_ringed = has_ring(&self.tabs, window);
+        let tabs = PAGES.into_iter().enumerate().map(|(i, (page, name))| {
+            let is_chosen = page == now;
+            let line = div()
+                .absolute()
+                .left(px(10.))
+                .right(px(10.))
+                .bottom(px(-1.))
+                .h(px(3.))
+                .rounded(px(2.))
+                .bg(theme.accent);
+            div()
+                .id(i)
+                .debug_selector(|| format!("tab {i}"))
+                .role(Role::Tab)
+                .aria_label(t(name, cx))
+                .aria_selected(is_chosen)
+                .aria_position_in_set(i + 1)
+                .aria_size_of_set(PAGES.len())
+                .relative()
+                .min_h(dip(34.))
+                .px(px(12.))
+                .pt(px(5.))
+                .pb(px(7.))
+                .rounded(px(4.))
+                .text_color(theme.dim)
+                .hover(move |style| style.text_color(theme.text))
+                .when(is_chosen, |tab| {
+                    let tab = tab.aria_active_descendant().text_color(theme.text);
+                    let tab = tab.font_weight(FontWeight::SEMIBOLD).child(line);
+                    tab.when(is_ringed, |tab| {
+                        tab.bg(theme.ground).shadow(ring(theme.ground, theme))
+                    })
+                })
+                .child(t(name, cx))
+                .on_click(cx.listener(move |this, _, _, cx| this.turn_to(page, cx)))
+        });
+        div()
+            .id("tabs")
+            .role(Role::TabList)
+            .track_focus(&self.tabs)
+            .on_key_down(cx.listener(Self::tab_key))
+            .flex()
+            .flex_wrap()
+            .gap(px(4.))
+            .mt(px(6.))
+            .border_b_1()
+            .border_color(theme.line)
+            .children(tabs)
+    }
+
+    /// That nothing on the page counts, and how to change that.
+    fn plain(&self, cx: &App) -> impl IntoElement + use<> {
+        let theme = theme(cx);
+        let state = self.state.clone();
+        let redraw = button("redraw", t(W::RedrawAgain, cx), theme.card, cx)
+            .debug_selector(|| "redraw".into())
+            .disabled(state.read(cx).is_locked())
+            .on_click(move |_, _, cx| state.update(cx, |state, cx| state.set_plain(false, cx)));
+        div()
+            .flex()
+            .items_center()
+            .gap(px(10.))
+            .mt(px(10.))
+            .px(px(12.))
+            .py(px(10.))
+            .rounded(px(6.))
+            .bg(theme.card)
+            .when(theme.contrast, |band| {
+                band.border_1().border_color(theme.line)
+            })
+            .child(div().flex_1().min_w_0().child(t(W::PlainOn, cx)))
+            .child(redraw)
+    }
+}
+
+/// What can be done with a scope as a whole. Phase 9 adds what is only for rules, below a line.
+fn more(state: &Entity<State>) -> Choices {
+    let [read, list, its] = [(); 3].map(|_| state.clone());
+    Choices {
+        name: Rc::new(|cx| t(W::More, cx)),
+        read: Rc::new(move |cx| Reading {
+            name: SharedString::default(),
+            picture: None,
+            pale: false,
+            disabled: read.read(cx).is_locked(),
+        }),
+        items: Rc::new(move |cx| {
+            vec![Item {
+                name: t(W::LeaveAsIs, cx),
+                picture: None,
+                is_chosen: list.read(cx).is_plain(),
+                has_line: false,
+            }]
+        }),
+        choose: Rc::new(move |_, _, cx| {
+            finish_typing(cx);
+            its.update(cx, |state, cx| state.set_plain(!state.is_plain(), cx));
+        }),
+    }
+}
+
+impl Render for Head {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let who = div()
+            .flex()
+            .items_start()
+            .when(self.is_narrow, |who| who.items_center())
+            .gap(px(6.))
+            .child(self.name(cx))
+            .child(self.more.clone());
+        let plain = self.state.read(cx).is_plain().then(|| self.plain(cx));
+        div()
+            .flex_none()
+            .pl(px(if self.is_narrow { 12. } else { 14. }))
+            .pr(px(12.))
+            .child(who)
+            .child(self.tabs(window, cx))
+            .children(plain)
+    }
+}

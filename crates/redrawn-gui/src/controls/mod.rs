@@ -4,8 +4,6 @@ pub mod colour;
 pub mod field;
 pub mod number;
 pub mod row;
-// Phase 7b has the first setting for it.
-#[allow(dead_code)]
 pub mod segments;
 pub mod switch;
 

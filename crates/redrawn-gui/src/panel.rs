@@ -1,33 +1,29 @@
 //! The panel as a whole: its title bar, the list, the tabs with their pages, and the buttons at the bottom.
 use crate::controls::field::finish_typing;
 use crate::controls::switch::switch;
-use crate::controls::{button, code, has_ring, icon_button};
-use crate::link::Why;
-use crate::list::{self, List};
-use crate::model::{self, Page, Scope};
+use crate::controls::{button, icon_button, marked};
+use crate::head::{Head, PAGES};
+use crate::list::List;
+use crate::model::Page;
+use crate::notices::Notices;
 use crate::pages::Sheet;
 use crate::picture::{Icon, icon};
-use crate::state::{Redrawn, State, Trouble};
-use crate::theme::{SMALL, Theme, dip, ring, theme, ui_font};
+use crate::settings::Settings;
+use crate::state::{Redrawn, State, View};
+use crate::theme::{Theme, dip, theme, ui_font};
 use crate::words::{Tongue, W, say, t};
 use crate::{names, window};
-use gpui::{AnyElement, App, AppContext as _, Context, Entity, FocusHandle, FontWeight};
-use gpui::{InteractiveElement as _, IntoElement, KeyBinding, KeyDownEvent, MouseButton};
-use gpui::{ParentElement as _, Render, Role, SharedString, StatefulInteractiveElement as _};
-use gpui::{
-    Styled as _, Window, WindowControlArea, div, prelude::FluentBuilder as _, px, relative,
-};
+use gpui::{AnyView, App, AppContext as _, Context, Entity, FocusHandle, FontWeight, IntoElement};
+use gpui::{InteractiveElement as _, KeyBinding, KeyDownEvent, MouseButton, ParentElement as _};
+use gpui::{Render, StatefulInteractiveElement as _, Styled as _, Window, WindowControlArea, div};
+use gpui::{prelude::FluentBuilder as _, px, relative};
+use gpui_base::Button;
 use gpui_base::input::{Redo, Undo};
-use gpui_base::{Button, StyledExt as _};
 
-const PAGES: [(Page, W); 4] = [
-    (Page::Shape, W::Shape),
-    (Page::Glass, W::Glass),
-    (Page::Colour, W::Colour),
-    (Page::Motion, W::Motion),
-];
 /// A panel that is not so wide has no room for the list.
 const NARROW: f32 = 480.;
+/// One that is not so high has little for what does not scroll.
+const LOW: f32 = 500.;
 
 pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
@@ -40,20 +36,27 @@ pub fn bind_keys(cx: &mut App) {
 pub struct Panel {
     state: Entity<State>,
     list: Entity<List>,
+    head: Entity<Head>,
+    notices: Entity<Notices>,
+    settings: Entity<Settings>,
     sheets: Vec<Entity<Sheet>>,
     /// Has the focus when nothing else has, so that keys are still heard.
     focus: FocusHandle,
-    tabs: FocusHandle,
     power: FocusHandle,
+    gear: FocusHandle,
     peek: FocusHandle,
     is_peeking: bool,
+    /// The page that was shown last.
+    seen: Page,
 }
 
 impl Panel {
     pub fn new(state: Entity<State>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let list = cx.new(|cx| List::new(&state, window, cx));
         let sheets = PAGES.map(|(page, _)| cx.new(|cx| Sheet::new(&state, page, window, cx)));
-        let (focus, peek) = (cx.focus_handle(), cx.focus_handle());
+        let (focus, peek, gear) = (cx.focus_handle(), cx.focus_handle(), cx.focus_handle());
+        let head = cx.new(|cx| Head::new(&state, window, cx));
+        let settings = cx.new(|cx| Settings::new(&state, &gear, window, cx));
         list.read(cx).focus.clone().focus(window, cx);
         cx.observe(&state, |_, _, cx| cx.notify()).detach();
         cx.observe_global::<Theme>(|_, cx| cx.notify()).detach();
@@ -65,21 +68,25 @@ impl Panel {
             .detach();
         cx.observe_window_activation(window, |this, _, cx| this.hold(false, cx))
             .detach();
-        let its = state.clone();
+        let (its, saves) = (state.clone(), state.clone());
         window.on_window_should_close(cx, move |_, cx| {
             finish_typing(cx);
-            its.update(cx, |state, cx| state.save(cx));
+            saves.update(cx, |state, cx| state.save(cx));
             true
         });
         Self {
             state,
             list,
+            head,
+            notices: cx.new(|_| Notices::new(&its)),
+            settings,
             sheets: sheets.into(),
             focus,
-            tabs: cx.focus_handle().tab_stop(true),
             power: cx.focus_handle(),
+            gear,
             peek,
             is_peeking: false,
+            seen: Page::Shape,
         }
     }
 
@@ -107,9 +114,13 @@ impl Panel {
         }
     }
 
-    fn turn_to(&mut self, page: Page, cx: &mut Context<Self>) {
+    fn toggle_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         finish_typing(cx);
-        self.state.update(cx, |state, cx| state.turn_to(page, cx));
+        let is_open = self.state.read(cx).view() == View::Settings;
+        self.settings.update(cx, |settings, cx| match is_open {
+            true => settings.leave(window, cx),
+            false => settings.enter(window, cx),
+        });
     }
 
     fn status(&self, cx: &App) -> Option<bool> {
@@ -123,16 +134,31 @@ impl Panel {
         let theme = theme(cx);
         let status = self.status(cx);
         let state = self.state.clone();
-        let is_on = status == Some(true);
+        // It is on its way as soon as the user has asked for it.
+        let is_on = status == Some(true) || state.read(cx).is_starting();
+        let is_off = status.is_none() && !state.read(cx).can_start();
         let name = t(W::Power, cx);
         let power = switch(name, is_on, false, theme.ground, &self.power, window, cx)
-            .disabled(status.is_none())
-            .when(status.is_none(), |all| all.opacity(0.45))
+            .debug_selector(|| "power".into())
+            .disabled(is_off)
+            .when(is_off, |all| all.opacity(0.45))
             .mr(px(10.))
-            .on_change(move |on, _, _, cx| state.read(cx).power(on));
+            .on_change(move |on, _, _, cx| match status {
+                Some(_) => state.read(cx).power(on),
+                None => state.update(cx, |state, cx| state.start(cx)),
+            });
+        let is_open = self.state.read(cx).view() == View::Settings;
+        let gear = icon_button("gear", Icon::Gear, t(W::Settings, cx), theme.ground, cx)
+            .debug_selector(|| "gear".into())
+            .track_focus(&self.gear)
+            .aria_expanded(is_open)
+            .when(is_open, |gear| marked(gear.bg(theme.chosen), theme))
+            .mr(px(10.))
+            .on_click(cx.listener(|this, _, window, cx| this.toggle_settings(window, cx)));
         let close = Button::new("close")
             .window_control_area(WindowControlArea::Close)
             .accessibility_label(t(W::Close, cx))
+            .flex_none()
             .w(px(46.))
             .h_full()
             .hover(|style| style.bg(gpui::rgb(0xc42b1c)))
@@ -150,166 +176,61 @@ impl Panel {
                     .window_control_area(WindowControlArea::Drag)
                     .flex()
                     .flex_1()
+                    .min_w_0()
                     .h_full()
                     .items_center()
                     .pl(px(16.))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(t(W::Redrawn, cx)),
+                    .child(div().min_w_0().truncate().child(t(W::Redrawn, cx))),
             )
+            .child(gear)
             .child(power)
             .child(close)
     }
 
-    /// What is to be known about the panel as a whole.
-    fn state_of_all(&self, cx: &App) -> Vec<AnyElement> {
-        let state = self.state.read(cx);
-        let mut all = vec![];
-        if let Some(mistake) = state.model().broken() {
-            let line = mistake.line.to_string();
-            let (title, why) = match &mistake.why {
-                model::Why::Unreadable(why) => (t(W::FileUnreadable, cx), why.clone().into()),
-                model::Why::NotUtf8 => (say(W::FileWrong, &[&line], cx), t(W::NotUtf8, cx)),
-                model::Why::Says(why) => (say(W::FileWrong, &[&line], cx), why.clone().into()),
-            };
-            let text = (!mistake.text.is_empty()).then(|| {
-                let text = code(div()).text_size(dip(13.));
-                text.child(mistake.text.clone())
-            });
-            all.push(notice(true, title, cx, |notice| {
-                let notice = notice.children(text).child(why);
-                notice.child(t(W::FileWrongMore, cx))
-            }));
-        }
-        match state.trouble() {
-            Some(Trouble::NotSaved) => all.push(notice(true, t(W::NotSaved, cx), cx, |n| n)),
-            Some(Trouble::Lost) => all.push(notice(true, t(W::Lost, cx), cx, |n| n)),
-            None => {}
-        }
-        match state.redrawn() {
-            Redrawn::Unknown => {}
-            Redrawn::Here(status) if status.on => {}
-            Redrawn::Here(_) => all.push(notice(false, t(W::Paused, cx), cx, |n| n)),
-            Redrawn::Gone(why) => {
-                let title = match why {
-                    Why::NotRunning => W::Stopped,
-                    Why::OtherVersion => W::OtherVersion,
-                    Why::Unreachable => W::Unreachable,
-                };
-                let more = t(W::StoppedMore, cx);
-                all.push(notice(false, t(title, cx), cx, |notice| {
-                    notice.child(div().font_normal().child(more))
-                }));
-            }
-        }
-        all
-    }
-
-    /// The name of the scope, and which windows it is for now.
-    fn head(&self, is_narrow: bool, cx: &App) -> impl IntoElement + use<> {
-        let theme = theme(cx);
-        let state = self.state.read(cx);
-        let scope = state.scope();
-        let (name, is_text) = list::name(scope, state, cx);
-        let windows = match scope {
-            Scope::All => Some(t(W::AllMore, cx)),
-            Scope::Rule(i) => state.windows_of(i).map(|all| match all[..] {
-                [] => t(W::NoWindow, cx),
-                [one] => say(W::NowFor, &[&one.title], cx),
-                [first, ..] => names::many(W::NowMany, &first.title, all.len(), cx),
-            }),
+    /// The list and the page. In a low panel, what is above a page scrolls away with it.
+    fn body(
+        &mut self,
+        is_narrow: bool,
+        is_low: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let page = self.state.read(cx).page();
+        let sheet = PAGES.iter().position(|(p, _)| *p == page).unwrap_or(0);
+        let sheet = self.sheets[sheet].clone();
+        let above: Vec<AnyView> = match (is_low, is_narrow) {
+            (false, _) => vec![],
+            (true, false) => vec![self.head.clone().into()],
+            (true, true) => vec![
+                self.notices.clone().into(),
+                self.list.clone().into(),
+                self.head.clone().into(),
+            ],
         };
-        let title = div()
-            .line_clamp(3)
-            .text_ellipsis()
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_size(dip(16.))
-            .line_height(dip(22.))
-            .when(is_text, |title| {
-                code(title).font_normal().text_size(dip(13.))
-            })
-            .child(name);
-        div()
+        let is_new = std::mem::replace(&mut self.seen, page) != page;
+        sheet.update(cx, |sheet, _| {
+            // The tab that was pressed stays where it is.
+            if is_new && is_low {
+                sheet.to_top();
+            }
+            sheet.above = above;
+        });
+        let main = div()
             .flex()
             .flex_col()
-            .when(!is_narrow, |head| head.min_h(px(46.)).child(title))
-            .children(windows.map(|windows| {
-                div()
-                    .text_size(dip(SMALL))
-                    .line_height(dip(17.))
-                    .text_color(theme.dim)
-                    .line_clamp(2)
-                    .text_ellipsis()
-                    .child(windows)
-            }))
-    }
-
-    fn tab_key(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
-        let page = self.state.read(cx).page();
-        let at = PAGES.iter().position(|(p, _)| *p == page).unwrap_or(0);
-        let to = match event.keystroke.key.as_str() {
-            _ if event.keystroke.modifiers.modified() => return,
-            "right" => (at + 1) % PAGES.len(),
-            "left" => (at + PAGES.len() - 1) % PAGES.len(),
-            "home" => 0,
-            "end" => PAGES.len() - 1,
-            _ => return,
-        };
-        cx.stop_propagation();
-        self.turn_to(PAGES[to].0, cx);
-    }
-
-    fn tabs(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let theme = theme(cx);
-        let now = self.state.read(cx).page();
-        let is_ringed = has_ring(&self.tabs, window);
-        let tabs = PAGES.into_iter().enumerate().map(|(i, (page, name))| {
-            let is_chosen = page == now;
-            let line = div()
-                .absolute()
-                .left(px(10.))
-                .right(px(10.))
-                .bottom(px(-1.))
-                .h(px(3.))
-                .rounded(px(2.))
-                .bg(theme.accent);
-            div()
-                .id(i)
-                .debug_selector(|| format!("tab {i}"))
-                .role(Role::Tab)
-                .aria_label(t(name, cx))
-                .aria_selected(is_chosen)
-                .aria_position_in_set(i + 1)
-                .aria_size_of_set(PAGES.len())
-                .relative()
-                .min_h(dip(34.))
-                .px(px(12.))
-                .pt(px(5.))
-                .pb(px(7.))
-                .rounded(px(4.))
-                .text_color(theme.dim)
-                .hover(move |style| style.text_color(theme.text))
-                .when(is_chosen, |tab| {
-                    let tab = tab.aria_active_descendant().text_color(theme.text);
-                    let tab = tab.font_weight(FontWeight::SEMIBOLD).child(line);
-                    tab.when(is_ringed, |tab| {
-                        tab.bg(theme.ground).shadow(ring(theme.ground, theme))
-                    })
-                })
-                .child(t(name, cx))
-                .on_click(cx.listener(move |this, _, _, cx| this.turn_to(page, cx)))
-        });
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .when(!is_low, |main| main.child(self.head.clone()))
+            .child(sheet);
         div()
-            .id("tabs")
-            .role(Role::TabList)
-            .track_focus(&self.tabs)
-            .on_key_down(cx.listener(Self::tab_key))
             .flex()
-            .flex_wrap()
-            .gap(px(4.))
-            .mt(px(6.))
-            .border_b_1()
-            .border_color(theme.line)
-            .children(tabs)
+            .when(is_narrow, |body| body.flex_col())
+            .flex_1()
+            .min_h_0()
+            .overflow_hidden()
+            .when(!(is_low && is_narrow), |body| body.child(self.list.clone()))
+            .child(main)
     }
 
     fn step_button(&self, is_undo: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -392,70 +313,25 @@ impl Panel {
     }
 }
 
-/// `more` puts in what there is to say below the title.
-fn notice(
-    is_bad: bool,
-    title: SharedString,
-    cx: &App,
-    more: impl FnOnce(gpui::Div) -> gpui::Div,
-) -> AnyElement {
-    let theme = theme(cx);
-    let color = if is_bad { theme.bad } else { theme.text };
-    let body = div().flex().flex_col().flex_1().min_w_0();
-    div()
-        .id(title.clone())
-        .role(if is_bad { Role::Alert } else { Role::Status })
-        .aria_label(title.clone())
-        .flex()
-        .flex_none()
-        .gap(px(10.))
-        .mx(px(12.))
-        .mb(px(8.))
-        .p(px(12.))
-        .rounded(px(6.))
-        .border_1()
-        .border_color(if is_bad { theme.bad } else { theme.line })
-        .bg(theme.card)
-        .child(icon(Icon::Alert, color))
-        .child(more(
-            body.child(div().font_weight(FontWeight::SEMIBOLD).child(title)),
-        ))
-        .into_any_element()
-}
-
 impl Render for Panel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = theme(cx);
         window.set_rem_size(px(16. * theme.text_scale));
-        let room = NARROW * (0.5 + 0.5 * theme.text_scale);
-        let is_narrow = window.viewport_size().width < px(room);
+        let size = window.viewport_size();
+        let scaled = |room: f32| px(room * (0.5 + 0.5 * theme.text_scale));
+        let is_narrow = size.width < scaled(NARROW);
+        let is_low = size.height < scaled(LOW);
         self.list.update(cx, |list, _| list.is_narrow = is_narrow);
-        let page = self.state.read(cx).page();
-        let sheet = PAGES.iter().position(|(p, _)| *p == page).unwrap_or(0);
-        let side = px(if is_narrow { 12. } else { 14. });
-        let main = div()
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_w_0()
-            .min_h_0()
-            .child(
-                div()
-                    .flex_none()
-                    .pl(side)
-                    .pr(px(12.))
-                    .child(self.head(is_narrow, cx))
-                    .child(self.tabs(window, cx)),
-            )
-            .child(self.sheets[sheet].clone());
-        let body = div()
-            .flex()
-            .when(is_narrow, |body| body.flex_col())
-            .flex_1()
-            .min_h_0()
-            .overflow_hidden()
-            .child(self.list.clone())
-            .child(main);
+        self.head.update(cx, |head, _| head.is_narrow = is_narrow);
+        // Never so much that nothing else has room.
+        let notices = div()
+            .id("notices")
+            .flex_none()
+            .max_h(relative(0.3))
+            .overflow_y_scroll()
+            .child(self.notices.clone());
+        let is_settings = self.state.read(cx).view() == View::Settings;
+        let scrolls_all = is_low && is_narrow && !is_settings;
         div()
             .track_focus(&self.focus)
             .size_full()
@@ -469,16 +345,11 @@ impl Render for Panel {
             .capture_action(cx.listener(Self::undo))
             .capture_action(cx.listener(Self::redo))
             .child(self.title_bar(window, cx))
-            // Never so much that nothing else has room.
-            .child(
-                div()
-                    .id("notices")
-                    .flex_none()
-                    .max_h(relative(0.3))
-                    .overflow_y_scroll()
-                    .children(self.state_of_all(cx)),
-            )
-            .child(body)
+            .when(!scrolls_all, |panel| panel.child(notices))
+            .child(match is_settings {
+                true => self.settings.clone().into_any_element(),
+                false => self.body(is_narrow, is_low, cx).into_any_element(),
+            })
             .child(self.footer(cx))
     }
 }

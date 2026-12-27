@@ -3,14 +3,18 @@
 
 mod caret;
 mod controls;
+mod head;
 mod link;
 mod list;
 mod model;
 mod names;
+mod notices;
 mod pages;
 mod panel;
 mod picture;
+mod settings;
 mod single;
+mod start;
 mod state;
 mod system;
 mod theme;
@@ -28,7 +32,7 @@ use link::Link;
 use model::{Language, Model, Page, Scope};
 use panel::Panel;
 use single::First;
-use state::State;
+use state::{Reach, State};
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -111,6 +115,10 @@ fn owned((a, b): (&str, &str)) -> (String, String) {
 }
 
 fn main() {
+    // Before anything of GPUI: this is what Windows runs at sign-in.
+    if std::env::args().skip(1).eq(["--background"]) {
+        std::process::exit(start::background());
+    }
     let args = Args::parse(std::env::args().skip(1));
     let Some((args, settings)) = args.and_then(|args| {
         let settings = args.settings()?;
@@ -174,12 +182,25 @@ fn run(args: Args, settings: PathBuf, first: Option<First>, cx: &mut App) {
         let window = opening.await?;
         let hwnd = window.update(cx, |_, window, _| window::hwnd(window))?;
         let (caret, mut carets) = unbounded();
+        let (place, mut places) = unbounded();
         let listeners = window::Listeners {
             settings: system,
             caret,
+            place,
         };
         window::listen(hwnd, listeners);
-        window::show(window, args.size, args.cloak, cx).await?;
+        let wanted = window::Wanted {
+            place: model::place(&own),
+            size: args.size,
+        };
+        window::show(window, wanted, args.cloak, cx).await?;
+        cx.spawn(async move |_| {
+            while let Some(place) = places.next().await {
+                // The next time will do if this cannot be written now.
+                let _ = model::set_place(&own, place);
+            }
+        })
+        .detach();
         let (again, mut agains) = unbounded();
         if let Some(first) = first {
             first.listen(move || _ = again.unbounded_send(()));
@@ -212,7 +233,12 @@ fn connected(args: &Args, settings: PathBuf, cx: &mut App) -> Entity<State> {
     let (link, mut news) = Link::start(args.pipe.clone());
     let state = cx.new(|cx| {
         let model = Model::open(settings);
-        let mut state = State::new(model, move |ask| link.ask(ask), cx);
+        let ask = move |ask| link.ask(ask);
+        let reach = match args.cloak {
+            true => Reach::only_asks(ask),
+            false => Reach::new(ask),
+        };
+        let mut state = State::new(model, reach, cx);
         state.advanced = args.advanced;
         if let Some(i) = args.rule.filter(|i| *i < state.model().rule_count()) {
             state.select(Scope::Rule(i), cx);

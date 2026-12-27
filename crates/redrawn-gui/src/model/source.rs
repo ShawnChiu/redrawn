@@ -1,7 +1,7 @@
 //! The value of a setting for a scope, and whose it is. Which rules hold, and what each of them sets, is asked of
 //! redrawn-config, so that the panel says what redrawn does.
 use super::value::{Kind, Leaf, Value};
-use redrawn_config::look::{Act, Change, Color, Corner, Far, Look, Style, ZOOM};
+use redrawn_config::look::{Act, Change, Color, Corner, Far, LOOK, Look, Style, ZOOM};
 use redrawn_config::mixture::Mixture;
 use redrawn_config::settings::{How, Looks, Rule, Said, changed};
 use redrawn_config::{condition::Facts, curve::Curve};
@@ -17,6 +17,8 @@ pub enum Source {
     Rule(usize),
     /// Nothing says how long this takes by itself, so it takes what transition does as a whole.
     SameTime,
+    /// What redrawn was started with.
+    Given,
 }
 
 /// Where the rules of the file are among those of redrawn-config.
@@ -25,25 +27,32 @@ pub struct Places {
     /// Those that are built in come first, so many.
     pub built_in: usize,
     pub has_look: bool,
+    /// Those that redrawn was started with, after [look].
+    pub given: usize,
 }
 
 impl Places {
-    pub fn new(looks: &Looks, built_in: usize) -> Self {
+    pub fn new(looks: &Looks, built_in: usize, given: usize) -> Self {
         let has_look = looks
             .rules
             .get(built_in)
             .is_some_and(|rule| rule.when.is_none());
-        Self { built_in, has_look }
+        Self {
+            built_in,
+            has_look,
+            given,
+        }
     }
 
     pub fn first_rule(&self) -> usize {
-        self.built_in + usize::from(self.has_look)
+        self.built_in + usize::from(self.has_look) + self.given
     }
 
     pub fn source(&self, i: usize) -> Source {
         match i {
             i if i < self.built_in => Source::BuiltIn,
-            i if i < self.first_rule() => Source::All,
+            i if self.has_look && i == self.built_in => Source::All,
+            i if i < self.first_rule() => Source::Given,
             i => Source::Rule(i - self.first_rule()),
         }
     }
@@ -287,13 +296,24 @@ pub fn of_holding(
     leaf: Leaf,
 ) -> (Value, Source) {
     let base = looks.look(&vec![false; looks.rules.len()]);
-    let mut found = (of_look(&base, leaf), Source::BuiltIn);
+    let start = of_look(&base, leaf);
+    let source = match start == of_look(&LOOK, leaf) {
+        true => Source::BuiltIn,
+        false => Source::Given,
+    };
+    let mut found = (start, source);
     let parts = leaf.parts();
     for (i, rule) in looks.rules.iter().enumerate().take(upto) {
         if !holding[i] || Some(i) == skip {
             continue;
         }
         let value = match leaf.kind() {
+            // It names its file in a way of its own.
+            Kind::Top("shader") if places.source(i) == Source::Given => {
+                let mut look = base.clone();
+                rule.set(&mut look);
+                Some(of_look(&look, leaf))
+            }
             Kind::Top(name) => rule
                 .what
                 .contains_key(name)

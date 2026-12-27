@@ -1,12 +1,14 @@
 //! What GPUI has no options for.
 use crate::caret::{self, Caret};
+use crate::model::Place;
 use futures::channel::mpsc::UnboundedSender;
 use futures::channel::oneshot;
 use gpui::{AsyncApp, Window, WindowHandle};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dwm::*;
-use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::Graphics::Gdi::*;
+use windows::Win32::UI::HiDpi::{GetDpiForMonitor, GetDpiForWindow, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -15,18 +17,21 @@ const SIZE: (i32, i32) = (540, 720);
 /// From the edges of the screen.
 const MARGIN: i32 = 24;
 
+/// How much of its upper side has to be on a screen, in pixels, so that it can be taken hold of.
+const HOLD: i32 = 100;
+
 /// Shows a window that GPUI has created hidden, on top of all others and without a flash. Not with `Window::activate`,
 /// which sends a false press of Alt. All that sends messages to the window has to be outside of `update`: GPUI misses
 /// a new size otherwise.
 pub async fn show<V: 'static>(
     window: WindowHandle<V>,
-    size: Option<(i32, i32)>,
+    wanted: Wanted,
     cloak: bool,
     cx: &mut AsyncApp,
 ) -> anyhow::Result<HWND> {
     let hwnd = window.update(cx, |_, window, _| hwnd(window))?;
     set_cloak(hwnd, true);
-    place(hwnd, size.unwrap_or(SIZE), cloak);
+    place(hwnd, wanted, cloak);
     if cloak {
         return Ok(hwnd);
     }
@@ -44,12 +49,22 @@ pub async fn show<V: 'static>(
     Ok(hwnd)
 }
 
+/// Where it is to be, as far as anything is known.
+pub struct Wanted {
+    /// Where the user left it.
+    pub place: Option<Place>,
+    /// In DIP, instead of what it was.
+    pub size: Option<(i32, i32)>,
+}
+
 /// Whom to tell of what only windows are told by Windows.
 pub struct Listeners {
     /// That something of the user's settings has changed.
     pub settings: Option<UnboundedSender<()>>,
     /// Where the caret goes in what is being composed.
     pub caret: UnboundedSender<Caret>,
+    /// Where the user has moved the window to.
+    pub place: UnboundedSender<Place>,
 }
 
 /// GPUI still gets every message, and before the listeners.
@@ -80,6 +95,11 @@ unsafe extern "system" fn heard(
                 let _ = settings.unbounded_send(());
             }
         }
+        WM_EXITSIZEMOVE => {
+            if let Some(place) = placed(hwnd) {
+                let _ = listeners.place.unbounded_send(place);
+            }
+        }
         WM_IME_COMPOSITION => {
             if let Some(caret) = caret::said(hwnd, lparam) {
                 let _ = listeners.caret.unbounded_send(caret);
@@ -104,7 +124,47 @@ pub fn pretend_dpi(hwnd: HWND, dpi: u16) {
     }
 }
 
-fn place(hwnd: HWND, size: (i32, i32), cloak: bool) {
+/// Without the sides that nobody sees, by which the window is made larger or smaller.
+fn seen(hwnd: HWND) -> Option<RECT> {
+    let mut seen = RECT::default();
+    let to = (&raw mut seen).cast();
+    unsafe { DwmGetWindowAttribute(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS, to, 16) }.ok()?;
+    Some(seen)
+}
+
+fn placed(hwnd: HWND) -> Option<Place> {
+    let seen = seen(hwnd)?;
+    let dpi = unsafe { GetDpiForWindow(hwnd) } as f32;
+    let size = [seen.right - seen.left, seen.bottom - seen.top];
+    Some(Place {
+        at: [seen.left, seen.top],
+        size: size.map(|length| (length as f32 * 96. / dpi).round() as i32),
+    })
+}
+
+/// The screen that a place is on, if there is one and enough of the window can be seen there.
+fn screen_of(place: Place) -> Option<HMONITOR> {
+    let [x, y] = place.at;
+    let hold = RECT {
+        left: x + HOLD,
+        top: y,
+        right: x + HOLD + 1,
+        bottom: y + 1,
+    };
+    let screen = unsafe { MonitorFromRect(&hold, MONITOR_DEFAULTTONULL) };
+    (!screen.is_invalid()).then_some(screen)
+}
+
+fn work_area(screen: HMONITOR) -> RECT {
+    let mut info = MONITORINFO {
+        cbSize: size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    let _ = unsafe { GetMonitorInfoW(screen, &mut info) };
+    info.rcWork
+}
+
+fn place(hwnd: HWND, wanted: Wanted, cloak: bool) {
     let more = if cloak {
         // Tool windows are left alone by tiling window managers.
         WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE
@@ -117,20 +177,28 @@ fn place(hwnd: HWND, size: (i32, i32), cloak: bool) {
         let style = GetWindowLongPtrW(hwnd, GWL_STYLE) & !(WS_MAXIMIZEBOX.0 as isize);
         SetWindowLongPtrW(hwnd, GWL_STYLE, style);
 
-        let mut work = RECT::default();
-        let to = Some((&raw mut work).cast());
-        let _ = SystemParametersInfoW(SPI_GETWORKAREA, 0, to, Default::default());
-        let scaled = |dip: i32| dip * GetDpiForWindow(hwnd) as i32 / 96;
+        let left = wanted.place.and_then(|it| Some((it, screen_of(it)?)));
+        let first = || MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY);
+        let screen = left.map_or_else(first, |(_, screen)| screen);
+        let work = work_area(screen);
+        let (mut dpi, mut same) = (96, 96);
+        let _ = GetDpiForMonitor(screen, MDT_EFFECTIVE_DPI, &mut dpi, &mut same);
+        let scaled = |dip: i32| (dip as f32 * dpi as f32 / 96.).round() as i32;
+        let old = left.map(|(it, _)| it.size.into());
+        let size: (i32, i32) = wanted.size.or(old).unwrap_or(SIZE);
         let (w, h) = (scaled(size.0), scaled(size.1).min(work.bottom - work.top));
-        let x = work.right - w - scaled(MARGIN);
-        let y = (work.top + scaled(MARGIN)).min(work.bottom - h);
+        let [x, y] = match left {
+            Some((it, _)) => it.at,
+            None => [
+                work.right - w - scaled(MARGIN),
+                (work.top + scaled(MARGIN)).min(work.bottom - h),
+            ],
+        };
         let flags = SWP_NOACTIVATE | SWP_FRAMECHANGED | SWP_SHOWWINDOW;
         let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), x, y, w, h, flags);
-        // Windows adds sides that nobody sees, by which the window is made larger or smaller.
-        let (mut all, mut seen) = (RECT::default(), RECT::default());
+        let mut all = RECT::default();
         let _ = GetWindowRect(hwnd, &mut all);
-        let to = (&raw mut seen).cast();
-        if DwmGetWindowAttribute(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS, to, 16).is_ok() {
+        if let Some(seen) = seen(hwnd) {
             let (x, y) = (x + all.left - seen.left, y + all.top - seen.top);
             let w = w + (all.right - all.left) - (seen.right - seen.left);
             let h = h + (all.bottom - all.top) - (seen.bottom - seen.top);
