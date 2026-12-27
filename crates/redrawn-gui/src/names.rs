@@ -51,12 +51,9 @@ pub fn called(i: usize, state: &State, cx: &App) -> SharedString {
     }
 }
 
-/// What a step is about, for the buttons that undo and redo. None for what has no name yet.
-pub fn what(what: What) -> Option<W> {
-    let What::Setting(leaf) = what else {
-        return None;
-    };
-    Some(match leaf.name() {
+/// The word for a top-level setting that can also transition on its own.
+fn setting_word(name: &str) -> Option<W> {
+    Some(match name {
         "corner" => W::Corner,
         "radius" => W::Radius,
         "border" => W::Border,
@@ -71,15 +68,51 @@ pub fn what(what: What) -> Option<W> {
         "xray" => W::ShowsThrough,
         "saturation" => W::Saturation,
         "shader" => W::Tint,
-        "animation" => W::Time,
-        "curve" => W::Pace,
-        "open.style" => W::Open,
-        "close.style" => W::CloseIt,
-        "move.style" => W::Move,
-        "resize.style" => W::Resize,
-        "transition.style" => W::Transition,
-        "plain" => W::LeaveAsIs,
         _ => return None,
+    })
+}
+
+/// What a step is about, for the buttons that undo and redo. None for what has no name yet.
+pub fn what(what: What, cx: &App) -> Option<SharedString> {
+    let What::Setting(leaf) = what else {
+        return None;
+    };
+    if let Some(word) = setting_word(leaf.name()) {
+        return Some(t(word, cx));
+    }
+    let pair = |a: W, b: W| say(W::Part, &[&t(a, cx), &t(b, cx)], cx);
+    let act = |name: &str| match name {
+        "open" => Some(W::Open),
+        "close" => Some(W::CloseIt),
+        "move" => Some(W::Move),
+        "resize" => Some(W::Resize),
+        "transition" => Some(W::Transition),
+        _ => None,
+    };
+    Some(match leaf.name() {
+        "plain" => t(W::LeaveAsIs, cx),
+        "animation" => t(W::Time, cx),
+        "curve" => t(W::Pace, cx),
+        "transition.in.time" => pair(W::Transition, W::TransitionIn),
+        "transition.out.time" => pair(W::Transition, W::TransitionOut),
+        name => {
+            let (head, tail) = name.split_once('.')?;
+            let head = act(head)?;
+            match (head, tail) {
+                (_, "style") => t(head, cx),
+                (_, "time") => pair(head, W::Time),
+                (_, "curve") => pair(head, W::Pace),
+                (W::Open, "size") => pair(head, W::SizeStart),
+                (W::CloseIt, "size") => pair(head, W::SizeEnd),
+                (W::Open | W::CloseIt, "x") => pair(head, W::OffsetX),
+                (W::Open | W::CloseIt, "y") => pair(head, W::OffsetY),
+                (W::Open, "opacity") => pair(head, W::OpacityStart),
+                (W::CloseIt, "opacity") => pair(head, W::OpacityEnd),
+                (W::Resize, "snapshot") => pair(head, W::Snapshot),
+                (W::Transition, other) => pair(head, setting_word(other)?),
+                _ => return None,
+            }
+        }
     })
 }
 

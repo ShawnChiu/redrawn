@@ -249,9 +249,9 @@ impl Panel {
         } else {
             model.redoes()
         };
-        let what = next.and_then(|at| names::what(at.what));
+        let what = next.and_then(|at| names::what(at.what, cx));
         let label = match what {
-            Some(what) => say(with, &[&t(what, cx)], cx),
+            Some(what) => say(with, &[&what], cx),
             None => t(name, cx),
         };
         let id = if is_undo { "undo" } else { "redo" };
