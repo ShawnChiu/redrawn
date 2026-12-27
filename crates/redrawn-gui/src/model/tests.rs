@@ -1179,7 +1179,8 @@ fn rules_move_with_the_comments_before_them() {
 fn rules_are_removed_copied_and_added() {
     let folder = Folder::new("remove");
     let mut model = folder.model(THREE);
-    assert_eq!(done(&mut model, Op::Remove(1)), Some(rule(1)));
+    // The one below it in the panel, where the last one is on top.
+    assert_eq!(done(&mut model, Op::Remove(1)), Some(rule(0)));
     assert_eq!(exes(&model), ["a.exe", "c.exe"]);
     assert!(
         model

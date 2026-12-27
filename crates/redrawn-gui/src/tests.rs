@@ -484,7 +484,8 @@ fn the_list_is_used_with_keys(cx: &mut TestAppContext) {
         seen.push(bench.with(|state| state.scope()));
     }
     let [one, two] = [Scope::Rule(0), Scope::Rule(1)];
-    assert_eq!(seen, [one, two, two, one, Scope::All, two]);
+    // The last one of the file wins, so it is on top.
+    assert_eq!(seen, [two, one, one, two, Scope::All, one]);
 }
 
 #[gpui::test]
@@ -494,14 +495,14 @@ fn a_narrow_panel_has_a_menu_for_the_list(cx: &mut TestAppContext) {
     bench.cx.run_until_parked();
     assert!(bench.cx.debug_bounds("scope 1").is_none());
     bench.click_on("scope");
-    bench.click_on("scope 1");
-    assert_eq!(bench.with(|state| state.scope()), Scope::Rule(0));
+    bench.click_on("scope 2");
+    assert_eq!(bench.with(|state| state.scope()), Scope::Rule(1));
     assert!(bench.cx.debug_bounds("scope 1").is_none());
     // The same with keys, from the button that has the focus again.
     bench.press("enter");
     bench.keys("down");
     bench.keys("enter");
-    assert_eq!(bench.with(|state| state.scope()), Scope::Rule(1));
+    assert_eq!(bench.with(|state| state.scope()), Scope::Rule(0));
     assert!(bench.cx.debug_bounds("scope 1").is_none());
 }
 

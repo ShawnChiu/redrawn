@@ -554,9 +554,10 @@ impl State {
             // Also if both are the same and nothing has changed in the file, such as with a new copy.
             self.scope = Scope::Rule(to);
             let count = self.model.rule_count();
+            // As it is in the list, where the last one of the file is on top.
             let said = say(
                 W::RuleMoved,
-                &[&name, &(to + 1).to_string(), &count.to_string()],
+                &[&name, &(count - to).to_string(), &count.to_string()],
                 cx,
             );
             self.announce(said, cx);

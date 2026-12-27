@@ -213,7 +213,8 @@ fn window_list_puts_front_one_first_and_choosing_in_list_adds_rule_and_undoes(
     // Clicking an already-matching rule link jumps straight to that rule.
     bench.click_on("add from window");
     bench.click_on("pick window 1");
-    bench.click_on("matched rule 1");
+    // The one that wins is on top, as in the list.
+    bench.click_on("matched rule 0");
     assert_eq!(bench.with(|s| s.view()), View::Pages);
     assert_eq!(bench.with(|s| s.scope()), Scope::Rule(1));
 }
