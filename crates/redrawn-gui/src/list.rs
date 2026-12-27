@@ -34,11 +34,16 @@ struct Drag {
     start: Point<Pixels>,
     at: Point<Pixels>,
     active: bool,
-    /// Insertion place in `0..=rule_count`: before rule `slot`, or after the last one.
+    /// Where it would go, in `0..=rule_count`: above the row `slot`, or below the last one.
     slot: usize,
     /// Snapshot of rule expressions when the drag began; any change cancels it.
     rules: Vec<String>,
     scrolling: Option<Task<()>>,
+}
+
+/// The row of a rule, or the rule of a row. What wins is on top here, and comes last in the file.
+fn turned(i: usize, count: usize) -> usize {
+    count.saturating_sub(i + 1)
 }
 
 fn rule_expressions(model: &crate::model::Model) -> Vec<String> {
@@ -263,7 +268,7 @@ impl List {
             start: event.position,
             at: event.position,
             active: false,
-            slot: rule,
+            slot: turned(rule, state.model().rule_count()),
             rules: rule_expressions(state.model()),
             scrolling: None,
         });
@@ -307,11 +312,13 @@ impl List {
         let Some(drag) = drag.filter(|drag| drag.active) else {
             return;
         };
-        let to = if drag.slot > drag.from {
+        let count = self.state.read(cx).model().rule_count();
+        let to = if drag.slot > turned(drag.from, count) {
             drag.slot - 1
         } else {
             drag.slot
         };
+        let to = turned(to, count);
         if to != drag.from {
             finish_typing(cx);
             self.state
@@ -372,9 +379,9 @@ impl List {
             cx.stop_propagation();
             if shows_ring && let Scope::Rule(i) = self.state.read(cx).scope() {
                 let to = if key == "up" {
-                    i.checked_sub(1)
-                } else {
                     Some(i + 1)
+                } else {
+                    i.checked_sub(1)
                 };
                 if let Some(to) = to {
                     finish_typing(cx);
@@ -396,9 +403,10 @@ impl List {
             return;
         }
         let state = self.state.read(cx);
-        let (last, at) = match state.scope() {
-            Scope::All => (state.model().rule_count(), 0),
-            Scope::Rule(i) => (state.model().rule_count(), i + 1),
+        let last = state.model().rule_count();
+        let at = match state.scope() {
+            Scope::All => 0,
+            Scope::Rule(i) => turned(i, last) + 1,
         };
         let to = match key {
             "up" => at.saturating_sub(1),
@@ -412,7 +420,8 @@ impl List {
             _ => return,
         };
         cx.stop_propagation();
-        self.select(to.checked_sub(1).map_or(Scope::All, Scope::Rule), cx);
+        let rule = to.checked_sub(1).map(|row| turned(row, last));
+        self.select(rule.map_or(Scope::All, Scope::Rule), cx);
     }
 
     /// The picture, the name and how many windows it is for.
@@ -462,7 +471,6 @@ impl List {
 
     fn item(
         &self,
-        place: usize,
         scope: Scope,
         window: &Window,
         cx: &mut Context<Self>,
@@ -478,9 +486,10 @@ impl List {
         };
         let drag = self.drag.as_ref().filter(|drag| drag.active);
         let is_dragged = rule_index.is_some_and(|i| drag.is_some_and(|d| d.from == i));
-        let drop_top = rule_index.is_some_and(|i| drag.is_some_and(|d| d.slot == i));
+        let row = rule_index.map(|i| turned(i, count));
+        let drop_top = row.is_some_and(|row| drag.is_some_and(|d| d.slot == row));
         let drop_bottom =
-            rule_index.is_some_and(|i| drag.is_some_and(|d| d.slot == count && i + 1 == count));
+            row.is_some_and(|row| drag.is_some_and(|d| d.slot == count && row + 1 == count));
         let drop_line = |is_top: bool| {
             div()
                 .debug_selector(|| "drop line".into())
@@ -501,12 +510,12 @@ impl List {
             .w(px(3.))
             .rounded(px(2.))
             .bg(theme.accent);
-        let measure = rule_index.filter(|_| !self.is_narrow).map(|i| {
+        let measure = row.filter(|_| !self.is_narrow).map(|row| {
             let boxes = self.rule_bounds.clone();
             canvas(
                 move |bounds, _, _| {
                     let mut all = boxes.borrow_mut();
-                    if let Some(slot) = all.get_mut(i) {
+                    if let Some(slot) = all.get_mut(row) {
                         *slot = bounds;
                     }
                 },
@@ -515,13 +524,14 @@ impl List {
             .absolute()
             .inset_0()
         });
+        let id = rule_index.map_or(0, |i| i + 1);
         div()
-            .id(place)
-            .debug_selector(|| format!("scope {place}"))
+            .id(id)
+            .debug_selector(|| format!("scope {id}"))
             .role(Role::ListBoxOption)
             .aria_label(name)
             .aria_selected(is_chosen)
-            .aria_position_in_set(place + 1)
+            .aria_position_in_set(row.map_or(1, |row| row + 2))
             .aria_size_of_set(count + 1)
             .relative()
             .flex_none()
@@ -577,7 +587,7 @@ impl List {
             div()
                 .text_size(dip(SMALL))
                 .text_color(theme.dim)
-                .child(t(W::LowerWin, cx))
+                .child(t(W::HigherWin, cx))
         });
         let head = div()
             .flex()
@@ -624,10 +634,14 @@ impl List {
             })
             // Room for the frame of the focus.
             .p(px(4.))
-            .child(self.item(0, Scope::All, window, cx))
+            .child(self.item(Scope::All, window, cx))
             .child(head)
             .children(none)
-            .children((0..count).map(|i| self.item(i + 1, Scope::Rule(i), window, cx)))
+            .children(
+                (0..count)
+                    .rev()
+                    .map(|i| self.item(Scope::Rule(i), window, cx)),
+            )
     }
 
     /// Both ways to a new rule: by saying what it is for, and by a window that is open.

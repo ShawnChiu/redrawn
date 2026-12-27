@@ -79,7 +79,33 @@ impl Bench<'_> {
 }
 
 #[gpui::test]
-fn dragging_a_rule_down_and_up_moves_it_with_comments_and_writes_once(cx: &mut TestAppContext) {
+fn the_rule_that_wins_is_on_top(cx: &mut TestAppContext) {
+    let text = "[[rule]]\nmatch = 'dark || exe.startsWith(\"a\")'\nradius = 4\n\n[[rule]]\nmatch = 'dark || exe.startsWith(\"b\")'\nradius = 8\n";
+    let mut bench = Bench::new("rules-order", text, cx);
+    let tops = |bench: &mut Bench, all: &[&'static str]| -> Vec<Pixels> {
+        all.iter().map(|&name| bench.place(name).top()).collect()
+    };
+    assert!(tops(&mut bench, &["scope 0", "scope 2", "scope 1"]).is_sorted());
+
+    // Without a name of its own, a rule is called by its place in the list.
+    let called = |bench: &mut Bench, i| {
+        let state = bench.state.clone();
+        let cx = &mut bench.cx;
+        cx.update(|_, cx| crate::names::called(i, state.read(cx), cx))
+    };
+    assert_eq!(called(&mut bench, 1), "Rule 1");
+    assert_eq!(called(&mut bench, 0), "Rule 2");
+
+    // A new one wins over all others: it comes last in the file, and is on top here.
+    bench.click_on("add rule");
+    bench.frames();
+    assert_eq!(bench.with(|s| s.scope()), Scope::Rule(2));
+    assert!(tops(&mut bench, &["scope 0", "scope 3", "scope 2", "scope 1"]).is_sorted());
+    assert!(bench.text().starts_with(text), "{}", bench.text());
+}
+
+#[gpui::test]
+fn dragging_a_rule_up_and_down_moves_it_with_comments_and_writes_once(cx: &mut TestAppContext) {
     let mut bench = Bench::new("rules-drag", RULES, cx);
     let r0 = bench.place("scope 1");
     let r2 = bench.place("scope 3");
@@ -99,11 +125,11 @@ fn dragging_a_rule_down_and_up_moves_it_with_comments_and_writes_once(cx: &mut T
     assert_eq!(bench.file(), RULES);
     assert_eq!(bench.previews(), 0);
 
-    // Drag rule 0 down past the last rule.
-    let end = point(r2.center().x, r2.bottom() - px(4.));
+    // Drag rule 0, which is at the bottom, up past the last one of the file.
+    let end = point(r2.center().x, r2.top() + px(4.));
     bench.drag_rule_to(r0.center(), end);
     let line = bench.place("drop line");
-    assert!(line.top() >= r2.center().y, "{line:?} {r2:?}");
+    assert!(line.top() <= r2.center().y, "{line:?} {r2:?}");
     // Nothing is written to disk while dragging, even after waiting.
     bench.wait(1000);
     assert_eq!(bench.file(), RULES);
@@ -119,41 +145,41 @@ fn dragging_a_rule_down_and_up_moves_it_with_comments_and_writes_once(cx: &mut T
     );
     assert_eq!(
         bench.spoken().as_deref(),
-        Some("“Without focus” is now 3 of 3")
+        Some("“Without focus” is now 1 of 3")
     );
 
     // Comments moved along with their rule.
-    let after_down = bench.file();
-    let zen_at = after_down.find("# Second rule comment").unwrap();
-    let light_at = after_down.find("# Third rule comment").unwrap();
-    let first_at = after_down.find("# First rule comment").unwrap();
-    let trailing_at = after_down.find("# trailing comment of first").unwrap();
+    let after_up = bench.file();
+    let zen_at = after_up.find("# Second rule comment").unwrap();
+    let light_at = after_up.find("# Third rule comment").unwrap();
+    let first_at = after_up.find("# First rule comment").unwrap();
+    let trailing_at = after_up.find("# trailing comment of first").unwrap();
     assert!(
         zen_at < light_at && light_at < first_at && first_at < trailing_at,
-        "{after_down}"
+        "{after_up}"
     );
 
-    // Drag the same rule back up to the top.
+    // Drag the same rule back down to the bottom.
     let r0_now = bench.place("scope 1");
     let r2_now = bench.place("scope 3");
-    let top = point(r0_now.center().x, r0_now.top() + px(4.));
-    bench.drag_rule_to(r2_now.center(), top);
+    let bottom = point(r0_now.center().x, r0_now.bottom() - px(4.));
+    bench.drag_rule_to(r2_now.center(), bottom);
     let line = bench.place("drop line");
-    assert!(line.top() <= r0_now.center().y, "{line:?} {r0_now:?}");
-    assert_eq!(bench.file(), after_down);
+    assert!(line.top() >= r0_now.center().y, "{line:?} {r0_now:?}");
+    assert_eq!(bench.file(), after_up);
 
-    bench.drop_rule_at(top);
+    bench.drop_rule_at(bottom);
     assert_eq!(bench.previews(), 2);
     assert_eq!(bench.with(|s| s.scope()), Scope::Rule(0));
     assert_eq!(bench.file(), RULES);
     assert_eq!(
         bench.spoken().as_deref(),
-        Some("“Without focus” is now 1 of 3")
+        Some("“Without focus” is now 3 of 3")
     );
 
     // Each drag is one step to undo.
     bench.keys("ctrl-z");
-    assert_eq!(bench.file(), after_down);
+    assert_eq!(bench.file(), after_up);
     assert_eq!(bench.with(|s| s.scope()), Scope::Rule(2));
     bench.keys("ctrl-z");
     assert_eq!(bench.file(), RULES);
@@ -163,19 +189,19 @@ fn dragging_a_rule_down_and_up_moves_it_with_comments_and_writes_once(cx: &mut T
 #[gpui::test]
 fn a_drag_that_ends_where_it_began_writes_nothing(cx: &mut TestAppContext) {
     let mut bench = Bench::new("rules-noop-drag", RULES, cx);
-    bench.click_on("scope 1");
-    let r0 = bench.place("scope 1");
-    let r1 = bench.place("scope 2");
-    let r2 = bench.place("scope 3");
+    bench.click_on("scope 3");
+    let top = bench.place("scope 3");
+    let middle = bench.place("scope 2");
+    let bottom = bench.place("scope 1");
 
     // Make the file read-only so any write attempt would surface as Trouble::NotSaved.
     bench.set_readonly(true);
     let (left, none) = (MouseButton::Left, Modifiers::default());
 
-    // Drag down past 4 DIP, then back to the slot right above rule 0.
-    bench.cx.simulate_mouse_down(r0.center(), left, none);
-    bench.cx.simulate_mouse_move(r2.center(), left, none);
-    let back_above = point(r0.center().x, r0.top() + px(4.));
+    // Drag down past 4 DIP, then back to the slot right above the rule.
+    bench.cx.simulate_mouse_down(top.center(), left, none);
+    bench.cx.simulate_mouse_move(bottom.center(), left, none);
+    let back_above = point(top.center().x, top.top() + px(4.));
     bench.cx.simulate_mouse_move(back_above, left, none);
     bench.cx.run_until_parked();
     bench.place("drop line");
@@ -184,9 +210,9 @@ fn a_drag_that_ends_where_it_began_writes_nothing(cx: &mut TestAppContext) {
     assert_eq!(bench.previews(), 0);
     assert!(bench.with(|s| s.model().undoes().is_none()));
 
-    // Drag to the slot right below rule 0 (still index 0).
-    let right_below = point(r1.center().x, r1.top() + px(4.));
-    bench.drag_rule_to(r0.center(), right_below);
+    // Drag to the slot right below the rule, which is the same place.
+    let right_below = point(middle.center().x, middle.top() + px(4.));
+    bench.drag_rule_to(top.center(), right_below);
     bench.place("drop line");
     bench.drop_rule_at(right_below);
     assert_eq!(bench.with(|s| s.trouble()), None);
@@ -200,13 +226,13 @@ fn a_drag_that_ends_where_it_began_writes_nothing(cx: &mut TestAppContext) {
 #[gpui::test]
 fn escape_cancels_a_rule_drag_and_puts_it_back(cx: &mut TestAppContext) {
     let mut bench = Bench::new("rules-esc", RULES, cx);
-    let r0 = bench.place("scope 1");
-    let r2 = bench.place("scope 3");
-    let end = point(r2.center().x, r2.bottom() - px(4.));
+    let top = bench.place("scope 3");
+    let bottom = bench.place("scope 1");
+    let end = point(bottom.center().x, bottom.bottom() - px(4.));
 
     // Even when focus was elsewhere (on a tab), Esc cancels the drag.
     bench.click_on("tab 1");
-    bench.drag_rule_to(r0.center(), end);
+    bench.drag_rule_to(top.center(), end);
     bench.place("drop line");
     bench.keys("escape");
     bench.cx.run_until_parked();
@@ -232,19 +258,19 @@ fn dragging_near_the_edge_of_a_long_list_scrolls_it(cx: &mut TestAppContext) {
     bench.cx.simulate_resize(size(px(540.), px(420.)));
     bench.frames();
 
-    let r0 = bench.place("scope 1");
-    let top_before = r0.top();
+    let first = bench.place("scope 14");
+    let top_before = first.top();
     // Near the bottom of the list, just above the 44 DIP footer.
-    let near_bottom = point(r0.center().x, px(420. - 44. - 16.));
-    bench.drag_rule_to(r0.center(), near_bottom);
+    let near_bottom = point(first.center().x, px(420. - 44. - 16.));
+    bench.drag_rule_to(first.center(), near_bottom);
     bench.wait(250);
     bench.frames();
     assert!(
-        bench.place("scope 1").top() < top_before - px(30.),
+        bench.place("scope 14").top() < top_before - px(30.),
         "list did not scroll down while dragging near its bottom edge"
     );
     bench.drop_rule_at(near_bottom);
-    assert_ne!(bench.rule_names()[0], "app0.exe");
+    assert_ne!(bench.rule_names()[13], "app13.exe");
 }
 
 #[gpui::test]
@@ -253,15 +279,15 @@ fn alt_up_and_down_move_the_rule_and_keep_focus_on_it(cx: &mut TestAppContext) {
     bench.click_on("scope 1");
     let focus = bench.focused_id();
 
-    // At the top end, Alt+Up does nothing.
-    bench.keys("alt-up");
+    // At the bottom end, Alt+Down does nothing.
+    bench.keys("alt-down");
     assert_eq!(bench.file(), RULES);
     assert_eq!(bench.previews(), 0);
     assert_eq!(bench.with(|s| s.scope()), Scope::Rule(0));
     assert_eq!(bench.focused_id(), focus);
 
-    // Move down twice, keeping focus on the moved rule each time.
-    bench.keys("alt-down");
+    // Move up twice, keeping focus on the moved rule each time.
+    bench.keys("alt-up");
     assert_eq!(bench.with(|s| s.scope()), Scope::Rule(1));
     assert_eq!(bench.focused_id(), focus);
     assert_eq!(
@@ -273,7 +299,7 @@ fn alt_up_and_down_move_the_rule_and_keep_focus_on_it(cx: &mut TestAppContext) {
         Some("“Without focus” is now 2 of 3")
     );
 
-    bench.keys("alt-down");
+    bench.keys("alt-up");
     assert_eq!(bench.with(|s| s.scope()), Scope::Rule(2));
     assert_eq!(bench.focused_id(), focus);
     assert_eq!(
@@ -283,20 +309,20 @@ fn alt_up_and_down_move_the_rule_and_keep_focus_on_it(cx: &mut TestAppContext) {
     assert!(bench.file().contains("# First rule comment"));
     assert!(bench.file().contains("# trailing comment of first"));
 
-    // At the bottom end, Alt+Down does nothing.
-    let at_bottom = bench.file();
+    // At the top end, Alt+Up does nothing.
+    let at_top = bench.file();
     let previews = bench.previews();
-    bench.keys("alt-down");
-    assert_eq!(bench.file(), at_bottom);
+    bench.keys("alt-up");
+    assert_eq!(bench.file(), at_top);
     assert_eq!(bench.previews(), previews);
     assert_eq!(bench.focused_id(), focus);
 
-    // Move back up and verify undo.
-    bench.keys("alt-up");
+    // Move back down and verify undo.
+    bench.keys("alt-down");
     assert_eq!(bench.with(|s| s.scope()), Scope::Rule(1));
     assert_eq!(bench.focused_id(), focus);
     bench.keys("ctrl-z");
-    assert_eq!(bench.file(), at_bottom);
+    assert_eq!(bench.file(), at_top);
     assert_eq!(bench.with(|s| s.scope()), Scope::Rule(2));
 }
 
@@ -304,7 +330,7 @@ fn alt_up_and_down_move_the_rule_and_keep_focus_on_it(cx: &mut TestAppContext) {
 fn delete_chooses_the_next_rule_and_undo_restores_rule_and_choice(cx: &mut TestAppContext) {
     let mut bench = Bench::new("rules-delete", RULES, cx);
 
-    // Deleting rule 0 chooses the next rule (formerly rule 1).
+    // Deleting the rule at the bottom chooses the one above it (formerly rule 1).
     bench.click_on("scope 1");
     bench.keys("delete");
     assert_eq!(bench.with(|s| s.model().rule_count()), 2);
@@ -320,7 +346,15 @@ fn delete_chooses_the_next_rule_and_undo_restores_rule_and_choice(cx: &mut TestA
     assert_eq!(bench.with(|s| s.scope()), Scope::Rule(0));
     assert_eq!(bench.own("border"), number(1.));
 
-    // Deleting the last rule chooses the previous one, and undo restores rule 2 as chosen.
+    // Deleting any other chooses the one below it, and undo chooses the deleted one again.
+    bench.click_on("scope 2");
+    bench.keys("delete");
+    assert_eq!(bench.with(|s| s.scope()), Scope::Rule(0));
+    assert_eq!(bench.rule_names(), ["Without focus", "Light windows"]);
+    bench.keys("ctrl-z");
+    assert_eq!(bench.file(), RULES);
+    assert_eq!(bench.with(|s| s.scope()), Scope::Rule(1));
+
     bench.click_on("scope 3");
     bench.keys("delete");
     assert_eq!(bench.with(|s| s.model().rule_count()), 2);
@@ -386,22 +420,22 @@ fn ends_of_the_list_disable_impossible_moves(cx: &mut TestAppContext) {
     assert!(bench.cx.debug_bounds("choice 1").is_none());
     bench.keys("escape");
 
-    // On the first rule, Move up (choice 3) is disabled and does nothing.
+    // On the rule at the bottom, Move down (choice 4) is disabled and does nothing.
     bench.click_on("scope 1");
     bench.click_on("More");
-    bench.click_on("choice 3");
+    bench.click_on("choice 4");
     assert_eq!(bench.file(), RULES);
     assert_eq!(bench.previews(), 0);
-    // Still open because clicking a disabled item does nothing; Move down (choice 4) works.
-    bench.click_on("choice 4");
+    // Still open because clicking a disabled item does nothing; Move up (choice 3) works.
+    bench.click_on("choice 3");
     assert_eq!(bench.with(|s| s.scope()), Scope::Rule(1));
 
-    // On the last rule, Move down (choice 4) is disabled and does nothing.
+    // On the rule on top, Move up (choice 3) is disabled and does nothing.
     bench.click_on("scope 3");
     let before = bench.file();
     let previews = bench.previews();
     bench.click_on("More");
-    bench.click_on("choice 4");
+    bench.click_on("choice 3");
     assert_eq!(bench.file(), before);
     assert_eq!(bench.previews(), previews);
     bench.keys("escape");
@@ -433,7 +467,7 @@ fn rules_as_an_array_say_why_they_cannot_be_changed_here(cx: &mut TestAppContext
 
     // Trying to move, duplicate, delete or drag refuses without touching the file and shows why.
     bench.click_on("scope 1");
-    bench.keys("alt-down");
+    bench.keys("alt-up");
     assert!(bench.with(|s| s.rule_form_refused()));
     bench.place("rule form");
     assert_eq!(bench.file(), ARRAY_RULES);
@@ -452,7 +486,7 @@ fn rules_as_an_array_say_why_they_cannot_be_changed_here(cx: &mut TestAppContext
 
     let r0 = bench.place("scope 1");
     let r1 = bench.place("scope 2");
-    let end = point(r1.center().x, r1.bottom() - px(4.));
+    let end = point(r1.center().x, r1.top() + px(4.));
     bench.drag_rule_to(r0.center(), end);
     bench.drop_rule_at(end);
     assert_eq!(bench.file(), ARRAY_RULES);
@@ -471,30 +505,30 @@ fn everything_in_the_rule_list_works_with_keys_only(cx: &mut TestAppContext) {
     bench.keys("alt-down alt-up delete");
     assert_eq!(bench.file(), RULES);
 
-    // Choose rule 0 and move it down and back up with Alt+Down / Alt+Up.
-    bench.keys("down alt-down");
+    // Choose rule 0 and move it up and back down with Alt+Up / Alt+Down.
+    bench.keys("end alt-up");
     assert_eq!(bench.with(|s| s.scope()), Scope::Rule(1));
     assert_eq!(
         bench.rule_names(),
         ["zen.exe and 1 more", "Without focus", "Light windows"]
     );
-    bench.keys("alt-up");
+    bench.keys("alt-down");
     assert_eq!(bench.with(|s| s.scope()), Scope::Rule(0));
     assert_eq!(bench.file(), RULES);
 
-    // Tab to More (past both ways to add and Edit condition), duplicate (choice 2), move the copy up, then delete it — all with keys.
+    // Tab to More (past both ways to add and Edit condition), duplicate (choice 2), move the copy down, then delete it — all with keys.
     bench.keys("tab tab tab tab enter down down enter");
     assert_eq!(bench.with(|s| s.model().rule_count()), 4);
     assert_eq!(bench.with(|s| s.scope()), Scope::Rule(1));
 
-    // Move up (choice 3) from More (which regained focus).
-    // The copy is the same as the rule above it, so the file does not change, but the choice still moves.
-    bench.keys("enter down down down enter");
+    // Move down (choice 4) from More (which regained focus).
+    // The copy is the same as the rule below it, so the file does not change, but the choice still moves.
+    bench.keys("enter down down down down enter");
     assert_eq!(bench.with(|s| s.scope()), Scope::Rule(0));
 
-    // Disabled Move up at index 0 does nothing on Enter; Escape closes the menu.
+    // Disabled Move down at the bottom does nothing on Enter; Escape closes the menu.
     let before = bench.file();
-    bench.keys("enter down down down enter escape");
+    bench.keys("enter down down down down enter escape");
     assert_eq!(bench.file(), before);
 
     // Delete from More (end = choice 5).
@@ -513,7 +547,7 @@ fn everything_in_the_rule_list_works_with_keys_only(cx: &mut TestAppContext) {
 fn rule_actions_speak_both_languages(cx: &mut TestAppContext) {
     let mut bench = Bench::new("rules-languages", RULES, cx);
     bench.click_on("scope 1");
-    bench.keys("alt-down");
+    bench.keys("alt-up");
     assert_eq!(
         bench.spoken().as_deref(),
         Some("“Without focus” is now 2 of 3")
@@ -541,10 +575,10 @@ fn rule_actions_speak_both_languages(cx: &mut TestAppContext) {
         .update(|_, cx| words::speak(crate::model::Language::TraditionalChinese, cx));
     bench.cx.run_until_parked();
 
-    bench.keys("alt-up");
+    bench.keys("alt-down");
     assert_eq!(
         bench.spoken().as_deref(),
-        Some("「沒有焦點」移到第 1 個，共 3 個")
+        Some("「沒有焦點」移到第 3 個，共 3 個")
     );
     bench.click_on("More");
     bench.click_on("choice 2");
@@ -573,7 +607,7 @@ fn rule_actions_speak_both_languages(cx: &mut TestAppContext) {
     fs::write(bench.folder.join("config.toml"), ARRAY_RULES).unwrap();
     bench.wait(600);
     bench.click_on("scope 1");
-    bench.keys("alt-down");
+    bench.keys("alt-up");
     assert_eq!(
         bench.spoken().as_deref(),
         Some(
@@ -604,9 +638,9 @@ fn narrow_panel_moves_duplicates_and_deletes_from_more(cx: &mut TestAppContext) 
     bench.click_on("scope 1");
     assert_eq!(bench.with(|s| s.scope()), Scope::Rule(0));
 
-    // Move down, move up, duplicate and delete via More.
+    // Move up, move down, duplicate and delete via More.
     bench.click_on("More");
-    bench.click_on("choice 4");
+    bench.click_on("choice 3");
     assert_eq!(bench.with(|s| s.scope()), Scope::Rule(1));
     assert_eq!(
         bench.rule_names(),
@@ -615,7 +649,7 @@ fn narrow_panel_moves_duplicates_and_deletes_from_more(cx: &mut TestAppContext) 
     assert!(bench.file().contains("# First rule comment"));
 
     bench.click_on("More");
-    bench.click_on("choice 3");
+    bench.click_on("choice 4");
     assert_eq!(bench.with(|s| s.scope()), Scope::Rule(0));
     assert_eq!(bench.file(), RULES);
 
@@ -669,7 +703,7 @@ fn changing_the_rule_list_mid_drag_cancels_the_drag(cx: &mut TestAppContext) {
     let mut bench = Bench::new("rules-drag-outside", RULES, cx);
     let r1 = bench.place("scope 2");
     let r2 = bench.place("scope 3");
-    let end = point(r2.center().x, r2.bottom() - px(4.));
+    let end = point(r2.center().x, r2.top() + px(4.));
     bench.drag_rule_to(r1.center(), end);
     bench.place("drop line");
 
@@ -697,6 +731,6 @@ fn list_keys_do_not_change_rules_during_add_view(cx: &mut TestAppContext) {
     assert_eq!(bench.file(), RULES);
 
     // Arrow navigation still works in the list and leaves Add.
-    bench.keys("down");
+    bench.keys("up");
     assert_eq!(bench.with(|s| s.view()), View::Pages);
 }

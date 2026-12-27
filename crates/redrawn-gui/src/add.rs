@@ -424,6 +424,8 @@ impl Add {
                 .model()
                 .rules_for(&current, state.desk().hour)
                 .into_iter()
+                // As in the list: what wins is on top.
+                .rev()
                 .filter_map(|i| Some((i, names::rule(&rules.get(i)?.name, cx))))
                 .collect()
         };

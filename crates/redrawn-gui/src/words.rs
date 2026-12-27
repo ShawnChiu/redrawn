@@ -66,7 +66,7 @@ words! {
     All: "所有視窗", "All windows";
     AllMore: "規則另外設定的除外", "Except where a rule says otherwise";
     Rules: "規則", "Rules";
-    LowerWin: "下面的優先", "Lower ones win";
+    HigherWin: "上面的優先", "Higher ones win";
     NoRules: "還沒有規則。規則讓某些視窗有自己的樣子，例如某個程式，或沒有焦點的視窗。", "No rules yet. A rule gives some windows a look of their own, such as those of one program, or those without the focus.";
     Windows: "現在有 {0} 個視窗", "{0} windows now";
     OneWindow: "現在有 1 個視窗", "1 window now";

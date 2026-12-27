@@ -959,7 +959,8 @@ fn whereabouts(op: &Op, from: Scope, count: usize) -> (Scope, Scope, What) {
         Op::Remove(i) => {
             let next = match count {
                 0 | 1 => Scope::All,
-                _ => rule((*i).min(count - 2)),
+                // The one below it in the list, where the last one of the file is on top.
+                _ => rule(i.saturating_sub(1)),
             };
             (rule(*i), next, What::Removed)
         }

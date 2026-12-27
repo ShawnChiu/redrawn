@@ -241,18 +241,19 @@ fn more(state: &Entity<State>, on_condition: ConditionAction) -> Choices {
                         disabled: false,
                     },
                     Item {
+                        // What is on top comes last in the file.
                         name: t(W::MoveUp, cx),
                         picture: None,
                         is_chosen: false,
                         has_line: false,
-                        disabled: i == 0,
+                        disabled: i + 1 >= count,
                     },
                     Item {
                         name: t(W::MoveDown, cx),
                         picture: None,
                         is_chosen: false,
                         has_line: false,
-                        disabled: i + 1 >= count,
+                        disabled: i == 0,
                     },
                     Item {
                         name: t(W::DeleteRule, cx),
@@ -274,8 +275,8 @@ fn more(state: &Entity<State>, on_condition: ConditionAction) -> Choices {
             its.update(cx, |state, cx| match (pick, state.scope()) {
                 (0, _) => state.set_plain(!state.is_plain(), cx),
                 (2, Scope::Rule(i)) => state.copy_rule(i, cx),
-                (3, Scope::Rule(i)) if i > 0 => state.move_rule(i, i - 1, cx),
-                (4, Scope::Rule(i)) => state.move_rule(i, i + 1, cx),
+                (3, Scope::Rule(i)) => state.move_rule(i, i + 1, cx),
+                (4, Scope::Rule(i)) if i > 0 => state.move_rule(i, i - 1, cx),
                 (5, Scope::Rule(i)) => state.remove_rule(i, cx),
                 _ => {}
             });

@@ -45,8 +45,13 @@ pub fn rule(name: &Name, cx: &App) -> SharedString {
 
 /// In a sentence. An expression is too long for that.
 pub fn called(i: usize, state: &State, cx: &App) -> SharedString {
-    match state.model().rules().get(i).map(|rule| &rule.name) {
-        Some(Name::Text(_)) | None => say(W::Nth, &[&(i + 1).to_string()], cx),
+    let rules = state.model().rules();
+    match rules.get(i).map(|rule| &rule.name) {
+        // Counted from the top of the list, where the last one of the file is.
+        Some(Name::Text(_)) | None => {
+            let place = rules.len().saturating_sub(i);
+            say(W::Nth, &[&place.to_string()], cx)
+        }
         Some(name) => say(W::Quoted, &[&rule(name, cx)], cx),
     }
 }
