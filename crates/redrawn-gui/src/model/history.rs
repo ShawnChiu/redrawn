@@ -124,12 +124,13 @@ impl History {
         Some((text, at))
     }
 
-    pub fn can_undo(&self) -> bool {
-        !self.undo.is_empty()
+    /// Where the next step back would change something.
+    pub fn undoes(&self) -> Option<At> {
+        self.undo.last().map(|step| step.at)
     }
 
-    pub fn can_redo(&self) -> bool {
-        !self.redo.is_empty()
+    pub fn redoes(&self) -> Option<At> {
+        self.redo.last().map(|step| step.at)
     }
 
     pub fn clear(&mut self) {

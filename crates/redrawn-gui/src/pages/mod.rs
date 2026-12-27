@@ -1,0 +1,217 @@
+//! The pages. Each is a list of cards with rows, so a new setting is one more line in its page.
+mod shape;
+
+use crate::controls::choice::{Choice, Choices};
+use crate::controls::number::{How, Range, Slide};
+use crate::controls::row::{Control, Row};
+use crate::controls::{Reveal, card, fold};
+use crate::model::{Leaf, Page};
+use crate::state::State;
+use crate::words::W;
+use gpui::{AnyElement, AnyView, App, AppContext as _, Context, Div, Entity, FocusHandle};
+use gpui::{InteractiveElement as _, IntoElement};
+use gpui::{ParentElement as _, Render, Role, ScrollHandle, StatefulInteractiveElement as _};
+use gpui::{Styled as _, Subscription, Window, div, prelude::FluentBuilder as _, px};
+use gpui_base::{Scrollbar, ScrollbarAxis};
+use std::rc::Rc;
+
+/// Rows that belong together.
+type Card = Vec<AnyView>;
+
+/// The same, each with a focus around it that only tells whether the user is in there.
+type Placed = Vec<(AnyView, FocusHandle)>;
+
+/// Makes the rows of one page.
+pub struct Maker<'a, 'b> {
+    state: &'a Entity<State>,
+    scroll: ScrollHandle,
+    window: &'a mut Window,
+    cx: &'a mut Context<'b, Sheet>,
+    leaves: Vec<Leaf>,
+}
+
+impl Maker<'_, '_> {
+    /// `leaf` is the name of the setting in the file, and `name` what the panel calls it.
+    pub fn row(&mut self, leaf: &str, name: W) -> Row {
+        let row = Row::new(self.state, leaf, name, &self.scroll);
+        self.leaves.push(row.leaf);
+        row
+    }
+
+    pub fn slide(&mut self, row: Row, range: Range) -> AnyView {
+        let window = &mut *self.window;
+        self.cx.new(|cx| Slide::new(row, range, window, cx)).into()
+    }
+
+    /// For what is a number only in some way.
+    pub fn slide_with(
+        &mut self,
+        row: Row,
+        range: Range,
+        how: How,
+        ends: Option<[W; 2]>,
+    ) -> AnyView {
+        let window = &mut *self.window;
+        self.cx
+            .new(|cx| {
+                let slide = Slide::with(row, range, how, window, cx);
+                match ends {
+                    Some([from, to]) => slide.between(from, to),
+                    None => slide,
+                }
+            })
+            .into()
+    }
+
+    pub fn choice(&mut self, row: Row, choices: impl Fn(&Row) -> Choices) -> AnyView {
+        let window = &mut *self.window;
+        self.cx
+            .new(|cx| Choice::new(row, choices, window, cx))
+            .into()
+    }
+
+    /// Any other control, by its type.
+    pub fn make<C: Control>(&mut self, row: Row) -> AnyView {
+        let window = &mut *self.window;
+        self.cx.new(|cx| C::make(row, window, cx)).into()
+    }
+}
+
+/// One page.
+pub struct Sheet {
+    state: Entity<State>,
+    page: Page,
+    cards: Vec<Placed>,
+    /// What is opened with a button of that name.
+    advanced: Vec<Placed>,
+    fold: FocusHandle,
+    /// The settings that only are in there.
+    hidden: Vec<Leaf>,
+    scroll: ScrollHandle,
+    reveal: Reveal,
+    /// What had the focus in the last frame.
+    focused: Option<FocusHandle>,
+    _changes: Subscription,
+}
+
+impl Sheet {
+    pub fn new(
+        state: &Entity<State>,
+        page: Page,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let scroll = ScrollHandle::new();
+        let mut make = Maker {
+            state,
+            scroll: scroll.clone(),
+            window,
+            cx,
+            leaves: vec![],
+        };
+        let cards = match page {
+            Page::Shape => shape::cards(&mut make),
+            _ => vec![],
+        };
+        let seen = std::mem::take(&mut make.leaves);
+        let advanced = match page {
+            Page::Shape => shape::advanced(&mut make),
+            _ => vec![],
+        };
+        let mut hidden = make.leaves;
+        hidden.retain(|leaf| !seen.contains(leaf));
+        // An undo may have changed one that is not seen.
+        let changes = cx.observe(state, |this, state, cx| {
+            let state = state.read(cx);
+            let framed = state.framed().filter(|_| state.page() == this.page);
+            if framed.is_some_and(|leaf| this.hidden.contains(&leaf)) && !state.advanced {
+                this.state.update(cx, |state, cx| {
+                    state.advanced = true;
+                    cx.notify();
+                });
+            }
+        });
+        let placed = |cards: Vec<Card>| -> Vec<Placed> {
+            let row = |row| (row, cx.focus_handle());
+            let one = |card: Card| card.into_iter().map(row).collect();
+            cards.into_iter().map(one).collect()
+        };
+        let (cards, advanced) = (placed(cards), placed(advanced));
+        Self {
+            state: state.clone(),
+            page,
+            cards,
+            advanced,
+            fold: cx.focus_handle(),
+            hidden,
+            scroll,
+            reveal: Reveal::default(),
+            focused: None,
+            _changes: changes,
+        }
+    }
+}
+
+impl Sheet {
+    fn drawn(&self, cards: &[Placed], window: &Window, cx: &App) -> Vec<AnyElement> {
+        let one = |rows: &Placed| {
+            let rows = rows
+                .iter()
+                .map(|(row, focus)| self.place(row.clone(), focus, window, cx));
+            card(cx).children(rows).into_any_element()
+        };
+        cards.iter().map(one).collect()
+    }
+
+    /// Something that comes into sight when a key brings the focus into it.
+    fn place(&self, what: impl IntoElement, focus: &FocusHandle, window: &Window, cx: &App) -> Div {
+        let is_here = focus.contains_focused(window, cx);
+        let all = div().relative().track_focus(focus).child(what);
+        all.when(is_here, |all| all.child(self.reveal.draw(&self.scroll)))
+    }
+}
+
+impl Render for Sheet {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let focused = window.focused(cx);
+        if focused != self.focused {
+            self.focused = focused;
+            if window.last_input_was_keyboard() {
+                self.reveal.ask();
+            }
+        }
+        let is_open = self.state.read(cx).advanced;
+        let advanced = (!self.advanced.is_empty()).then(|| {
+            let fold = fold(is_open, cx).on_click(cx.listener(|this, _, _, cx| {
+                this.state.update(cx, |state, cx| {
+                    state.advanced = !state.advanced;
+                    cx.notify();
+                });
+            }));
+            self.place(fold, &self.fold, window, cx)
+        });
+        let page = div()
+            .id("page")
+            .role(Role::TabPanel)
+            .size_full()
+            .track_scroll(&self.scroll)
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .pt(px(12.))
+            .pl(px(14.))
+            .pr(px(12.))
+            .pb(px(16.))
+            .children(self.drawn(&self.cards, window, cx))
+            .children(advanced)
+            .when(is_open, |page| {
+                page.children(self.drawn(&self.advanced, window, cx))
+            });
+        let handle = Rc::new(self.scroll.clone());
+        let around = div().relative().flex_1().min_h_0();
+        Scrollbar::bind_scroll_parent(around, handle, ScrollbarAxis::Vertical)
+            .child(page)
+            .child(Scrollbar::vertical(&self.scroll))
+    }
+}

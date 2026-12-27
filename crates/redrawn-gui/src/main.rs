@@ -1,16 +1,32 @@
-//! The settings panel of redrawn. So far a trial of GPUI: it changes nothing.
+//! The settings panel of redrawn.
 #![windows_subsystem = "windows"]
 
-mod log;
+mod caret;
+mod controls;
+mod link;
+mod list;
 mod model;
+mod names;
+mod pages;
 mod panel;
+mod picture;
+mod state;
 mod system;
 mod theme;
 mod window;
+mod words;
 
-use gpui::{AppContext as _, TaskExt as _, TitlebarOptions, WindowOptions, px, size};
+#[cfg(test)]
+mod tests;
+
+use futures::StreamExt as _;
+use futures::channel::mpsc::unbounded;
+use gpui::{App, AppContext as _, Entity, TaskExt as _, TitlebarOptions, WindowOptions, px, size};
 use gpui_base::Root;
+use link::Link;
+use model::{Language, Model, Page, Scope};
 use panel::Panel;
+use state::State;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -19,96 +35,173 @@ use std::time::Duration;
 pub struct Args {
     /// Never seen, never active and not in the taskbar.
     cloak: bool,
-    /// The slider moves without stopping.
-    sweep: bool,
     /// Instead of what Windows says.
     dark: Option<bool>,
+    contrast: bool,
     text_scale: Option<f32>,
+    language: Option<Language>,
     /// As if the window were moved to a screen with so many, two seconds after it is shown.
     dpi: Option<u16>,
-    /// Writes down what happens in the panel.
-    log: Option<PathBuf>,
     /// Ends by itself after so long.
     seconds: Option<u64>,
+    /// Instead of the user's own.
+    settings: Option<PathBuf>,
+    /// The redrawn that was started with that.
+    pipe: Option<String>,
+    /// In DIP, to begin with.
+    size: Option<(i32, i32)>,
+    /// Which windows and page to begin with.
+    rule: Option<usize>,
+    page: Option<Page>,
+    advanced: bool,
 }
 
 impl Args {
-    fn parse() -> Option<Self> {
+    fn parse(mut args: impl Iterator<Item = String>) -> Option<Self> {
         let mut new = Self::default();
-        let mut args = std::env::args().skip(1);
         while let Some(arg) = args.next() {
             match arg.as_str() {
                 "--cloak" => new.cloak = true,
-                "--sweep" => new.sweep = true,
                 "--dark" => new.dark = Some(true),
                 "--light" => new.dark = Some(false),
+                "--contrast" => new.contrast = true,
                 "--text-scale" => new.text_scale = Some(args.next()?.parse().ok()?),
+                "--language" => {
+                    new.language = Some(match args.next()?.as_str() {
+                        "en" => Language::English,
+                        "zh-Hant" => Language::TraditionalChinese,
+                        _ => return None,
+                    })
+                }
                 "--dpi" => new.dpi = Some(args.next()?.parse().ok()?),
-                "--log" => new.log = Some(args.next()?.into()),
                 "--seconds" => new.seconds = Some(args.next()?.parse().ok()?),
+                "--settings" => new.settings = Some(args.next()?.into()),
+                "--pipe" => new.pipe = Some(args.next()?),
+                "--size" => {
+                    let (width, height) = args.next()?.split_once('x').map(owned)?;
+                    new.size = Some((width.parse().ok()?, height.parse().ok()?));
+                }
+                "--rule" => new.rule = Some(args.next()?.parse().ok()?),
+                "--page" => {
+                    new.page = Some(match args.next()?.as_str() {
+                        "shape" => Page::Shape,
+                        "glass" => Page::Glass,
+                        "colour" => Page::Colour,
+                        "motion" => Page::Motion,
+                        _ => return None,
+                    })
+                }
+                "--advanced" => new.advanced = true,
                 _ => return None,
             }
         }
         Some(new)
     }
+
+    fn settings(&self) -> Option<PathBuf> {
+        let own = || Some(PathBuf::from(std::env::var_os("APPDATA")?).join("redrawn/config.toml"));
+        self.settings.clone().or_else(own)
+    }
+}
+
+fn owned((a, b): (&str, &str)) -> (String, String) {
+    (a.into(), b.into())
 }
 
 fn main() {
-    let Some(args) = Args::parse() else {
+    let args = Args::parse(std::env::args().skip(1));
+    let Some((args, settings)) = args.and_then(|args| {
+        let settings = args.settings()?;
+        Some((args, settings))
+    }) else {
         std::process::exit(2);
     };
-    gpui_platform::application().run(move |cx| {
-        gpui_base::init(cx);
-        panel::bind_keys(cx);
-        theme::follow_system(&args, cx);
-        if let Some(path) = &args.log {
-            log::start(path, cx);
+    gpui_platform::application().run(move |cx| run(args, settings, cx));
+}
+
+fn run(args: Args, settings: PathBuf, cx: &mut App) {
+    gpui_base::init(cx);
+    panel::bind_keys(cx);
+    let system = theme::follow_system(&args, cx);
+    let own = settings.with_file_name("panel.toml");
+    words::speak(args.language.unwrap_or_else(|| model::language(&own)), cx);
+    cx.on_window_closed(|cx, _| {
+        if cx.windows().is_empty() {
+            cx.quit();
         }
-        cx.on_window_closed(|cx, _| {
-            if cx.windows().is_empty() {
-                cx.quit();
-            }
+    })
+    .detach();
+    if let Some(seconds) = args.seconds {
+        let timer = cx.background_executor().timer(Duration::from_secs(seconds));
+        cx.spawn(async move |cx| {
+            timer.await;
+            cx.update(|cx| cx.quit());
         })
         .detach();
-        if let Some(seconds) = args.seconds {
-            let timer = cx.background_executor().timer(Duration::from_secs(seconds));
-            cx.spawn(async move |cx| {
-                timer.await;
-                cx.update(|cx| cx.quit());
-            })
-            .detach();
-        }
-        let options = WindowOptions {
-            titlebar: Some(TitlebarOptions {
-                title: Some("redrawn".into()),
-                appears_transparent: true,
-                ..Default::default()
-            }),
-            // `window::show` does both, once the window is as it should be.
-            show: false,
-            focus: false,
-            is_minimizable: false,
-            window_min_size: Some(size(px(360.), px(320.))),
-            // A window that is not active gets 30 frames in a second otherwise.
-            inactive_frame_interval: (!args.sweep).then_some(Duration::from_millis(33)),
+    }
+    let state = connected(&args, settings, cx);
+    let options = WindowOptions {
+        titlebar: Some(TitlebarOptions {
+            title: Some("redrawn".into()),
+            appears_transparent: true,
             ..Default::default()
-        };
-        let Args {
-            cloak, sweep, dpi, ..
-        } = args;
-        let opening = cx.open_window(options, move |window, cx| {
-            let panel = cx.new(|cx| Panel::new(sweep, window, cx));
-            cx.new(|cx| Root::new(panel, window, cx))
-        });
-        cx.spawn(async move |cx| {
-            let hwnd = window::show(opening.await?, cloak, cx).await?;
-            if let Some(dpi) = dpi {
-                let wait = Duration::from_secs(2);
-                cx.background_executor().timer(wait).await;
-                window::pretend_dpi(hwnd, dpi);
-            }
-            anyhow::Ok(())
-        })
-        .detach_and_log_err(cx);
+        }),
+        // `window::show` does both, once the window is as it should be.
+        show: false,
+        focus: false,
+        is_minimizable: false,
+        window_min_size: Some(size(px(360.), px(420.))),
+        inactive_frame_interval: Some(Duration::from_millis(33)),
+        ..Default::default()
+    };
+    let opening = cx.open_window(options, move |window, cx| {
+        let panel = cx.new(|cx| Panel::new(state, window, cx));
+        cx.new(|cx| Root::new(panel, window, cx))
     });
+    cx.spawn(async move |cx| {
+        let window = opening.await?;
+        let hwnd = window.update(cx, |_, window, _| window::hwnd(window))?;
+        let (caret, mut carets) = unbounded();
+        let listeners = window::Listeners {
+            settings: system,
+            caret,
+        };
+        window::listen(hwnd, listeners);
+        window::show(window, args.size, args.cloak, cx).await?;
+        if let Some(dpi) = args.dpi {
+            let wait = Duration::from_secs(2);
+            cx.background_executor().timer(wait).await;
+            window::pretend_dpi(hwnd, dpi);
+        }
+        while let Some(caret) = carets.next().await {
+            window.update(cx, |_, window, cx| {
+                controls::field::put_caret(caret, window, cx);
+            })?;
+        }
+        anyhow::Ok(())
+    })
+    .detach_and_log_err(cx);
+}
+
+/// What the panel knows, with the settings and redrawn behind it.
+fn connected(args: &Args, settings: PathBuf, cx: &mut App) -> Entity<State> {
+    let (link, mut news) = Link::start(args.pipe.clone());
+    let state = cx.new(|cx| {
+        let model = Model::open(settings);
+        let mut state = State::new(model, move |ask| link.ask(ask), cx);
+        state.advanced = args.advanced;
+        if let Some(i) = args.rule.filter(|i| *i < state.model().rule_count()) {
+            state.select(Scope::Rule(i), cx);
+        }
+        state.turn_to(args.page.unwrap_or(Page::Shape), cx);
+        state
+    });
+    let its = state.clone();
+    cx.spawn(async move |cx| {
+        while let Some(news) = news.next().await {
+            cx.update(|cx| its.update(cx, |state, cx| state.hear(news, cx)));
+        }
+    })
+    .detach();
+    state
 }

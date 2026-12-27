@@ -1,0 +1,321 @@
+//! A choice out of a list that drops down.
+use super::row::{Parts, Row};
+use super::{Read, Reveal, beside, has_ring, marked, ringed, sheet};
+use crate::picture::{Icon, icon};
+use crate::theme::{dip, ring, theme};
+use crate::words::t;
+use gpui::{AnyElement, App, Bounds, Context, Entity, FocusHandle, Hsla, IntoElement, Pixels};
+use gpui::{AppContext as _, KeyDownEvent, ParentElement as _, Render, Role, ScrollHandle};
+use gpui::{InteractiveElement as _, SharedString, StatefulInteractiveElement as _, Styled as _};
+use gpui::{Subscription, Window, canvas, div, prelude::FluentBuilder as _, px};
+use gpui_base::actions::{SelectDown, SelectUp};
+use gpui_base::{Popup, Select};
+use std::cell::Cell;
+use std::rc::Rc;
+
+/// A small picture before a name, in the colour of the text.
+type Choose = dyn Fn(usize, &mut Window, &mut App);
+pub type Picture = Rc<dyn Fn(Hsla) -> AnyElement>;
+
+pub struct Item {
+    pub name: SharedString,
+    pub picture: Option<Picture>,
+    pub is_chosen: bool,
+    /// Whether a line sets it apart from what is above.
+    pub has_line: bool,
+}
+
+pub struct Reading {
+    /// What is chosen.
+    pub name: SharedString,
+    pub picture: Option<Picture>,
+    /// Whether it is from somewhere else.
+    pub pale: bool,
+    pub disabled: bool,
+}
+
+/// What there is to choose, and what comes of it.
+#[derive(Clone)]
+pub struct Choices {
+    /// For screen readers.
+    pub name: Read<SharedString>,
+    pub read: Read<Reading>,
+    pub items: Read<Vec<Item>>,
+    /// By its place among them.
+    pub choose: Rc<Choose>,
+}
+
+pub struct Menu {
+    choices: Choices,
+    pub focus: FocusHandle,
+    /// Of the list.
+    inside: FocusHandle,
+    is_open: bool,
+    /// The one that Enter would choose.
+    at: usize,
+    list: ScrollHandle,
+    reveal: Reveal,
+    place: Rc<Cell<Bounds<Pixels>>>,
+    _leaving: Subscription,
+}
+
+impl Menu {
+    pub fn new(choices: Choices, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let inside = cx.focus_handle();
+        let leaving = cx.on_blur(&inside, window, |this, _, cx| {
+            this.is_open = false;
+            cx.notify();
+        });
+        Self {
+            choices,
+            focus: cx.focus_handle(),
+            inside,
+            is_open: false,
+            at: 0,
+            list: ScrollHandle::new(),
+            reveal: Reveal::default(),
+            place: Rc::default(),
+            _leaving: leaving,
+        }
+    }
+
+    fn open(&mut self, is_open: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.is_open = is_open;
+        if is_open {
+            let chosen = (self.choices.items)(cx).iter().position(|i| i.is_chosen);
+            self.at = chosen.unwrap_or(0);
+            self.reveal.ask();
+            self.inside.focus(window, cx);
+        } else {
+            self.focus.focus(window, cx);
+        }
+        cx.notify();
+    }
+
+    fn choose(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.open(false, window, cx);
+        let (choose, focus) = (self.choices.choose.clone(), self.focus.clone());
+        // It may change what this menu shows, or put the focus somewhere else. `Select` gives it to the list, which is
+        // gone by then.
+        window.defer(cx, move |window, cx| {
+            focus.focus(window, cx);
+            choose(i, window, cx);
+        });
+    }
+
+    fn go(&mut self, by: isize, cx: &mut Context<Self>) {
+        let count = (self.choices.items)(cx).len();
+        self.at = (self.at + count).saturating_add_signed(by) % count.max(1);
+        self.reveal.ask();
+        cx.notify();
+    }
+
+    /// What the list does with other keys.
+    fn key(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let items = (self.choices.items)(cx);
+        let key = event.keystroke.key.as_str();
+        self.at = match key {
+            _ if event.keystroke.modifiers.modified() => return,
+            "home" => 0,
+            "end" => items.len() - 1,
+            letter if letter.chars().count() == 1 => {
+                let begins = |i: &usize| items[*i].name.to_lowercase().starts_with(letter);
+                let after = (self.at + 1..items.len()).chain(0..self.at);
+                match after.into_iter().find(begins) {
+                    Some(found) => found,
+                    None => return,
+                }
+            }
+            _ => return,
+        };
+        self.reveal.ask();
+        cx.stop_propagation();
+        cx.notify();
+    }
+
+    fn drop_down(
+        &self,
+        height: Pixels,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let theme = theme(cx);
+        let place = self.place.get();
+        let items = (self.choices.items)(cx);
+        let count = items.len();
+        let has_pictures = items.iter().any(|item| item.picture.is_some());
+        let all = items.into_iter().enumerate().map(|(i, item)| {
+            let is_here = i == self.at;
+            let tick = item.is_chosen.then(|| icon(Icon::Check, theme.text));
+            let picture = item.picture.map(|picture| picture(theme.text));
+            let row = div()
+                .id(i)
+                .role(Role::ListBoxOption)
+                .aria_label(item.name.clone())
+                .aria_selected(item.is_chosen)
+                .aria_position_in_set(i + 1)
+                .aria_size_of_set(count)
+                .when(is_here, |row| row.aria_active_descendant())
+                .relative()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(px(8.))
+                .min_h(dip(32.))
+                .py(px(4.))
+                .pl(px(6.))
+                .pr(px(10.))
+                .rounded(px(4.))
+                .when(is_here, |row| {
+                    let row = row.bg(theme.hover).child(self.reveal.draw(&self.list));
+                    let by_key = window.last_input_was_keyboard();
+                    marked(row, theme).when(by_key, |row| {
+                        row.shadow(ring(theme.card, theme)[..1].to_vec())
+                    })
+                })
+                .child(div().size(dip(16.)).flex_none().children(tick))
+                .when(has_pictures, |row| {
+                    row.child(div().size(dip(20.)).flex_none().children(picture))
+                })
+                .child(item.name)
+                .on_mouse_move(cx.listener(move |this, _, _, cx| {
+                    if this.at != i {
+                        this.at = i;
+                        cx.notify();
+                    }
+                }))
+                .on_click(cx.listener(move |this, _, window, cx| this.choose(i, window, cx)));
+            let line = div().h(px(1.)).my(px(4.)).flex_none().bg(theme.line);
+            let line = item.has_line.then_some(line);
+            div()
+                .flex()
+                .flex_col()
+                .flex_none()
+                .children(line)
+                .child(row)
+        });
+        sheet("list", cx)
+            .role(Role::ListBox)
+            .aria_label((self.choices.name)(cx))
+            .track_focus(&self.inside)
+            .track_scroll(&self.list)
+            .occlude()
+            .flex()
+            .flex_col()
+            .p(px(4.))
+            .min_w(place.size.width)
+            .max_w(window.viewport_size().width - px(16.))
+            .max_h(height)
+            .on_action(cx.listener(|this, _: &SelectUp, _, cx| this.go(-1, cx)))
+            .on_action(cx.listener(|this, _: &SelectDown, _, cx| this.go(1, cx)))
+            .on_key_down(cx.listener(Self::key))
+            .on_mouse_down_out(
+                cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
+                    // The button closes it by itself.
+                    if !place.contains(&event.position) {
+                        this.is_open = false;
+                        cx.notify();
+                    }
+                }),
+            )
+            .children(all)
+    }
+}
+
+impl Render for Menu {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let (theme, now) = (theme(cx), (self.choices.read)(cx));
+        let place = self.place.clone();
+        let measure = canvas(move |it, _, _| place.set(it), |_, _, _, _| {});
+        let color = if now.pale { theme.dim } else { theme.text };
+        let this = cx.entity();
+        let button = div()
+            .id("button")
+            .relative()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .min_h(dip(28.))
+            .px(px(7.))
+            .py(px(3.))
+            .rounded(px(4.))
+            .border_1()
+            .border_color(theme.outline)
+            .bg(theme.ground)
+            .text_color(color)
+            .hover(move |style| marked(style.bg(theme.hover), theme))
+            .map(|button| {
+                let is_seen = has_ring(&self.focus, window);
+                ringed(button, is_seen, theme.card, theme)
+            })
+            .child(measure.absolute().inset_0())
+            .children(now.picture.map(|picture| picture(color)))
+            .child(div().flex_1().min_w_0().truncate().child(now.name.clone()))
+            .child(icon(Icon::Down, color).size(dip(14.)))
+            .when(!now.disabled, |button| {
+                button.on_click(cx.listener(|this, _, window, cx| {
+                    this.open(!this.is_open, window, cx);
+                }))
+            });
+        let mut popup = Popup::new("popup", button).offset(px(4.));
+        if self.is_open && !now.disabled {
+            let count = (self.choices.items)(cx).len();
+            let wanted = 32. * count as f32 + 24.;
+            let (anchor, height) = beside(self.place.get(), wanted, window);
+            let list = self.drop_down(height, window, cx);
+            popup = popup.anchor(anchor).content(list);
+        }
+        let confirmed = this.clone();
+        Select::new("menu")
+            .w_full()
+            .focus_handle(&self.focus)
+            .content_focus_handle(&self.inside)
+            .open(self.is_open)
+            .disabled(now.disabled)
+            .when(now.disabled, |all| all.opacity(0.45))
+            .accessibility_label((self.choices.name)(cx))
+            .accessibility_value(now.name)
+            .on_open_change(move |is_open, window, cx| {
+                this.update(cx, |this, cx| this.open(is_open, window, cx));
+            })
+            .on_confirm(move |window, cx| {
+                confirmed.update(cx, |this, cx| this.choose(this.at, window, cx));
+            })
+            .child(popup)
+    }
+}
+
+/// The row of a setting that is one out of many.
+pub struct Choice {
+    row: Row,
+    menu: Entity<Menu>,
+}
+
+impl Choice {
+    pub fn new(
+        row: Row,
+        choices: impl Fn(&Row) -> Choices,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let choices = choices(&row);
+        let menu = cx.new(|cx| Menu::new(choices, window, cx));
+        Self { row, menu }
+    }
+
+    /// The name of a row, for its menu.
+    pub fn name(row: &Row) -> Read<SharedString> {
+        let name = row.name;
+        Rc::new(move |cx| t(name, cx))
+    }
+}
+
+impl Render for Choice {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let parts = Parts {
+            below: Some(self.menu.clone().into_any_element()),
+            ..Default::default()
+        };
+        self.row.draw(parts, &self.menu.read(cx).focus, cx)
+    }
+}

@@ -1,3 +1,5 @@
+use super::condition::TitleOp;
+use super::own::set_language;
 use super::*;
 use redrawn_config::look::{Corner, LOOK, Style};
 use std::fs;
@@ -1294,7 +1296,7 @@ fn a_value_that_redrawn_refuses_is_not_taken() {
         model.text(),
         "[look]\nradius = 5\nmove.curve.stiffness = 800\n"
     );
-    assert!(!model.can_undo());
+    assert!(model.undoes().is_none());
 }
 
 // Undo and redo.
@@ -1334,12 +1336,13 @@ fn steps_go_back_and_forth_and_say_where_they_were() {
         assert_eq!(value(&model), wanted);
     }
     assert_eq!(model.text(), "");
+    assert_eq!((model.undoes(), model.redoes()), (None, Some(at)));
     assert_eq!(model.undo(), None);
     assert_eq!(model.redo(), Some(at));
     assert_eq!(value(&model), Some(number(0.7)));
     // A change after an undo ends what could be done again, and does not join the step before.
     apply(&mut model, 0.1, Gesture::Drag(1));
-    assert!(!model.can_redo());
+    assert!(model.redoes().is_none());
     model.undo();
     assert_eq!(value(&model), Some(number(0.7)));
     // A drag back to where it began is no step.
@@ -1421,7 +1424,7 @@ fn a_change_from_outside_is_read_and_ours_is_put_on_top() {
     );
     let written = fs::read_to_string(model.path()).unwrap();
     assert_eq!(written, after_set(&theirs, rule(2), "opacity", number(0.5)));
-    assert!(!model.can_undo());
+    assert!(model.undoes().is_none());
     assert_eq!(model.check(), Outside::default());
 
     // The rule is gone: the change cannot be made, and what they wrote stays.
@@ -1452,7 +1455,7 @@ fn a_change_from_outside_is_read_and_ours_is_put_on_top() {
         }
     );
     assert_eq!(model.text(), "[look]\nradius = 9\n");
-    assert!(!model.can_undo());
+    assert!(model.undoes().is_none());
 
     // A deleted file is one with nothing in it.
     fs::remove_file(model.path()).unwrap();

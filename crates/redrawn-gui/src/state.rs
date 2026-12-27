@@ -1,0 +1,379 @@
+//! What the panel knows and where in it the user is. Whatever changes a setting goes through here.
+use crate::link::{News, Why};
+use crate::model::{
+    At, Desk, Gesture, KEYS, Leaf, Model, Op, Page, Refused, SaveError, Scope, Shown, What, Window,
+};
+use gpui::{App, Context, Task};
+use redrawn_config::pipe::{Ask, Listed, Report, Status};
+use std::time::{Duration, Instant};
+use windows::Win32::System::SystemInformation::GetLocalTime;
+
+/// How often the file and the windows are looked at.
+const LOOK: Duration = Duration::from_millis(500);
+/// A row that an undo has changed is framed for so long.
+const FLASH: Duration = Duration::from_millis(1200);
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Redrawn {
+    /// Nobody knows yet.
+    Unknown,
+    Gone(Why),
+    Here(Status),
+}
+
+/// What went wrong with the file, other than a mistake in it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Trouble {
+    NotSaved,
+    /// Changes of ours are gone, because the file was changed by someone else.
+    Lost,
+}
+
+pub struct State {
+    model: Model,
+    ask: Box<dyn Fn(Ask)>,
+    redrawn: Redrawn,
+    /// Without the windows as long as redrawn has not listed them.
+    desk: Desk,
+    lists_windows: bool,
+    scope: Scope,
+    page: Page,
+    /// Whether what is under Advanced is open.
+    pub advanced: bool,
+    flash: Option<Leaf>,
+    /// The setting that the user is to go on with under Advanced.
+    pub wanted: Option<Leaf>,
+    trouble: Option<Trouble>,
+    start: Instant,
+    gestures: u64,
+    previews: u32,
+    /// Whether something waits to be saved.
+    unsaved: bool,
+    saving: Option<Task<()>>,
+    fading: Option<Task<()>>,
+    _looking: Task<()>,
+}
+
+impl State {
+    /// `ask` is how redrawn is asked for something. What it says comes through `hear`.
+    pub fn new(model: Model, ask: impl Fn(Ask) + 'static, cx: &mut Context<Self>) -> Self {
+        let looking = cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(LOOK).await;
+                if this.update(cx, |this, cx| this.look(cx)).is_err() {
+                    break;
+                }
+            }
+        });
+        Self {
+            model,
+            ask: Box::new(ask),
+            redrawn: Redrawn::Unknown,
+            desk: Desk {
+                hour: hour(),
+                ..Default::default()
+            },
+            lists_windows: false,
+            scope: Scope::All,
+            page: Page::Shape,
+            advanced: false,
+            flash: None,
+            wanted: None,
+            trouble: None,
+            start: cx.background_executor().now(),
+            gestures: 0,
+            previews: 0,
+            unsaved: false,
+            saving: None,
+            fading: None,
+            _looking: looking,
+        }
+    }
+
+    pub fn model(&self) -> &Model {
+        &self.model
+    }
+
+    pub fn redrawn(&self) -> &Redrawn {
+        &self.redrawn
+    }
+
+    pub fn trouble(&self) -> Option<Trouble> {
+        self.trouble
+    }
+
+    pub fn desk(&self) -> &Desk {
+        &self.desk
+    }
+
+    /// None as long as nobody knows which windows there are.
+    pub fn windows_of(&self, rule: usize) -> Option<Vec<&Window>> {
+        let all = self.model.matching(rule, &self.desk);
+        self.lists_windows
+            .then(|| all.into_iter().map(|i| &self.desk.windows[i]).collect())
+    }
+
+    pub fn lists_windows(&self) -> bool {
+        self.lists_windows
+    }
+
+    pub fn scope(&self) -> Scope {
+        self.scope
+    }
+
+    pub fn page(&self) -> Page {
+        self.page
+    }
+
+    pub fn is_wanted(&self, leaf: Leaf) -> bool {
+        self.wanted == Some(leaf)
+    }
+
+    /// Goes on with a setting where there is more to it.
+    pub fn open_advanced(&mut self, leaf: Leaf, cx: &mut Context<Self>) {
+        (self.advanced, self.wanted) = (true, Some(leaf));
+        cx.notify();
+    }
+
+    pub fn is_framed(&self, leaf: Leaf) -> bool {
+        self.flash == Some(leaf)
+    }
+
+    /// The setting that an undo has just changed.
+    pub fn framed(&self) -> Option<Leaf> {
+        self.flash
+    }
+
+    pub fn shown(&self, leaf: Leaf) -> Shown {
+        self.model.shown(self.scope, leaf, &self.desk)
+    }
+
+    /// Nothing can be changed while the file has a mistake.
+    pub fn is_locked(&self) -> bool {
+        self.model.broken().is_some()
+    }
+
+    pub fn select(&mut self, scope: Scope, cx: &mut Context<Self>) {
+        if scope != self.scope {
+            (self.scope, self.flash) = (scope, None);
+            cx.notify();
+        }
+    }
+
+    pub fn turn_to(&mut self, page: Page, cx: &mut Context<Self>) {
+        if page != self.page {
+            (self.page, self.flash) = (page, None);
+            cx.notify();
+        }
+    }
+
+    /// For changes that belong together until `settle`, as those of one drag.
+    pub fn new_drag(&mut self) -> Gesture {
+        self.gestures += 1;
+        Gesture::Drag(self.gestures)
+    }
+
+    pub fn key(&self, cx: &App) -> Gesture {
+        Gesture::Keys(cx.background_executor().now() - self.start)
+    }
+
+    /// Is seen at once. It is saved at once as well, but for a drag that is with `settle`, and for keys when they rest.
+    pub fn change(
+        &mut self,
+        op: Op,
+        gesture: Gesture,
+        cx: &mut Context<Self>,
+    ) -> Result<(), Refused> {
+        let Some(scope) = self.model.apply(op, self.page, gesture)? else {
+            return Ok(());
+        };
+        (self.scope, self.flash) = (scope, None);
+        self.unsaved = true;
+        if self.trouble == Some(Trouble::Lost) {
+            self.trouble = None;
+        }
+        self.preview();
+        match gesture {
+            Gesture::Once => self.save(cx),
+            Gesture::Keys(_) => self.save_later(cx),
+            // Not in the middle of it.
+            Gesture::Drag(_) => self.saving = None,
+        }
+        cx.notify();
+        Ok(())
+    }
+
+    /// The same for one setting of the scope that is shown.
+    pub fn set(
+        &mut self,
+        leaf: Leaf,
+        value: crate::model::Value,
+        gesture: Gesture,
+        cx: &mut Context<Self>,
+    ) -> Result<(), Refused> {
+        self.change(Op::Set(self.scope, leaf, value), gesture, cx)
+    }
+
+    /// A drag has ended.
+    pub fn settle(&mut self, cx: &mut Context<Self>) {
+        self.save(cx);
+    }
+
+    fn save_later(&mut self, cx: &mut Context<Self>) {
+        self.saving = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(KEYS).await;
+            let _ = this.update(cx, |this, cx| this.save(cx));
+        }));
+    }
+
+    pub fn save(&mut self, cx: &mut Context<Self>) {
+        self.saving = None;
+        if !self.unsaved {
+            return;
+        }
+        let trouble = match self.model.save() {
+            Ok(outside) => {
+                self.unsaved = false;
+                if outside.changed {
+                    self.changed_outside();
+                }
+                (outside.lost > 0).then_some(Trouble::Lost)
+            }
+            // What is wrong with it is said by itself.
+            Err(SaveError::Broken) => None,
+            // `look` tries again.
+            Err(SaveError::Io(_)) => Some(Trouble::NotSaved),
+        };
+        if trouble != self.trouble {
+            self.trouble = trouble;
+        }
+        cx.notify();
+    }
+
+    pub fn undo(&mut self, cx: &mut Context<Self>) {
+        let at = self.model.undo();
+        self.go_to(at, cx);
+    }
+
+    pub fn redo(&mut self, cx: &mut Context<Self>) {
+        let at = self.model.redo();
+        self.go_to(at, cx);
+    }
+
+    /// To where something was changed, or nobody would see what an undo has done.
+    fn go_to(&mut self, at: Option<At>, cx: &mut Context<Self>) {
+        let Some(At { scope, page, what }) = at else {
+            return;
+        };
+        (self.scope, self.page) = (scope, page);
+        self.unsaved = true;
+        self.preview();
+        self.save(cx);
+        self.flash = match what {
+            What::Setting(leaf) => Some(leaf),
+            _ => None,
+        };
+        self.fading = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(FLASH).await;
+            let _ = this.update(cx, |this, cx| {
+                this.flash = None;
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    fn preview(&mut self) {
+        self.previews = self.previews.wrapping_add(1);
+        (self.ask)(Ask::Preview {
+            number: self.previews,
+            text: self.model.text().to_string(),
+        });
+    }
+
+    /// Whether redrawn is to draw.
+    pub fn power(&self, on: bool) {
+        (self.ask)(Ask::On(on));
+    }
+
+    /// Whether windows are to be seen as they are, for as long as a button is held.
+    pub fn peek(&self, on: bool) {
+        (self.ask)(Ask::Hold(on));
+    }
+
+    pub fn hear(&mut self, news: News, cx: &mut Context<Self>) {
+        match news {
+            News::Here => {
+                // redrawn reads the file by itself.
+                if self.unsaved {
+                    self.preview();
+                }
+                (self.ask)(Ask::List);
+                return;
+            }
+            News::Gone(why) => {
+                self.redrawn = Redrawn::Gone(why);
+                self.lists_windows = false;
+                self.desk.windows.clear();
+            }
+            News::Report(Report::Status(status)) => self.redrawn = Redrawn::Here(status),
+            News::Report(Report::Windows(all)) => {
+                let all: Vec<_> = all.into_iter().map(window).collect();
+                if self.lists_windows && all == self.desk.windows {
+                    return;
+                }
+                self.lists_windows = true;
+                self.desk.windows = all;
+            }
+            News::Report(Report::Previewed { .. } | Report::Played { .. }) => return,
+        }
+        cx.notify();
+    }
+
+    /// At the file, the windows and the clock.
+    fn look(&mut self, cx: &mut Context<Self>) {
+        if matches!(self.redrawn, Redrawn::Here(_)) {
+            (self.ask)(Ask::List);
+        }
+        let outside = self.model.check();
+        if outside.changed {
+            self.changed_outside();
+            self.trouble = (outside.lost > 0).then_some(Trouble::Lost);
+        }
+        if self.trouble == Some(Trouble::NotSaved) {
+            self.save(cx);
+        }
+        let hour = hour();
+        if outside.changed || hour != self.desk.hour {
+            self.desk.hour = hour;
+            cx.notify();
+        }
+    }
+
+    /// The file is another one now, and there may be fewer rules in it.
+    fn changed_outside(&mut self) {
+        if let Scope::Rule(i) = self.scope
+            && i >= self.model.rule_count()
+        {
+            self.scope = Scope::All;
+        }
+        self.flash = None;
+        // What is not saved yet is on top of it.
+        if self.unsaved {
+            self.preview();
+        }
+    }
+}
+
+fn window(listed: Listed) -> Window {
+    Window {
+        exe: listed.exe,
+        title: listed.title,
+        dark: listed.dark,
+        focused: listed.focused,
+    }
+}
+
+fn hour() -> u32 {
+    unsafe { GetLocalTime() }.wHour.into()
+}
