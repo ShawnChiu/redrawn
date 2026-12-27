@@ -1,10 +1,10 @@
 //! What is on the desktop right now. Only reads, never changes anything.
 use crate::act::Doing;
 use crate::look::{Act, Far, LOOK, Look, Numbers, State, Style, ZOOM};
-use crate::mixture::Mixture;
 use crate::overlay::size;
 use crate::settings::Choice;
 use crate::shadow::{DwmShadow, Kind};
+use redrawn_config::mixture::Mixture;
 use std::collections::HashSet;
 use std::ffi::c_void;
 use windows::Win32::Foundation::*;

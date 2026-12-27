@@ -7,8 +7,7 @@ license = "GPL-3.0-only"
 repository = "https://github.com/ShawnChiu/redrawn"
 
 [dependencies]
-regex-lite = "0.1.9"
-toml = { version = "1.2", default-features = false, features = ["std", "parse"] }
+redrawn-config = { path = "crates/redrawn-config" }
 windows = { version = "0.62", features = [
   "Foundation",
   "Graphics",
@@ -56,6 +55,6 @@ windows = { version = "0.62", features = ["Win32_System_Com", "Win32_UI_HiDpi"] 
 opt-level = 1
 
 [workspace]
-members = ["crates/redrawn-gui"]
+members = ["crates/redrawn-config", "crates/redrawn-gui"]
 # So that a plain `cargo build` or `cargo test` needs nothing of what the panel is built with.
 default-members = ["."]

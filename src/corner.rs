@@ -1,5 +1,6 @@
 //! The outlines of windows: rectangles with a curve in each corner.
 use crate::look::{Corner, Form, LOOK, Line};
+use redrawn_config::path::{area, crossing};
 use windows_numerics::Vector2;
 
 /// How many pieces a curve is made of. The longer they are, the more uneven DWM draws its edge.
@@ -305,21 +306,6 @@ fn distance(at: &Vector2, from: Vector2, to: Vector2) -> f32 {
     let (along, off) = (to - from, at - from);
     let part = off.dot(&along) / along.length_squared();
     off.distance(&(along * part.clamp(0.0, 1.0)))
-}
-
-/// How far along the first piece of a line another one crosses it, as a part of its length.
-pub fn crossing(piece: &[Vector2], other: &[Vector2]) -> Option<f32> {
-    let (along, across) = (piece[1] - piece[0], other[1] - other[0]);
-    let between = other[0] - piece[0];
-    let all = area(along, across);
-    let parts = [area(between, across) / all, area(between, along) / all];
-    let is_on = |part: &f32| (0.0..=1.0).contains(part);
-    parts.iter().all(is_on).then_some(parts[0])
-}
-
-/// Of the parallelogram between them. Below 0 when the second one is on the other side of the first.
-fn area(a: Vector2, b: Vector2) -> f32 {
-    a.X * b.Y - a.Y * b.X
 }
 
 /// All the way around an outline.

@@ -165,7 +165,7 @@ pub struct Condition(Expr, Vec<usize>);
 impl Condition {
     /// From what stands behind `match`: a table or an expression. A mistake is told with the byte of the file at which
     /// it is.
-    pub fn read(value: &Spanned<DeValue>) -> Result<Self, (usize, String)> {
+    pub(crate) fn read(value: &Spanned<DeValue>) -> Result<Self, (usize, String)> {
         match value.get_ref() {
             DeValue::String(text) => {
                 let read = tokens(text).and_then(|tokens| Parser::new(tokens).whole());
@@ -179,17 +179,17 @@ impl Condition {
         }
     }
 
-    pub fn holds(&self, facts: &Facts) -> bool {
+    pub(crate) fn holds(&self, facts: &Facts) -> bool {
         self.0.holds(facts)
     }
 
     /// Whether it asks for the title, which has to be fetched for each window every time.
-    pub fn needs_title(&self) -> bool {
+    pub(crate) fn needs_title(&self) -> bool {
         self.1.iter().any(|name| NAMES[*name].0 == "title")
     }
 
     /// Whether it can begin or cease to hold for a window that is there.
-    pub fn can_change(&self) -> bool {
+    pub(crate) fn can_change(&self) -> bool {
         self.1.iter().any(|name| NAMES[*name].1)
     }
 }

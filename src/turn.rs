@@ -2,8 +2,8 @@
 //! goes to, since when and how.
 use crate::files::seed;
 use crate::look::{Change, Numbers, SETTINGS};
-use crate::mixture::Mixture;
 use crate::settings::Choice;
+use redrawn_config::mixture::Mixture;
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -291,10 +291,10 @@ fn stepped(done: f32, time: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::condition::Facts;
     use crate::look::Corner;
-    use crate::mixture::Mixture;
     use crate::settings::Settings;
+    use redrawn_config::condition::Facts;
+    use redrawn_config::mixture::Mixture;
 
     const ID: Id = (1, 1);
 

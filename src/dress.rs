@@ -2,9 +2,9 @@
 //! border along the same curve, and other colours.
 use crate::corner::{Shape, Shapes, coverage};
 use crate::look::{Color, Colors, Form, State};
-use crate::mixture::Mixture;
 use crate::overlay::size;
 use crate::shadow::upload;
+use redrawn_config::mixture::Mixture;
 use std::collections::HashMap;
 use windows::Graphics::{IGeometrySource2D, IGeometrySource2D_Impl};
 use windows::UI::Composition::{CompositionGeometricClip, CompositionPath, Compositor};
@@ -434,14 +434,14 @@ impl Tint {
             None => unsafe {
                 let dcomp: IDCompositionDevice3 = dcomp.cast()?;
                 let effect = dcomp.CreateColorMatrixEffect()?;
-                // Colours come times their opacity and are to stay so, see `Mixture::matrix`.
+                // Colours come times their opacity and are to stay so, see `matrix`.
                 effect.SetAlphaMode(D2D1_COLORMATRIX_ALPHA_MODE_STRAIGHT)?;
                 effect.SetClampOutput(true)?;
                 visual.SetEffect(&effect)?;
                 effect
             },
         };
-        unsafe { effect.SetMatrix(&to.matrix())? };
+        unsafe { effect.SetMatrix(&matrix(&to))? };
         self.0 = Some((effect, to));
         Ok(())
     }
@@ -450,6 +450,19 @@ impl Tint {
     pub fn is_on(&self) -> bool {
         self.0.is_some()
     }
+}
+
+/// A mixture for Direct2D, for colours that are already times their opacity.
+fn matrix(mixture: &Mixture) -> D2D_MATRIX_5X4_F {
+    let mut matrix = D2D_MATRIX_5X4_F::default();
+    // Opacity stays as it is, and is what the fourth number has to be times.
+    let rows = mixture.0.iter().chain([&[0.0, 0.0, 0.0, 1.0]]);
+    for (to, row) in rows.enumerate() {
+        for (from, value) in row.iter().enumerate() {
+            unsafe { matrix.Anonymous.m[4 * from + to] = *value };
+        }
+    }
+    matrix
 }
 
 /// What the corners of a border depend on.
@@ -565,6 +578,37 @@ fn polygon(d2d: &ID2D1Factory1, points: &[Vector2]) -> Result<ID2D1Geometry> {
 mod tests {
     use super::*;
     use crate::settings::Settings;
+
+    const COLORS: [[f32; 3]; 5] = [
+        [0.0, 0.0, 0.0],
+        [1.0, 1.0, 1.0],
+        [1.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0],
+        [0.2, 0.4, 0.8],
+    ];
+
+    fn close(a: [f32; 3], b: [f32; 3]) {
+        let near = a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-3);
+        assert!(near, "{a:?} is not {b:?}");
+    }
+
+    #[test]
+    fn a_matrix_is_for_colours_times_their_opacity() {
+        let invert = Mixture::named("invert").unwrap();
+        for mixture in [invert, invert.then(Mixture::saturation(0.3))] {
+            let matrix = unsafe { matrix(&mixture).Anonymous.m };
+            for (color, opacity) in COLORS.into_iter().zip([1.0, 0.5, 0.0, 0.3, 0.9]) {
+                let [r, g, b] = color.map(|v| v * opacity);
+                let from = [r, g, b, opacity, 1.0];
+                let to = |i| (0..5).map(|j| from[j] * matrix[4 * j + i]).sum::<f32>();
+                close(
+                    [to(0), to(1), to(2)],
+                    mixture.of(color).map(|v| v * opacity),
+                );
+                assert_eq!(to(3), opacity);
+            }
+        }
+    }
 
     #[test]
     fn only_what_is_the_same_all_along_is_stretched_in_a_mask() {

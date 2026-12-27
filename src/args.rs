@@ -1,3 +1,4 @@
+use redrawn_config::settings::Given;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -66,6 +67,15 @@ impl Args {
             }
         }
         Ok(args)
+    }
+
+    /// What of it is about looks.
+    pub fn given(&self) -> Given<'_> {
+        Given {
+            plain: self.plain,
+            no_xray: self.no_xray,
+            shaders: &self.shaders,
+        }
     }
 }
 
