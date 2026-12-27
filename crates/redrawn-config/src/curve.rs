@@ -26,7 +26,7 @@ enum Shape {
 
 impl Curve {
     /// As cubic-bezier() on web pages.
-    pub const fn bezier(inner: [f32; 4]) -> Self {
+    pub(crate) const fn bezier(inner: [f32; 4]) -> Self {
         Self {
             shape: Shape::Bezier(inner),
             time: None,
@@ -54,7 +54,7 @@ impl Curve {
     }
 
     /// The path of an SVG picture, or what it has to be instead.
-    pub fn drawn(path: &str) -> Result<Self, &'static str> {
+    pub(crate) fn drawn(path: &str) -> Result<Self, &'static str> {
         Ok(Self {
             shape: Shape::Points(path::curve(path)?),
             time: None,
@@ -63,7 +63,7 @@ impl Curve {
 
     /// Of a weight on a spring, as in niri: with a damping of 1 it just does not swing, and the stiffer the spring is, the
     /// sooner it rests.
-    pub fn spring(damping: f32, stiffness: f32) -> Self {
+    pub(crate) fn spring(damping: f32, stiffness: f32) -> Self {
         let time = rest_of(damping, stiffness, REST).min(LONGEST);
         let count = (time * 240.0).max(64.0) as usize;
         let shape = Self::of(count, |t| swung(damping, stiffness, t * time)).shape;
@@ -130,7 +130,7 @@ impl Curve {
     }
 
     /// How much is left after this part of the time of what may only become less.
-    pub fn left(&self, t: f32) -> f32 {
+    pub(crate) fn left(&self, t: f32) -> f32 {
         1.0 - if self.only_rises() {
             self.at(t)
         } else {

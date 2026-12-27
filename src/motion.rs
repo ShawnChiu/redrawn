@@ -391,8 +391,8 @@ fn show(window: &mut Window, away: Sides) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::curve::Curve;
     use crate::look::{Change, LOOK, Look, State, Style, THERE};
+    use redrawn_config::curve::Curve;
 
     const NOBODY: HWND = HWND(std::ptr::null_mut());
 

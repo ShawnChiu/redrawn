@@ -1,6 +1,5 @@
 //! The path of an SVG picture, as drawing programs write it, for a corner or for the curve of an animation that
 //! somebody has drawn.
-use crate::corner::crossing;
 use windows_numerics::Vector2;
 
 /// How many pieces a curve becomes. DWM draws the edge of longer ones unevenly.
@@ -11,7 +10,7 @@ const TOO_MANY: &str = "a path with less than 20 curves";
 
 /// The points of a line between the left side of the window and its top, seen from its upper left corner and in parts
 /// of how far it goes along the sides. Or what it has to be instead.
-pub fn corner(path: &str) -> Result<Vec<[f32; 2]>, &'static str> {
+pub(crate) fn corner(path: &str) -> Result<Vec<[f32; 2]>, &'static str> {
     let mut points = points(path)?;
     if points.len() > MOST {
         return Err(TOO_MANY);
@@ -43,7 +42,7 @@ pub fn corner(path: &str) -> Result<Vec<[f32; 2]>, &'static str> {
 
 /// The points of a line that never goes back to the left: the time, and what is done by then. Wherever it begins and ends,
 /// that is from 0 to 1 for both.
-pub fn curve(path: &str) -> Result<Vec<[f32; 2]>, &'static str> {
+pub(crate) fn curve(path: &str) -> Result<Vec<[f32; 2]>, &'static str> {
     let mut points = points(path)?;
     if points.len() > MOST {
         return Err(TOO_MANY);
@@ -85,6 +84,21 @@ fn cut(points: &[[f32; 2]], side: usize) -> Vec<[f32; 2]> {
     }
     all.iter_mut().for_each(|p| p[side] = p[side].max(0.0));
     all
+}
+
+/// How far along the first piece of a line another one crosses it, as a part of its length.
+pub fn crossing(piece: &[Vector2], other: &[Vector2]) -> Option<f32> {
+    let (along, across) = (piece[1] - piece[0], other[1] - other[0]);
+    let between = other[0] - piece[0];
+    let all = area(along, across);
+    let parts = [area(between, across) / all, area(between, along) / all];
+    let is_on = |part: &f32| (0.0..=1.0).contains(part);
+    parts.iter().all(is_on).then_some(parts[0])
+}
+
+/// Of the parallelogram between them. Below 0 when the second one is on the other side of the first.
+pub fn area(a: Vector2, b: Vector2) -> f32 {
+    a.X * b.Y - a.Y * b.X
 }
 
 /// Whether it comes back to the side of the window where it begins, and that outside of the corner.

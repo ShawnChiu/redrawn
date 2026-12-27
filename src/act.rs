@@ -3,9 +3,9 @@
 use crate::contents::Contents;
 use crate::files::{Sheet, Sort, Tools, seed, surface};
 use crate::look::{Act, Colors, Form, State};
-use crate::mixture::Mixture;
 use crate::overlay::size;
 use crate::shadow;
+use redrawn_config::mixture::Mixture;
 use std::sync::Arc;
 use std::time::Instant;
 use windows::UI::Composition::CompositionDrawingSurface;

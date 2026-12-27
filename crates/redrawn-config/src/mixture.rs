@@ -2,7 +2,6 @@
 use crate::settings::number;
 use toml::Spanned;
 use toml::de::DeValue;
-use windows::Win32::Graphics::Direct2D::Common::D2D_MATRIX_5X4_F;
 
 /// What becomes of the colours of a window: each row makes the new red, green or blue out of the old red, green and
 /// blue, and adds the fourth number. All go from 0 to 1.
@@ -31,7 +30,7 @@ impl Mixture {
 
     /// From a list in the settings: three numbers, or three rows of three or four. A mistake says what it has to be, to
     /// stand after "shader has to be ".
-    pub fn read(value: &Spanned<DeValue>) -> Result<Self, String> {
+    pub(crate) fn read(value: &Spanned<DeValue>) -> Result<Self, String> {
         let wanted = "three numbers, or three rows of three or four numbers, each from -10 to 10";
         Self::list(value).ok_or_else(|| wanted.into())
     }
@@ -76,21 +75,7 @@ impl Mixture {
         }))
     }
 
-    /// The same for Direct2D, for colours that are already times their opacity.
-    pub fn matrix(&self) -> D2D_MATRIX_5X4_F {
-        let mut matrix = D2D_MATRIX_5X4_F::default();
-        // Opacity stays as it is, and is what the fourth number has to be times.
-        let rows = self.0.iter().chain([&[0.0, 0.0, 0.0, 1.0]]);
-        for (to, row) in rows.enumerate() {
-            for (from, value) in row.iter().enumerate() {
-                unsafe { matrix.Anonymous.m[4 * from + to] = *value };
-            }
-        }
-        matrix
-    }
-
     /// What becomes of one colour, without a limit to 0 and 1.
-    #[cfg(test)]
     pub fn of(&self, color: [f32; 3]) -> [f32; 3] {
         self.0
             .map(|[r, g, b, add]| r * color[0] + g * color[1] + b * color[2] + add)
@@ -203,24 +188,6 @@ mod tests {
             let (first, second) = (mixture(), mixture());
             let color = std::array::from_fn(|_| random());
             close(first.then(second).of(color), second.of(first.of(color)));
-        }
-    }
-
-    #[test]
-    fn a_matrix_is_for_colours_times_their_opacity() {
-        let invert = Mixture::named("invert").unwrap();
-        for mixture in [invert, invert.then(Mixture::saturation(0.3))] {
-            let matrix = unsafe { mixture.matrix().Anonymous.m };
-            for (color, opacity) in COLORS.into_iter().zip([1.0, 0.5, 0.0, 0.3, 0.9]) {
-                let [r, g, b] = color.map(|v| v * opacity);
-                let from = [r, g, b, opacity, 1.0];
-                let to = |i| (0..5).map(|j| from[j] * matrix[4 * j + i]).sum::<f32>();
-                close(
-                    [to(0), to(1), to(2)],
-                    mixture.of(color).map(|v| v * opacity),
-                );
-                assert_eq!(to(3), opacity);
-            }
         }
     }
 
