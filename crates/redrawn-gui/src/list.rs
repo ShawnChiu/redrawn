@@ -362,9 +362,10 @@ impl List {
             return;
         }
         let alt_only = mods.alt && !mods.control && !mods.shift && !mods.platform && !mods.function;
+        let shows_ring = self.state.read(cx).view() != View::Add;
         if alt_only && matches!(key, "up" | "down") {
             cx.stop_propagation();
-            if let Scope::Rule(i) = self.state.read(cx).scope() {
+            if shows_ring && let Scope::Rule(i) = self.state.read(cx).scope() {
                 let to = if key == "up" {
                     i.checked_sub(1)
                 } else {
@@ -382,7 +383,7 @@ impl List {
             return;
         }
         if key == "delete" {
-            if let Scope::Rule(i) = self.state.read(cx).scope() {
+            if shows_ring && let Scope::Rule(i) = self.state.read(cx).scope() {
                 cx.stop_propagation();
                 finish_typing(cx);
                 self.state.update(cx, |state, cx| state.remove_rule(i, cx));
@@ -598,6 +599,7 @@ impl List {
                 .text_color(theme.dim)
                 .child(t(W::NoRules, cx))
         });
+        let list_ring = self.state.read(cx).view() == View::Add && has_ring(&self.focus, window);
         div()
             .id("list")
             .role(Role::ListBox)
@@ -611,6 +613,10 @@ impl List {
             .flex_initial()
             .min_h_0()
             .w_full()
+            .rounded(px(4.))
+            .when(list_ring, |list| {
+                list.shadow(ring(theme.ground, theme)[..1].to_vec())
+            })
             // Room for the frame of the focus.
             .p(px(4.))
             .child(self.item(0, Scope::All, window, cx))

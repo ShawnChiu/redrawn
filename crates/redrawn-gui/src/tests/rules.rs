@@ -682,3 +682,21 @@ fn changing_the_rule_list_mid_drag_cancels_the_drag(cx: &mut TestAppContext) {
     assert_eq!(bench.file(), two);
     assert_eq!(bench.rule_names(), ["zen.exe and 1 more", "Light windows"]);
 }
+
+#[gpui::test]
+fn list_keys_do_not_change_rules_during_add_view(cx: &mut TestAppContext) {
+    let mut bench = Bench::new("rules-add-keys", RULES, cx);
+    bench.click_on("scope 1");
+    bench.click_on("add rule");
+    assert_eq!(bench.with(|s| s.view()), View::Add);
+
+    // Shift+Tab from Add's back button past Add rule into the List.
+    bench.keys("shift-tab shift-tab delete alt-down alt-up");
+    assert_eq!(bench.with(|s| s.view()), View::Add);
+    assert_eq!(bench.with(|s| s.model().rule_count()), 3);
+    assert_eq!(bench.file(), RULES);
+
+    // Arrow navigation still works in the list and leaves Add.
+    bench.keys("down");
+    assert_eq!(bench.with(|s| s.view()), View::Pages);
+}
