@@ -27,7 +27,7 @@ pub fn said(hwnd: HWND, flags: LPARAM) -> Option<Caret> {
         let bytes = ImmGetCompositionStringW(context, GCS_COMPSTR, None, 0);
         let mut text = vec![0u16; bytes.max(0) as usize / 2];
         let to = Some(text.as_mut_ptr().cast());
-        ImmGetCompositionStringW(context, GCS_COMPSTR, to, bytes.max(0) as u32);
+        ImmGetCompositionStringW(context, GCS_COMPSTR, to, (text.len() * 2) as u32);
         let cursor = ImmGetCompositionStringW(context, GCS_CURSORPOS, None, 0);
         let _ = ImmReleaseContext(hwnd, context);
         caret(cursor, &text)
@@ -44,7 +44,7 @@ fn caret(cursor: i32, text: &[u16]) -> Option<Caret> {
     }
     // Never between the halves of one character.
     let is_half = |i: usize| text.get(i).is_some_and(|c| (0xdc00..0xe000).contains(c));
-    let at = at - is_half(at) as usize;
+    let at = at.saturating_sub(is_half(at) as usize);
     Some(Caret { at, length })
 }
 
@@ -80,5 +80,7 @@ mod tests {
         assert_eq!(at(1, "𠮷野"), Some(0));
         assert_eq!(at(2, "𠮷野"), Some(2));
         assert_eq!(at(3, "𠮷野"), Some(3));
+        // A lone low surrogate at index 0 must not underflow.
+        assert_eq!(caret(0, &[0xdc00]), Some(Caret { at: 0, length: 1 }));
     }
 }
