@@ -196,6 +196,12 @@ impl Drawing {
         cx: &mut Context<Self>,
     ) -> Self {
         let entry = Self::entry(&subject);
+        cx.observe_window_activation(window, |this, window, cx| {
+            if !window.is_window_active() {
+                this.up(cx);
+            }
+        })
+        .detach();
         Self {
             state: state.clone(),
             page: page.clone(),

@@ -158,6 +158,10 @@ impl Well {
     }
 
     fn open(&mut self, is_open: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if !is_open && self.picker.is_some() {
+            field::finish_typing(cx);
+            self.row.state.update(cx, |state, cx| state.settle(cx));
+        }
         self.picker = is_open.then(|| {
             let (row, side) = (self.row.clone(), self.side);
             cx.new(|cx| Picker::new(row, side, window, cx))
@@ -470,7 +474,14 @@ impl Render for Picker {
         };
         let bars = NAMES.into_iter().zip(&self.bars);
         let bars: Vec<_> = bars
-            .map(|(name, bar)| line(name, bar.clone().into_any_element()))
+            .enumerate()
+            .map(|(i, (name, bar))| {
+                let control = div()
+                    .debug_selector(move || format!("colour bar {i}"))
+                    .child(bar.clone())
+                    .into_any_element();
+                line(name, control)
+            })
             .collect();
         let code = line(W::Code, self.field.clone().into_any_element());
         let wrong = self.field.read(cx).wrong().map(|text| wrong(text, cx));
