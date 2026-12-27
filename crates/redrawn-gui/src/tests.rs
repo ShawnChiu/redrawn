@@ -1525,3 +1525,32 @@ fn undo_frame_reveals_once_and_allows_scrolling_away(cx: &mut TestAppContext) {
         bench.place("ShadowY")
     );
 }
+
+#[gpui::test]
+fn polling_pauses_when_minimized_or_in_settings_and_resumes_at_once(cx: &mut TestAppContext) {
+    // Settings pauses Ask::List; minimized polls file at 2 s and resumes at once when back in sight.
+    let mut bench = Bench::new("poll-hidden", SAMPLE, cx);
+    let file = bench.folder.join("config.toml");
+    bench.connected(vec![]);
+    bench.asked.borrow_mut().clear();
+    bench.click_on("gear");
+    bench.wait(1100);
+    assert!(bench.asked.borrow().is_empty());
+    bench.click_on("back");
+    assert!(bench.asked.borrow().contains(&Ask::List));
+
+    bench.change(|s, cx| s.set_in_sight(false, cx));
+    bench.asked.borrow_mut().clear();
+    fs::write(&file, "[look]\nradius = 7\n").unwrap();
+    bench.wait(600);
+    assert_eq!(bench.own("radius"), number(20.));
+    assert!(bench.asked.borrow().is_empty());
+    bench.wait(1500);
+    assert_eq!(bench.own("radius"), number(7.));
+    assert!(bench.asked.borrow().is_empty());
+
+    fs::write(&file, "[look]\nradius = 9\n").unwrap();
+    bench.change(|s, cx| s.set_in_sight(true, cx));
+    assert_eq!(bench.own("radius"), number(9.));
+    assert!(bench.asked.borrow().contains(&Ask::List));
+}

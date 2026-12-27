@@ -18,6 +18,8 @@ use windows::Win32::System::SystemInformation::GetLocalTime;
 
 /// How often the file and the windows are looked at.
 const LOOK: Duration = Duration::from_millis(500);
+/// While minimized or hidden, look at the file rarely.
+const LOOK_HIDDEN: Duration = Duration::from_secs(2);
 /// A row that an undo has changed is framed for so long.
 const FLASH: Duration = Duration::from_millis(1200);
 /// Whoever starts redrawn hears of it long before that, or never.
@@ -157,6 +159,8 @@ pub struct State {
     start: Instant,
     gestures: u64,
     previews: u32,
+    /// Whether the panel window is visible and not minimized.
+    in_sight: bool,
     /// Whether something waits to be saved.
     unsaved: bool,
     saving: Option<Task<()>>,
@@ -166,15 +170,7 @@ pub struct State {
 
 impl State {
     pub fn new(model: Model, reach: Reach, cx: &mut Context<Self>) -> Self {
-        let looking = cx.spawn(async move |this, cx| {
-            loop {
-                cx.background_executor().timer(LOOK).await;
-                if this.update(cx, |this, cx| this.look(cx)).is_err() {
-                    break;
-                }
-            }
-        });
-        Self {
+        let mut state = Self {
             model,
             reach,
             redrawn: Redrawn::Unknown,
@@ -204,11 +200,43 @@ impl State {
             start: cx.background_executor().now(),
             gestures: 0,
             previews: 0,
+            in_sight: true,
             unsaved: false,
             saving: None,
             fading: None,
-            _looking: looking,
+            _looking: Task::ready(()),
+        };
+        state.start_looking(cx);
+        state
+    }
+
+    fn start_looking(&mut self, cx: &mut Context<Self>) {
+        let every = if self.in_sight { LOOK } else { LOOK_HIDDEN };
+        self._looking = cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(every).await;
+                if this.update(cx, |this, cx| this.look(cx)).is_err() {
+                    break;
+                }
+            }
+        });
+    }
+
+    /// Tells whether the panel window is in sight (not minimized or hidden).
+    pub fn set_in_sight(&mut self, in_sight: bool, cx: &mut Context<Self>) {
+        if self.in_sight == in_sight {
+            return;
         }
+        self.in_sight = in_sight;
+        self.start_looking(cx);
+        if in_sight {
+            self.look(cx);
+        }
+    }
+
+    /// Every page but the panel's own settings shows something that goes by the windows.
+    fn needs_windows(&self) -> bool {
+        self.view != View::Settings
     }
 
     pub fn model(&self) -> &Model {
@@ -313,7 +341,11 @@ impl State {
     }
 
     pub fn go(&mut self, view: View, cx: &mut Context<Self>) {
+        let was_needed = self.needs_windows();
         self.view = view;
+        if !was_needed && self.needs_windows() {
+            self.ask_list();
+        }
         cx.notify();
     }
 
@@ -472,7 +504,7 @@ impl State {
     }
 
     pub fn ask_list(&self) {
-        if matches!(self.redrawn, Redrawn::Here(_)) {
+        if matches!(self.redrawn, Redrawn::Here(_)) && self.in_sight {
             (self.reach.ask)(Ask::List);
         }
     }
@@ -673,7 +705,9 @@ impl State {
                 if self.unsaved {
                     self.preview();
                 }
-                (self.reach.ask)(Ask::List);
+                if self.in_sight && self.needs_windows() {
+                    (self.reach.ask)(Ask::List);
+                }
                 return;
             }
             News::Gone(why) => {
@@ -718,8 +752,8 @@ impl State {
 
     /// At the file, the windows and the clock.
     fn look(&mut self, cx: &mut Context<Self>) {
-        if matches!(self.redrawn, Redrawn::Here(_)) {
-            (self.reach.ask)(Ask::List);
+        if self.in_sight && self.needs_windows() {
+            self.ask_list();
         }
         let outside = self.model.check();
         if outside.changed {
