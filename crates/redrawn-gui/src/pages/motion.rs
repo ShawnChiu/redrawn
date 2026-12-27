@@ -63,7 +63,7 @@ pub fn cards(make: &mut Maker) -> Vec<Card> {
 fn picture_of(value: &Value, _: &State) -> Option<Picture> {
     let curve = look_of(Leaf::of("curve"), value)?.open.curve;
     Some(Rc::new(move |color| {
-        picture::curve(curve.clone(), color).into_any_element()
+        picture::curve(curve.clone(), color, 20.).into_any_element()
     }))
 }
 

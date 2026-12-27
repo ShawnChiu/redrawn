@@ -11,6 +11,7 @@ use crate::controls::segments::Segments;
 use crate::controls::{Reveal, card, fold};
 use crate::model::{Leaf, Page, Value};
 use crate::state::State;
+use crate::theme::theme;
 use crate::words::W;
 use gpui::{AnyElement, AnyView, App, AppContext as _, Context, Div, Entity, FocusHandle};
 use gpui::{InteractiveElement as _, IntoElement};
@@ -203,12 +204,15 @@ impl Render for Sheet {
         }
         let is_open = self.state.read(cx).advanced;
         let advanced = (!self.advanced.is_empty()).then(|| {
-            let fold = fold(is_open, cx).on_click(cx.listener(|this, _, _, cx| {
-                this.state.update(cx, |state, cx| {
-                    state.advanced = !state.advanced;
-                    cx.notify();
-                });
-            }));
+            let ground = theme(cx).ground;
+            let fold = fold("advanced", W::Advanced, is_open, ground, cx).on_click(cx.listener(
+                |this, _, _, cx| {
+                    this.state.update(cx, |state, cx| {
+                        state.advanced = !state.advanced;
+                        cx.notify();
+                    });
+                },
+            ));
             self.place(fold, &self.fold, window, cx)
         });
         let above = (!self.above.is_empty()).then(|| {

@@ -1,11 +1,64 @@
 //! A few choices beside each other.
 use super::row::{Parts, Row};
 use crate::model::{Gesture, Value};
-use crate::theme::{dip, ring, theme};
+use crate::theme::{Theme, dip, ring, theme};
 use crate::words::{W, t};
-use gpui::{Context, FocusHandle, FontWeight, InteractiveElement as _, IntoElement, Render};
+use gpui::{
+    App, Context, FocusHandle, FontWeight, InteractiveElement as _, IntoElement, Render,
+    SharedString,
+};
 use gpui::{ParentElement as _, Styled as _, Window, prelude::FluentBuilder as _, px};
 use gpui_base::{Radio, RadioGroup};
+
+/// One choice. With `pale`, the value is from somewhere else.
+pub fn segment(
+    i: usize,
+    name: SharedString,
+    is_chosen: bool,
+    pale: bool,
+    focus: &FocusHandle,
+    cx: &App,
+) -> Radio {
+    let theme = theme(cx);
+    Radio::new(i)
+        .track_focus(focus)
+        .checked(is_chosen)
+        .accessibility_label(name.clone())
+        .flex()
+        .flex_auto()
+        .items_center()
+        .justify_center()
+        .min_h(dip(22.))
+        .px(px(8.))
+        .rounded(px(3.))
+        .hover(move |style| style.bg(theme.hover))
+        .focus_visible(move |style| style.shadow(ring(theme.ground, theme)))
+        .map(|it| match (is_chosen, pale) {
+            (true, false) => it
+                .bg(theme.accent)
+                .text_color(theme.on_accent)
+                .font_weight(FontWeight::SEMIBOLD),
+            (true, true) => it
+                .border_2()
+                .border_color(theme.outline)
+                .text_color(theme.text),
+            (false, _) => it.when(pale, |it| it.text_color(theme.dim)),
+        })
+        .child(name)
+}
+
+/// What they lie in.
+pub fn track(id: &'static str, theme: Theme) -> RadioGroup {
+    RadioGroup::new(id)
+        .flex()
+        .flex_wrap()
+        .gap(px(2.))
+        .p(px(2.))
+        .rounded(px(5.))
+        .border_1()
+        .border_color(theme.outline)
+        .bg(theme.ground)
+}
 
 /// The row of a setting with few values.
 pub struct Segments {
@@ -38,49 +91,17 @@ impl Render for Segments {
             let is_chosen = chosen == Some(i);
             let (state, leaf) = (self.row.state.clone(), self.row.leaf);
             let value = value.clone();
-            Radio::new(i)
-                .track_focus(&self.focus[i])
-                .checked(is_chosen)
+            segment(i, t(*name, cx), is_chosen, pale, &self.focus[i], cx)
                 .disabled(is_locked)
                 .set_position(i + 1, self.choices.len())
-                .accessibility_label(t(*name, cx))
-                .flex()
-                .flex_auto()
-                .items_center()
-                .justify_center()
-                .min_h(dip(22.))
-                .px(px(8.))
-                .rounded(px(3.))
-                .hover(move |style| style.bg(theme.hover))
-                .focus_visible(move |style| style.shadow(ring(theme.ground, theme)))
-                .map(|it| match (is_chosen, pale) {
-                    (true, false) => it
-                        .bg(theme.accent)
-                        .text_color(theme.on_accent)
-                        .font_weight(FontWeight::SEMIBOLD),
-                    (true, true) => it
-                        .border_2()
-                        .border_color(theme.outline)
-                        .text_color(theme.text),
-                    (false, _) => it.when(pale, |it| it.text_color(theme.dim)),
-                })
                 .on_change(move |_, _, _, cx| {
                     let value = value.clone();
                     state.update(cx, |state, cx| {
                         let _ = state.set(leaf, value, Gesture::Once, cx);
                     });
                 })
-                .child(t(*name, cx))
         });
-        let group = RadioGroup::new("choices")
-            .flex()
-            .flex_wrap()
-            .gap(px(2.))
-            .p(px(2.))
-            .rounded(px(5.))
-            .border_1()
-            .border_color(theme.outline)
-            .bg(theme.ground)
+        let group = track("choices", theme)
             .when(is_locked, |all| all.opacity(0.45))
             .children(all);
         let focus = &self.focus[chosen.unwrap_or(0)];

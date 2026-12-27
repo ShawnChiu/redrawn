@@ -8,7 +8,7 @@ use crate::theme::{dip, theme};
 use gpui::{
     App, AppContext as _, Context, Entity, EntityInputHandler as _, Focusable as _, Global,
 };
-use gpui::{Bounds, FocusHandle, Hsla, Pixels, Styled as _, Subscription, Task, TextAlign, Window};
+use gpui::{Bounds, Hsla, Pixels, Styled as _, Subscription, Task, TextAlign, Window};
 use gpui::{InteractiveElement as _, IntoElement, ParentElement as _, Render, Role, SharedString};
 use gpui::{WeakEntity, canvas, div, fill, point, prelude::FluentBuilder as _, px, size};
 use gpui_base::input::{
@@ -132,10 +132,6 @@ impl<M: Lines> Field<M> {
 
     pub fn wrong(&self) -> Option<SharedString> {
         self.wrong.clone()
-    }
-
-    pub fn focus(&self, cx: &App) -> FocusHandle {
-        self.input.focus_handle(cx)
     }
 
     fn text(&self, cx: &App) -> String {

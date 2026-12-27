@@ -117,6 +117,16 @@ pub struct Mistake {
     pub why: Why,
 }
 
+impl Mistake {
+    /// What redrawn says of it, if it was redrawn that read it.
+    pub fn says(&self) -> &str {
+        match &self.why {
+            Why::Says(what) => what,
+            _ => "",
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Refused {
     /// The file has a mistake, and nothing can be changed until it is gone.

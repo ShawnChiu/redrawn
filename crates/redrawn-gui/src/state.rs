@@ -36,6 +36,8 @@ pub struct Reach {
     /// Whether redrawn starts with Windows, and how to change that.
     pub startup: fn() -> io::Result<Startup>,
     pub set_startup: fn(bool) -> io::Result<()>,
+    /// Whether it may ask for files, open them, and see what was copied.
+    pub outside: bool,
 }
 
 impl Reach {
@@ -45,15 +47,17 @@ impl Reach {
             start: start::start,
             startup: start::startup,
             set_startup: start::set_startup,
+            outside: true,
         }
     }
 
-    /// For tests, which must neither start the user's redrawn nor change how Windows starts.
+    /// For tests, which must neither start the user's redrawn nor change how Windows starts, nor be in the way.
     pub fn only_asks(ask: impl Fn(Ask) + 'static) -> Self {
         Self {
             start: || Start::Missing,
             startup: || Ok(Startup::default()),
             set_startup: |_| Ok(()),
+            outside: false,
             ..Self::new(ask)
         }
     }
@@ -104,6 +108,8 @@ pub struct State {
     flash: Option<Leaf>,
     /// The setting that the user is to go on with under Advanced.
     pub wanted: Option<Leaf>,
+    /// The corner that is drawn by hand, if the four are not the same.
+    pub corner: usize,
     trouble: Option<Trouble>,
     /// The animation that redrawn could not show when it was asked to.
     unplayed: Option<Act>,
@@ -144,6 +150,7 @@ impl State {
             advanced: false,
             flash: None,
             wanted: None,
+            corner: 0,
             trouble: None,
             unplayed: None,
             start: cx.background_executor().now(),

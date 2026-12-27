@@ -4,6 +4,7 @@
 mod caret;
 mod controls;
 mod head;
+mod line;
 mod link;
 mod list;
 mod model;
