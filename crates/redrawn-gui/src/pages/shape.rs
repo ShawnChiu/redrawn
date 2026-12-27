@@ -17,7 +17,10 @@ use crate::state::State;
 use crate::theme::{SMALL, dip, theme};
 use crate::words::{W, say, t};
 use gpui::{App, AppContext as _, Context, Entity, FocusHandle, IntoElement, ParentElement as _};
-use gpui::{Render, SharedString, Styled as _, Window, div, prelude::FluentBuilder as _, px};
+use gpui::{
+    Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
+    prelude::FluentBuilder as _, px,
+};
 use gpui_base::input::InputMode;
 use redrawn_config::look::Corner;
 use std::rc::Rc;
@@ -207,8 +210,10 @@ impl Drawn {
                     });
                 })
         };
-        let all = track("which", theme).children((0..4).map(one));
         let name = t(W::WhichCorner, cx);
+        let all = track("which", theme)
+            .aria_label(name.clone())
+            .children((0..4).map(one));
         let all = div().flex().flex_col().gap(px(4.)).child(name).child(all);
         all.pb(px(8.))
     }

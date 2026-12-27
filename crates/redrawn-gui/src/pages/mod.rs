@@ -13,7 +13,7 @@ use crate::controls::{Reveal, card, fold};
 use crate::model::{Leaf, Page, Value};
 use crate::state::State;
 use crate::theme::theme;
-use crate::words::W;
+use crate::words::{W, t};
 use gpui::{AnyElement, AnyView, App, AppContext as _, Context, Div, Entity, FocusHandle};
 use gpui::{InteractiveElement as _, IntoElement};
 use gpui::{ParentElement as _, Render, Role, ScrollHandle, StatefulInteractiveElement as _};
@@ -292,9 +292,17 @@ impl Render for Sheet {
             let above = div().flex().flex_col().children(self.above.iter().cloned());
             self.place(above, &self.top, window, cx).flex_none()
         });
+        let page_name = match self.page {
+            Page::Shape => W::Shape,
+            Page::Glass => W::Glass,
+            Page::Colour => W::Colour,
+            Page::Motion => W::Motion,
+            Page::Condition => W::Condition,
+        };
         let page = div()
             .id("page")
             .role(Role::TabPanel)
+            .aria_label(t(page_name, cx))
             .flex_none()
             .flex()
             .flex_col()

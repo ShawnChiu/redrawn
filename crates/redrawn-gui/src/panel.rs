@@ -483,7 +483,12 @@ impl Render for Panel {
                                 .update(cx, |condition, cx| condition.leave(window, cx));
                             cx.stop_propagation();
                         }
-                        View::Pages | View::Settings => {}
+                        View::Settings => {
+                            this.settings
+                                .update(cx, |settings, cx| settings.leave(window, cx));
+                            cx.stop_propagation();
+                        }
+                        View::Pages => {}
                     }
                 }
             }))

@@ -114,7 +114,7 @@ impl Settings {
     }
 
     fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if event.keystroke.key == "escape" {
+        if event.keystroke.key == "escape" && !event.keystroke.modifiers.modified() {
             cx.stop_propagation();
             self.leave(window, cx);
         }
@@ -285,6 +285,8 @@ impl Render for Settings {
         let with_windows = self.with_windows(window, cx);
         div()
             .id("settings")
+            .role(Role::Region)
+            .aria_label(t(W::Settings, cx))
             .track_scroll(&self.scroll)
             .on_key_down(cx.listener(Self::key))
             .flex()

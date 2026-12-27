@@ -4,10 +4,13 @@ use crate::model::{Gesture, Value};
 use crate::theme::{Theme, dip, ring, theme};
 use crate::words::{W, t};
 use gpui::{
-    App, Context, FocusHandle, FontWeight, InteractiveElement as _, IntoElement, Render,
+    App, Axis, Context, FocusHandle, FontWeight, InteractiveElement as _, IntoElement, Render,
     SharedString,
 };
-use gpui::{ParentElement as _, Styled as _, Window, prelude::FluentBuilder as _, px};
+use gpui::{
+    ParentElement as _, StatefulInteractiveElement as _, Styled as _, Window,
+    prelude::FluentBuilder as _, px,
+};
 use gpui_base::{Radio, RadioGroup};
 
 /// One choice. With `pale`, the value is from somewhere else.
@@ -53,6 +56,7 @@ pub fn segment(
 /// What they lie in.
 pub fn track(id: &'static str, theme: Theme) -> RadioGroup {
     RadioGroup::new(id)
+        .axis(Axis::Horizontal)
         .flex()
         .flex_wrap()
         .gap(px(2.))
@@ -105,6 +109,7 @@ impl Render for Segments {
                 })
         });
         let group = track("choices", theme)
+            .aria_label(t(self.row.name, cx))
             .when(is_locked, |all| all.opacity(0.45))
             .children(all);
         let focus = &self.focus[chosen.unwrap_or(0)];

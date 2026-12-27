@@ -162,6 +162,11 @@ pub fn wrong(text: SharedString, cx: &App) -> impl IntoElement {
         .id("wrong")
         .role(gpui::Role::Alert)
         .aria_label(text.clone())
+        .a11y_synthetic_children(|builder| {
+            builder
+                .parent_node()
+                .set_live(gpui::accesskit::Live::Assertive);
+        })
         .flex()
         .gap(px(6.))
         .pt(px(4.))
