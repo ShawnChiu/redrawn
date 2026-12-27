@@ -37,14 +37,14 @@ pub struct Shadow {
 }
 
 impl Shadow {
-    fn of(source: Source) -> Self {
+    fn of(source: &Source) -> Self {
         match source {
-            Source::Dwm(shadow) => Self::dwm(shadow),
+            Source::Dwm(shadow) => Self::dwm(*shadow),
             Source::Look(own) => Self::look(own),
         }
     }
 
-    fn look(own: Own) -> Self {
+    fn look(own: &Own) -> Self {
         let layer = Layer {
             opacity: own.opacity,
             sigma: own.size,
@@ -114,7 +114,7 @@ impl Shadow {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Kind {
     Dwm(DwmShadow),
     Look(State),
@@ -123,7 +123,7 @@ pub enum Kind {
 }
 
 /// What a shadow is drawn from.
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Clone, PartialEq, Eq, Hash)]
 #[allow(clippy::large_enum_variant)] // There are only a few of them.
 pub enum Source {
     Dwm(DwmShadow),
@@ -131,7 +131,7 @@ pub enum Source {
 }
 
 /// Lengths are in pixels.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct Own {
     form: Form,
     size: f32,
@@ -165,9 +165,9 @@ pub struct DwmShadow {
 }
 
 impl Kind {
-    pub fn source(self) -> Source {
+    pub fn source(&self) -> Source {
         let (state, cover) = match self {
-            Kind::Dwm(shadow) => return Source::Dwm(shadow),
+            Kind::Dwm(shadow) => return Source::Dwm(*shadow),
             Kind::Look(state) => (state, 1.0),
             Kind::Glass(state) => (state, state.numbers.opacity),
         };
@@ -182,9 +182,9 @@ impl Kind {
     }
 
     /// `frame` grown by as far as the shadow reaches.
-    pub fn reach(self, frame: RECT) -> RECT {
+    pub fn reach(&self, frame: RECT) -> RECT {
         let source = self.source();
-        let margin = Shadow::of(source).margin(source.scale());
+        let margin = Shadow::of(&source).margin(source.scale());
         let [left, top, right, bottom] = margin.map(|m| m as i32);
         RECT {
             left: frame.left - left,
@@ -196,7 +196,7 @@ impl Kind {
 }
 
 impl Source {
-    fn scale(self) -> f32 {
+    fn scale(&self) -> f32 {
         match self {
             Source::Dwm(shadow) => shadow.dpi as f32 / 96.0,
             Source::Look(_) => 1.0,
@@ -204,7 +204,7 @@ impl Source {
     }
 
     /// The outline of the window, and that of the hole in which nothing is drawn.
-    fn shapes(self, paths: bool) -> Shapes {
+    fn shapes(&self, paths: bool) -> Shapes {
         match self {
             Source::Dwm(shadow) => {
                 let radius = if shadow.small { 4.0 } else { 8.0 };
@@ -215,7 +215,7 @@ impl Source {
                     border: 0.0,
                 }
             }
-            Source::Look(own) => Shapes::new(own.form, paths),
+            Source::Look(own) => Shapes::new(&own.form, paths),
         }
     }
 }
@@ -274,10 +274,10 @@ impl Shadows {
 
     /// Gives a shadow the look of `source`, which `place` then has to fit to the window.
     pub fn dress(&mut self, shadow: &mut WindowShadow, source: Source) -> Result<()> {
-        if shadow.source == Some(source) {
+        if shadow.source.as_ref() == Some(&source) {
             return Ok(());
         }
-        let Look { surface, picture } = self.look(source)?;
+        let Look { surface, picture } = self.look(&source)?;
         shadow.placed = None;
         for piece in &shadow.pieces {
             unsafe { piece.SetContent(surface)? };
@@ -289,20 +289,20 @@ impl Shadows {
     }
 
     /// The same for whoever draws it himself.
-    pub fn picture(&mut self, source: Source) -> Result<&Picture> {
+    pub fn picture(&mut self, source: &Source) -> Result<&Picture> {
         Ok(&self.look(source)?.picture)
     }
 
-    fn look(&mut self, source: Source) -> Result<&Look> {
-        if !self.looks.contains_key(&source) {
+    fn look(&mut self, source: &Source) -> Result<&Look> {
+        if !self.looks.contains_key(source) {
             let look = self.draw(source)?;
             make_room(&mut self.looks);
-            self.looks.insert(source, look);
+            self.looks.insert(source.clone(), look);
         }
-        Ok(&self.looks[&source])
+        Ok(&self.looks[source])
     }
 
-    fn draw(&self, source: Source) -> Result<Look> {
+    fn draw(&self, source: &Source) -> Result<Look> {
         let shapes = source.shapes(self.paths);
         let picture = render(&Shadow::of(source), &shapes, source.scale());
         let [width, height] = picture.size.map(|v| v as u32);
@@ -742,9 +742,9 @@ mod tests {
     #[test]
     fn a_picture_is_as_the_plain_way_draws_it() {
         let [round, square, notched] = [2.0, f32::INFINITY, 0.0].map(Corner::Power);
-        let drawn = Corner::Drawn(&[[0.0, 1.0], [0.6, 0.7], [0.3, 0.2], [1.0, 0.0]]);
-        let all = |corner: &Corner| [*corner; 4];
-        let mixed = [round, square, notched, drawn];
+        let drawn = Corner::Drawn([[0.0, 1.0], [0.6, 0.7], [0.3, 0.2], [1.0, 0.0]].into());
+        let all = |corner: &Corner| std::array::from_fn(|_| corner.clone());
+        let mixed = [&round, &square, &notched, &drawn].map(Clone::clone);
         // Corners, their radius, and of the shadow the size, how far to the right and down, and what covers its hole.
         let cases = [
             (all(&round), [13.0; 4], 11.3, 0.0, 4.0, 1.0),
@@ -754,7 +754,7 @@ mod tests {
             (all(&notched), [13.0; 4], 5.0, 0.0, 4.0, 1.0),
             (all(&drawn), [20.0; 4], 4.0, 0.0, 4.0, 0.8),
             (all(&drawn), [2.0; 4], 20.0, -5.0, 0.0, 1.0),
-            (mixed, [16.0; 4], 6.0, 0.0, 4.0, 1.0),
+            (mixed.clone(), [16.0; 4], 6.0, 0.0, 4.0, 1.0),
             (mixed, [30.0, 0.0, 7.0, 18.0], 1.0, 3.0, 2.0, 0.9),
             (all(&round), [24.0, 24.0, 6.0, 6.0], 10.0, 0.0, 4.0, 1.0),
             (all(&round), [24.0, 6.0, 6.0, 24.0], 10.0, 0.0, 4.0, 1.0),
@@ -778,11 +778,11 @@ mod tests {
                 dpi: if i % 2 == 0 { 144 } else { 96 },
                 ..State::of(look)
             };
-            let source = Kind::Look(state).source();
+            let source = Kind::Look(state.clone()).source();
             let mut shadow = Shadow {
                 color: [200, 100, 3],
                 cover,
-                ..Shadow::of(source)
+                ..Shadow::of(&source)
             };
             shadow.layers[0].x = x;
             check(
@@ -801,7 +801,7 @@ mod tests {
             });
             let name = format!("DWM's, small: {small}");
             check(
-                &Shadow::of(source),
+                &Shadow::of(&source),
                 &source.shapes(true),
                 source.scale(),
                 name,
@@ -814,7 +814,7 @@ mod tests {
     fn windows_share_a_shadow_that_nobody_can_tell_apart() {
         let state = State::of(LOOK.clone());
         let source = |change: fn(&mut look::Numbers)| {
-            let mut state = state;
+            let mut state = state.clone();
             change(&mut state.numbers);
             Kind::Glass(state).source()
         };
@@ -835,14 +835,14 @@ mod tests {
             dpi: 120,
             ..State::of(LOOK.clone())
         };
-        let source = Kind::Look(state).source();
+        let source = Kind::Look(state.clone()).source();
         let shapes = source.shapes(true);
-        let opaque = render(&Shadow::of(source), &shapes, source.scale());
+        let opaque = render(&Shadow::of(&source), &shapes, source.scale());
         let picture = pieces(&shapes.inner.around(500.0, 500.0));
         for cover in [LOOK.opacity, 0.5, 0.0] {
             let through = Shadow {
                 cover,
-                ..Shadow::of(source)
+                ..Shadow::of(&source)
             };
             let through = render(&through, &shapes, source.scale());
             let [width, _] = through.size;
@@ -868,7 +868,7 @@ mod tests {
             }
             assert!(smooth > 10);
         }
-        let glass = Shadow::of(Kind::Glass(state).source());
+        let glass = Shadow::of(&Kind::Glass(state).source());
         assert_eq!(glass.cover, 15.0 / 16.0);
     }
 }

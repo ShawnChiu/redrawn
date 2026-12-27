@@ -85,7 +85,7 @@ impl Plays {
 
 /// Towards the side of the monitor that is further away.
 fn aside(window: &mut Window, monitor: &RECT) {
-    let scale = window.state.map_or(1.0, |state| state.scale());
+    let scale = window.state.as_ref().map_or(1.0, |state| state.scale());
     let [x, y] = ASIDE.map(|v| (v * scale).round() as i32);
     let (left, right) = (window.frame.left, window.frame.right);
     let has_room = monitor.right - right > left - monitor.left;

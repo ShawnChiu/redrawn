@@ -4,25 +4,26 @@ use crate::curve::Curve;
 use crate::mixture::Mixture;
 use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
+use std::sync::Arc;
 
 /// What a corner is cut along.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Corner {
     /// The n of a superellipse |x|^n + |y|^n = 1. 2 is a circle, and more is squarer up to a right angle, which is
     /// infinite; 1 is a straight cut, and less goes inwards.
     Power(f32),
     /// Points of any other curve in the upper left corner, from the upright side of the window to the level one and in
-    /// parts of the radius. They are kept for good, as looks are.
-    Drawn(&'static [[f32; 2]]),
+    /// parts of the radius.
+    Drawn(Arc<[[f32; 2]]>),
     /// On the way from one to another when any of them is drawn: how much there is of which line.
     Between([(Line, f32); LINES]),
 }
 
 /// What a corner on the way is mixed from. Both are as in `Corner`.
-#[derive(Clone, Copy, Debug, PartialEq, PartialOrd)]
+#[derive(Clone, Debug, PartialEq, PartialOrd)]
 pub enum Line {
     Power(f32),
-    Drawn(&'static [[f32; 2]]),
+    Drawn(Arc<[[f32; 2]]>),
 }
 
 /// It takes one more for each time that a corner turns to another new shape before it has arrived at the last one.
@@ -163,7 +164,7 @@ impl Look {
         };
         Numbers {
             radius: self.radius,
-            corner: self.corner,
+            corner: self.corner.clone(),
             border: self.border,
             border_color: self.border_color.map(color),
             shadow: much(self.shadow),
@@ -226,7 +227,7 @@ impl Look {
 
 /// All that is drawn of a look, as numbers, so that there is something in between any two of it. Lengths are in DIPs,
 /// and whatever is not explained here is as in `Look`.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Numbers {
     pub radius: [f32; 4],
     pub corner: [Corner; 4],
@@ -275,7 +276,9 @@ macro_rules! setting {
             name: stringify!($name),
             in_steps: $in_steps,
             is_same: |a, b| a.$name == b.$name,
-            go: |now, from, to, part| now.$name = from.$name.between(to.$name, part),
+            go: |now, from, to, part| {
+                now.$name = from.$name.clone().between(to.$name.clone(), part)
+            },
         }
     };
 }
@@ -300,7 +303,7 @@ pub const SETTINGS: &[Setting] = &[
 
 /// What has something in between any two of it. From either side that is exactly the same, so that both can use one
 /// picture.
-trait Between: Copy + PartialEq {
+trait Between: Clone + PartialEq {
     /// So much of the way to another one, from 0 to 1.
     fn between(self, to: Self, part: f32) -> Self;
 }
@@ -314,8 +317,8 @@ impl Between for f32 {
 impl<T: Between, const N: usize> Between for [T; N] {
     fn between(self, to: Self, part: f32) -> Self {
         std::array::from_fn(|i| match self[i] == to[i] {
-            true => to[i],
-            false => self[i].between(to[i], part),
+            true => to[i].clone(),
+            false => self[i].clone().between(to[i].clone(), part),
         })
     }
 }
@@ -329,12 +332,12 @@ impl Between for Mixture {
 impl Between for Corner {
     fn between(self, to: Self, part: f32) -> Self {
         match (self, to) {
-            _ if part <= 0.0 => self,
-            _ if part >= 1.0 => to,
+            (from, _) if part <= 0.0 => from,
+            (_, to) if part >= 1.0 => to,
             (Corner::Power(a), Corner::Power(b)) => {
                 Corner::Power(exponent(diagonal(a).between(diagonal(b), part)))
             }
-            _ => mixed(self.lines(1.0 - part).chain(to.lines(part))),
+            (from, to) => mixed(from.lines(1.0 - part).chain(to.lines(part))),
         }
     }
 }
@@ -388,7 +391,7 @@ fn mixed(lines: impl Iterator<Item = (Line, f32)>) -> Corner {
     }
     all.sort_by(|a, b| a.partial_cmp(b).expect("no number is NaN"));
     all.resize(LINES, NONE);
-    Corner::Between(std::array::from_fn(|i| all[i]))
+    Corner::Between(std::array::from_fn(|i| all[i].clone()))
 }
 
 /// Red, green, blue and opacity.
@@ -425,7 +428,7 @@ pub const THERE: Far = Far {
 pub static LOOK: Look = Look {
     plain: false,
     radius: [13.0; 4],
-    corner: [Corner::Power(2.618); 4],
+    corner: [const { Corner::Power(2.618) }; 4],
     border: 1.0,
     border_color: [[255, 255, 255, 0x25], [255, 255, 255, 0x0e]],
     shadow: true,
@@ -474,14 +477,16 @@ mod tests {
 
     const SQUARE: Corner = Corner::Power(f32::INFINITY);
     const NOTCH: Corner = Corner::Power(0.0);
-    const BEVEL: Corner = Corner::Drawn(&[[0.0, 1.0], [1.0, 0.0]]);
-    const DENT: Corner = Corner::Drawn(&[[0.0, 1.0], [0.4, 0.4], [1.0, 0.0]]);
+
+    fn bevel() -> Corner {
+        Corner::Drawn([[0.0, 1.0], [1.0, 0.0]].into())
+    }
 
     /// In which nothing is as in the built-in one.
     fn other() -> Numbers {
         let look = Look {
             radius: [0.0, 5.0, 13.5, 100.0],
-            corner: [SQUARE, NOTCH, BEVEL, Corner::Power(0.7)],
+            corner: [SQUARE, NOTCH, bevel(), Corner::Power(0.7)],
             border: 7.0,
             border_color: [[255, 0, 9, 0x80], [0, 0, 0, 0]],
             shadow: false,
@@ -501,7 +506,7 @@ mod tests {
 
     /// All settings so much of the way from one to the other.
     fn between(from: &Numbers, to: &Numbers, part: f32) -> Numbers {
-        let mut now = *from;
+        let mut now = from.clone();
         for setting in SETTINGS {
             (setting.go)(&mut now, from, to, part);
         }
@@ -520,7 +525,7 @@ mod tests {
             assert!(!(setting.is_same)(&middle, &from), "{name}");
             assert!(!(setting.is_same)(&middle, &to), "{name}");
             // It changes itself and nothing else.
-            let mut now = from;
+            let mut now = from.clone();
             (setting.go)(&mut now, &from, &to, 1.0);
             for other in SETTINGS {
                 assert_eq!((other.is_same)(&now, &from), other.name != name, "{name}");
@@ -606,24 +611,25 @@ mod tests {
 
     #[test]
     fn a_drawn_corner_can_turn_to_any_other_on_its_way() {
-        let round = Corner::Power(2.0);
-        let of = |corner| match corner {
-            Corner::Between(lines) => lines.map(|(_, part)| part),
+        let round = || Corner::Power(2.0);
+        let dent = || Corner::Drawn([[0.0, 1.0], [0.4, 0.4], [1.0, 0.0]].into());
+        let of = |corner: &Corner| match corner {
+            Corner::Between(lines) => lines.each_ref().map(|(_, part)| *part),
             other => panic!("{other:?}"),
         };
-        let first = round.between(BEVEL, 0.25);
-        assert_eq!(of(first), [0.75, 0.25, 0.0, 0.0]);
+        let first = round().between(bevel(), 0.25);
+        assert_eq!(of(&first), [0.75, 0.25, 0.0, 0.0]);
         // Back again there are only the same two, and the end is what it was.
-        let back = first.between(round, 0.5);
-        assert_eq!(of(back), [0.875, 0.125, 0.0, 0.0]);
-        assert_eq!(back, round.between(BEVEL, 0.125));
-        assert_eq!(back.between(round, 1.0), round);
-        let third = first.between(DENT, 0.5);
-        assert_eq!(of(third), [0.375, 0.5, 0.125, 0.0]);
-        assert_eq!(third, DENT.between(first, 0.5));
+        let back = first.clone().between(round(), 0.5);
+        assert_eq!(of(&back), [0.875, 0.125, 0.0, 0.0]);
+        assert_eq!(back, round().between(bevel(), 0.125));
+        assert_eq!(back.between(round(), 1.0), round());
+        let third = first.clone().between(dent(), 0.5);
+        assert_eq!(of(&third), [0.375, 0.5, 0.125, 0.0]);
+        assert_eq!(third, dent().between(first, 0.5));
         // Whoever goes on like that sees only the most of them.
         let many = third.between(SQUARE, 0.5).between(NOTCH, 0.5);
-        let all = of(many);
+        let all = of(&many);
         assert!(all.iter().all(|part| *part > 0.0), "{all:?}");
         assert!((all.iter().sum::<f32>() - 1.0).abs() < 1e-6, "{all:?}");
     }

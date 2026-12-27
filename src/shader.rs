@@ -230,8 +230,8 @@ impl Shaders {
             }
             recipe.own = recipe.own.filter(|_| own.is_some());
             let values = Values {
-                scale: window.state.map_or(1.0, |s| s.scale()),
-                dark: window.state.is_some_and(|s| s.dark),
+                scale: window.state.as_ref().map_or(1.0, |s| s.scale()),
+                dark: window.state.as_ref().is_some_and(|s| s.dark),
                 recipe,
             };
             let known = self.windows.get(&window.id());

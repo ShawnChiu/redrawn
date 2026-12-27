@@ -2,6 +2,8 @@
 use super::*;
 use capture::{Capture, EVERY_FRAME, Picture};
 use shader::Shader;
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::cell::Cell;
 use std::ffi::c_void;
 use std::sync::{Arc, Mutex, MutexGuard};
 use windows::Win32::Graphics::Direct3D::*;
@@ -10,6 +12,37 @@ use windows::Win32::Graphics::Dwm::*;
 use windows::Win32::Graphics::Gdi::*;
 
 const NOBODY: HWND = HWND(std::ptr::null_mut());
+
+/// The allocator that there is anyway, and how much each thread has got from it and not given back.
+struct Counting;
+
+thread_local!(static HELD: Cell<isize> = const { Cell::new(0) });
+
+/// In bytes, of this thread.
+pub fn held() -> isize {
+    HELD.get()
+}
+
+fn count(bytes: isize) {
+    // There is none any more while a thread ends.
+    let _ = HELD.try_with(|held| held.set(held.get() + bytes));
+}
+
+// SAFETY: all is done by `System`.
+unsafe impl GlobalAlloc for Counting {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        count(layout.size() as isize);
+        unsafe { System.alloc(layout) }
+    }
+
+    unsafe fn dealloc(&self, at: *mut u8, layout: Layout) {
+        count(-(layout.size() as isize));
+        unsafe { System.dealloc(at, layout) }
+    }
+}
+
+#[global_allocator]
+static COUNTING: Counting = Counting;
 
 /// Windows and the program's counters belong to the whole process.
 fn alone() -> MutexGuard<'static, ()> {
@@ -297,7 +330,7 @@ fn a_window_is_limited_in_each_direction_by_itself() {
             size: overlay::size(&frame),
             ..Default::default()
         };
-        let mut gliding = window;
+        let mut gliding = window.clone();
         assert_eq!(
             window.limit(place(before), false),
             now != limited,
@@ -505,15 +538,17 @@ fn only_program_windows_have_a_look() {
     let _alone = alone();
     let window = Test::window(WS_EX_LAYERED);
     let me = Some(std::process::id());
-    let state = |style: WINDOW_STYLE, look| {
+    let state = |style: WINDOW_STYLE, look: Option<_>| {
         let style = WS_POPUP | WS_VISIBLE | style;
         let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED;
         unsafe {
             SetWindowLongPtrW(window.0, GWL_STYLE, style.0 as isize);
             SetWindowPos(window.0, None, 0, 0, 0, 0, flags).unwrap();
         }
-        let look = |_, _, _| look;
-        desktop::to_draw(&[window.0], NOBODY, me, NOBODY, look)[0].look
+        let look = |_, _, _| look.clone();
+        desktop::to_draw(&[window.0], NOBODY, me, NOBODY, look)
+            .remove(0)
+            .look
     };
     let look = |style| state(style, Some(settings::choice_of(look::LOOK.clone())));
     assert!(look(WS_CAPTION).is_none(), "an unknown opacity");

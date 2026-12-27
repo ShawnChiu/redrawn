@@ -4,12 +4,13 @@ use crate::settings::Choice;
 use crate::settings::choice_of;
 pub use redrawn_config::look::*;
 use std::hash::{Hash, Hasher};
+use std::sync::Arc;
 
 /// What a program window is like right now, as far as its look depends on it.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct State {
     /// What the settings make of it, even if not all of that is seen yet.
-    pub choice: &'static Choice,
+    pub choice: Arc<Choice>,
     /// What is seen of it now.
     pub numbers: Numbers,
     pub dark: bool,
@@ -28,7 +29,7 @@ impl State {
     pub fn form(&self) -> Form {
         Form {
             radius: self.numbers.radius.map(|radius| radius * self.scale()),
-            corner: self.numbers.corner,
+            corner: self.numbers.corner.clone(),
             border: self.border(),
         }
     }
@@ -57,8 +58,8 @@ impl State {
     pub fn of(look: Look) -> Self {
         let choice = choice_of(look);
         Self {
+            numbers: choice.numbers.clone(),
             choice,
-            numbers: choice.numbers,
             dark: false,
             active: false,
             dpi: 96,
@@ -68,7 +69,7 @@ impl State {
 }
 
 /// All that the outline of a window goes by, and that of its contents. In pixels.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Form {
     pub radius: [f32; 4],
     pub corner: [Corner; 4],

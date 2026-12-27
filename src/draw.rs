@@ -182,7 +182,7 @@ impl Drawn {
 
     /// How wide the border around its picture is, in which DWM's own line is hidden.
     fn border(&self) -> f32 {
-        let state = self.window.look.filter(|_| self.dress.is_some());
+        let state = self.window.look.as_ref().filter(|_| self.dress.is_some());
         state.map_or(0.0, |state| state.border())
     }
 
@@ -796,17 +796,15 @@ impl Painter {
         monitor: &RECT,
         turns: &mut Turns,
     ) -> Vec<HWND> {
-        if let Some((refused, create)) = self.refused
-            && !windows.iter().any(|w| same(w, &refused))
-        {
-            self.refused = None;
+        let is_gone = |(refused, _): &mut (Window, _)| !windows.iter().any(|w| same(w, refused));
+        if let Some((_, create)) = self.refused.take_if(is_gone) {
             self.create_visual = Some(create);
         }
         let without = self.create_visual.is_none();
         // Those that are DWM's pictures already stay so until then.
         let there = self.drawn.iter();
         let there = there.filter(|d| d.way() != Way::Shader && !d.window.kept);
-        let there: Vec<Window> = there.map(|d| d.window).collect();
+        let there: Vec<Window> = there.map(|d| d.window.clone()).collect();
         let is_drawn = |window: &Window| there.iter().any(|t| same(t, window));
         let shaders = &mut self.shaders;
         let mut waiting = shaders.choose(windows, monitor, without, turns, is_drawn);
@@ -858,7 +856,7 @@ impl Painter {
                 None => {
                     let tell = || CHANGED.set();
                     let new = Capture::new(&self.device, window.hwnd, EVERY_FRAME, true, tell);
-                    (*window, new, Instant::now())
+                    (window.clone(), new, Instant::now())
                 }
             };
             let is_hopeless = capture.has_failed() || since.elapsed() >= COMING;
@@ -866,7 +864,7 @@ impl Painter {
             if waits {
                 waiting.push(window.hwnd);
             }
-            self.coming.push((*window, capture, since));
+            self.coming.push((window.clone(), capture, since));
             !waits
         });
         waiting
@@ -920,7 +918,7 @@ impl Painter {
             return Ok(true);
         }
         let public = self.drawn.iter().filter(|d| d.content.is_none());
-        let before: Vec<Window> = public.map(|d| d.window).collect();
+        let before: Vec<Window> = public.map(|d| d.window.clone()).collect();
         self.failed
             .retain(|&id| windows.iter().any(|w| w.hwnd.0 as isize == id));
 
@@ -985,7 +983,10 @@ impl Painter {
                 Err(e) if public => {
                     eprintln!("dwmapi ordinal 147 fails, using captured pictures: {e}");
                     CHANGED.set(); // Until there are some, public thumbnails.
-                    self.refused = self.create_visual.take().map(|create| (*window, create));
+                    self.refused = self
+                        .create_visual
+                        .take()
+                        .map(|create| (window.clone(), create));
                     for drawn in &now {
                         self.tree.remove(&drawn.outer)?;
                     }
@@ -1326,7 +1327,7 @@ impl Painter {
         part: D2D_RECT_F,
         window: &Window,
     ) -> Result<()> {
-        let look = window.look;
+        let look = window.look.as_ref();
         let Some(state) = look.filter(|_| !self.interop) else {
             return unsafe { visual.SetClip2(&part) };
         };
@@ -1390,7 +1391,7 @@ impl Painter {
             .iter_mut()
             .filter(|d| !d.window.kept && !d.window.pretends && d.output.is_none())
             .try_for_each(|drawn| {
-                let mut window = drawn.window;
+                let mut window = drawn.window.clone();
                 let Some(place) = desktop::rect_and_frame(window.hwnd) else {
                     return Ok(());
                 };
@@ -1420,7 +1421,7 @@ impl Painter {
     }
 
     fn follow(&mut self, drawn: &mut Drawn, window: &Window, monitor: &RECT) -> Result<()> {
-        let before = std::mem::replace(&mut drawn.window, *window);
+        let before = std::mem::replace(&mut drawn.window, window.clone());
         if let (Some(_), Some(picture)) = (&drawn.content, &drawn.picture)
             && reach(&before) != reach(window)
             && !window.kept
@@ -1438,7 +1439,7 @@ impl Painter {
             (shown.coloured, shown.lent) = (output.coloured, output.lent.clone());
         }
         if !window.kept
-            && before.look.map(|s| s.form()) != window.look.map(|s| s.form())
+            && before.look.map(|s| s.form()) != window.look.as_ref().map(|s| s.form())
             && let Some(below) = &drawn.below
             && let Some(part) = hidden(below.seen)
         {
@@ -1543,7 +1544,7 @@ impl Painter {
                 }
             }
             let mut drawn = Drawn {
-                window: *window,
+                window: window.clone(),
                 picture,
                 outer,
                 around,
@@ -1622,7 +1623,12 @@ impl Painter {
         if let (false, Some(opacity), Some(old)) = (is_over, opacity, &mut drawn.old)
             && let Some(own) = &mut old.own
         {
-            match own.draw(&self.dcomp, shown, 1.0 - opacity, drawn.window.state) {
+            match own.draw(
+                &self.dcomp,
+                shown,
+                1.0 - opacity,
+                drawn.window.state.as_ref(),
+            ) {
                 Ok(true) => {
                     old.content = own.surface.cast()?;
                     old.pieces.clear();
@@ -1661,8 +1667,9 @@ impl Painter {
         };
         let crops = drawn.crops();
         let is_own = drawn.old.as_ref().is_some_and(|old| old.own.is_some());
-        let scale = drawn.window.state.map_or(1.0, |s| s.scale());
-        let own = match drawn.window.state {
+        let state = drawn.window.state.as_ref();
+        let scale = state.map_or(1.0, |s| s.scale());
+        let own = match state {
             Some(state) if !self.interop => state.form().largest().ceil() as i32,
             _ => 0,
         };
@@ -1697,7 +1704,7 @@ impl Painter {
             let end = (END * scale) as i32;
             let mut parts = cropped(before, now, far, old.solid, is_painted, end);
             let beyond = (shown.0 - real.0 - own, shown.1 - real.1 - own);
-            let line = drawn.window.state.map_or(1.0, |s| s.line as f32);
+            let line = state.map_or(1.0, |s| s.line as f32);
             let cut = (ROUND * scale, line);
             parts.extend(corners(old.seen.size, real, beyond, border as i32, cut));
             parts
@@ -1874,7 +1881,7 @@ impl Painter {
         doing: Doing,
         monitor: &RECT,
     ) -> Result<()> {
-        let (window, screen) = (drawn.window, size(monitor));
+        let (window, screen) = (drawn.window.clone(), size(monitor));
         let (cut, shadow) = (cut_off(drawn), self.shadow(drawn));
         if window.kept && drawn.output.is_none() {
             if let Some(last) = drawn.below.as_mut().and_then(|b| b.sheet.take()) {
@@ -1883,8 +1890,8 @@ impl Painter {
         } else if let Some(newest) = contents(drawn) {
             acting.take(&newest, cut)?;
         }
-        let glass = window.look.filter(|_| drawn.pane.is_some());
-        let side = window.look.map_or(0, |state| {
+        let glass = window.look.as_ref().filter(|_| drawn.pane.is_some());
+        let side = window.look.as_ref().map_or(0, |state| {
             let (w, h) = size(&doing.to);
             let form = state.form();
             w.min(h)
@@ -1892,10 +1899,11 @@ impl Painter {
         });
         let look = window
             .look
+            .as_ref()
             .map(|state| (state.form(), state.border_color()));
         let worn = (look, shadow, glass.is_some(), side);
         if acting.needs(&worn) {
-            let (suit, glass) = self.suits(&worn, window.look)?;
+            let (suit, glass) = self.suits(&worn, window.look.as_ref())?;
             let glass = match (glass, acting.mask(), &mut self.glass) {
                 (Some(suit), Some(known), _) => Some((suit, known.clone())),
                 (Some(suit), None, Some(glass)) => {
@@ -1912,7 +1920,7 @@ impl Painter {
             doing,
             place: window.frame,
             monitor: *monitor,
-            state: window.state,
+            state: window.state.clone(),
             colours: colours(drawn),
             opacity: glass.map_or(1.0, |state| state.numbers.opacity),
         })?;
@@ -1934,15 +1942,16 @@ impl Painter {
     fn suits(
         &mut self,
         (look, shadow, has_glass, side): &Worn,
-        state: Option<State>,
+        state: Option<&State>,
     ) -> Result<(Suit, Option<Suit>)> {
         let corners = match state {
             Some(state) => self.dresser.corners(state, (*side, *side)),
             None => (vec![255; 16], 1),
         };
-        let colors = look.map_or([[0.0; 4]; 2], |(_, colors)| colors);
+        let colors = look.as_ref();
+        let colors = colors.map_or([[0.0; 4]; 2], |(_, colors)| *colors);
         let shadow = match shadow {
-            Some(source) => Some(self.shadows.picture(*source)?),
+            Some(source) => Some(self.shadows.picture(source)?),
             None => None,
         };
         let glass = has_glass.then(|| Suit::new(&self.device, &corners, [[0.0; 4]; 2], None));
@@ -1961,7 +1970,7 @@ impl Painter {
         let (dresser, Some(content)) = (&mut self.dresser, &drawn.content) else {
             return Ok(());
         };
-        let Some(state) = drawn.window.look else {
+        let Some(state) = &drawn.window.look else {
             return undress(drawn);
         };
         let dress = match &mut drawn.dress {
@@ -2011,7 +2020,7 @@ impl Painter {
 
     /// Lets what lies behind a program window through, blurred.
     fn glaze(&mut self, drawn: &mut Drawn, monitor: &RECT) -> Result<()> {
-        let (Some(_), Some(state), Some(_)) = (&drawn.dress, drawn.window.look, &self.wallpaper)
+        let (Some(_), Some(state), Some(_)) = (&drawn.dress, &drawn.window.look, &self.wallpaper)
         else {
             return unglaze(drawn);
         };
@@ -2073,7 +2082,7 @@ impl Painter {
 
     /// The one that a window is to have.
     fn shadow(&self, drawn: &Drawn) -> Option<shadow::Source> {
-        let kind = match drawn.window.shadow? {
+        let kind = match drawn.window.shadow.clone()? {
             Kind::Look(state) if drawn.pane.is_some() => Kind::Glass(state),
             Kind::Dwm(_) if !self.interop => return None,
             kind => kind,
@@ -2093,7 +2102,7 @@ impl Painter {
         let mut old = vec![];
         let mut complete = true;
         for &at in public[..out_of_place].iter().rev() {
-            let window = now[at].window;
+            let window = now[at].window.clone();
             let new = unsafe { DwmRegisterThumbnail(self.stage, window.hwnd) };
             let new = new.map(Thumbnail::public);
             let new = new.and_then(|t| self.arrange_public(&t, &window, monitor).map(|_| t));
@@ -2179,7 +2188,8 @@ fn contents(drawn: &Drawn) -> Option<Contents> {
 /// How much of each corner of its picture may be missing, because Windows cuts it round, and how much of each edge, because
 /// there is a line of DWM's. See `Picture::copy`.
 fn cut_off(drawn: &Drawn) -> (i32, i32) {
-    let scale = drawn.window.state.map_or(1.0, |s| s.scale());
+    let state = drawn.window.state.as_ref();
+    let scale = state.map_or(1.0, |s| s.scale());
     let corner = (ROUND * scale).ceil() as i32 + 1;
     (corner, drawn.border() as i32)
 }

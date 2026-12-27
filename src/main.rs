@@ -403,13 +403,16 @@ impl App {
         let look = |hwnd, dark, active| self.settings.look(hwnd, dark, active);
         let mut windows = desktop::to_draw(below, progman, only_pid, front, look);
         let choices = windows.iter();
-        let choices = choices.filter_map(|w| Some((w.id(), w.state?.choice, w.state?.active)));
+        let choices = choices.filter_map(|w| {
+            let state = w.state.as_ref()?;
+            Some((w.id(), &state.choice, state.active))
+        });
         if self.turns.step(choices, painter.next_frame()) {
             CHANGED.set(); // Comes round with every frame.
         }
         for window in &mut windows {
             if let Some(numbers) = self.turns.numbers(window.id()) {
-                window.wear(*numbers);
+                window.wear(numbers.clone());
             }
         }
         let places = windows.iter().map(|w| (w.hwnd, (w.rect, w.frame)));
