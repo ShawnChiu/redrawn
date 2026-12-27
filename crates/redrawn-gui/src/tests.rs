@@ -326,6 +326,25 @@ fn what_is_typed_counts_after_a_rest(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_rest_leaves_what_is_typed_as_it_is(cx: &mut TestAppContext) {
+    let mut bench = Bench::new("typed-point", SAMPLE, cx);
+    bench.click_field("Radius");
+    bench.keys("1 2 .");
+    bench.wait(750);
+    assert_eq!(bench.own("radius"), number(12.));
+    bench.keys("0");
+    bench.wait(750);
+    bench.keys("5");
+    bench.wait(750);
+    assert_eq!(bench.own("radius"), number(12.05));
+    // What changes otherwise is shown all the same.
+    fs::write(bench.folder.join("config.toml"), "[look]\nradius = 7\n").unwrap();
+    bench.wait(600);
+    bench.keys("end 5 enter");
+    assert_eq!(bench.own("radius"), number(75.));
+}
+
+#[gpui::test]
 fn a_wrong_number_is_said_and_changes_nothing(cx: &mut TestAppContext) {
     let mut bench = Bench::new("wrong", SAMPLE, cx);
     let height = bench.place("Radius").size.height;
