@@ -76,11 +76,14 @@ impl Notices {
         let start = button("start", t(W::Start, cx), theme(cx).card, cx)
             .debug_selector(|| "start".into())
             .self_start()
+            .max_w_full()
             .mt(px(8.))
             .on_click(move |_, _, cx| state.update(cx, |state, cx| state.start(cx)));
         notice(why.is_some(), t(W::Stopped, cx), cx, |notice| {
-            let notice = notice.child(t(W::StoppedMore, cx));
-            notice.children(why).child(start)
+            let notice = notice.child(div().flex_none().child(t(W::StoppedMore, cx)));
+            notice
+                .children(why.map(|why| div().flex_none().child(why)))
+                .child(start)
         })
     }
 }
@@ -97,6 +100,7 @@ fn notice(
     let body = div().flex().flex_col().flex_1().min_w_0();
     div()
         .id(title.clone())
+        .debug_selector(|| "notice".into())
         .role(if is_bad { Role::Alert } else { Role::Status })
         .aria_label(title.clone())
         .flex()
@@ -111,13 +115,18 @@ fn notice(
         .bg(theme.card)
         .child(icon(Icon::Alert, color))
         .child(more(
-            body.child(div().font_weight(FontWeight::SEMIBOLD).child(title)),
+            body.child(
+                div()
+                    .flex_none()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(title),
+            ),
         ))
         .into_any_element()
 }
 
 impl Render for Notices {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        div().flex_none().children(self.all(cx))
+        div().flex().flex_col().flex_none().children(self.all(cx))
     }
 }

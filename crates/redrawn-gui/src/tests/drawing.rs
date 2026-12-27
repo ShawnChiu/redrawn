@@ -65,6 +65,17 @@ impl Bench<'_> {
         self.click_on("paste svg");
         self.read();
     }
+
+    fn drop_file(&mut self, file: PathBuf) {
+        let position = self.spot(0.5, 0.5);
+        let paths = ExternalPaths([file].into_iter().collect());
+        self.cx
+            .simulate_event(FileDropEvent::Entered { position, paths });
+        self.cx.simulate_event(FileDropEvent::Pending { position });
+        self.frames();
+        self.cx.simulate_event(FileDropEvent::Submit { position });
+        self.read();
+    }
 }
 
 fn near(found: [f64; 2], wanted: [f64; 2]) -> bool {
@@ -239,9 +250,46 @@ fn the_editor_follows_what_is_shown(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn svg_tools_and_path_are_in_one_fold_and_drop_always_works(cx: &mut TestAppContext) {
+    let mut bench = Bench::new("svg-fold", CORNER, cx);
+    bench.draw();
+    let fold = bench.place("svg");
+    let mirror = bench.place("symmetrical");
+    assert!(fold.top() >= mirror.bottom(), "{fold:?} {mirror:?}");
+    for hidden in ["open svg", "paste svg", "save svg", "path"] {
+        assert!(bench.cx.debug_bounds(hidden).is_none(), "{hidden}");
+    }
+    // Dropping on the picture works even while the SVG fold is closed.
+    let svg = |inside: &str| {
+        format!("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 9 9'>{inside}</svg>")
+    };
+    let one = bench.folder.join("one.svg");
+    fs::write(&one, svg("<path stroke='red' d='M0,9 L3,3 L9,0'/>")).unwrap();
+    bench.drop_file(one);
+    assert_eq!(bench.path(), "M0,1 L0.333,0.333 L1,0");
+    // A multi-line drop shows the choices even while closed.
+    let two = bench.folder.join("two.svg");
+    let both = "<path stroke='red' d='M0,9 L1,1 9,0'/><path stroke='red' d='M0,9 L5,5 9,0'/>";
+    fs::write(&two, svg(both)).unwrap();
+    bench.drop_file(two);
+    bench.click_on("line 1");
+    assert_eq!(bench.path(), "M0,1 L0.556,0.556 L1,0");
+    // Opening the fold shows the three SVG buttons and the path field together.
+    bench.click_on("svg");
+    for shown in ["open svg", "paste svg", "save svg", "path"] {
+        bench.place(shown);
+    }
+    bench.click_on("svg");
+    for hidden in ["open svg", "paste svg", "save svg", "path"] {
+        assert!(bench.cx.debug_bounds(hidden).is_none(), "{hidden}");
+    }
+}
+
+#[gpui::test]
 fn pictures_are_pasted_opened_and_dropped(cx: &mut TestAppContext) {
     let mut bench = Bench::new("pictures", CORNER, cx);
     bench.draw();
+    bench.click_on("svg");
     let svg = |inside: &str| {
         format!("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 9 9'>{inside}</svg>")
     };
@@ -275,15 +323,7 @@ fn pictures_are_pasted_opened_and_dropped(cx: &mut TestAppContext) {
     assert_eq!(bench.path(), first);
     bench.keys("ctrl-z");
     assert_eq!(bench.path(), chosen);
-    let position = bench.spot(0.5, 0.5);
-    let paths = ExternalPaths([file].into_iter().collect());
-    bench
-        .cx
-        .simulate_event(FileDropEvent::Entered { position, paths });
-    bench.cx.simulate_event(FileDropEvent::Pending { position });
-    bench.frames();
-    bench.cx.simulate_event(FileDropEvent::Submit { position });
-    bench.read();
+    bench.drop_file(file);
     assert_eq!(bench.path(), first);
 }
 
@@ -291,6 +331,7 @@ fn pictures_are_pasted_opened_and_dropped(cx: &mut TestAppContext) {
 fn a_drawing_is_saved_as_a_picture(cx: &mut TestAppContext) {
     let mut bench = Bench::new("saved", CORNER, cx);
     bench.draw();
+    bench.click_on("svg");
     bench.click_on("save svg");
     let to = bench.folder.join("corner.svg");
     let its = to.clone();
@@ -307,6 +348,7 @@ fn a_drawing_is_saved_as_a_picture(cx: &mut TestAppContext) {
 fn a_cloaked_panel_asks_for_nothing(cx: &mut TestAppContext) {
     let mut bench = Bench::new("nothing", CORNER, cx);
     bench.draw();
+    bench.click_on("svg");
     bench.change(|state, _| state.reach.outside = false);
     bench.click_on("open svg");
     assert!(!bench.cx.did_prompt_for_paths());
@@ -314,4 +356,50 @@ fn a_cloaked_panel_asks_for_nothing(cx: &mut TestAppContext) {
     assert!(!bench.cx.did_prompt_for_new_path());
     bench.paste("M0,1 L1,0");
     assert_eq!(bench.file(), CORNER);
+}
+
+#[gpui::test]
+fn custom_scrolls_the_title_and_picture_into_sight(cx: &mut TestAppContext) {
+    let mut bench = Bench::new("custom-scroll", CORNER, cx);
+    bench.change(|state, cx| state.hear(News::Gone(Why::NotRunning), cx));
+    bench.cx.simulate_resize(size(px(540.), px(720.)));
+    bench.frames();
+    let seen = |bench: &mut Bench| {
+        bench.frames();
+        let scroll = bench.place("scroll");
+        let row = bench.place("OwnCorner");
+        let picture = bench.place("picture");
+        assert!(row.top() >= scroll.top(), "{row:?} {scroll:?}");
+        assert!(
+            picture.top() >= scroll.top() && picture.bottom() <= scroll.bottom(),
+            "{picture:?} {scroll:?}"
+        );
+    };
+    // Clicked with the mouse in the Corner menu.
+    bench.click_menu("Corner");
+    bench.click_on("choice 6");
+    seen(&mut bench);
+    // Scrolled below it, then asked for again.
+    let scroll_by = |bench: &mut Bench, dy: f32| {
+        let delta = gpui::ScrollDelta::Pixels(point(px(0.), px(dy)));
+        bench.cx.simulate_event(gpui::ScrollEvent {
+            position: point(px(360.), px(400.)),
+            delta,
+            ..Default::default()
+        });
+        bench.frames();
+    };
+    scroll_by(&mut bench, -400.);
+    assert!(bench.place("OwnCorner").top() < bench.place("scroll").top());
+    bench.change(|state, cx| state.open_advanced(Leaf::of("corner"), cx));
+    seen(&mut bench);
+    // From the top again, chosen with keys.
+    bench.change(|state, cx| {
+        state.advanced = false;
+        cx.notify();
+    });
+    scroll_by(&mut bench, 1000.);
+    bench.click_menu("Corner");
+    bench.keys("end enter");
+    seen(&mut bench);
 }

@@ -219,7 +219,12 @@ impl Render for Head {
             .child(self.more.clone());
         let plain = self.state.read(cx).is_plain().then(|| self.plain(cx));
         div()
+            .debug_selector(|| "head".into())
+            .flex()
+            .flex_col()
             .flex_none()
+            // Room for the focus ring of the More button.
+            .pt(px(4.))
             .pl(px(if self.is_narrow { 12. } else { 14. }))
             .pr(px(12.))
             .child(who)

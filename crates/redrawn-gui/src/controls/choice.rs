@@ -262,6 +262,7 @@ impl Menu {
             let picture = item.picture.map(|picture| picture(theme.text));
             let row = div()
                 .id(i)
+                .debug_selector(move || format!("choice {i}"))
                 .role(Role::ListBoxOption)
                 .aria_label(item.name.clone())
                 .aria_selected(item.is_chosen)
