@@ -189,7 +189,8 @@ words! {
     Squareness: "方圓程度", "Squareness";
     Inward: "內凹", "Inward";
     Squarer: "方", "Square";
-    DrawnHasNone: "自己畫的角沒有方圓程度。要調整的話，先在上面選一個形狀。", "A corner that you drew has no squareness. To adjust it, choose a shape above first.";
+    DrawnHasNone: "自己畫的角沒有方圓程度。", "A corner that you drew has no squareness.";
+    EditCorner: "改畫的形狀", "Edit the drawing";
     Radius: "圓角大小", "Corner size";
     Round: "圓形", "Round";
     Squircle: "方圓形（超橢圓）", "Squircle";
@@ -287,6 +288,7 @@ words! {
     FileInUse: "現在用的是檔案，選一種方式才會換掉它。", "A file is in use. Choose one to replace it.";
     // The page Motion.
     Time: "時間（秒）", "Time in seconds";
+    EditCurve: "改這條曲線", "Edit the curve";
     SpringTime: "彈簧自己決定要多久。", "The spring takes the time it needs.";
     Pace: "節奏", "Pace";
     Smooth: "平滑", "Smooth";

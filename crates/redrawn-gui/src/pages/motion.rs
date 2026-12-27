@@ -7,7 +7,7 @@ use crate::controls::drawing::{self, Drawing, Subject};
 use crate::controls::field::{self, Entry, Field, Kind as FieldKind, finish_typing};
 use crate::controls::file::Kind as FileKind;
 use crate::controls::number::{Bar, Number, Range, Reading, entry};
-use crate::controls::row::{Control, Note, Parts, Row};
+use crate::controls::row::{Control, Note, Parts, Row, Then};
 use crate::controls::segments::{segment, track};
 use crate::controls::switch::Toggle;
 use crate::controls::{Reveal, fold, icon_button, link, wrong};
@@ -60,7 +60,7 @@ const DAMPING: Range = Range::new(0.1, 10., 0.05).slides_to(2.);
 
 pub fn cards(make: &mut Maker) -> Vec<Card> {
     let time = make.row("animation", W::Time).note(spring);
-    let curve = make.row("curve", W::Pace);
+    let curve = make.row("curve", W::Pace).note(own_curve);
     let curves = Named::new(CURVES.into()).pictured(picture_of).custom();
     let acts = [
         ("open.style", W::Open, FileKind::Open),
@@ -76,7 +76,7 @@ pub fn cards(make: &mut Maker) -> Vec<Card> {
     });
     let transition = make.row("transition.style", W::Transition).note(|_, _| {
         Some(Note {
-            text: W::TransitionMore,
+            text: Some(W::TransitionMore),
             act: None,
         })
     });
@@ -122,7 +122,7 @@ pub fn advanced(make: &mut Maker) -> Vec<Card> {
     let resize = action_fold(make, "resize", W::Resize, |make| {
         let snapshot = make.row("resize.snapshot", W::Snapshot).note(|_, _| {
             Some(Note {
-                text: W::SnapshotHint,
+                text: Some(W::SnapshotHint),
                 act: None,
             })
         });
@@ -166,7 +166,7 @@ fn time_row(make: &mut Maker, leaf: &str, name: W) -> (Leaf, AnyView) {
             .model()
             .has_spring_beside(state.scope(), key)
             .then_some(Note {
-                text: W::SpringTime,
+                text: Some(W::SpringTime),
                 act: None,
             })
     });
@@ -217,12 +217,26 @@ fn picture_of(value: &Value, _: &State) -> Option<Picture> {
     }))
 }
 
+fn own_curve(state: &Entity<State>, cx: &App) -> Option<Note> {
+    let leaf = Leaf::of("curve");
+    let shown = state.read(cx).shown(leaf);
+    let is_own = match shown.values()[..] {
+        [Value::Text(name)] => !CURVES.contains(&name.as_str()),
+        [_] => true,
+        _ => false,
+    };
+    is_own.then_some(Note {
+        text: None,
+        act: Some((W::EditCurve, Then::Open(leaf))),
+    })
+}
+
 /// The time does nothing then.
 fn spring(state: &Entity<State>, cx: &App) -> Option<Note> {
     let shown = state.read(cx).shown(Leaf::of("curve"));
     let is_spring = matches!(shown.values()[..], [Value::Table(_)]);
     is_spring.then_some(Note {
-        text: W::SpringTime,
+        text: Some(W::SpringTime),
         act: None,
     })
 }
@@ -266,7 +280,7 @@ fn unplayed(act: Act) -> impl Fn(&Entity<State>, &App) -> Option<Note> {
     move |state, cx| {
         let is_so = state.read(cx).unplayed() == Some(act);
         is_so.then_some(Note {
-            text: W::NotPlayed,
+            text: Some(W::NotPlayed),
             act: None,
         })
     }
@@ -315,7 +329,7 @@ fn unplayed_curve(state: &Entity<State>, cx: &App) -> Option<Note> {
     let act = curve_play_act(state)?;
     let is_so = state.unplayed() == Some(act);
     is_so.then_some(Note {
-        text: W::NotPlayed,
+        text: Some(W::NotPlayed),
         act: None,
     })
 }
