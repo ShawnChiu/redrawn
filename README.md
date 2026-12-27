@@ -34,8 +34,8 @@ and its curve, or use a spring that swings as much as you want.
 ### Make rules
 
 Any setting can be for some windows only: by program, title or time of day, for dark or light windows, for the one with
-the focus or for all others. For a new rule, just click the window that it is for. Going from one look to the next can
-take as long as you like.
+the focus or for all others. For a new rule, say in the panel which windows it is for, or just click one of them. Going
+from one look to the next can take as long as you like.
 
 ![Windows without the focus turn pale, but the music keeps its colours](docs/rules.webp)
 
