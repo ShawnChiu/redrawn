@@ -15,7 +15,7 @@ use gpui::{
 };
 use gpui::{canvas, div, point, prelude::FluentBuilder as _, px};
 use gpui_base::Button;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -61,6 +61,7 @@ pub struct List {
     /// Whether it hides behind its button, and if so, whether that has opened it.
     pub is_narrow: bool,
     pub is_open: bool,
+    button_place: Rc<Cell<Bounds<Pixels>>>,
     drag: Option<Drag>,
     /// Ignores the click that follows a finished or cancelled drag on the same mouse release.
     suppress_click: bool,
@@ -112,6 +113,7 @@ impl List {
             seen: Scope::All,
             is_narrow: false,
             is_open: false,
+            button_place: Rc::default(),
             drag: None,
             suppress_click: false,
             cancelled_drag: false,
@@ -656,8 +658,11 @@ impl List {
         let theme = theme(cx);
         let scope = self.state.read(cx).scope();
         let (name, _) = name(scope, self.state.read(cx), cx);
+        let place = self.button_place.clone();
+        let measure = canvas(move |bounds, _, _| place.set(bounds), |_, _, _, _| {});
         Button::new("scope")
             .debug_selector(|| "scope".into())
+            .relative()
             .track_focus(&self.button)
             .accessibility_label(say(W::Says, &[&t(W::Scopes, cx), &name], cx))
             .aria_expanded(self.is_open)
@@ -675,6 +680,7 @@ impl List {
             .line_height(dip(20.))
             .focus_visible(move |style| style.shadow(ring(theme.ground, theme)))
             .on_click(cx.listener(|this, _, window, cx| this.open(!this.is_open, window, cx)))
+            .child(measure.absolute().inset_0())
             .child(self.line(scope, cx).flex_1())
             .child(icon(Icon::Down, theme.text))
     }
@@ -734,12 +740,19 @@ impl Render for List {
         }
         let list = self.is_open.then(|| {
             let theme = theme(cx);
+            let button_place = self.button_place.get();
             let place = sheet("rules", cx)
-                .track_focus(&self.sheet_focus)
                 .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                     if event.keystroke.key == "escape" && !event.keystroke.modifiers.modified() {
                         cx.stop_propagation();
                         this.open(false, window, cx);
+                    }
+                }))
+                .on_mouse_down_out(cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                    // The button closes it by itself.
+                    if !button_place.contains(&event.position) {
+                        this.is_open = false;
+                        cx.notify();
                     }
                 }))
                 .occlude()
@@ -766,6 +779,7 @@ impl Render for List {
         });
         div()
             .relative()
+            .track_focus(&self.sheet_focus)
             .flex()
             .flex_col()
             .flex_none()
