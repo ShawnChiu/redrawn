@@ -97,7 +97,8 @@ plain = false                       # true for windows as Windows draws them, wi
 
 # Rules are for some windows only, or for some time of the day. Each begins with [[rule]]. Its match says which windows
 # it is for, and below that it can have all of the settings above. It changes only what it names. There can be any number
-# of them: if several are for the same window, the later ones win, and all of them win over [look].
+# of them: if several are for the same window, the later ones win, and all of them win over [look]. The panel shows the
+# one that wins on top, so its list begins with the last one here.
 
 # [[rule]]
 # match = { exe = "Photoshop.exe" }
