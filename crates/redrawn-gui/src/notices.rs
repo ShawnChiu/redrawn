@@ -45,6 +45,12 @@ impl Notices {
             Some(Trouble::Lost) => all.push(notice(true, t(W::Lost, cx), cx, |n| n)),
             None => {}
         }
+        if state.rule_form_refused() {
+            let text = t(W::RulesAreArray, cx);
+            all.push(notice(false, text, cx, |notice| {
+                notice.debug_selector(|| "rule form".into())
+            }));
+        }
         match state.redrawn() {
             Redrawn::Unknown => {}
             Redrawn::Here(status) if status.on => {}

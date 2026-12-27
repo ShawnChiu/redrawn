@@ -182,7 +182,8 @@ impl Head {
     }
 }
 
-/// What can be done with a scope as a whole. Phase 9 adds what is only for rules, below a line.
+/// What can be done with a scope as a whole.
+/// Part C will add "Edit condition…" right before Duplicate (shifting `has_line` onto it).
 fn more(state: &Entity<State>) -> Choices {
     let [read, list, its] = [(); 3].map(|_| state.clone());
     Choices {
@@ -194,16 +195,59 @@ fn more(state: &Entity<State>) -> Choices {
             disabled: read.read(cx).is_locked(),
         }),
         items: Rc::new(move |cx| {
-            vec![Item {
+            let state = list.read(cx);
+            let mut items = vec![Item {
                 name: t(W::LeaveAsIs, cx),
                 picture: None,
-                is_chosen: list.read(cx).is_plain(),
+                is_chosen: state.is_plain(),
                 has_line: false,
-            }]
+                disabled: false,
+            }];
+            if let Scope::Rule(i) = state.scope() {
+                let count = state.model().rule_count();
+                items.extend([
+                    Item {
+                        name: t(W::Duplicate, cx),
+                        picture: None,
+                        is_chosen: false,
+                        has_line: true,
+                        disabled: false,
+                    },
+                    Item {
+                        name: t(W::MoveUp, cx),
+                        picture: None,
+                        is_chosen: false,
+                        has_line: false,
+                        disabled: i == 0,
+                    },
+                    Item {
+                        name: t(W::MoveDown, cx),
+                        picture: None,
+                        is_chosen: false,
+                        has_line: false,
+                        disabled: i + 1 >= count,
+                    },
+                    Item {
+                        name: t(W::DeleteRule, cx),
+                        picture: None,
+                        is_chosen: false,
+                        has_line: true,
+                        disabled: false,
+                    },
+                ]);
+            }
+            items
         }),
-        choose: Rc::new(move |_, _, cx| {
+        choose: Rc::new(move |pick, _, cx| {
             finish_typing(cx);
-            its.update(cx, |state, cx| state.set_plain(!state.is_plain(), cx));
+            its.update(cx, |state, cx| match (pick, state.scope()) {
+                (0, _) => state.set_plain(!state.is_plain(), cx),
+                (1, Scope::Rule(i)) => state.copy_rule(i, cx),
+                (2, Scope::Rule(i)) if i > 0 => state.move_rule(i, i - 1, cx),
+                (3, Scope::Rule(i)) => state.move_rule(i, i + 1, cx),
+                (4, Scope::Rule(i)) => state.remove_rule(i, cx),
+                _ => {}
+            });
         }),
     }
 }

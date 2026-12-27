@@ -7,11 +7,33 @@ use crate::state::State;
 use crate::theme::{SMALL, dip, ring, theme};
 use crate::words::{W, say, t};
 use crate::{names, words};
-use gpui::{App, Context, Div, Entity, FocusHandle, FontWeight, InteractiveElement as _};
-use gpui::{IntoElement, KeyDownEvent, ParentElement as _, Render, Role, ScrollHandle};
-use gpui::{SharedString, StatefulInteractiveElement as _, Styled as _, Window, div};
+use gpui::{App, Bounds, Context, Div, Entity, FocusHandle, FontWeight, InteractiveElement as _};
+use gpui::{IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent};
+use gpui::{ParentElement as _, Pixels, Point, Render, Role, ScrollHandle, SharedString};
+use gpui::{StatefulInteractiveElement as _, Styled as _, Task, Window, canvas, div, point};
 use gpui::{prelude::FluentBuilder as _, px};
 use gpui_base::Button;
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::time::Duration;
+
+/// How far the mouse has to move before a rule starts dragging, so that a click still chooses it.
+const DRAG_START: f32 = 4.;
+/// Distance from the top or bottom edge of the list that starts scrolling while dragging.
+const SCROLL_EDGE: f32 = 28.;
+/// Scroll step per tick at the edge of the list, scaled by how deep the pointer is.
+const SCROLL_STEP: f32 = 8.;
+const SCROLL_TICK: Duration = Duration::from_millis(16);
+
+struct Drag {
+    from: usize,
+    start: Point<Pixels>,
+    at: Point<Pixels>,
+    active: bool,
+    /// Insertion place in `0..=rule_count`: before rule `slot`, or after the last one.
+    slot: usize,
+    scrolling: Option<Task<()>>,
+}
 
 pub struct List {
     state: Entity<State>,
@@ -24,6 +46,11 @@ pub struct List {
     /// Whether it hides behind its button, and if so, whether that has opened it.
     pub is_narrow: bool,
     pub is_open: bool,
+    drag: Option<Drag>,
+    /// Ignores the click that follows a finished or cancelled drag on the same mouse release.
+    suppress_click: bool,
+    cancelled_drag: bool,
+    rule_bounds: Rc<RefCell<Vec<Bounds<Pixels>>>>,
 }
 
 impl List {
@@ -32,6 +59,12 @@ impl List {
         cx.on_blur(&focus, window, |this, _, cx| {
             this.is_open = false;
             cx.notify();
+        })
+        .detach();
+        cx.observe_window_activation(window, |this, window, cx| {
+            if !window.is_window_active() {
+                this.cancel_drag(cx);
+            }
         })
         .detach();
         Self {
@@ -43,7 +76,212 @@ impl List {
             seen: Scope::All,
             is_narrow: false,
             is_open: false,
+            drag: None,
+            suppress_click: false,
+            cancelled_drag: false,
+            rule_bounds: Rc::default(),
         }
+    }
+
+    pub fn is_dragging(&self) -> bool {
+        self.drag.as_ref().is_some_and(|drag| drag.active)
+    }
+
+    pub fn cancel_drag(&mut self, cx: &mut Context<Self>) {
+        if let Some(drag) = self.drag.take() {
+            if drag.active {
+                self.cancelled_drag = true;
+            }
+            cx.notify();
+        }
+    }
+
+    fn slot_at(&self, y: Pixels) -> usize {
+        let boxes = self.rule_bounds.borrow();
+        boxes
+            .iter()
+            .position(|bounds| y < bounds.center().y)
+            .unwrap_or(boxes.len())
+    }
+
+    fn scroll_delta(&self, y: Pixels) -> Pixels {
+        let view = self.scroll.bounds();
+        let max = self.scroll.max_offset().y;
+        if view.size.height <= px(0.) || max <= px(0.) {
+            return px(0.);
+        }
+        let edge = px(SCROLL_EDGE);
+        let current = self.scroll.offset().y;
+        if y < view.top() + edge && current < px(0.) {
+            let depth = ((view.top() + edge - y) / edge).clamp(0.25, 1.5);
+            px(SCROLL_STEP * depth)
+        } else if y > view.bottom() - edge && current > -max {
+            let depth = ((y - (view.bottom() - edge)) / edge).clamp(0.25, 1.5);
+            px(-SCROLL_STEP * depth)
+        } else {
+            px(0.)
+        }
+    }
+
+    fn update_scroll(&mut self, cx: &mut Context<Self>) {
+        let Some(y) = self.drag.as_ref().filter(|d| d.active).map(|d| d.at.y) else {
+            return;
+        };
+        let wants = self.scroll_delta(y) != px(0.);
+        let has = self
+            .drag
+            .as_ref()
+            .is_some_and(|drag| drag.scrolling.is_some());
+        match (wants, has) {
+            (true, false) => {
+                let task = cx.spawn(async move |this, cx| {
+                    loop {
+                        cx.background_executor().timer(SCROLL_TICK).await;
+                        let more = this
+                            .update(cx, |this, cx| this.step_scroll(cx))
+                            .unwrap_or(false);
+                        if !more {
+                            break;
+                        }
+                    }
+                });
+                if let Some(drag) = &mut self.drag {
+                    drag.scrolling = Some(task);
+                }
+            }
+            (false, true) => {
+                if let Some(drag) = &mut self.drag {
+                    drag.scrolling = None;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn step_scroll(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(y) = self.drag.as_ref().filter(|d| d.active).map(|d| d.at.y) else {
+            return false;
+        };
+        let by = self.scroll_delta(y);
+        if by == px(0.) {
+            if let Some(drag) = &mut self.drag {
+                drag.scrolling = None;
+            }
+            return false;
+        }
+        let old = self.scroll.offset().y;
+        let max = self.scroll.max_offset().y;
+        let to = (old + by).clamp(-max, px(0.));
+        let actual = to - old;
+        if actual == px(0.) {
+            if let Some(drag) = &mut self.drag {
+                drag.scrolling = None;
+            }
+            return false;
+        }
+        self.scroll.set_offset(point(px(0.), to));
+        // Shift cached item boxes by the same amount so the drop line follows at once.
+        for bounds in self.rule_bounds.borrow_mut().iter_mut() {
+            bounds.origin.y += actual;
+        }
+        let slot = self.slot_at(y);
+        if let Some(drag) = &mut self.drag {
+            drag.slot = slot;
+        }
+        cx.notify();
+        true
+    }
+
+    fn drag_start(&mut self, rule: usize, event: &MouseDownEvent, cx: &mut Context<Self>) {
+        self.suppress_click = false;
+        self.cancelled_drag = false;
+        let state = self.state.read(cx);
+        if self.is_narrow || state.is_locked() || state.model().rule_count() <= 1 {
+            return;
+        }
+        self.drag = Some(Drag {
+            from: rule,
+            start: event.position,
+            at: event.position,
+            active: false,
+            slot: rule,
+            scrolling: None,
+        });
+    }
+
+    fn drag_move(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
+        let Some(drag) = &mut self.drag else {
+            return;
+        };
+        if event.pressed_button != Some(MouseButton::Left) {
+            self.cancel_drag(cx);
+            return;
+        }
+        drag.at = event.position;
+        if !drag.active {
+            let moved = event.position - drag.start;
+            if moved.x.as_f32().hypot(moved.y.as_f32()) < DRAG_START {
+                return;
+            }
+            drag.active = true;
+        }
+        let slot = self.slot_at(event.position.y);
+        if let Some(drag) = &mut self.drag {
+            drag.slot = slot;
+        }
+        self.update_scroll(cx);
+        cx.notify();
+    }
+
+    fn drag_end(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let cancelled = std::mem::take(&mut self.cancelled_drag);
+        let drag = self.drag.take();
+        let active = drag.as_ref().is_some_and(|drag| drag.active);
+        if active || cancelled {
+            self.suppress_click = true;
+            let this = cx.weak_entity();
+            window.defer(cx, move |_, cx| {
+                let _ = this.update(cx, |this, _| this.suppress_click = false);
+            });
+        }
+        let Some(drag) = drag.filter(|drag| drag.active) else {
+            return;
+        };
+        let to = if drag.slot > drag.from {
+            drag.slot - 1
+        } else {
+            drag.slot
+        };
+        if to != drag.from {
+            finish_typing(cx);
+            self.state
+                .update(cx, |state, cx| state.move_rule(drag.from, to, cx));
+        } else {
+            self.select(Scope::Rule(drag.from), cx);
+        }
+        cx.notify();
+    }
+
+    fn drag_listener(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let this = cx.weak_entity();
+        canvas(
+            |_, _, _| {},
+            move |_, _, window, _| {
+                let its = this.clone();
+                window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+                    if phase.capture() {
+                        let _ = its.update(cx, |this, cx| this.drag_move(event, cx));
+                    }
+                });
+                window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
+                    if phase.capture() && event.button == MouseButton::Left {
+                        let _ = this.update(cx, |this, cx| this.drag_end(window, cx));
+                    }
+                });
+            },
+        )
+        .absolute()
+        .size_0()
     }
 
     fn open(&mut self, is_open: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -61,13 +299,47 @@ impl List {
     }
 
     fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let key = event.keystroke.key.as_str();
+        let mods = event.keystroke.modifiers;
+        if key == "escape" && !mods.modified() && self.is_dragging() {
+            cx.stop_propagation();
+            self.cancel_drag(cx);
+            return;
+        }
+        let alt_only = mods.alt && !mods.control && !mods.shift && !mods.platform && !mods.function;
+        if alt_only && matches!(key, "up" | "down") {
+            cx.stop_propagation();
+            if let Scope::Rule(i) = self.state.read(cx).scope() {
+                let to = if key == "up" {
+                    i.checked_sub(1)
+                } else {
+                    Some(i + 1)
+                };
+                if let Some(to) = to {
+                    finish_typing(cx);
+                    self.state
+                        .update(cx, |state, cx| state.move_rule(i, to, cx));
+                }
+            }
+            return;
+        }
+        if mods.modified() {
+            return;
+        }
+        if key == "delete" {
+            if let Scope::Rule(i) = self.state.read(cx).scope() {
+                cx.stop_propagation();
+                finish_typing(cx);
+                self.state.update(cx, |state, cx| state.remove_rule(i, cx));
+            }
+            return;
+        }
         let state = self.state.read(cx);
         let (last, at) = match state.scope() {
             Scope::All => (state.model().rule_count(), 0),
             Scope::Rule(i) => (state.model().rule_count(), i + 1),
         };
-        let to = match event.keystroke.key.as_str() {
-            _ if event.keystroke.modifiers.modified() => return,
+        let to = match key {
             "up" => at.saturating_sub(1),
             "down" => (at + 1).min(last),
             "home" => 0,
@@ -135,8 +407,31 @@ impl List {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let theme = theme(cx);
-        let is_chosen = self.state.read(cx).scope() == scope;
-        let (name, _) = name(scope, self.state.read(cx), cx);
+        let state = self.state.read(cx);
+        let count = state.model().rule_count();
+        let is_chosen = state.scope() == scope;
+        let (name, _) = name(scope, state, cx);
+        let rule_index = match scope {
+            Scope::Rule(i) => Some(i),
+            Scope::All => None,
+        };
+        let drag = self.drag.as_ref().filter(|drag| drag.active);
+        let is_dragged = rule_index.is_some_and(|i| drag.is_some_and(|d| d.from == i));
+        let drop_top = rule_index.is_some_and(|i| drag.is_some_and(|d| d.slot == i));
+        let drop_bottom =
+            rule_index.is_some_and(|i| drag.is_some_and(|d| d.slot == count && i + 1 == count));
+        let drop_line = |is_top: bool| {
+            div()
+                .debug_selector(|| "drop line".into())
+                .absolute()
+                .left(px(4.))
+                .right(px(4.))
+                .when(is_top, |line| line.top(px(-2.)))
+                .when(!is_top, |line| line.bottom(px(-2.)))
+                .h(px(2.))
+                .rounded(px(1.))
+                .bg(theme.accent)
+        };
         let bar = div()
             .absolute()
             .left_0()
@@ -145,6 +440,20 @@ impl List {
             .w(px(3.))
             .rounded(px(2.))
             .bg(theme.accent);
+        let measure = rule_index.filter(|_| !self.is_narrow).map(|i| {
+            let boxes = self.rule_bounds.clone();
+            canvas(
+                move |bounds, _, _| {
+                    let mut all = boxes.borrow_mut();
+                    if let Some(slot) = all.get_mut(i) {
+                        *slot = bounds;
+                    }
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .inset_0()
+        });
         div()
             .id(place)
             .debug_selector(|| format!("scope {place}"))
@@ -152,7 +461,7 @@ impl List {
             .aria_label(name)
             .aria_selected(is_chosen)
             .aria_position_in_set(place + 1)
-            .aria_size_of_set(self.state.read(cx).model().rule_count() + 1)
+            .aria_size_of_set(count + 1)
             .relative()
             .flex_none()
             .px(px(8.))
@@ -171,8 +480,23 @@ impl List {
                         item.shadow(ring(theme.ground, theme)[..1].to_vec())
                     })
             })
+            .when(is_dragged, |item| {
+                marked(item.bg(theme.chosen).opacity(0.6), theme)
+            })
+            .children(measure)
             .child(self.line(scope, cx).flex_1())
+            .when(drop_top, |item| item.child(drop_line(true)))
+            .when(drop_bottom, |item| item.child(drop_line(false)))
+            .when_some(rule_index.filter(|_| !self.is_narrow), |item, i| {
+                item.on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, event, _, cx| this.drag_start(i, event, cx)),
+                )
+            })
             .on_click(cx.listener(move |this, _, window, cx| {
+                if std::mem::take(&mut this.suppress_click) {
+                    return;
+                }
                 this.select(scope, cx);
                 if this.is_narrow {
                     this.open(false, window, cx);
@@ -183,6 +507,11 @@ impl List {
     fn all(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = theme(cx);
         let count = self.state.read(cx).model().rule_count();
+        if !self.is_narrow {
+            self.rule_bounds
+                .borrow_mut()
+                .resize(count, Bounds::default());
+        }
         let order = (count > 1).then(|| {
             div()
                 .text_size(dip(SMALL))
@@ -277,19 +606,31 @@ pub fn name(scope: Scope, state: &State, cx: &App) -> (SharedString, bool) {
 impl Render for List {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // Also when an undo has changed it.
-        let scope = self.state.read(cx).scope();
+        let (scope, count, is_locked) = {
+            let state = self.state.read(cx);
+            (state.scope(), state.model().rule_count(), state.is_locked())
+        };
+        if self
+            .drag
+            .as_ref()
+            .is_some_and(|drag| self.is_narrow || is_locked || drag.from >= count)
+        {
+            self.drag = None;
+        }
         if scope != self.seen {
             self.seen = scope;
             self.reveal.ask();
         }
         if !self.is_narrow {
             return div()
+                .relative()
                 .flex_none()
                 .w(px(184.))
                 .h_full()
                 .pl(px(4.))
                 .pb(px(8.))
-                .child(self.all(window, cx));
+                .child(self.all(window, cx))
+                .child(self.drag_listener(cx));
         }
         let list = self.is_open.then(|| {
             let place = sheet("rules", cx)

@@ -15,8 +15,8 @@ use crate::words::{Tongue, W, say, t};
 use crate::{names, window};
 use gpui::{AnyView, App, AppContext as _, Context, Entity, FocusHandle, FontWeight, IntoElement};
 use gpui::{InteractiveElement as _, KeyBinding, KeyDownEvent, MouseButton, ParentElement as _};
-use gpui::{Render, StatefulInteractiveElement as _, Styled as _, Window, WindowControlArea, div};
-use gpui::{prelude::FluentBuilder as _, px, relative};
+use gpui::{Render, Role, StatefulInteractiveElement as _, Styled as _, Window, WindowControlArea};
+use gpui::{div, prelude::FluentBuilder as _, px, relative};
 use gpui_base::Button;
 use gpui_base::input::{Redo, Undo};
 
@@ -340,6 +340,20 @@ impl Render for Panel {
         self.settings.update(cx, |settings, _| {
             settings.notices = scrolls_all.then(|| self.notices.clone());
         });
+        let live = self.state.read(cx).announcement().map(|(seq, text)| {
+            div()
+                .id(("live", seq))
+                .absolute()
+                .size_0()
+                .overflow_hidden()
+                .role(Role::Status)
+                .aria_label(text.clone())
+                .a11y_synthetic_children(|builder| {
+                    builder
+                        .parent_node()
+                        .set_live(gpui::accesskit::Live::Polite);
+                })
+        });
         div()
             .track_focus(&self.focus)
             .size_full()
@@ -352,6 +366,15 @@ impl Render for Panel {
             .text_color(theme.text)
             .capture_action(cx.listener(Self::undo))
             .capture_action(cx.listener(Self::redo))
+            .capture_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                if event.keystroke.key == "escape"
+                    && !event.keystroke.modifiers.modified()
+                    && this.list.read(cx).is_dragging()
+                {
+                    this.list.update(cx, |list, cx| list.cancel_drag(cx));
+                    cx.stop_propagation();
+                }
+            }))
             .child(self.title_bar(window, cx))
             .when(!scrolls_all, |panel| panel.child(notices))
             .child(match is_settings {
@@ -361,5 +384,6 @@ impl Render for Panel {
                     .into_any_element(),
             })
             .child(self.footer(cx))
+            .children(live)
     }
 }
