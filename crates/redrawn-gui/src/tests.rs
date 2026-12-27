@@ -26,6 +26,7 @@ mod colour;
 mod drawing;
 mod hlsl;
 mod motion;
+mod other_file;
 mod rules;
 
 const SAMPLE: &str = r##"# Mine.

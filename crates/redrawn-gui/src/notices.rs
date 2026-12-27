@@ -1,14 +1,18 @@
 //! What is to be known about the panel as a whole, above everything else.
-use crate::controls::{button, code};
+use crate::controls::{button, code, icon_button};
 use crate::link::Why;
 use crate::model;
 use crate::picture::{Icon, icon};
-use crate::state::{Redrawn, State, Trouble, Unstarted};
-use crate::theme::{dip, theme};
+use crate::state::{Redrawn, State, Trouble, Unstarted, shorten_middle};
+use crate::theme::{SMALL, dip, theme};
 use crate::words::{W, say, t};
 use gpui::{AnyElement, App, Context, Entity, FontWeight, InteractiveElement as _, IntoElement};
 use gpui::{ParentElement as _, Render, Role, SharedString, Styled as _, Window, div};
 use gpui::{StatefulInteractiveElement as _, px};
+use std::path::Path;
+
+/// Longest file path shown in a notice before it is shortened in the middle.
+const MAX_PATH: usize = 46;
 
 pub struct Notices {
     state: Entity<State>,
@@ -51,6 +55,9 @@ impl Notices {
                 notice.debug_selector(|| "rule form".into())
             }));
         }
+        if let Some((redrawn_file, panel_file)) = state.other_file() {
+            all.push(self.other_file(redrawn_file, panel_file, cx));
+        }
         match state.redrawn() {
             Redrawn::Unknown => {}
             Redrawn::Here(status) if status.on => {}
@@ -91,6 +98,69 @@ impl Notices {
                 .children(why.map(|why| div().flex_none().child(why)))
                 .child(start)
         })
+    }
+
+    fn other_file(&self, redrawn_file: &str, panel_file: &Path, cx: &App) -> AnyElement {
+        let theme = theme(cx);
+        let state = self.state.clone();
+        let redrawn = shorten_middle(redrawn_file, MAX_PATH);
+        let panel = shorten_middle(&panel_file.to_string_lossy(), MAX_PATH);
+        let title = t(W::OtherFile, cx);
+        let dismiss = icon_button(
+            "dismiss-other-file",
+            Icon::Close,
+            t(W::DismissNotice, cx),
+            theme.card,
+            cx,
+        )
+        .debug_selector(|| "dismiss other file".into())
+        .mt(px(-4.))
+        .mr(px(-4.))
+        .on_click(move |_, _, cx| state.update(cx, |state, cx| state.dismiss_other_file(cx)));
+        let line = |text: SharedString| {
+            div()
+                .flex_none()
+                .min_w_0()
+                .max_w_full()
+                .text_size(dip(SMALL))
+                .line_height(dip(17.))
+                .text_color(theme.dim)
+                .child(text)
+        };
+        div()
+            .id(title.clone())
+            .debug_selector(|| "other file".into())
+            .role(Role::Status)
+            .aria_label(title.clone())
+            .flex()
+            .flex_none()
+            .gap(px(10.))
+            .mx(px(12.))
+            .mb(px(8.))
+            .p(px(12.))
+            .rounded(px(6.))
+            .border_1()
+            .border_color(theme.line)
+            .bg(theme.card)
+            .child(icon(Icon::Alert, theme.text))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .gap(px(2.))
+                    .child(
+                        div()
+                            .flex_none()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(title),
+                    )
+                    .child(line(say(W::OtherFileRedrawn, &[&redrawn], cx)))
+                    .child(line(say(W::OtherFilePanel, &[&panel], cx))),
+            )
+            .child(dismiss)
+            .into_any_element()
     }
 }
 
