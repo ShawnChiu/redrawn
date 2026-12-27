@@ -943,3 +943,38 @@ fn shrinking_open_programs_menu_does_not_panic_on_keys(cx: &mut TestAppContext) 
     bench.change(|s, cx| s.hear(News::Report(Report::Windows(vec![])), cx));
     bench.keys("end home a down up escape");
 }
+
+#[gpui::test]
+fn deleting_or_replacing_the_rule_leaves_the_condition_page(cx: &mut TestAppContext) {
+    // 1. Deleting the only rule while Condition is open returns to normal pages.
+    let single = "[look]\nradius = 20\n\n[[rule]]\nmatch = { focused = false }\n";
+    let mut bench = Bench::new("cond-deleted-only", single, cx);
+    bench.click_on("scope 1");
+    bench.click_on("edit condition");
+    assert_eq!(bench.with(|s| s.view()), View::Condition);
+    bench.keys("shift-tab shift-tab delete");
+    assert_eq!(
+        bench.with(|s| (s.view(), s.scope())),
+        (View::Pages, Scope::All)
+    );
+    bench.place("Corner");
+    drop(bench);
+
+    // 2. Externally deleting rule 0 so former rule 1 takes index 0 must not keep Condition open on it.
+    let mut bench = Bench::new("cond-replaced", SAMPLE, cx);
+    bench.click_on("scope 1");
+    bench.click_on("edit condition");
+    assert_eq!(
+        bench.with(|s| (s.view(), s.scope())),
+        (View::Condition, Scope::Rule(0))
+    );
+    let only_second = "[look]\nradius = 20\n\n[[rule]]\nmatch = { exe = [\"zen.exe\", \"photos.exe\"] }\nradius = 12\n";
+    fs::write(bench.folder.join("config.toml"), only_second).unwrap();
+    bench.wait(600);
+    assert_eq!(bench.with(|s| s.view()), View::Pages);
+    bench.place("Corner");
+
+    // 3. Selecting an out-of-bounds rule clamps to Scope::All.
+    bench.change(|s, cx| s.select(Scope::Rule(99), cx));
+    assert_eq!(bench.with(|s| s.scope()), Scope::All);
+}
