@@ -123,8 +123,7 @@ fn probes(base: &Look) -> [Look; 2] {
     [probe(1.0, "linear", "one"), probe(2.0, "ease", "other")]
 }
 
-/// What each rule writes over both `probes`. To be made once for one reading of the settings: a rule with a corner
-/// that is drawn keeps some memory each time that it is asked.
+/// What each rule writes over both `probes`.
 pub fn effects(looks: &Looks) -> Vec<[Look; 2]> {
     let base = looks.look(&vec![false; looks.rules.len()]);
     let probes = probes(&base);
@@ -176,7 +175,7 @@ fn of_look(look: &Look, leaf: Leaf) -> Value {
         Kind::Top(name) => match name {
             "plain" => Value::Bool(look.plain),
             "radius" => four(look.radius.map(number)),
-            "corner" => four(look.corner.map(|corner| match corner {
+            "corner" => four(look.corner.clone().map(|corner| match corner {
                 Corner::Power(n) if n.is_infinite() => Value::text("square"),
                 Corner::Power(n) => number(n),
                 // Only a file has such a one, and then its path is written there.

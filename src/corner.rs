@@ -23,7 +23,7 @@ pub struct Shapes {
 
 impl Shapes {
     /// Without `paths`, pictures cannot be cut along any curve. Then a circle has to do for most.
-    pub fn new(form: Form, paths: bool) -> Self {
+    pub fn new(form: &Form, paths: bool) -> Self {
         let outer = Shape::new(std::array::from_fn(|i| {
             let corner = match &form.corner[i] {
                 corner if paths || *corner == LOOK.corner[i] => corner,
@@ -75,10 +75,10 @@ impl Shape {
     /// From the radius of each corner and what it is cut along.
     pub fn new(corners: [(f32, &Corner); 4]) -> Self {
         Self(corners.map(|(radius, corner)| {
-            let mut points = match *corner {
-                Corner::Power(exponent) => points(Line::Power(exponent)),
-                Corner::Drawn(line) => points(Line::Drawn(line)),
-                Corner::Between(lines) => mixed(&lines),
+            let mut points = match corner {
+                Corner::Power(exponent) => curve(*exponent),
+                Corner::Drawn(line) => drawn(line),
+                Corner::Between(lines) => mixed(lines),
             };
             points.iter_mut().for_each(|p| *p = *p * radius);
             tidied(points)
@@ -140,21 +140,21 @@ impl Shape {
     }
 }
 
-fn points(line: Line) -> Vec<Vector2> {
-    match line {
-        Line::Power(exponent) => curve(exponent),
-        Line::Drawn(points) => points.iter().map(|&[x, y]| Vector2::new(x, y)).collect(),
-    }
+fn drawn(points: &[[f32; 2]]) -> Vec<Vector2> {
+    points.iter().map(|&[x, y]| Vector2::new(x, y)).collect()
 }
 
 /// So much of each of these lines, point by point.
 fn mixed(lines: &[(Line, f32)]) -> Vec<Vector2> {
     let mut all = vec![Vector2::zero(); STEPS + 1];
-    for &(line, part) in lines.iter().filter(|(_, part)| *part > 0.0) {
-        let points = even(&points(line));
+    for (line, part) in lines.iter().filter(|(_, part)| *part > 0.0) {
+        let points = even(&match line {
+            Line::Power(exponent) => curve(*exponent),
+            Line::Drawn(points) => drawn(points),
+        });
         all.iter_mut()
             .zip(points)
-            .for_each(|(all, p)| *all = *all + p * part);
+            .for_each(|(all, p)| *all = *all + p * *part);
     }
     all
 }
@@ -356,6 +356,7 @@ pub fn coverage(outline: &[Vector2], from: Vector2, [w, h]: [usize; 2]) -> Vec<f
 mod tests {
     use super::*;
     use crate::look::{Look, SETTINGS};
+    use std::sync::Arc;
 
     /// With four of the same.
     fn even(radius: f32, exponent: f32) -> Shape {
@@ -389,7 +390,7 @@ mod tests {
     /// All corners are drawn as the upper left one.
     #[test]
     fn the_other_corners_are_mirror_images() {
-        let line = Corner::Drawn(&[[0.0, 1.0], [0.2, 0.3], [0.5, 0.0]]);
+        let line = Corner::Drawn([[0.0, 1.0], [0.2, 0.3], [0.5, 0.0]].into());
         let shape = Shape::new([(10.0, &line); 4]);
         let wanted = [
             [(0.0, 10.0), (2.0, 3.0), (5.0, 0.0)],
@@ -536,20 +537,19 @@ mod tests {
 
     #[test]
     fn a_corner_on_its_way_is_between_both() {
-        const LINE: Corner = Corner::Drawn(&[[0.0, 1.0], [1.0, 0.0]]);
-        const NOTCH: Corner = Corner::Drawn(&[[0.0, 1.0], [1.0, 1.0], [1.0, 0.0]]);
-        let shape = |line: Line, part| {
+        let straight: Arc<[_]> = Arc::from([[0.0, 1.0], [1.0, 0.0]]);
+        let notch: Arc<[_]> = Arc::from([[0.0, 1.0], [1.0, 1.0], [1.0, 0.0]]);
+        let shape = |line: &Line, part| {
             let corner = Corner::Between([
-                (line, part),
-                (Line::Drawn(&[[0.0, 1.0], [1.0, 0.0]]), 1.0 - part),
+                (line.clone(), part),
+                (Line::Drawn(straight.clone()), 1.0 - part),
                 (Line::Power(0.0), 0.0),
                 (Line::Power(0.0), 0.0),
             ]);
             Shape::new([(100.0, &corner); 4])
         };
         // The notch moves its inner corner along the diagonal, with straight lines on both sides of it.
-        let notch = Line::Drawn(&[[0.0, 1.0], [1.0, 1.0], [1.0, 0.0]]);
-        let half = shape(notch, 0.5);
+        let half = shape(&Line::Drawn(notch.clone()), 0.5);
         let wanted = [(0.0, 100.0), (75.0, 75.0), (100.0, 0.0)];
         assert_eq!(half.0[0].len(), 3, "{half:?}");
         for (found, (x, y)) in half.0[0].iter().zip(wanted) {
@@ -557,13 +557,13 @@ mod tests {
         }
         // Nearly all of one is nearly the same as that, so nothing jumps at either end.
         for (line, corner) in [
-            (notch, NOTCH),
+            (Line::Drawn(notch.clone()), Corner::Drawn(notch)),
             (Line::Power(2.0), Corner::Power(2.0)),
             (Line::Power(0.5), Corner::Power(0.5)),
             (Line::Power(f32::INFINITY), Corner::Power(f32::INFINITY)),
         ] {
-            for (part, corner) in [(0.9999, corner), (0.0001, LINE)] {
-                let near = shape(line, part);
+            for (part, corner) in [(0.9999, corner), (0.0001, Corner::Drawn(straight.clone()))] {
+                let near = shape(&line, part);
                 // With the sides of the window beside it.
                 let mut there = Shape::new([(100.0, &corner); 4]).0[0].clone();
                 there.insert(0, Vector2::new(0.0, 101.0));
@@ -577,24 +577,27 @@ mod tests {
                 assert!(off < 0.3, "{off} from {corner:?}");
             }
             // And a border can go along it.
-            expect_even(&shape(line, 0.5), 2.0);
+            expect_even(&shape(&line, 0.5), 2.0);
         }
     }
 
     #[test]
     fn a_superellipse_crosses_the_diagonal_where_the_way_between_two_is_measured() {
         let at = |corner: Corner| depth(&Shape::new([(1.0, &corner); 4]).0[0]);
-        let look = |corner| Look {
-            corner: [corner; 4],
+        let look = |corner: &Corner| Look {
+            corner: std::array::from_fn(|_| corner.clone()),
             ..LOOK.clone()
         };
         let corner = SETTINGS.iter().find(|s| s.name == "corner").unwrap();
         for (a, b) in [(0.0, 0.5), (0.3, 4.0), (2.0, f32::INFINITY), (1.0, 2.618)] {
             let [a, b] = [a, b].map(Corner::Power);
             let mut now = LOOK.numbers();
-            (corner.go)(&mut now, &look(a).numbers(), &look(b).numbers(), 0.25);
-            let wanted = at(a) * 0.75 + at(b) * 0.25;
-            assert!((at(now.corner[0]) - wanted).abs() < 1e-3, "{a:?} to {b:?}");
+            (corner.go)(&mut now, &look(&a).numbers(), &look(&b).numbers(), 0.25);
+            let wanted = at(a.clone()) * 0.75 + at(b.clone()) * 0.25;
+            assert!(
+                (at(now.corner[0].clone()) - wanted).abs() < 1e-3,
+                "{a:?} to {b:?}"
+            );
         }
     }
 

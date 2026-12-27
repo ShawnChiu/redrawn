@@ -343,7 +343,10 @@ impl Acting {
             let scene = Scene {
                 colours: Mixture::SAME,
                 opacity: 1.0,
-                ..*scene
+                doing: scene.doing,
+                place: scene.place,
+                monitor: scene.monitor,
+                state: scene.state.clone(),
             };
             let drawn = mask.layer.draw(tools, seed, (&mask.white, None), &scene)?;
             drawn.show_in_brush(context, &mask.surface)?;

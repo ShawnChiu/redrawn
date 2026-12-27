@@ -67,7 +67,7 @@ fn draw(
     shader: &ID3D11PixelShader,
     [old, new]: [&Sheet; 2],
     (to, size): (&Sheet, (i32, i32)),
-    (progress, seed, state): (f32, f32, Option<State>),
+    (progress, seed, state): (f32, f32, Option<&State>),
 ) -> Result<()> {
     let state = state.map_or((1.0, 0.0, false), |s| {
         (s.scale(), s.active as u8 as f32, s.dark)
@@ -133,7 +133,7 @@ impl Resizing {
         dcomp: &IDCompositionDesktopDevice,
         size: (i32, i32),
         progress: f32,
-        state: Option<State>,
+        state: Option<&State>,
     ) -> Result<bool> {
         let tools = &self.tools;
         let room = larger(self.drawn.size, size);

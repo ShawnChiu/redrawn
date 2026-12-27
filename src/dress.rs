@@ -91,7 +91,7 @@ impl Dresser {
     }
 
     /// `frame` is where the window's frame is, in the coordinates of the parent of `all`.
-    pub fn fit(&mut self, dress: &mut Dress, frame: RECT, state: State) -> Result<()> {
+    pub fn fit(&mut self, dress: &mut Dress, frame: RECT, state: &State) -> Result<()> {
         let now = Fitted {
             frame,
             form: state.form(),
@@ -99,12 +99,12 @@ impl Dresser {
         };
         // None after a failure, so that all of it is done again.
         let before = dress.fitted.take();
-        if before == Some(now) {
+        if before.as_ref() == Some(&now) {
             dress.fitted = before;
             return Ok(());
         }
         let (w, h) = size(&frame);
-        let has_form = before.filter(|b| (size(&b.frame), b.form) == ((w, h), now.form));
+        let has_form = before.filter(|b| size(&b.frame) == (w, h) && b.form == now.form);
         let (w, h) = (w as f32, h as f32);
         let (shapes, wide) = (self.shapes(state, w, h), now.form.border);
         place(&dress.all, frame.left as f32, frame.top as f32)?;
@@ -124,11 +124,11 @@ impl Dresser {
     }
 
     /// Those of a window of this size.
-    fn shapes(&mut self, state: State, w: f32, h: f32) -> Shapes {
+    fn shapes(&mut self, state: &State, w: f32, h: f32) -> Shapes {
         let (form, paths) = (state.form(), self.paths.is_some());
         if !self.shapes.contains_key(&form) {
             make_room(&mut self.shapes);
-            self.shapes.insert(form, Shapes::new(form, paths));
+            self.shapes.insert(form.clone(), Shapes::new(&form, paths));
         }
         self.shapes[&form].fitting(w, h)
     }
@@ -140,8 +140,9 @@ impl Dresser {
         dress: &Dress,
         (w, h): (f32, f32),
         shapes: &Shapes,
-        &Fitted { form, colors, .. }: &Fitted,
+        Fitted { form, colors, .. }: &Fitted,
     ) -> Result<()> {
+        let colors = *colors;
         if colors == [[0.0; 4]; 2] {
             for piece in dress.sides.iter().chain(&dress.corners) {
                 unsafe { piece.SetContent(None)? };
@@ -186,7 +187,7 @@ impl Dresser {
             }
         };
         let kind = Corners {
-            form,
+            form: form.clone(),
             part: shapes.part.to_bits(),
             shades: [shades(0.0, y), shades(h - y, h)],
         };
@@ -224,7 +225,7 @@ impl Dresser {
 
     /// How much of each pixel in the corners of a window belongs to its contents and to all of it, in the colours that
     /// `act::Suit` wants, and how large each corner is.
-    pub fn corners(&mut self, state: State, (w, h): (i32, i32)) -> (Vec<u8>, i32) {
+    pub fn corners(&mut self, state: &State, (w, h): (i32, i32)) -> (Vec<u8>, i32) {
         let shapes = self.shapes(state, w as f32, h as f32);
         let wide = state.border();
         let cut = shapes.reach().ceil().max(wide + 1.0) as i32;
@@ -238,7 +239,7 @@ impl Dresser {
     }
 
     /// Where the contents of a window are that is as large as that.
-    pub fn mask(&mut self, state: State, [w, h]: [i32; 2]) -> Mask {
+    pub fn mask(&mut self, state: &State, [w, h]: [i32; 2]) -> Mask {
         Mask::new(
             &self.shapes(state, w as f32, h as f32),
             state.border(),
@@ -275,7 +276,7 @@ impl Dresser {
             };
             let pixels: Vec<u8> = (0..across * across).flat_map(pixel).collect();
             let surface = self.surface([across, across], &pixels)?;
-            self.corners.insert(kind, surface);
+            self.corners.insert(kind.clone(), surface);
         }
         Ok(&self.corners[&kind])
     }
@@ -322,7 +323,7 @@ impl Dresser {
 
     /// What the picture of a window of this size is cut to, which takes the InteropCompositor, and costs DWM much more than
     /// a mask.
-    pub fn clip(&mut self, w: f32, h: f32, state: State) -> Result<CompositionGeometricClip> {
+    pub fn clip(&mut self, w: f32, h: f32, state: &State) -> Result<CompositionGeometricClip> {
         let (shapes, wide) = (self.shapes(state, w, h), state.border());
         let (compositor, d2d) = self.paths.as_ref().ok_or(Error::from(E_NOTIMPL))?;
         let (w, h) = ((w - 2.0 * wide).max(0.0), (h - 2.0 * wide).max(0.0));
@@ -389,7 +390,7 @@ pub struct Dress {
 }
 
 /// All that `Dresser::fit` goes by.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, PartialEq)]
 struct Fitted {
     frame: RECT,
     form: Form,
@@ -466,7 +467,7 @@ fn matrix(mixture: &Mixture) -> D2D_MATRIX_5X4_F {
 }
 
 /// What the corners of a border depend on.
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Clone, PartialEq, Eq, Hash)]
 struct Corners {
     form: Form,
     /// Its bits. Less than 1 only in tiny windows.
@@ -629,7 +630,7 @@ mod tests {
                         ..State::of(look.clone())
                     };
                     let [w, h] = sides.map(|side| side as f32);
-                    let shapes = Shapes::new(state.form(), true).fitting(w, h);
+                    let shapes = Shapes::new(&state.form(), true).fitting(w, h);
                     let wide = state.border();
                     let mask = Mask::new(&shapes, wide, sides);
                     let (w, h) = mask.size;

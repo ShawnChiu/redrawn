@@ -122,7 +122,7 @@ impl Glass {
         outer: &Outer,
         floor: &Visual,
         screen: (i32, i32),
-        state: State,
+        state: &State,
     ) -> Result<()> {
         let Outer::Box(outer) = outer else {
             return Err(E_NOTIMPL.into());
@@ -260,7 +260,7 @@ impl Glass {
         front: &mut Front,
         dresser: &mut Dresser,
         frame: RECT,
-        state: State,
+        state: &State,
     ) -> Result<()> {
         let wanted = Some((frame, state.form()));
         if front.fitted == wanted {
@@ -296,7 +296,7 @@ impl Glass {
         dresser: &mut Dresser,
         frame: RECT,
         seen: RECT,
-        state: State,
+        state: &State,
     ) -> Result<()> {
         // Beyond the screen there is nothing to be seen, which would show in the blur. And it
         // may not be larger than the window in order to see more: DWM does not draw it again
@@ -315,7 +315,7 @@ impl Glass {
         dresser: &mut Dresser,
         frame: RECT,
         seen: RECT,
-        state: State,
+        state: &State,
     ) -> Result<()> {
         let wanted = Some((frame, seen, state.form()));
         if side.fitted == wanted {
@@ -352,12 +352,12 @@ impl Glass {
     fn corners(
         &mut self,
         dresser: &mut Dresser,
-        state: State,
+        state: &State,
         (w, h): (i32, i32),
     ) -> Result<CompositionBrush> {
         const LARGE: i32 = 10_000;
         let form = state.form();
-        let (any, from) = self.mask_of(dresser, state, (form, [LARGE; 2]))?;
+        let (any, from) = self.mask_of(dresser, state, (form.clone(), [LARGE; 2]))?;
         let sides = [w, h].map(|side| if side < from { side } else { LARGE });
         if sides == [LARGE; 2] {
             return Ok(any);
@@ -368,7 +368,7 @@ impl Glass {
     fn mask_of(
         &mut self,
         dresser: &mut Dresser,
-        state: State,
+        state: &State,
         key: (Form, [i32; 2]),
     ) -> Result<(CompositionBrush, i32)> {
         if let Some(known) = self.corners.get(&key) {
@@ -479,7 +479,7 @@ impl Glass {
 }
 
 /// How the glass of a window blurs what lies below it.
-fn kind(state: State) -> Kind {
+fn kind(state: &State) -> Kind {
     // Direct2D knows no wider blur.
     let blur = (state.numbers.blur * state.scale()).min(250.0);
     [blur, state.numbers.blur_saturation]

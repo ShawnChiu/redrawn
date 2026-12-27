@@ -1,6 +1,7 @@
 //! HLSL files of the user's that the stage itself draws with: the pictures of a window are at hand there, and what comes out
 //! is shown in the same frame as all the rest.
 use crate::shader::{Compiled, Fixed, LOOK_AT_FILE, Source};
+use std::collections::BTreeSet;
 use std::hash::{BuildHasher, RandomState};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
@@ -27,6 +28,18 @@ static LAST: Mutex<Option<(Version, Instant)>> = Mutex::new(None);
 /// Those that the graphics device was lost with. With such a file, the screen would freeze each time a window changes its
 /// size.
 static BAD: Mutex<Vec<Version>> = Mutex::new(vec![]);
+
+/// The same path, but to keep. Each one that ever was in the settings stays once, however often they are read.
+pub fn known(file: &Path) -> &'static Path {
+    static ALL: Mutex<BTreeSet<&'static Path>> = Mutex::new(BTreeSet::new());
+    let mut all = ALL.lock().unwrap();
+    if let Some(known) = all.get(file) {
+        return known;
+    }
+    let new: &'static Path = Box::leak(file.into());
+    all.insert(new);
+    new
+}
 
 /// From 0 to 1, and another one every time.
 pub fn seed() -> f32 {

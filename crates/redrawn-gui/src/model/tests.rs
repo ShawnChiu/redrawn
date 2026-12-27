@@ -1,6 +1,7 @@
 use super::*;
 use redrawn_config::look::{Corner, LOOK, Style};
 use std::fs;
+use std::sync::Arc;
 use std::time::Duration;
 
 /// A folder of a test's own, which is gone when the test ends.
@@ -696,7 +697,7 @@ fn how_a_setting_goes_is_what_redrawn_does_when_the_rule_of_the_scope_begins_or_
     for seed in 0..300 {
         let settings = some_settings(seed);
         let model = folder.model(&settings);
-        let looks: &'static Looks = Box::leak(Box::new(read_text(&settings, &folder.0).unwrap()));
+        let looks = Arc::new(read_text(&settings, &folder.0).unwrap());
         for i in 0..model.rule_count() {
             let at = model.places().first_rule() + i;
             for setting in redrawn_config::look::SETTINGS {
@@ -705,7 +706,7 @@ fn how_a_setting_goes_is_what_redrawn_does_when_the_rule_of_the_scope_begins_or_
                     continue;
                 }
                 for facts in model.some_kinds(rule(i), &desk) {
-                    let now = masked(looks, &facts, at + 1);
+                    let now = masked(&looks, &facts, at + 1);
                     if !now[at] {
                         continue;
                     }
@@ -715,10 +716,10 @@ fn how_a_setting_goes_is_what_redrawn_does_when_the_rule_of_the_scope_begins_or_
                     let change = before.change(&now, setting.name);
                     let leaf = Leaf::of(&format!("transition.{}", setting.name));
                     let places = model.places();
-                    let holding = masked(looks, &facts, at + 1);
+                    let holding = masked(&looks, &facts, at + 1);
                     // What the panel says of one window.
                     let (said, _) = source::of_transition(
-                        looks,
+                        &looks,
                         places,
                         &holding,
                         at + 1,
@@ -753,7 +754,7 @@ fn begin_and_end_go_their_own_times_as_redrawn_has_them() {
     let settings = "[look]\ntransition = 0.4\n[[rule]]\nmatch = { focused = false }\nopacity = 0.5\n\
                     transition = { time = 0.3, out = 0.1 }\n";
     let model = folder.model(settings);
-    let looks: &'static Looks = Box::leak(Box::new(read_text(settings, &folder.0).unwrap()));
+    let looks = Arc::new(read_text(settings, &folder.0).unwrap());
     let [off, on] = [
         vec![true, true, true, true, false],
         vec![true, true, true, true, true],
@@ -900,7 +901,7 @@ fn a_small_picture_is_of_the_rule_and_those_before_it() {
     let (look, window) = model.picture(rule(0), &desk);
     // The one that the other rule leaves alone.
     assert_eq!(window, Some(0));
-    assert_eq!(look.corner, [Corner::Power(f32::INFINITY); 4]);
+    assert_eq!(look.corner, [const { Corner::Power(f32::INFINITY) }; 4]);
     assert_eq!(look.radius, LOOK.radius);
     assert_eq!(model.picture(rule(1), &desk).0.radius, [3.0; 4]);
     // For all windows, too, a window that no rule is for is preferred: here a light one.

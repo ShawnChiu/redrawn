@@ -1,11 +1,12 @@
 //! What is seen of windows that go from one look to another: for each window, where each setting comes from, where it
 //! goes to, since when and how.
-use crate::files::seed;
+use crate::files::{known, seed};
 use crate::look::{Change, Numbers, SETTINGS};
 use crate::settings::Choice;
 use redrawn_config::mixture::Mixture;
 use std::collections::HashMap;
 use std::path::Path;
+use std::sync::Arc;
 
 /// The handle of a window and its thread, for the same handle can come again.
 pub type Id = (isize, u32);
@@ -44,7 +45,7 @@ pub struct Own {
 const CONTENTS: [&str; 2] = ["saturation", "shader"];
 
 struct Turn {
-    to: &'static Choice,
+    to: Arc<Choice>,
     /// Where each setting was when it began to go to where it is on its way to.
     from: Numbers,
     /// The file that gives way to that of `to`, and how much of that was seen already when it began to.
@@ -80,9 +81,9 @@ impl Turns {
     /// Finds out what is seen at the time `now`, in seconds, from what each window is to look like and whether it is
     /// active. These have to be all windows that there are: one that was not among them before is as it is to be at once,
     /// and so is every one after another file has been read. True as long as anything is on its way.
-    pub fn step(
+    pub fn step<'a>(
         &mut self,
-        windows: impl IntoIterator<Item = (Id, &'static Choice, bool)>,
+        windows: impl IntoIterator<Item = (Id, &'a Arc<Choice>, bool)>,
         now: f64,
     ) -> bool {
         let mut known = std::mem::take(&mut self.windows);
@@ -128,23 +129,23 @@ impl Recipe {
 
 impl Turn {
     /// Of a window that is there already.
-    fn new(to: &'static Choice, active: bool) -> Self {
+    fn new(to: &Arc<Choice>, active: bool) -> Self {
         Self {
-            to,
-            from: to.numbers,
+            from: to.numbers.clone(),
             file: None,
             seen: 1.0,
             ways: [const { None }; SETTINGS.len()],
             active: [active as u8 as f32; 2],
             activates: None,
             drawing: None,
-            now: to.numbers,
+            now: to.numbers.clone(),
             last: 0.0,
             waits: false,
+            to: to.clone(),
         }
     }
 
-    fn step(&mut self, to: &'static Choice, active: bool, now: f64) -> bool {
+    fn step(&mut self, to: &Arc<Choice>, active: bool, now: f64) -> bool {
         if std::mem::take(&mut self.waits) {
             self.begin_again(now);
         }
@@ -155,7 +156,7 @@ impl Turn {
             let change = self.to.change(to, "shader");
             self.activates = Some(Way { begin: now, change });
         }
-        if !std::ptr::eq(self.to, to) {
+        if !Arc::ptr_eq(&self.to, to) {
             self.go(to, now);
         }
         for way in self.ways.iter_mut().chain([&mut self.activates]) {
@@ -168,11 +169,12 @@ impl Turn {
     }
 
     /// Takes the way from here to another look.
-    fn go(&mut self, to: &'static Choice, now: f64) {
+    fn go(&mut self, to: &Arc<Choice>, now: f64) {
         let here = self.at(now);
-        let (part, before, file) = (self.part(now), self.to.file(), to.file());
+        let (part, before, file) = (self.part(now), file_of(&self.to), file_of(to));
         let most = if part < 0.5 { self.file } else { before };
         let own = self.to.own(to);
+        let own = own.map(|(file, change)| (known(file), change));
         for (setting, way) in SETTINGS.iter().zip(&mut self.ways) {
             // One with the same aim as before is not disturbed.
             if !self.to.differs(to, setting) {
@@ -203,7 +205,7 @@ impl Turn {
                 way: Way { begin: now, change },
             });
         }
-        self.to = to;
+        self.to = to.clone();
     }
 
     /// Whatever goes with files and began with the last step begins only now.
@@ -235,7 +237,7 @@ impl Turn {
     }
 
     fn recipe(&self, now: f64, colours: impl Fn(&Numbers) -> Mixture) -> Recipe {
-        let (part, file) = (self.part(now), self.to.file());
+        let (part, file) = (self.part(now), file_of(&self.to));
         let is_there = part == 1.0 || self.file == file;
         Recipe {
             files: [self.file.filter(|_| !is_there), file],
@@ -253,7 +255,7 @@ impl Turn {
 
     fn at(&self, now: f64) -> Numbers {
         let to = &self.to.numbers;
-        let mut all = *to;
+        let mut all = to.clone();
         for (setting, way) in SETTINGS.iter().zip(&self.ways) {
             if let Some(way) = way {
                 (setting.go)(&mut all, &self.from, to, way.part(now, setting.in_steps));
@@ -261,6 +263,11 @@ impl Turn {
         }
         all
     }
+}
+
+/// The one that the picture of a window goes through.
+fn file_of(choice: &Choice) -> Option<&'static Path> {
+    choice.file().map(known)
 }
 
 impl Way {
@@ -308,18 +315,18 @@ mod tests {
     }
 
     /// With the focus, and without it.
-    fn both(settings: &Settings) -> [&'static Choice; 2] {
+    fn both(settings: &Settings) -> [Arc<Choice>; 2] {
         [true, false].map(|focused| settings.choice(&facts(focused, 12)))
     }
 
     /// What is seen of a window that begins to go from one to the other at 0, at these times.
-    fn film(from: &'static Choice, to: &'static Choice, times: &[f64]) -> Vec<Numbers> {
+    fn film(from: &Arc<Choice>, to: &Arc<Choice>, times: &[f64]) -> Vec<Numbers> {
         let mut turns = Turns::default();
         turns.step([(ID, from, true)], -1.0);
         turns.step([(ID, to, true)], 0.0);
         let mut at = |time: &f64| {
             turns.step([(ID, to, true)], *time);
-            *turns.numbers(ID).unwrap()
+            turns.numbers(ID).unwrap().clone()
         };
         times.iter().map(&mut at).collect()
     }
@@ -341,7 +348,7 @@ mod tests {
 
     #[test]
     fn windows_go_from_one_look_to_another() {
-        let [with, without] = both(&Settings::of(TEXT));
+        let [with, without] = &both(&Settings::of(TEXT));
         let mut turns = Turns::default();
         // One that is new is there at once.
         assert!(!turns.step([(ID, with, true)], 7.0));
@@ -349,9 +356,9 @@ mod tests {
         assert_eq!(turns.numbers((2, 1)), None);
         let mut at = |choice, time| {
             let goes = turns.step([(ID, choice, true)], time);
-            (goes, *turns.numbers(ID).unwrap())
+            (goes, turns.numbers(ID).unwrap().clone())
         };
-        assert_eq!(at(without, 10.0), (true, with.numbers));
+        assert_eq!(at(without, 10.0), (true, with.numbers.clone()));
         let (goes, half) = at(without, 10.25);
         assert!(goes && (half.opacity - 0.52).abs() < 1e-6);
         assert_eq!(half.radius, [8.0, 13.0, 13.0, 13.0]);
@@ -362,20 +369,20 @@ mod tests {
         let (goes, almost) = at(without, 11.0);
         let wanted = Numbers {
             blur: 60.0,
-            ..without.numbers
+            ..without.numbers.clone()
         };
         assert_eq!((goes, almost), (true, wanted));
-        assert_eq!(at(without, 12.0), (false, without.numbers));
-        assert_eq!(at(without, 99.0), (false, without.numbers));
+        assert_eq!(at(without, 12.0), (false, without.numbers.clone()));
+        assert_eq!(at(without, 99.0), (false, without.numbers.clone()));
     }
 
     #[test]
     fn a_window_turns_back_from_where_it_is() {
-        let [with, without] = both(&Settings::of(TEXT));
+        let [with, without] = &both(&Settings::of(TEXT));
         let mut turns = Turns::default();
         let mut at = |choice, time| {
             let goes = turns.step([(ID, choice, true)], time);
-            (goes, *turns.numbers(ID).unwrap())
+            (goes, turns.numbers(ID).unwrap().clone())
         };
         at(with, 0.0);
         at(without, 1.0);
@@ -387,10 +394,10 @@ mod tests {
         assert_eq!((half.saturation, half.radius[0]), (0.875, 10.5));
         let (goes, all) = at(with, 1.75);
         assert_eq!((goes, all.saturation), (true, 1.0));
-        assert_eq!(at(with, 3.25), (false, with.numbers));
+        assert_eq!(at(with, 3.25), (false, with.numbers.clone()));
         // And back at once, before anything has moved.
         at(without, 4.0);
-        assert_eq!(at(with, 4.0), (false, with.numbers));
+        assert_eq!(at(with, 4.0), (false, with.numbers.clone()));
     }
 
     #[test]
@@ -408,7 +415,7 @@ mod tests {
             transition.time = 0.5
         ";
         let settings = Settings::of(text);
-        let [day, away, night] = [(true, 1), (false, 1), (false, 22)]
+        let [day, away, night] = &[(true, 1), (false, 1), (false, 22)]
             .map(|(focused, hour)| settings.choice(&facts(focused, hour)));
         let mut turns = Turns::default();
         let mut at = |choice, time| {
@@ -435,15 +442,15 @@ mod tests {
             "transition.time = 0.5",
             "transition = { time = 0.5, radius = 0 }",
         );
-        let [with, without] = both(&Settings::of(&text));
-        let first = film(with, without, &[0.0])[0];
+        let [with, without] = &both(&Settings::of(&text));
+        let first = film(with, without, &[0.0]).remove(0);
         let wanted = Numbers {
             radius: without.numbers.radius,
-            ..with.numbers
+            ..with.numbers.clone()
         };
         assert_eq!(first, wanted);
         let text = "[look]\ntransition = 'none'";
-        let [with, without] = both(&Settings::of(text));
+        let [with, without] = &both(&Settings::of(text));
         let mut turns = Turns::default();
         turns.step([(ID, with, true)], 0.0);
         assert!(!turns.step([(ID, without, true)], 1.0));
@@ -452,8 +459,8 @@ mod tests {
 
     #[test]
     fn a_saved_file_and_other_windows_are_there_at_once() {
-        let [with, without] = both(&Settings::of(TEXT));
-        let [_, other] = both(&Settings::of(&TEXT.replace("0.12", "0.2")));
+        let [with, without] = &both(&Settings::of(TEXT));
+        let [_, other] = &both(&Settings::of(&TEXT.replace("0.12", "0.2")));
         let mut turns = Turns::default();
         turns.step([(ID, with, true), ((2, 1), with, true)], 0.0);
         assert!(!turns.step([(ID, other, true), ((2, 1), with, true)], 1.0));
@@ -466,7 +473,7 @@ mod tests {
         assert_eq!(turns.windows.len(), 1);
         assert!(!turns.step([(ID, other, true), ((2, 7), with, true)], 4.0));
         // To and from what DWM draws.
-        let [drawn, plain] = both(&Settings::of(&format!("{TEXT}\nplain = true")));
+        let [drawn, plain] = &both(&Settings::of(&format!("{TEXT}\nplain = true")));
         turns.step([(ID, drawn, true)], 5.0);
         assert!(!turns.step([(ID, plain, true)], 6.0));
         assert!(!turns.step([(ID, drawn, true)], 7.0));
@@ -496,7 +503,7 @@ mod tests {
             shader = [0, 0, 0]
         ",
         );
-        let [none, a, b, dark] = [0, 1, 2, 3].map(|hour| settings.choice(&facts(true, hour)));
+        let [none, a, b, dark] = &[0, 1, 2, 3].map(|hour| settings.choice(&facts(true, hour)));
         let (file_a, file_b) = (path("a.hlsl"), path("b.hlsl"));
         let mut turns = Turns::default();
         let mut now = 0.0;
@@ -542,7 +549,7 @@ mod tests {
             saturation = 0
             opacity = 0
         ";
-        let [with, without] = both(&Settings::of(text));
+        let [with, without] = &both(&Settings::of(text));
         let mut turns = Turns::default();
         turns.step([(ID, with, true)], 0.0);
         let mut at = |now: f64, waits| {
@@ -551,7 +558,7 @@ mod tests {
                 turns.hold(ID);
             }
             (
-                *turns.numbers(ID).unwrap(),
+                turns.numbers(ID).unwrap().clone(),
                 turns.recipe(ID, Numbers::colours),
             )
         };
@@ -602,7 +609,7 @@ mod tests {
             blur_saturation: 0.0,
             saturation: 0.0,
             shader: Mixture::SAME,
-            ..*now
+            ..now.clone()
         }
     }
 
@@ -632,7 +639,7 @@ mod tests {
                 opacity = 0.1
             "
             );
-            let [with, without] = both(&Settings::of(&text));
+            let [with, without] = &both(&Settings::of(&text));
             // Many more than there are frames, so that none of the steps is left out.
             let times: Vec<f64> = (0..=4000).map(|i| time * i as f64 / 4000.0).collect();
             let [loses, gets] = [film(with, without, &times), film(without, with, &times)];
@@ -663,12 +670,12 @@ mod tests {
         ] {
             let text = TEXT.replace("'M0,1 L1,0'", curve);
             let text = text.replace("transition.time = 0.5", "");
-            let [with, without] = both(&Settings::of(&text));
+            let [with, without] = &both(&Settings::of(&text));
             let times: Vec<f64> = (0..=500).map(|i| i as f64 / 100.0).collect();
             let film = film(with, without, &times);
             let opacity = film.iter().map(|now| now.opacity);
             assert!(opacity.is_sorted_by(|a, b| a >= b), "{curve}");
-            assert_eq!((film[0], film[500]), (with.numbers, without.numbers));
+            assert_eq!([&film[0], &film[500]], [&with.numbers, &without.numbers]);
         }
     }
 }

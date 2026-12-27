@@ -8,6 +8,7 @@ use crate::mixture::Mixture;
 use crate::path;
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use toml::Spanned;
 use toml::de::{DeTable, DeValue};
 
@@ -25,7 +26,7 @@ pub struct Given<'a> {
 /// What the settings make of a window, as long as the same rules hold for it.
 #[derive(Debug)]
 pub struct Choice {
-    looks: &'static Looks,
+    looks: Arc<Looks>,
     holding: Vec<bool>,
     pub look: Look,
     pub numbers: Numbers,
@@ -87,7 +88,7 @@ impl Choice {
     /// Whether a window goes slowly from this one to another. Not after another file has been read, nor to or from what
     /// DWM draws.
     pub fn leads_to(&self, other: &Self) -> bool {
-        std::ptr::eq(self.looks, other.looks) && self.look.plain == other.look.plain
+        Arc::ptr_eq(&self.looks, &other.looks) && self.look.plain == other.look.plain
     }
 
     /// How a setting goes from here to there, whose value is another one there.
@@ -103,7 +104,7 @@ impl Choice {
 
     /// The file that draws how a window goes from here to there, and how it does: as the first setting that changes with
     /// one.
-    pub fn own(&self, to: &Self) -> Option<(&'static Path, Change)> {
+    pub fn own(&self, to: &Self) -> Option<(&Path, Change)> {
         let mut all = SETTINGS.iter().filter(|s| self.differs(to, s));
         all.find_map(|setting| {
             let change = self.change(to, setting.name);
@@ -114,7 +115,7 @@ impl Choice {
     }
 
     /// The one that the picture of a window goes through.
-    pub fn file(&'static self) -> Option<&'static Path> {
+    pub fn file(&self) -> Option<&Path> {
         self.look.shader.as_deref()
     }
 }
@@ -176,10 +177,10 @@ impl Looks {
     }
 
     /// What is made of a window that these of the rules hold for.
-    pub fn choice(&'static self, holding: Vec<bool>) -> Choice {
+    pub fn choice(self: &Arc<Self>, holding: Vec<bool>) -> Choice {
         let look = self.look(&holding);
         Choice {
-            looks: self,
+            looks: self.clone(),
             holding,
             numbers: look.numbers(),
             look,
@@ -187,7 +188,7 @@ impl Looks {
     }
 
     /// The files that draw how windows go from one look to another.
-    pub fn changes(&'static self) -> impl Iterator<Item = &'static Path> {
+    pub fn changes(&self) -> impl Iterator<Item = &Path> {
         let all = self.rules.iter().flat_map(|rule| &rule.said);
         all.filter_map(|said| match &said.what {
             How::Style(Style::Own(file)) => Some(file.as_path()),
@@ -362,8 +363,7 @@ pub fn tell(text: &str, (at, what): Wrong) -> String {
 
 /// Files are looked for from `folder` on.
 pub fn parse(text: &str, folder: &Path, given: &Given) -> Result<Looks, Wrong> {
-    // Some kilobytes for each time that the user saves it.
-    let (look, own) = read_rules(Box::leak(text.into()), folder)?;
+    let (look, own) = read_rules(text, folder)?;
     let (_, mut rules) = read_rules(RULES, Path::new(""))?;
     let built_in = rules.len();
     rules.extend(look);
@@ -377,7 +377,7 @@ pub fn parse(text: &str, folder: &Path, given: &Given) -> Result<Looks, Wrong> {
 }
 
 /// [look], if there is one, and every [[rule]].
-fn read_rules(text: &'static str, folder: &Path) -> Result<(Option<Rule>, Vec<Rule>), Wrong> {
+fn read_rules(text: &str, folder: &Path) -> Result<(Option<Rule>, Vec<Rule>), Wrong> {
     let file = DeTable::parse(text).map_err(|e| {
         let at = e.span().map_or(0, |span| span.start);
         let what = match e.message() {
@@ -388,8 +388,9 @@ fn read_rules(text: &'static str, folder: &Path) -> Result<(Option<Rule>, Vec<Ru
         };
         (at, what.to_string())
     })?;
+    let file = owned(file.into_inner());
     let (mut look, mut entries) = (None, [].iter());
-    for (key, value) in in_order(file.get_ref()) {
+    for (key, value) in in_order(&file) {
         let what = match (key.get_ref().as_ref(), value.get_ref()) {
             ("look", DeValue::Table(table)) => {
                 look = Some(Rule::new(None, table.clone(), folder)?);
@@ -412,6 +413,14 @@ fn read_rules(text: &'static str, folder: &Path) -> Result<(Option<Rule>, Vec<Ru
     }
     let rules = entries.map(|entry| Rule::read(entry, folder));
     Ok((look, rules.collect::<Result<_, _>>()?))
+}
+
+/// The same with all of its text copied, so that nothing has to be kept of what it was read from.
+fn owned(mut table: DeTable) -> DeTable<'static> {
+    table.make_owned();
+    // `toml` has no way to say so in the type, and none to make a number of our own.
+    // SAFETY: only the lifetime differs, and that is of what is borrowed. After `make_owned`, that is nothing.
+    unsafe { std::mem::transmute::<DeTable<'_>, DeTable<'static>>(table) }
 }
 
 pub type Entry<'t, 'a> = (&'t Key<'a>, &'t Value<'a>);
@@ -554,7 +563,7 @@ fn corner(value: &Value) -> Result<Corner, String> {
         Some("scoop") => Some(0.5),
         Some("notch") => Some(0.0),
         Some(path) if path.trim_start().starts_with(['M', 'm']) => {
-            return Ok(Corner::Drawn(path::corner(path)?.leak()));
+            return Ok(Corner::Drawn(path::corner(path)?.into()));
         }
         _ => number(value, 0.0, 20.0).ok(),
     };
@@ -911,7 +920,7 @@ mod tests {
         let wanted = Look {
             plain: true,
             radius: [20.0; 4],
-            corner: [Corner::Power(2.0); 4],
+            corner: [const { Corner::Power(2.0) }; 4],
             border: 2.5,
             border_color: [[1, 2, 3, 255], [4, 5, 6, 7]],
             shadow: false,
@@ -1028,8 +1037,14 @@ mod tests {
         assert_eq!(look.radius, [1.0, 2.5, 0.0, 4.0]);
         let look = for_all("[look]\ncorner = ['M0,2 L1,1 2,0', 1, 1, ' m 0 4 h 4 v -4']");
         let [line, _, _, notch] = look.corner;
-        assert_eq!(line, Corner::Drawn(&[[0.0, 1.0], [0.5, 0.5], [1.0, 0.0]]));
-        assert_eq!(notch, Corner::Drawn(&[[0.0, 1.0], [1.0, 1.0], [1.0, 0.0]]));
+        assert_eq!(
+            line,
+            Corner::Drawn([[0.0, 1.0], [0.5, 0.5], [1.0, 0.0]].into())
+        );
+        assert_eq!(
+            notch,
+            Corner::Drawn([[0.0, 1.0], [1.0, 1.0], [1.0, 0.0]].into())
+        );
     }
 
     #[test]
@@ -1439,7 +1454,7 @@ mod tests {
         let own = |text: &str| {
             let text = format!("{text}{RULE}\nshader = 'look.hlsl'");
             let looks = super::parse(&text, Path::new(""), &Given::default()).unwrap();
-            let looks: &'static Looks = Box::leak(Box::new(looks));
+            let looks = Arc::new(looks);
             let [from, to] = [true, false].map(|focused| {
                 let facts = Facts {
                     focused,
@@ -1450,7 +1465,8 @@ mod tests {
             });
             assert!(from.own(&from).is_none());
             let (file, change) = from.own(&to)?;
-            Some((file.to_str().unwrap(), change.time()))
+            assert_eq!(file, Path::new("a.hlsl"));
+            Some(change.time())
         };
         for (text, wanted) in [
             ("", None),
@@ -1476,7 +1492,6 @@ mod tests {
             ("[look]\ntransition.in = 'a.hlsl'", Some(0.25)),
             ("[look]\ntransition.out = 'a.hlsl'", None),
         ] {
-            let wanted = wanted.map(|time| ("a.hlsl", time));
             assert_eq!(own(text), wanted, "{text}");
         }
         let only = "[[rule]]\nmatch.focused = false\nopacity = 0.4\ntransition = 'a.hlsl'";

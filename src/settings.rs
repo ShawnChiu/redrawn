@@ -2,7 +2,10 @@
 use crate::args::Args;
 use crate::complain;
 use crate::desktop;
-use crate::look::{Look, Style};
+use crate::files::known;
+#[cfg(test)]
+use crate::look::Look;
+use crate::look::Style;
 use crate::shader::Use;
 use redrawn_config::condition::Facts;
 use redrawn_config::pipe::Mistake;
@@ -11,6 +14,7 @@ use redrawn_config::settings::{Looks, built_in, parse, tell};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::System::SystemInformation::GetLocalTime;
@@ -33,16 +37,16 @@ pub struct Settings {
     /// What is wrong in it.
     mistake: Option<Mistake>,
     /// What it says, or did before there was a mistake in it.
-    filed: &'static Looks,
+    filed: Arc<Looks>,
     /// What windows are drawn by: that, or a preview, which came then.
-    looks: &'static Looks,
+    looks: Arc<Looks>,
     preview: Option<Moment>,
     /// Whether that has changed since somebody asked.
     is_new: bool,
     /// Windows that have been asked for, by handle and thread, as finding out the program takes some time.
     known: RefCell<HashMap<(isize, u32), Known>>,
     /// The looks that there have been windows for, each by which of the rules held.
-    made: RefCell<HashMap<Vec<bool>, &'static Choice>>,
+    made: RefCell<HashMap<Vec<bool>, Arc<Choice>>>,
 }
 
 struct Known {
@@ -82,7 +86,7 @@ impl Settings {
     /// Without a file, or with one that is no good, all is as built in.
     pub fn new(args: &Args) -> Self {
         let file = args.config.clone().or_else(|| own_file(args));
-        let looks = Box::leak(Box::new(built_in(&args.given())));
+        let looks = built_in(&args.given());
         let mut new = Self::with(file.filter(|_| !args.plain), looks);
         if let Some(file) = args.config.as_ref().filter(|file| !file.exists()) {
             complain(&format!("there is no {}", file.display()));
@@ -96,10 +100,11 @@ impl Settings {
     #[cfg(test)]
     pub fn of(text: &str) -> Self {
         let looks = parse(text, Path::new(""), &Args::default().given());
-        Self::with(None, Box::leak(Box::new(looks.unwrap())))
+        Self::with(None, looks.unwrap())
     }
 
-    fn with(file: Option<PathBuf>, looks: &'static Looks) -> Self {
+    fn with(file: Option<PathBuf>, looks: Looks) -> Self {
+        let looks = Arc::new(looks);
         Self {
             file,
             stamp: None,
@@ -107,7 +112,7 @@ impl Settings {
             looked: None,
             unchanged: None,
             mistake: None,
-            filed: looks,
+            filed: looks.clone(),
             looks,
             preview: None,
             is_new: false,
@@ -146,7 +151,7 @@ impl Settings {
                 self.preview = self.preview.filter(is_seen);
                 self.filed = self.kept(new);
                 if self.preview.is_none() {
-                    self.go_by(self.filed);
+                    self.go_by(self.filed.clone());
                 }
             }
             Err((mistake, text)) => {
@@ -170,22 +175,19 @@ impl Settings {
     /// Goes by the file again.
     pub fn end_preview(&mut self) {
         if self.preview.take().is_some() {
-            self.go_by(self.filed);
+            self.go_by(self.filed.clone());
         }
     }
 
     /// The same as before, if there is no difference.
-    fn kept(&self, new: Looks) -> &'static Looks {
-        let known = [self.looks, self.filed];
-        match known.into_iter().find(|old| **old == new) {
-            Some(old) => old,
-            // A few hundred bytes for each time that the user saves something else.
-            None => Box::leak(Box::new(new)),
-        }
+    fn kept(&self, new: Looks) -> Arc<Looks> {
+        let known = [&self.looks, &self.filed];
+        let same = known.into_iter().find(|old| ***old == new);
+        same.cloned().unwrap_or_else(|| Arc::new(new))
     }
 
-    fn go_by(&mut self, looks: &'static Looks) {
-        if !std::ptr::eq(self.looks, looks) {
+    fn go_by(&mut self, looks: Arc<Looks>) {
+        if !Arc::ptr_eq(&self.looks, &looks) {
             self.looks = looks;
             self.known.take();
             self.made.take();
@@ -213,7 +215,7 @@ impl Settings {
     }
 
     /// How a program window is to look, if not as DWM draws it.
-    pub fn look(&self, hwnd: HWND, dark: bool, focused: bool) -> Option<&'static Choice> {
+    pub fn look(&self, hwnd: HWND, dark: bool, focused: bool) -> Option<Arc<Choice>> {
         let mut facts = facts(dark, focused);
         if self.looks.needs_exe {
             facts.exe = self.program(hwnd);
@@ -256,14 +258,14 @@ impl Settings {
     }
 
     /// The same one for all windows that the same rules hold for.
-    pub fn choice(&self, facts: &Facts) -> &'static Choice {
+    pub fn choice(&self, facts: &Facts) -> Arc<Choice> {
         let holding = self.looks.holding(facts);
         let mut made = self.made.borrow_mut();
         if let Some(choice) = made.get(&holding) {
-            return choice;
+            return choice.clone();
         }
-        let choice = Box::leak(Box::new(self.looks.choice(holding.clone())));
-        made.insert(holding, choice);
+        let choice = Arc::new(self.looks.choice(holding.clone()));
+        made.insert(holding, choice.clone());
         choice
     }
 
@@ -278,15 +280,17 @@ impl Settings {
         let all = self.looks.parts.iter();
         let all = all.filter_map(|look| look.shader.as_deref());
         let changes = self.looks.changes().map(|file| (file, Use::Change));
-        all.map(|file| (file, Use::Look)).chain(changes)
+        all.map(|file| (file, Use::Look))
+            .chain(changes)
+            .map(|(file, is_for)| (known(file), is_for))
     }
 
     /// The files that draw windows while they open, close, or go to another place.
     pub fn actors(&self) -> impl Iterator<Item = &'static Path> {
-        let of = |look: &'static Look| [&look.open, &look.close, &look.shift];
-        let all = self.looks.parts.iter().flat_map(of);
+        let all = self.looks.parts.iter();
+        let all = all.flat_map(|look| [&look.open, &look.close, &look.shift]);
         all.filter_map(|c| match &c.style {
-            Style::Own(file) => Some(file.as_path()),
+            Style::Own(file) => Some(known(file)),
             _ => None,
         })
     }
@@ -295,7 +299,7 @@ impl Settings {
     pub fn resizers(&self) -> impl Iterator<Item = &'static Path> {
         let all = self.looks.parts.iter();
         all.filter_map(|look| match &look.resize.style {
-            Style::Own(file) => Some(file.as_path()),
+            Style::Own(file) => Some(known(file)),
             _ => None,
         })
     }
@@ -340,16 +344,18 @@ fn read(file: &Path, args: &Args) -> Result<Looks, (Mistake, String)> {
 
 /// Of a look that comes from no file.
 #[cfg(test)]
-pub fn choice_of(look: Look) -> &'static Choice {
+pub fn choice_of(look: Look) -> Arc<Choice> {
     let mut choice = Settings::of("").looks.choice(vec![]);
     (choice.numbers, choice.look) = (look.numbers(), look);
-    Box::leak(Box::new(choice))
+    Arc::new(choice)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::look::LOOK;
+    use crate::look::{LOOK, Numbers};
+    use crate::tests::held;
+    use crate::turn::Turns;
 
     /// That of a window for which no rule is built in.
     fn facts() -> Facts {
@@ -365,12 +371,12 @@ mod tests {
         let settings = Settings::of("[[rule]]\nmatch.exe = ['a.exe', 'b.exe']\nradius = 1");
         let made = |exe: &str| {
             let exe = exe.into();
-            &settings.choice(&Facts { exe, ..facts() }).look
+            settings.choice(&Facts { exe, ..facts() })
         };
-        assert!(std::ptr::eq(made("a.exe"), made("b.exe")));
-        assert!(std::ptr::eq(made("c.exe"), made("d.exe")));
-        assert_eq!(made("a.exe").radius, [1.0; 4]);
-        assert_eq!(made("c.exe").radius, LOOK.radius);
+        assert!(Arc::ptr_eq(&made("a.exe"), &made("b.exe")));
+        assert!(Arc::ptr_eq(&made("c.exe"), &made("d.exe")));
+        assert_eq!(made("a.exe").look.radius, [1.0; 4]);
+        assert_eq!(made("c.exe").look.radius, LOOK.radius);
     }
 
     #[test]
@@ -539,6 +545,47 @@ mod tests {
         assert_eq!((case.seen(), case.settings.have_changed()), (2.0, false));
         case.settings.end_preview();
         assert_eq!((case.now(), case.settings.have_changed()), (2.0, false));
+    }
+
+    /// Every shape that a text can bring, with other numbers each time. The last line may be wrong.
+    fn dragged(step: u32, last: &str) -> String {
+        format!(
+            "[look]\nradius = 0.{step}\ncorner = 'M0,1 C0,0.{step} 0.3,0 1,0'\ncurve = 'M0,0 L0.5,0.{step} 1,1'\n\
+             shader = 'a.hlsl'\nopen = 'b.hlsl'\nresize = 'c.hlsl'\ntransition = 'd.hlsl'\n\
+             [[rule]]\nmatch = 'title != \"{step}\"'\nopacity = 0.{step}\n{last}"
+        )
+    }
+
+    /// A slider may be dragged for minutes, and anybody may send anything.
+    #[test]
+    fn nothing_is_left_of_a_preview() {
+        let mut settings = Settings::of(&radius(1));
+        let mut turns = Turns::default();
+        let given = Args::default();
+        let mut drag = |steps: std::ops::Range<u32>| {
+            for step in steps {
+                let text = dragged(step, "");
+                let looks = parse(&text, Path::new(""), &given.given());
+                settings.preview(Box::new(looks.unwrap()), Moment::now());
+                for focused in [true, false] {
+                    let choice = settings.choice(&Facts { focused, ..facts() });
+                    turns.step([((1, 1), &choice, focused)], step.into());
+                    turns.recipe((1, 1), Numbers::colours);
+                }
+                let files = settings.shaders().count() + settings.actors().count();
+                assert!(files + settings.resizers().count() >= 4);
+                for wrong in ["no = 1", "radius = 'a'", "x = [", "[a]"] {
+                    let text = dragged(step, wrong);
+                    assert!(parse(&text, Path::new(""), &given.given()).is_err());
+                }
+            }
+            settings.end_preview();
+            turns = Turns::default();
+            held()
+        };
+        // The names of the files stay, once each.
+        let before = drag(1000..1010);
+        assert_eq!(drag(1010..1210), before);
     }
 
     #[test]

@@ -7,6 +7,7 @@ use crate::shadow::{DwmShadow, Kind};
 use redrawn_config::mixture::Mixture;
 use std::collections::HashSet;
 use std::ffi::c_void;
+use std::sync::Arc;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dwm::*;
 use windows::Win32::Graphics::Gdi::*;
@@ -16,7 +17,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::*;
 
 /// A window as it has to be drawn.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Window {
     pub hwnd: HWND,
     /// Tells a new window from a closed one whose handle it got.
@@ -197,7 +198,7 @@ pub fn to_draw(
     progman: HWND,
     only_pid: Option<u32>,
     front: HWND,
-    look: impl Fn(HWND, bool, bool) -> Option<&'static Choice>,
+    look: impl Fn(HWND, bool, bool) -> Option<Arc<Choice>>,
 ) -> Vec<Window> {
     let mut list = vec![];
     for &hwnd in below {
@@ -247,7 +248,7 @@ pub fn matters(hwnd: HWND, only_pid: Option<u32>) -> bool {
 fn visible(
     hwnd: HWND,
     only_pid: Option<u32>,
-    look: impl Fn(HWND, bool, bool) -> Option<&'static Choice>,
+    look: impl Fn(HWND, bool, bool) -> Option<Arc<Choice>>,
     front: HWND,
 ) -> Option<Window> {
     if !is_showing(hwnd, only_pid) {
@@ -258,8 +259,9 @@ fn visible(
         return None;
     }
     let state = state(hwnd, look, front, only_pid.is_some());
-    let look = state.filter(|_| !unsafe { IsZoomed(hwnd) }.as_bool());
-    let shadow = match look {
+    let look = state.clone();
+    let look = look.filter(|_| !unsafe { IsZoomed(hwnd) }.as_bool());
+    let shadow = match &look {
         Some(state) => own_shadow(state),
         None => shadow(hwnd).map(Kind::Dwm),
     };
@@ -276,7 +278,9 @@ fn visible(
         alpha,
         shadow,
         look,
-        moves: state.is_some_and(|state| state.choice.look.moves()),
+        moves: state
+            .as_ref()
+            .is_some_and(|state| state.choice.look.moves()),
         state,
         output: 0,
         kept: false,
@@ -324,8 +328,10 @@ pub fn title(hwnd: HWND) -> String {
 
 impl Window {
     /// The look that the settings make of it, even while it has none.
-    pub fn chosen(&self) -> &'static Look {
-        self.state.map_or(&LOOK, |state| &state.choice.look)
+    pub fn chosen(&self) -> &Look {
+        self.state
+            .as_ref()
+            .map_or(&LOOK, |state| &state.choice.look)
     }
 
     /// Its handle can come again, but not with the same thread.
@@ -335,7 +341,7 @@ impl Window {
 
     /// What becomes of its colours with these numbers.
     pub fn colours(&self, numbers: &Numbers) -> Mixture {
-        match self.look {
+        match &self.look {
             Some(_) => numbers.colours(),
             // Of a maximized one, only what a file could do as well.
             None => numbers.shader,
@@ -347,8 +353,8 @@ impl Window {
         let both = [self.look.as_mut(), self.state.as_mut()];
         both.into_iter()
             .flatten()
-            .for_each(|state| state.numbers = numbers);
-        if let Some(state) = self.look {
+            .for_each(|state| state.numbers = numbers.clone());
+        if let Some(state) = &self.look {
             self.shadow = own_shadow(state);
         }
     }
@@ -359,15 +365,15 @@ impl Window {
 
     /// What it is like when it begins to open, or has closed. Without the file that is to draw that, it is as if nobody had
     /// asked for one.
-    pub fn far(&self, act: Act) -> &'static Far {
+    pub fn far(&self, act: Act) -> Far {
         let look = self.chosen();
         let far = if act == Act::Close {
-            &look.closing
+            look.closing
         } else {
-            &look.opening
+            look.opening
         };
         match look.change(act).style {
-            Style::Own(_) if !self.has_file(act) => &ZOOM,
+            Style::Own(_) if !self.has_file(act) => ZOOM,
             _ => far,
         }
     }
@@ -413,7 +419,8 @@ impl Window {
 
     /// One just off the screen can throw its shadow into it, and a file may draw one that moves at either end of its way.
     pub fn is_on(&self, monitor: &RECT) -> bool {
-        let reach = self.shadow.map_or(self.frame, |s| s.reach(self.frame));
+        let reach = self.shadow.as_ref();
+        let reach = reach.map_or(self.frame, |s| s.reach(self.frame));
         let ends = self
             .doing
             .map_or([reach; 2], |doing| [doing.from, doing.to]);
@@ -449,7 +456,7 @@ pub fn rect_and_frame(hwnd: HWND) -> Option<(RECT, RECT)> {
 /// have a shape of their own.
 pub fn state(
     hwnd: HWND,
-    look: impl Fn(HWND, bool, bool) -> Option<&'static Choice>,
+    look: impl Fn(HWND, bool, bool) -> Option<Arc<Choice>>,
     front: HWND,
     testing: bool,
 ) -> Option<State> {
@@ -461,8 +468,8 @@ pub fn state(
     let active = hwnd == front || (looks_active(&info) && (testing || goes_with(hwnd, front)));
     let choice = look(hwnd, dark, active)?;
     Some(State {
+        numbers: choice.numbers.clone(),
         choice,
-        numbers: choice.numbers,
         dark,
         active,
         dpi: dpi()?,
@@ -478,8 +485,8 @@ fn goes_with(hwnd: HWND, front: HWND) -> bool {
 }
 
 /// That of a window with a look.
-fn own_shadow(state: State) -> Option<Kind> {
-    (state.numbers.shadow > 0.0).then_some(Kind::Look(state))
+fn own_shadow(state: &State) -> Option<Kind> {
+    (state.numbers.shadow > 0.0).then(|| Kind::Look(state.clone()))
 }
 
 /// Which shadow DWM gives a window. None when it has none, and also when it is not certain that it
