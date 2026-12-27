@@ -31,7 +31,10 @@ pub fn segment(
         .min_h(dip(22.))
         .px(px(8.))
         .rounded(px(3.))
-        .hover(move |style| style.bg(theme.hover))
+        // On the grey of this, the text of the chosen one could not be read.
+        .when(!is_chosen || pale, |it| {
+            it.hover(move |style| style.bg(theme.hover))
+        })
         .focus_visible(move |style| style.shadow(ring(theme.ground, theme)))
         .map(|it| match (is_chosen, pale) {
             (true, false) => it
