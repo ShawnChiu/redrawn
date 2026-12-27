@@ -70,7 +70,7 @@ impl Bench<'_> {
         self.cx.run_until_parked();
     }
 
-    fn set_readonly(&self, readonly: bool) {
+    pub(super) fn set_readonly(&self, readonly: bool) {
         let file = self.folder.join("config.toml");
         let mut rights = fs::metadata(&file).unwrap().permissions();
         rights.set_readonly(readonly);

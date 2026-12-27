@@ -2,7 +2,6 @@
 use std::fs;
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 const BOM: &[u8] = b"\xef\xbb\xbf";
 
@@ -63,18 +62,8 @@ pub fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
         file.write_all(bytes)?;
         file.sync_all()
     });
-    let done = written.and_then(|()| {
-        let mut done = fs::rename(&new, &path);
-        // Someone who reads it just now, such as a virus scanner, is in the way for a moment.
-        for _ in 0..4 {
-            if done.is_ok() {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(20));
-            done = fs::rename(&new, &path);
-        }
-        done
-    });
+    // If someone holds the file for a moment, the caller tries again on the next look rather than blocking the UI.
+    let done = written.and_then(|()| fs::rename(&new, &path));
     if done.is_err() {
         let _ = fs::remove_file(&new);
     }

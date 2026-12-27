@@ -1382,11 +1382,11 @@ fn a_file_is_made_at_the_first_real_change_with_its_folder() {
     let mut model = Model::open(&file);
     assert_eq!(model.broken(), None);
     reset(&mut model, ALL, "opacity");
-    model.save().unwrap();
+    model.save().1.unwrap();
     assert!(!file.parent().unwrap().exists());
     set(&mut model, ALL, "opacity", number(0.5));
     assert!(!file.exists(), "not before it is saved");
-    model.save().unwrap();
+    model.save().1.unwrap();
     assert_eq!(
         fs::read_to_string(&file).unwrap(),
         "[look]\nopacity = 0.5\n"
@@ -1402,7 +1402,7 @@ fn a_byte_order_mark_and_line_ends_are_kept() {
     let mut model = folder.model(start);
     set(&mut model, ALL, "radius", number(6.0));
     set(&mut model, ALL, "blur", number(6.0));
-    model.save().unwrap();
+    model.save().1.unwrap();
     assert_eq!(
         fs::read(model.path()).unwrap(),
         "\u{feff}[look]\r\nradius = 6 # r\r\nblur = 6\r\n".as_bytes()
@@ -1420,7 +1420,8 @@ fn a_change_from_outside_is_read_and_ours_is_put_on_top() {
         "[[rule]]\nmatch = { exe = \"new.exe\" }\n\n# first\n",
     );
     fs::write(model.path(), &theirs).unwrap();
-    let outside = model.save().unwrap();
+    let (outside, done) = model.save();
+    done.unwrap();
     assert_eq!(
         outside,
         Outside {
@@ -1443,7 +1444,7 @@ fn a_change_from_outside_is_read_and_ours_is_put_on_top() {
             lost: 1
         }
     );
-    model.save().unwrap();
+    model.save().1.unwrap();
     assert_eq!(
         fs::read_to_string(model.path()).unwrap(),
         "[look]\nradius = 2\n"
@@ -1451,7 +1452,7 @@ fn a_change_from_outside_is_read_and_ours_is_put_on_top() {
 
     // Without anything of ours it is only read, and there is nothing left to undo.
     set(&mut model, ALL, "radius", number(4.0));
-    model.save().unwrap();
+    model.save().1.unwrap();
     fs::write(model.path(), "[look]\nradius = 9\n").unwrap();
     assert_eq!(
         model.check(),
@@ -1467,7 +1468,7 @@ fn a_change_from_outside_is_read_and_ours_is_put_on_top() {
     fs::remove_file(model.path()).unwrap();
     assert!(model.check().changed);
     assert_eq!(model.text(), "");
-    model.save().unwrap();
+    model.save().1.unwrap();
     assert!(!model.path().exists());
 }
 
@@ -1476,11 +1477,13 @@ fn an_undo_is_not_put_on_top_of_a_change_from_outside() {
     let folder = Folder::new("undo-outside");
     let mut model = folder.model("[look]\nradius = 1\n");
     set(&mut model, ALL, "radius", number(2.0));
-    model.save().unwrap();
+    model.save().1.unwrap();
     model.undo();
     fs::write(model.path(), "[look]\nradius = 7\n").unwrap();
+    let (outside, done) = model.save();
+    done.unwrap();
     assert_eq!(
-        model.save().unwrap(),
+        outside,
         Outside {
             changed: true,
             lost: 1
@@ -1514,7 +1517,7 @@ fn a_file_with_a_mistake_is_not_changed() {
         Err(Refused::Broken)
     );
     assert_eq!(model.undo(), None);
-    assert!(matches!(model.save(), Err(SaveError::Broken)));
+    assert!(matches!(model.save(), (_, Err(SaveError::Broken))));
     // Once it is good again, what was waiting goes on top.
     fs::write(model.path(), "[look]\nradius = 6\n").unwrap();
     assert_eq!(
@@ -1525,7 +1528,7 @@ fn a_file_with_a_mistake_is_not_changed() {
         }
     );
     assert_eq!(model.broken(), None);
-    model.save().unwrap();
+    model.save().1.unwrap();
     assert_eq!(
         fs::read_to_string(model.path()).unwrap(),
         "[look]\nradius = 6\nblur = 3\n"
@@ -1549,7 +1552,7 @@ fn the_old_file_stays_if_saving_fails() {
     // In the way of the new file.
     let new = folder.join("config.toml.redrawn-new");
     fs::create_dir(&new).unwrap();
-    assert!(matches!(model.save(), Err(SaveError::Io)));
+    assert!(matches!(model.save(), (_, Err(SaveError::Io))));
     assert_eq!(fs::read_to_string(model.path()).unwrap(), start);
     fs::remove_dir(&new).unwrap();
     // In the way of the old one: it may be read, but not replaced.
@@ -1558,11 +1561,13 @@ fn the_old_file_stays_if_saving_fails() {
         .share_mode(1)
         .open(model.path())
         .unwrap();
-    assert!(matches!(model.save(), Err(SaveError::Io)));
+    assert!(matches!(model.save(), (_, Err(SaveError::Io))));
     assert_eq!(fs::read_to_string(model.path()).unwrap(), start);
     assert!(!new.exists());
     drop(held);
-    assert_eq!(model.save().unwrap(), Outside::default());
+    let (outside, done) = model.save();
+    done.unwrap();
+    assert_eq!(outside, Outside::default());
     assert_eq!(
         fs::read_to_string(model.path()).unwrap(),
         "[look]\nradius = 6\n"
@@ -1584,14 +1589,14 @@ fn settings_that_are_a_link_are_written_where_it_points() {
     }
     let mut model = Model::open(&link);
     set(&mut model, ALL, "radius", number(6.0));
-    model.save().unwrap();
+    model.save().1.unwrap();
     assert!(fs::symlink_metadata(&link).unwrap().is_symlink());
     assert_eq!(fs::read_to_string(&target).unwrap(), "[look]\nradius = 6\n");
     // One that points to nothing yet.
     fs::remove_file(&target).unwrap();
     model.check();
     set(&mut model, ALL, "radius", number(7.0));
-    model.save().unwrap();
+    model.save().1.unwrap();
     assert!(fs::symlink_metadata(&link).unwrap().is_symlink());
     assert_eq!(fs::read_to_string(&target).unwrap(), "[look]\nradius = 7\n");
 }
@@ -1759,6 +1764,44 @@ fn child_header_before_parent_does_not_misplace_root_keys_or_headers() {
         added.starts_with("[look]\nradius = 10\n\n[a.b]\n"),
         "{added}"
     );
+}
+
+#[test]
+fn save_reports_outside_changes_even_when_writing_fails() {
+    use std::os::windows::fs::OpenOptionsExt as _;
+    let folder = Folder::new("save-outside-err");
+    let start = "[look]\nradius = 5\n\n[[rule]]\nmatch = { focused = false }\n\n[[rule]]\nmatch = { dark = true }\n";
+    let mut model = folder.model(start);
+    set(&mut model, ALL, "radius", number(9.0));
+    set(&mut model, rule(1), "blur", number(4.0));
+
+    // Delete rule 1 externally and block renaming so file::read succeeds while file::write fails.
+    let shorter = "[look]\nradius = 5\n\n[[rule]]\nmatch = { focused = false }\n";
+    fs::write(model.path(), shorter).unwrap();
+    let held = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(1)
+        .open(model.path())
+        .unwrap();
+    let (outside, done) = model.save();
+    drop(held);
+    assert_eq!(
+        outside,
+        Outside {
+            changed: true,
+            lost: 1
+        }
+    );
+    assert!(matches!(done, Err(SaveError::Io)));
+    assert!(model.has_pending());
+    assert_eq!(model.rule_count(), 1);
+
+    // Broken file on save also reports outside.changed and preserves pending.
+    fs::write(model.path(), "[look]\nradius = broken\n").unwrap();
+    let (outside, done) = model.save();
+    assert!(outside.changed);
+    assert!(matches!(done, Err(SaveError::Broken)));
+    assert!(model.has_pending());
 }
 
 #[test]

@@ -327,6 +327,10 @@ impl Model {
             .saturating_sub(self.places().first_rule())
     }
 
+    pub fn has_pending(&self) -> bool {
+        !self.pending.is_empty()
+    }
+
     fn rule(&self, i: usize) -> Option<&Rule> {
         self.read.looks.rules.get(self.places().first_rule() + i)
     }
@@ -860,9 +864,12 @@ impl Model {
     }
 
     /// Writes the settings to the file, if they differ from it. If someone else has changed the file, that is read
-    /// first, and only what can be put on top of it is written.
-    pub fn save(&mut self) -> Result<Outside, SaveError> {
-        let now = file::read(&self.path).map_err(|_| SaveError::Io)?;
+    /// first, and only what can be put on top of it is written. What happened outside is always reported.
+    pub fn save(&mut self) -> (Outside, Result<(), SaveError>) {
+        let now = match file::read(&self.path) {
+            Ok(now) => now,
+            Err(_) => return (Outside::default(), Err(SaveError::Io)),
+        };
         let mut outside = Outside::default();
         if now != self.disk || self.is_unreadable() {
             outside = Outside {
@@ -871,7 +878,7 @@ impl Model {
             };
         }
         if self.broken.is_some() {
-            return Err(SaveError::Broken);
+            return (outside, Err(SaveError::Broken));
         }
         let bytes = self.bytes();
         let same = match &self.disk {
@@ -879,11 +886,13 @@ impl Model {
             None => self.text.is_empty(),
         };
         if !same {
-            file::write(&self.path, &bytes).map_err(|_| SaveError::Io)?;
+            if file::write(&self.path, &bytes).is_err() {
+                return (outside, Err(SaveError::Io));
+            }
             self.disk = Some(bytes);
         }
         self.pending.clear();
-        Ok(outside)
+        (outside, Ok(()))
     }
 }
 

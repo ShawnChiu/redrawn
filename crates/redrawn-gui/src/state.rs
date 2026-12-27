@@ -22,6 +22,10 @@ const LOOK: Duration = Duration::from_millis(500);
 const LOOK_HIDDEN: Duration = Duration::from_secs(2);
 /// A row that an undo has changed is framed for so long.
 const FLASH: Duration = Duration::from_millis(1200);
+/// Whoever reads the file just now, such as a virus scanner, is out of the way again after a few of these.
+const SOON: Duration = Duration::from_millis(20);
+/// So often is it tried without a word.
+const TRIES: u32 = 5;
 /// Whoever starts redrawn hears of it long before that, or never.
 const PATIENCE: Duration = Duration::from_secs(10);
 
@@ -159,10 +163,14 @@ pub struct State {
     start: Instant,
     gestures: u64,
     previews: u32,
+    /// Whether pending changes should be written as soon as the file allows (false mid-drag or mid-typing).
+    wants_save: bool,
+    /// How often saving has failed since it last worked.
+    failures: u32,
+    /// Whether redrawn may currently hold an unsaved preview from us.
+    previewing: bool,
     /// Whether the panel window is visible and not minimized.
     in_sight: bool,
-    /// Whether something waits to be saved.
-    unsaved: bool,
     saving: Option<Task<()>>,
     fading: Option<Task<()>>,
     _looking: Task<()>,
@@ -200,8 +208,10 @@ impl State {
             start: cx.background_executor().now(),
             gestures: 0,
             previews: 0,
+            wants_save: false,
+            failures: 0,
+            previewing: false,
             in_sight: true,
-            unsaved: false,
             saving: None,
             fading: None,
             _looking: Task::ready(()),
@@ -427,16 +437,27 @@ impl State {
             return Ok(());
         };
         (self.scope, self.flash, self.unplayed) = (scope, None, None);
-        self.unsaved = true;
         if self.trouble == Some(Trouble::Lost) {
             self.trouble = None;
         }
-        self.preview();
         match gesture {
-            Gesture::Once => self.save(cx),
-            Gesture::Keys(_) => self.save_later(cx),
+            Gesture::Once => {
+                let outside = self.save(cx);
+                if !outside.changed {
+                    self.preview();
+                }
+            }
+            Gesture::Keys(_) => {
+                self.wants_save = false;
+                self.preview();
+                self.save_later(KEYS, cx);
+            }
             // Not in the middle of it.
-            Gesture::Drag(_) => self.saving = None,
+            Gesture::Drag(_) => {
+                self.wants_save = false;
+                self.saving = None;
+                self.preview();
+            }
         }
         cx.notify();
         Ok(())
@@ -553,35 +574,73 @@ impl State {
         self.save(cx);
     }
 
-    fn save_later(&mut self, cx: &mut Context<Self>) {
+    fn save_later(&mut self, after: Duration, cx: &mut Context<Self>) {
         self.saving = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(KEYS).await;
-            let _ = this.update(cx, |this, cx| this.save(cx));
+            cx.background_executor().timer(after).await;
+            let _ = this.update(cx, |this, cx| {
+                this.save(cx);
+            });
         }));
     }
 
-    pub fn save(&mut self, cx: &mut Context<Self>) {
-        self.saving = None;
-        if !self.unsaved {
-            return;
+    /// When there is no later.
+    pub fn save_at_last(&mut self, cx: &mut Context<Self>) {
+        for _ in 0..TRIES {
+            self.save(cx);
+            if !self.model.has_pending() {
+                break;
+            }
+            std::thread::sleep(SOON);
         }
-        let trouble = match self.model.save() {
-            Ok(outside) => {
-                self.unsaved = false;
-                if outside.changed {
-                    self.changed_outside();
+    }
+
+    pub fn save(&mut self, cx: &mut Context<Self>) -> crate::model::Outside {
+        self.saving = None;
+        if !self.model.has_pending() {
+            self.wants_save = false;
+            return Default::default();
+        }
+        self.wants_save = true;
+        let old_trouble = self.trouble;
+        let (outside, done) = self.model.save();
+        if outside.changed {
+            self.changed_outside(outside, true);
+        }
+        let trouble = match done {
+            Ok(()) => {
+                (self.wants_save, self.failures) = (false, 0);
+                if !outside.changed {
+                    self.previewing = false;
                 }
-                (outside.lost > 0).then_some(Trouble::Lost)
+                if outside.lost > 0 {
+                    Some(Trouble::Lost)
+                } else if self.trouble == Some(Trouble::NotSaved) {
+                    None
+                } else {
+                    self.trouble
+                }
             }
             // What is wrong with it is said by itself.
             Err(SaveError::Broken) => None,
-            // `look` tries again.
-            Err(SaveError::Io) => Some(Trouble::NotSaved),
+            Err(SaveError::Io) => {
+                self.failures = (self.failures + 1).min(TRIES);
+                if self.failures < TRIES {
+                    self.save_later(SOON, cx);
+                    self.trouble
+                } else {
+                    // From now on `look` tries again.
+                    Some(Trouble::NotSaved)
+                }
+            }
         };
-        if trouble != self.trouble {
-            self.trouble = trouble;
+        if !self.model.has_pending() {
+            self.wants_save = false;
         }
-        cx.notify();
+        self.trouble = trouble;
+        if outside.changed || self.trouble != old_trouble {
+            cx.notify();
+        }
+        outside
     }
 
     pub fn undo(&mut self, cx: &mut Context<Self>) {
@@ -599,6 +658,11 @@ impl State {
         let Some(At { scope, page, what }) = at else {
             return;
         };
+        let outside = self.save(cx);
+        if outside.changed {
+            cx.notify();
+            return;
+        }
         self.scope = scope;
         if page == Page::Condition {
             self.view = View::Condition;
@@ -606,9 +670,7 @@ impl State {
             (self.page, self.view) = (page, View::Pages);
         }
         self.unplayed = None;
-        self.unsaved = true;
         self.preview();
-        self.save(cx);
         self.flash = match what {
             What::Setting(leaf) => {
                 self.flashes += 1;
@@ -629,7 +691,11 @@ impl State {
     }
 
     fn preview(&mut self) {
+        if self.is_locked() {
+            return;
+        }
         self.previews = self.previews.wrapping_add(1);
+        self.previewing = self.model.has_pending();
         (self.reach.ask)(Ask::Preview {
             number: self.previews,
             text: self.model.text().to_string(),
@@ -701,8 +767,8 @@ impl State {
     pub fn hear(&mut self, news: News, cx: &mut Context<Self>) {
         match news {
             News::Here => {
-                // redrawn reads the file by itself.
-                if self.unsaved {
+                // redrawn reads the file by itself unless we hold unsaved changes.
+                if self.model.has_pending() && !self.is_locked() {
                     self.preview();
                 }
                 if self.in_sight && self.needs_windows() {
@@ -711,6 +777,7 @@ impl State {
                 return;
             }
             News::Gone(why) => {
+                self.previewing = false;
                 self.redrawn = Redrawn::Gone(why);
                 if why != Why::NotRunning {
                     (self.starting, self.unstarted) = (None, None);
@@ -757,10 +824,10 @@ impl State {
         }
         let outside = self.model.check();
         if outside.changed {
-            self.changed_outside();
-            self.trouble = (outside.lost > 0).then_some(Trouble::Lost);
+            self.changed_outside(outside, false);
         }
-        if self.trouble == Some(Trouble::NotSaved) {
+        if self.wants_save && self.model.has_pending() && !self.is_locked() && self.saving.is_none()
+        {
             self.save(cx);
         }
         let hour = hour();
@@ -770,10 +837,11 @@ impl State {
         }
     }
 
-    /// The file is another one now, and there may be fewer rules in it.
-    fn changed_outside(&mut self) {
+    /// The file is another one now, and there may be fewer or different rules in it.
+    fn changed_outside(&mut self, outside: crate::model::Outside, force_preview: bool) {
+        let count = self.model.rule_count();
         if let Scope::Rule(i) = self.scope
-            && i >= self.model.rule_count()
+            && i >= count
         {
             self.scope = Scope::All;
             if self.view == View::Condition {
@@ -782,8 +850,17 @@ impl State {
         }
         self.flash = None;
         self.rule_form_refused = false;
-        // What is not saved yet is on top of it.
-        if self.unsaved {
+        if self.is_locked() {
+            self.trouble = None;
+        } else if outside.lost > 0 {
+            self.trouble = Some(Trouble::Lost);
+        } else if self.trouble == Some(Trouble::Lost) {
+            self.trouble = None;
+        }
+        if !self.model.has_pending() {
+            self.wants_save = false;
+        }
+        if !self.is_locked() && (force_preview || self.model.has_pending() || self.previewing) {
             self.preview();
         }
     }

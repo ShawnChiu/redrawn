@@ -780,11 +780,24 @@ fn what_cannot_be_saved_is_tried_again(cx: &mut TestAppContext) {
     set_locked(true);
     let at = bench.rail("Radius", 0.5);
     bench.click(at);
+    // For a moment, that is nothing to speak of.
+    assert_eq!(bench.with(|state| state.trouble()), None);
+    bench.wait(30);
+    set_locked(false);
+    bench.wait(30);
+    assert!(bench.file().contains("radius = 24"));
+    set_locked(true);
+    let at = bench.rail("Radius", 0.25);
+    bench.click(at);
+    for _ in 0..5 {
+        bench.wait(30);
+    }
     assert_eq!(bench.with(|state| state.trouble()), Some(Trouble::NotSaved));
     set_locked(false);
     bench.wait(600);
     assert_eq!(bench.with(|state| state.trouble()), None);
-    assert!(bench.file().contains("radius = 24"));
+    assert!(!bench.file().contains("radius = 24"));
+    assert_eq!(bench.file(), bench.text());
 }
 
 #[gpui::test]
@@ -1456,6 +1469,62 @@ fn every_leaf_has_a_distinct_undo_name_in_both_languages(cx: &mut TestAppContext
 }
 
 #[gpui::test]
+fn external_change_reconciles_preview_and_replayed_edits_save_once_fixed(cx: &mut TestAppContext) {
+    let mut bench = Bench::new("reconcile-preview", SAMPLE, cx);
+    bench.connected(vec![]);
+    let file = bench.folder.join("config.toml");
+
+    // 1. Rejected undo after an external edit updates redrawn to the external file and does not flash.
+    bench.click_field("Radius");
+    bench.keys("2 5 enter");
+    assert_eq!(bench.own("radius"), number(25.));
+    fs::write(&file, SAMPLE.replace("radius = 20", "radius = 30")).unwrap();
+    bench.asked.borrow_mut().clear();
+    bench.keys("ctrl-z");
+    assert_eq!(bench.own("radius"), number(30.));
+    assert_eq!(bench.with(|s| s.framed()), None);
+    assert_eq!(bench.with(|s| s.trouble()), Some(Trouble::Lost));
+    let previews: Vec<String> = bench
+        .asked
+        .borrow()
+        .iter()
+        .filter_map(|ask| match ask {
+            Ask::Preview { text, .. } => Some(text.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(previews.len(), 1, "{previews:?}");
+    assert!(previews[0].contains("radius = 30"), "{previews:?}");
+    assert!(!previews[0].contains("radius = 20"), "{previews:?}");
+
+    // 2. Dragging while the file breaks sends no preview while locked, then saves once fixed.
+    bench.drag("Radius", 0.2, 0.7);
+    let dragged = bench.own("radius").unwrap();
+    assert_ne!(dragged, Value::Number(30.));
+    fs::write(&file, "[look]\nradius = nope\n").unwrap();
+    bench.asked.borrow_mut().clear();
+    bench.drop_at("Radius", 0.7);
+    assert!(bench.with(|s| s.is_locked()));
+    assert_eq!(bench.previews(), 0);
+
+    // Reconnecting while locked still sends no preview.
+    bench.change(|s, cx| {
+        s.hear(News::Gone(Why::NotRunning), cx);
+        s.hear(News::Here, cx);
+    });
+    assert_eq!(bench.previews(), 0);
+
+    // Once the syntax error is fixed, the pending drag replays and is written to disk at once.
+    fs::write(&file, "[look]\nradius = 15\n").unwrap();
+    bench.wait(600);
+    assert!(!bench.with(|s| s.is_locked()));
+    assert_eq!(bench.own("radius"), Some(dragged));
+    assert_eq!(bench.file(), bench.text());
+    assert_ne!(bench.file(), "[look]\nradius = 15\n");
+    assert!(bench.previews() >= 1);
+}
+
+#[gpui::test]
 fn closing_picker_and_losing_activation_save_dragged_values(cx: &mut TestAppContext) {
     let mut bench = Bench::new("settle-drag", SAMPLE, cx);
 
@@ -1553,4 +1622,25 @@ fn polling_pauses_when_minimized_or_in_settings_and_resumes_at_once(cx: &mut Tes
     bench.change(|s, cx| s.set_in_sight(true, cx));
     assert_eq!(bench.own("radius"), number(9.));
     assert!(bench.asked.borrow().contains(&Ask::List));
+}
+
+#[gpui::test]
+fn failing_to_save_again_and_again_draws_nothing_anew(cx: &mut TestAppContext) {
+    let mut bench = Bench::new("not-saved-again", SAMPLE, cx);
+    bench.set_readonly(true);
+    let at = bench.rail("Radius", 0.5);
+    bench.click(at);
+    for _ in 0..5 {
+        bench.wait(30);
+    }
+    assert_eq!(bench.with(|s| s.trouble()), Some(Trouble::NotSaved));
+    let notices = Rc::new(Cell::new(0usize));
+    let count = notices.clone();
+    let state = bench.state.clone();
+    let _sub = bench.panel.update(bench.cx, |_, cx| {
+        cx.observe(&state, move |_, _, _| count.set(count.get() + 1))
+    });
+    bench.wait(1100);
+    assert_eq!(notices.get(), 0);
+    bench.set_readonly(false);
 }
