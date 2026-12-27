@@ -255,6 +255,8 @@ struct Old {
     to: (i32, i32),
     /// Has there been nothing in the window at that size?
     emptied: bool,
+    /// Are they the same, because the window only pretends to change? Then there is no waiting for new ones.
+    same: bool,
     /// Was that never more than a nudge? Then it takes less time.
     nudged: bool,
     /// If not, it goes all at once after `LATE`.
@@ -1048,16 +1050,16 @@ impl Painter {
         let done = all.iter_mut().try_for_each(|drawn| {
             let window = windows.iter().find(|w| same(w, &drawn.window));
             let window = window.filter(|w| can_cover(w.hwnd));
-            window.map_or(Ok(()), |w| self.cover(drawn, w.size))
+            window.map_or(Ok(()), |w| self.cover(drawn, w.size, w.pretends))
         });
         self.drawn = all;
         done
     }
 
     /// Lays the last picture of a window over it when it has jumped to another size. The new contents may be late, and are
-    /// not for the size that is seen.
-    fn cover(&mut self, drawn: &mut Drawn, new: (i32, i32)) -> Result<()> {
-        let size = drawn.window.size;
+    /// not for the size that is seen. If it only `pretends`, or did, just a file of the user's can make something of that.
+    fn cover(&mut self, drawn: &mut Drawn, new: (i32, i32), pretends: bool) -> Result<()> {
+        let (size, same) = (drawn.window.size, pretends || drawn.window.pretends);
         let is_covered = drawn.old.as_ref().is_some_and(|o| o.seen.size == size);
         if new == size || is_covered || !drawn.window.chosen().snapshot {
             return Ok(());
@@ -1065,23 +1067,25 @@ impl Painter {
         let (mut own, mut border) = (None, drawn.border());
         let (content, seen) = if let Some(output) = &drawn.output {
             // For the new size there will be another one. Nothing more is drawn into this one then.
-            let last = contents(drawn).filter(|last| last.size() == size);
+            let last = contents(drawn).filter(|last| last.size() == size || same);
             own = last.and_then(|last| self.own(drawn, &last, new));
             let content = match &own {
                 Some(own) => {
                     border = 0.0;
                     own.surface.cast()?
                 }
+                None if same => return Ok(()),
                 None => output.chain.cast()?,
             };
             (content, Seen::of_size(size))
         } else {
             // If the newest one came after the jump, it has the new size, even if there are still the old contents in it.
             let newest = drawn.capture.as_ref().and_then(Capture::newest);
-            if let Some(picture) = newest.filter(|p| p.size == size) {
+            if let Some(picture) = newest.filter(|p| p.size == size || same) {
                 own = self.own(drawn, &Contents::Picture(picture.clone()), new);
                 let content = match &own {
                     Some(own) => own.surface.cast(),
+                    None if same => return Ok(()),
                     None => {
                         let new = self.copy(&picture, cut_off(drawn));
                         new.and_then(|new| new.cast())
@@ -1092,6 +1096,8 @@ impl Painter {
                 };
                 border = 0.0; // It has been filled in.
                 (content, picture.seen())
+            } else if same {
+                return Ok(());
             } else if let Some(below) = take_below(drawn)? {
                 (below.surface.cast()?, below.seen)
             } else {
@@ -1099,6 +1105,9 @@ impl Painter {
             }
         };
         if self.lay(drawn, content, own, seen, border, new).is_ok() {
+            if let Some(old) = &mut drawn.old {
+                old.same = same;
+            }
             // At once, for copying a picture for the next one takes its time.
             unsafe { self.dcomp.Commit()? };
         }
@@ -1152,6 +1161,7 @@ impl Painter {
             painted: None,
             to,
             emptied: false,
+            same: false,
             nudged: is_nudge(seen.size, to),
             fades: true,
             _live: None,
@@ -1378,14 +1388,14 @@ impl Painter {
         let mut changed = false;
         let done = all
             .iter_mut()
-            .filter(|d| !d.window.kept && d.output.is_none())
+            .filter(|d| !d.window.kept && !d.window.pretends && d.output.is_none())
             .try_for_each(|drawn| {
                 let mut window = drawn.window;
                 let Some(place) = desktop::rect_and_frame(window.hwnd) else {
                     return Ok(());
                 };
                 if can_cover(window.hwnd) {
-                    self.cover(drawn, size(&place.1))?;
+                    self.cover(drawn, size(&place.1), false)?;
                 }
                 if window.limit(place, glides(window.hwnd)) {
                     changed = true;
@@ -1599,6 +1609,7 @@ impl Painter {
             let seen = newest.as_ref().map(Picture::seen);
             old.emptied |= old.seen.can_tell() && seen.is_some_and(|new| !new.can_tell());
             let is_new = seen.is_some_and(|new| new.is_painted_since(&old.seen, old.emptied));
+            let is_new = is_new || old.same;
             old.wait(is_new, now, look);
             is_painted = now >= old.end(look);
             let new = shaded.or(newest.map(Contents::Picture));
@@ -1662,7 +1673,7 @@ impl Painter {
             if is_own {
                 // Otherwise it would shine through.
                 live.SetClip2(&D2D_RECT_F::default())?;
-            } else if crops && (shown != real || drawn.old.is_some()) {
+            } else if drawn.window.pretends || crops && (shown != real || drawn.old.is_some()) {
                 // DWM's line and shadow would be in the middle of a window that becomes smaller.
                 live.SetClip2(&D2D_RECT_F {
                     left: frame.left as f32,
