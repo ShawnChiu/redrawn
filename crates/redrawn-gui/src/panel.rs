@@ -96,7 +96,13 @@ impl Panel {
             )
         });
         list.read(cx).focus.clone().focus(window, cx);
-        cx.observe(&state, |_, _, cx| cx.notify()).detach();
+        cx.observe(&state, |this, _, cx| {
+            if this.status(cx).is_none() {
+                this.is_peeking = false;
+            }
+            cx.notify();
+        })
+        .detach();
         cx.observe_global::<Theme>(|_, cx| cx.notify()).detach();
         cx.observe_global::<Tongue>(|_, cx| cx.notify()).detach();
         cx.on_focus_lost(window, |this, window, cx| this.focus.focus(window, cx))
