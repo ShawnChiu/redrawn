@@ -1718,6 +1718,48 @@ fn symlinked_panel_settings_stay_a_link_when_cleared() {
     assert_eq!(fs::read_to_string(&target).unwrap(), "");
     assert_eq!(language(&link), Language::System);
 }
+
+#[test]
+fn child_header_before_parent_does_not_misplace_root_keys_or_headers() {
+    let folder = Folder::new("child-before-parent");
+
+    // Root dotted key inserted before the earliest header, not inside [look.open.curve] or [[rule]].
+    let start = "[look.open.curve]\nstiffness = 800\n\n[[rule]]\nmatch = { dark = true }\n\n[look.open]\nstyle = \"zoom\"\n";
+    let mut model = folder.model(start);
+    set(&mut model, ALL, "radius", number(10.0));
+    assert!(
+        model
+            .text()
+            .starts_with("look.radius = 10\n[look.open.curve]\n"),
+        "{}",
+        model.text()
+    );
+    read_text(model.text(), Path::new("")).unwrap();
+
+    // panel.toml with child table before parent table.
+    let own = folder.join("panel.toml");
+    fs::write(&own, "[a.b]\nx = 1\n\n[a]\n").unwrap();
+    set_language(&own, Language::English).unwrap();
+    assert_eq!(language(&own), Language::English);
+    assert!(
+        fs::read_to_string(&own)
+            .unwrap()
+            .starts_with("language = \"en\"\n[a.b]\n")
+    );
+
+    // with_header inserts [look] before the earliest header even when rules come after a child table.
+    let with_rules = "[a.b]\nx = 1\n\n[[rule]]\nmatch = { dark = true }\n\n[a]\ny = 2\n";
+    let added = text::set(
+        with_rules,
+        &text::path(&["look", "radius"]),
+        1,
+        &number(10.0),
+    );
+    assert!(
+        added.starts_with("[look]\nradius = 10\n\n[a.b]\n"),
+        "{added}"
+    );
+}
 #[test]
 fn the_place_of_the_window_is_kept_beside_the_language() {
     let folder = Folder::new("place");

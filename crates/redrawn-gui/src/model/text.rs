@@ -443,10 +443,14 @@ fn add(
         (None, Some(header)) => (header.end, header.start),
         // Before the first header, and the comments that belong to it.
         (None, None) => {
-            let first = map.containers.iter().find_map(|c| match &c.holds {
-                Holds::Header(header) => Some(header.start),
-                _ => None,
-            });
+            let first = map
+                .containers
+                .iter()
+                .filter_map(|c| match &c.holds {
+                    Holds::Header(header) => Some(header.start),
+                    _ => None,
+                })
+                .min();
             let at = first.map_or(text.len(), |at| lead(text, at));
             let eol = eol(text);
             let before = if at > 0 && !text[..at].ends_with('\n') {
@@ -479,10 +483,14 @@ pub fn lead(text: &str, at: usize) -> usize {
 fn with_header(text: &str, map: &Map, path: &[String], line: &str) -> String {
     let eol = eol(text);
     let block = format!("[{}]{eol}{line}{eol}", path.join("."));
-    let first = map.containers.iter().find_map(|c| match &c.holds {
-        Holds::Header(header) => Some(header.start),
-        _ => None,
-    });
+    let first = map
+        .containers
+        .iter()
+        .filter_map(|c| match &c.holds {
+            Holds::Header(header) => Some(header.start),
+            _ => None,
+        })
+        .min();
     match first {
         Some(header) => {
             let at = lead(text, header);
