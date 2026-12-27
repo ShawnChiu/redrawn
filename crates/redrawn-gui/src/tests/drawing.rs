@@ -438,3 +438,14 @@ fn what_is_drawn_can_be_opened_from_where_it_is_shown(cx: &mut TestAppContext) {
     bench.frames();
     assert!(bench.cx.debug_bounds("EditCurve").is_none());
 }
+
+#[gpui::test]
+fn losing_activation_mid_drag_finishes_a_drawing_drag(cx: &mut TestAppContext) {
+    let mut bench = Bench::new("draw-deactivate", CORNER, cx);
+    bench.draw();
+    bench.pull([0., 0.448], [0.3, 0.7]);
+    assert_eq!(bench.file(), CORNER);
+    bench.cx.deactivate_window();
+    assert_ne!(bench.file(), CORNER);
+    assert_eq!(bench.file(), CORNER.replace("round", &bench.path()));
+}

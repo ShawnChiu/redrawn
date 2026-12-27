@@ -107,7 +107,7 @@ pub struct Bar {
     drag: Option<Gesture>,
     /// The colours along it, if it is for a part of a colour.
     way: Option<Read<Vec<Hsla>>>,
-    _events: Subscription,
+    _events: [Subscription; 2],
 }
 
 /// Half of a dot, which is how far the rail ends before the slider does.
@@ -151,6 +151,11 @@ impl Bar {
                 this.state.update(cx, |state, cx| state.settle(cx));
             }
         });
+        let activation = cx.observe_window_activation(window, |this, window, cx| {
+            if !window.is_window_active() && this.drag.take().is_some() {
+                this.state.update(cx, |state, cx| state.settle(cx));
+            }
+        });
         Self {
             state: state.clone(),
             number,
@@ -158,7 +163,7 @@ impl Bar {
             focus: cx.focus_handle().tab_stop(true),
             drag: None,
             way: None,
-            _events: events,
+            _events: [events, activation],
         }
     }
 

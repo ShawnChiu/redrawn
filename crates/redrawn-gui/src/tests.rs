@@ -1454,3 +1454,46 @@ fn every_leaf_has_a_distinct_undo_name_in_both_languages(cx: &mut TestAppContext
         .unwrap();
     assert_eq!(undo_name, "改變大小，留著舊畫面");
 }
+
+#[gpui::test]
+fn closing_picker_and_losing_activation_save_dragged_values(cx: &mut TestAppContext) {
+    let mut bench = Bench::new("settle-drag", SAMPLE, cx);
+
+    // Drag a slider inside the colour picker and press Escape before releasing the mouse.
+    let row = bench.place("BorderColour");
+    bench.click(point(row.left() + px(30.), row.top() + px(42.)));
+    bench.frames();
+    let bar = bench.place("colour bar 2");
+    let from = point(bar.left() + bar.size.width * 0.9, bar.center().y);
+    let to = point(bar.left() + bar.size.width * 0.3, bar.center().y);
+    let (left, none) = (MouseButton::Left, Modifiers::default());
+    bench.cx.simulate_mouse_down(from, left, none);
+    for step in 1..=5 {
+        let at = from + (to - from) * (step as f32 / 5.);
+        bench.cx.simulate_mouse_move(at, left, none);
+    }
+    bench.cx.run_until_parked();
+    assert_eq!(bench.file(), SAMPLE);
+    bench.keys("escape");
+    assert_ne!(bench.file(), SAMPLE);
+    assert_eq!(bench.file(), bench.text());
+    bench
+        .cx
+        .simulate_mouse_up(point(px(5.), px(5.)), left, none);
+    bench.cx.run_until_parked();
+
+    // Drag a slider and lose window activation without releasing the mouse.
+    let before = bench.file();
+    bench.drag("Radius", 0.4, 0.75);
+    assert_eq!(bench.file(), before);
+    bench.cx.deactivate_window();
+    assert!(bench.file().contains("radius = 36 # large"));
+
+    // The next drag starts a separate undo step.
+    bench.cx.update(|window, _| window.activate_window());
+    bench.drag("Radius", 0.75, 0.25);
+    bench.drop_at("Radius", 0.25);
+    assert_eq!(bench.own("radius"), number(12.));
+    bench.keys("ctrl-z");
+    assert_eq!(bench.own("radius"), number(36.));
+}
