@@ -1,3 +1,4 @@
+use redrawn_config::pipe;
 use redrawn_config::settings::Given;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -27,6 +28,8 @@ pub struct Args {
     /// HLSL files that the pictures of program windows go through, unless the settings say otherwise, each with the
     /// program that it is for, in small letters, or for all others.
     pub shaders: Vec<(Option<String>, PathBuf)>,
+    /// The name under which the settings panel finds this one, if not the usual.
+    pub pipe: Option<String>,
 }
 
 impl Args {
@@ -53,6 +56,10 @@ impl Args {
                     let file = words.next().ok_or(format!("{word} needs a file"))?;
                     args.config = Some(file.into());
                 }
+                "--pipe" => {
+                    let name = words.next().ok_or(format!("{word} needs a name"))?;
+                    args.pipe = Some(name);
+                }
                 "--seconds" => args.seconds = Some(Duration::from_secs(number()?.into())),
                 "--only-pid" => args.only_pid = Some(number()?),
                 "--mark" => args.mark = true,
@@ -77,6 +84,12 @@ impl Args {
             shaders: &self.shaders,
         }
     }
+
+    /// What `pipe` says. One for tests has none otherwise, for it must not stand in the way of the user's.
+    pub fn pipe_name(&self) -> Option<String> {
+        let is_test = self.cloak || self.only_pid.is_some();
+        self.pipe.clone().or_else(|| (!is_test).then(pipe::name))
+    }
 }
 
 #[cfg(test)]
@@ -91,7 +104,7 @@ mod tests {
     fn reads_every_argument() {
         let all = parse(
             "--seconds 5 --mark --cloak --only-pid 42 --config e.toml --no-147 --no-interop --no-glass --no-xray --no-motion \
-             --plain --shader a=b.hlsl --shader Some.exe=c:/d.hlsl",
+             --plain --pipe p --shader a=b.hlsl --shader Some.exe=c:/d.hlsl",
         );
         let expected = Args {
             seconds: Some(Duration::from_secs(5)),
@@ -109,6 +122,7 @@ mod tests {
                 (None, "a=b.hlsl".into()),
                 (Some("some.exe".into()), "c:/d.hlsl".into()),
             ],
+            pipe: Some("p".into()),
         };
         assert_eq!(all, Ok(expected));
         assert_eq!(parse(""), Ok(Args::default()));
@@ -120,11 +134,23 @@ mod tests {
             "--what",
             "--shader",
             "--config",
+            "--pipe",
             "--seconds",
             "--seconds soon",
             "--only-pid -1",
         ] {
             assert!(parse(line).is_err(), "{line}");
+        }
+    }
+
+    #[test]
+    fn one_for_tests_never_has_the_usual_pipe() {
+        let name = |line: &str| parse(line).unwrap().pipe_name();
+        assert_eq!(name(""), Some(pipe::name()));
+        assert_eq!(name("--plain --config a.toml"), Some(pipe::name()));
+        for line in ["--cloak", "--only-pid 1", "--cloak --only-pid 1"] {
+            assert_eq!(name(line), None);
+            assert_eq!(name(&format!("{line} --pipe own")), Some("own".into()));
         }
     }
 }

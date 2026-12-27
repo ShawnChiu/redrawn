@@ -46,6 +46,8 @@ pub struct Window {
     pub files: [bool; 4],
     /// What such a file is to draw now, instead of all that but for the place.
     pub doing: Option<Doing>,
+    /// Only pretends to have this size. Its program knows nothing of it, and paints nothing new for that.
+    pub pretends: bool,
 }
 
 /// The primary monitor.
@@ -178,17 +180,26 @@ fn dwm_attribute<T: Default>(hwnd: HWND, which: DWMWINDOWATTRIBUTE) -> Option<T>
     Some(value)
 }
 
-/// The windows to draw, top to bottom, from those in `below`. Some may be off the screen. `look` says how a program window
-/// is to look, if not as DWM draws it. It is told whether that is dark and whether it is active.
+/// The window with the focus. A test may not take that, and can say on its desktop which one is to count as if.
+pub fn front(progman: HWND, only_pid: Option<u32>) -> HWND {
+    let said = only_pid.map(|_| unsafe { GetPropW(progman, w!("RedrawnTestFront")) });
+    match said.filter(|said| !said.is_invalid()) {
+        Some(said) => HWND(said.0),
+        None => unsafe { GetForegroundWindow() },
+    }
+}
+
+/// The windows to draw, top to bottom, from those in `below`. Some may be off the screen. `front` is the one with the
+/// focus, once for all of them, so that no two can be active. `look` says how a program window is to look, if not as DWM
+/// draws it. It is told whether that is dark and whether it is active.
 pub fn to_draw(
     below: &[HWND],
     progman: HWND,
     only_pid: Option<u32>,
+    front: HWND,
     look: impl Fn(HWND, bool, bool) -> Option<&'static Choice>,
 ) -> Vec<Window> {
     let mut list = vec![];
-    // Once for all of them, so that no two windows can be active.
-    let front = unsafe { GetForegroundWindow() };
     for &hwnd in below {
         if hwnd == progman {
             // "Show desktop" raises it, and it covers whatever is below it.
@@ -272,6 +283,7 @@ fn visible(
         zooms: false,
         files: [false; 4],
         doing: None,
+        pretends: false,
     })
 }
 

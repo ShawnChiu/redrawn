@@ -9,6 +9,8 @@ use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::Dwm::*;
 use windows::Win32::Graphics::Gdi::*;
 
+const NOBODY: HWND = HWND(std::ptr::null_mut());
+
 /// Windows and the program's counters belong to the whole process.
 fn alone() -> MutexGuard<'static, ()> {
     static LOCK: Mutex<()> = Mutex::new(());
@@ -396,7 +398,7 @@ fn a_shadow_that_cannot_be_drawn_is_no_reason_to_step_aside() {
     let monitor = desktop::monitor().unwrap();
     let window = Test::window(WINDOW_EX_STYLE(0));
     let list = [window.0];
-    let mut seen = desktop::to_draw(&list, HWND::default(), app.args.only_pid, |_, _, _| None);
+    let mut seen = desktop::to_draw(&list, NOBODY, app.args.only_pid, NOBODY, |_, _, _| None);
     // As a window off the screen whose shadow alone reaches in.
     seen[0].frame.left += monitor.right;
     seen[0].frame.right += monitor.right;
@@ -414,7 +416,7 @@ fn a_window_that_closed_meanwhile_is_no_failure() {
     let monitor = desktop::monitor().unwrap();
     let window = Test::window(WINDOW_EX_STYLE(0));
     let list = [window.0];
-    let seen = desktop::to_draw(&list, HWND::default(), app.args.only_pid, |_, _, _| None);
+    let seen = desktop::to_draw(&list, NOBODY, app.args.only_pid, NOBODY, |_, _, _| None);
     assert_eq!(seen.len(), 1);
     drop(window);
     let before = FAILURES.load(Relaxed);
@@ -511,7 +513,7 @@ fn only_program_windows_have_a_look() {
             SetWindowPos(window.0, None, 0, 0, 0, 0, flags).unwrap();
         }
         let look = |_, _, _| look;
-        desktop::to_draw(&[window.0], HWND::default(), me, look)[0].look
+        desktop::to_draw(&[window.0], NOBODY, me, NOBODY, look)[0].look
     };
     let look = |style| state(style, Some(settings::choice_of(look::LOOK.clone())));
     assert!(look(WS_CAPTION).is_none(), "an unknown opacity");

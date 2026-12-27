@@ -14,6 +14,9 @@ mod glass;
 mod look;
 mod motion;
 mod overlay;
+mod panel;
+mod pipe;
+mod play;
 mod resize;
 mod settings;
 mod shader;
@@ -29,6 +32,9 @@ use draw::{Painter, Wallpaper};
 use events::{CHANGED, Ears, Signal, URGENT};
 use motion::Motion;
 use overlay::Overlay;
+use panel::{Fronts, Panel};
+use pipe::Pipe;
+use play::Plays;
 use settings::Settings;
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::time::{Duration, Instant};
@@ -178,6 +184,11 @@ struct App {
     overlay: Overlay,
     turns: Turns,
     motion: Motion,
+    fronts: Fronts,
+    /// None for tests that have not asked for one.
+    pipe: Option<Pipe>,
+    panel: Option<Panel>,
+    plays: Plays,
     /// When it last looked at the desktop, and until when it stays away after a failure.
     last: Option<Instant>,
     retry: Option<Instant>,
@@ -193,6 +204,7 @@ impl App {
         let overlay = Overlay::new(desktop::monitor()?, args.cloak)?;
         let settings = Settings::new(&args);
         let painter = Painter::new(overlay.stage, &args, &settings)?;
+        let reading = panel::reading(&args, &settings);
         Ok(Self {
             settings,
             on: true,
@@ -203,6 +215,10 @@ impl App {
             overlay,
             turns: Turns::default(),
             motion: Motion::default(),
+            fronts: Fronts::default(),
+            pipe: args.pipe_name().map(|name| Pipe::new(name, reading)),
+            panel: None,
+            plays: Plays::default(),
             last: None,
             retry: None,
             trouble: String::new(),
@@ -231,10 +247,13 @@ impl App {
     }
 
     fn toggle(&mut self) {
-        self.on = !self.on;
-        self.ears = self.on.then(|| Ears::new(self.args.only_pid));
+        self.switch(|app| app.on = !app.on);
+    }
+
+    /// After a change of `is_on`.
+    fn go_or_rest(&mut self) {
+        self.ears = self.is_on().then(|| Ears::new(self.args.only_pid));
         self.rest();
-        CHANGED.set();
     }
 
     fn rest(&mut self) {
@@ -245,12 +264,17 @@ impl App {
 
     fn is_due(&self) -> bool {
         let poll = self.last.is_none_or(|t| t.elapsed() >= POLL);
-        CHANGED.is_set() || (poll && (self.on || !self.overlay.is_off()))
+        CHANGED.is_set() || (poll && (self.looks_again() || !self.overlay.is_off()))
+    }
+
+    /// Whether anything can change without anybody telling. The panel wants to know of the file also during a pause.
+    fn looks_again(&self) -> bool {
+        self.is_on() || self.panel.is_some()
     }
 
     fn pause(&self) -> Duration {
         let since = self.last.map_or(POLL, |t| t.elapsed());
-        if self.on {
+        if self.looks_again() {
             POLL.saturating_sub(since) + Duration::from_millis(1)
         } else {
             IDLE
@@ -274,7 +298,7 @@ impl App {
             let can_cover = |h| self.motion.can_cover(h, now, dragged);
             let done = painter.take_off(is_gone);
             if let Err(e) = done.and_then(|_| painter.shrink(&monitor, glides, can_cover)) {
-                self.report(e);
+                self.complain(e);
             }
         }
     }
@@ -283,15 +307,16 @@ impl App {
     /// better the real windows than a wrong picture of them.
     fn update(&mut self) {
         CHANGED.clear();
+        self.hear();
         let start = Instant::now();
         self.last = Some(start);
         let waiting = self.retry.is_some_and(|t| t > start);
         let mut ready = false;
-        if self.on && !waiting {
+        if self.is_on() && !waiting {
             match self.draw() {
                 Ok(complete) => ready = complete,
                 Err(e) => {
-                    self.report(e);
+                    self.complain(e);
                     // Whatever it was, a lost graphics device or Explorer closing: start afresh.
                     self.wallpaper = None;
                     self.painter = None;
@@ -306,18 +331,19 @@ impl App {
         match self.overlay.step(ready) {
             Ok(true) => {}
             Ok(false) => CHANGED.set(), // The rest in the next frame.
-            Err(e) => self.report(e),
+            Err(e) => self.complain(e),
         }
         if ready {
             self.trouble.clear();
         } else {
             // Windows that come back with the stage are where they are, and as they are.
-            (self.motion, self.turns) = Default::default();
+            (self.motion, self.turns, self.plays) = Default::default();
         }
+        self.report();
     }
 
     /// The same trouble only once, until it is over.
-    fn report(&mut self, e: Error) {
+    fn complain(&mut self, e: Error) {
         let text = format!("stepping aside: {e}");
         if text != self.trouble {
             complain(&text);
@@ -353,6 +379,7 @@ impl App {
         let Some(below) = self.overlay.below(&list, only_pid) else {
             return Ok(false);
         };
+        let front = self.front(below, progman);
         let painter = match &mut self.painter {
             Some(painter) => painter,
             none => none.insert(Painter::new(
@@ -362,7 +389,8 @@ impl App {
             )?),
         };
         painter.check_device()?;
-        if self.settings.refresh(&self.args) {
+        self.settings.refresh(&self.args);
+        if self.settings.have_changed() {
             painter.renew_looks(&self.settings);
         }
         // Before they are looked at: one that comes in between still counts as new the next time. So does one that nobody
@@ -373,7 +401,7 @@ impl App {
         };
         let there: Vec<HWND> = list.iter().copied().filter(is_there).collect();
         let look = |hwnd, dark, active| self.settings.look(hwnd, dark, active);
-        let mut windows = desktop::to_draw(below, progman, only_pid, look);
+        let mut windows = desktop::to_draw(below, progman, only_pid, front, look);
         let choices = windows.iter();
         let choices = choices.filter_map(|w| Some((w.id(), w.state?.choice, w.state?.active)));
         if self.turns.step(choices, painter.next_frame()) {
@@ -388,7 +416,19 @@ impl App {
         events::set_drawn(places.chain([(progman, Default::default())]));
         // Nobody has heard of one that was new and went before that.
         windows.retain(|w| desktop::is_there(w.hwnd));
-        let is_gone = |h| !windows.iter().any(|w| w.hwnd == h) && !desktop::is_there(h);
+        if let Some(panel) = &mut self.panel
+            && !self.args.no_motion
+        {
+            panel.play(&mut self.plays, &windows, painter.next_frame());
+        }
+        if self
+            .plays
+            .step(&mut windows, &monitor, painter.next_frame())
+        {
+            CHANGED.set(); // Nobody tells when it is over.
+        }
+        let has_gone = |h| !desktop::is_there(h) || self.plays.has_closed(h);
+        let is_gone = |h| !windows.iter().any(|w| w.hwnd == h) && has_gone(h);
         painter.take_off(is_gone)?;
         let mut waiting = painter.choose(&mut windows, progman, &monitor, &mut self.turns);
         let is_new = |h| !self.motion.was_there(h);
@@ -408,7 +448,8 @@ impl App {
             painter.find_files(&mut windows);
             // A new one that waits opens when it is seen.
             let waits = |h| waiting.contains(&h) && !self.motion.was_there(h);
-            let there = there.into_iter().filter(|&h| !waits(h));
+            let there = there.into_iter();
+            let there = there.filter(|&h| !waits(h) && !self.plays.will_open(h));
             let there = there.map(|h| h.0 as isize).collect();
             if self.motion.step(&mut windows, there, now, dragged) {
                 CHANGED.set(); // Comes round with every frame.
@@ -418,6 +459,7 @@ impl App {
         for window in windows.iter_mut().filter(|w| !w.kept) {
             let glides = self.motion.glides(window.hwnd, now, dragged);
             if window.output != 0
+                && !window.pretends
                 && let Some(output) = painter.shaders.output(window)
             {
                 window.fit(output.size, glides, painter.shaders.rests(window));
