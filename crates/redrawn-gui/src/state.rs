@@ -351,6 +351,11 @@ impl State {
     }
 
     pub fn go(&mut self, view: View, cx: &mut Context<Self>) {
+        if view == View::Condition
+            && !matches!(self.scope, Scope::Rule(i) if i < self.model.rule_count())
+        {
+            return;
+        }
         let was_needed = self.needs_windows();
         self.view = view;
         if !was_needed && self.needs_windows() {
@@ -393,6 +398,10 @@ impl State {
     }
 
     pub fn select(&mut self, scope: Scope, cx: &mut Context<Self>) {
+        let scope = match scope {
+            Scope::Rule(i) if i >= self.model.rule_count() => Scope::All,
+            other => other,
+        };
         if scope != self.scope || self.view != View::Pages {
             (self.scope, self.view, self.flash, self.unplayed) = (scope, View::Pages, None, None);
             cx.notify();
@@ -565,6 +574,9 @@ impl State {
         }
         let name = self.rule_name(rule, cx);
         if self.change_rule(Op::Remove(rule), cx) {
+            if self.view == View::Condition {
+                self.view = View::Pages;
+            }
             self.announce(say(W::RuleDeleted, &[&name], cx), cx);
         }
     }
@@ -594,6 +606,17 @@ impl State {
         }
     }
 
+    /// Snapshot of the rule that `View::Condition` is currently editing, if any.
+    fn condition_snapshot(&self) -> Option<(usize, String)> {
+        if self.view != View::Condition {
+            return None;
+        }
+        let Scope::Rule(i) = self.scope else {
+            return None;
+        };
+        Some((self.model.rule_count(), self.model.expression(i)))
+    }
+
     pub fn save(&mut self, cx: &mut Context<Self>) -> crate::model::Outside {
         self.saving = None;
         if !self.model.has_pending() {
@@ -602,9 +625,10 @@ impl State {
         }
         self.wants_save = true;
         let old_trouble = self.trouble;
+        let old_cond = self.condition_snapshot();
         let (outside, done) = self.model.save();
         if outside.changed {
-            self.changed_outside(outside, true);
+            self.changed_outside(outside, old_cond, true);
         }
         let trouble = match done {
             Ok(()) => {
@@ -664,7 +688,8 @@ impl State {
             return;
         }
         self.scope = scope;
-        if page == Page::Condition {
+        if page == Page::Condition && matches!(scope, Scope::Rule(i) if i < self.model.rule_count())
+        {
             self.view = View::Condition;
         } else {
             (self.page, self.view) = (page, View::Pages);
@@ -822,9 +847,10 @@ impl State {
         if self.in_sight && self.needs_windows() {
             self.ask_list();
         }
+        let old_cond = self.condition_snapshot();
         let outside = self.model.check();
         if outside.changed {
-            self.changed_outside(outside, false);
+            self.changed_outside(outside, old_cond, false);
         }
         if self.wants_save && self.model.has_pending() && !self.is_locked() && self.saving.is_none()
         {
@@ -838,13 +864,29 @@ impl State {
     }
 
     /// The file is another one now, and there may be fewer or different rules in it.
-    fn changed_outside(&mut self, outside: crate::model::Outside, force_preview: bool) {
+    fn changed_outside(
+        &mut self,
+        outside: crate::model::Outside,
+        old_cond: Option<(usize, String)>,
+        force_preview: bool,
+    ) {
         let count = self.model.rule_count();
         if let Scope::Rule(i) = self.scope
             && i >= count
         {
             self.scope = Scope::All;
             if self.view == View::Condition {
+                self.view = View::Pages;
+            }
+        }
+        if self.view == View::Condition {
+            let still_same = match (self.scope, old_cond) {
+                (Scope::Rule(i), Some((old_count, old_expr))) => {
+                    i < count && count == old_count && self.model.expression(i) == old_expr
+                }
+                _ => false,
+            };
+            if !still_same {
                 self.view = View::Pages;
             }
         }
