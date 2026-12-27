@@ -1497,3 +1497,31 @@ fn closing_picker_and_losing_activation_save_dragged_values(cx: &mut TestAppCont
     bench.keys("ctrl-z");
     assert_eq!(bench.own("radius"), number(36.));
 }
+
+#[gpui::test]
+fn undo_frame_reveals_once_and_allows_scrolling_away(cx: &mut TestAppContext) {
+    let mut bench = Bench::new("undo-scroll-away", SAMPLE, cx);
+    bench.change(|state, cx| state.open_advanced(Leaf::of("shadow_y"), cx));
+    bench.drag("ShadowY", 0.1, 0.5);
+    bench.drop_at("ShadowY", 0.5);
+    bench.cx.simulate_resize(size(px(540.), px(500.)));
+    bench.frames();
+    bench.keys("ctrl-z");
+    bench.expect_seen("ShadowY");
+    assert_eq!(bench.with(|s| s.framed()), Some(Leaf::of("shadow_y")));
+
+    // Scrolling away while the undo frame is still shown must not snap back.
+    let delta = gpui::ScrollDelta::Pixels(point(px(0.), px(400.)));
+    bench.cx.simulate_event(gpui::ScrollEvent {
+        position: point(px(400.), px(300.)),
+        delta,
+        ..Default::default()
+    });
+    bench.frames();
+    assert_eq!(bench.with(|s| s.framed()), Some(Leaf::of("shadow_y")));
+    assert!(
+        bench.place("ShadowY").top() > px(460.),
+        "{:?}",
+        bench.place("ShadowY")
+    );
+}

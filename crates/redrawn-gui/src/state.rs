@@ -134,7 +134,8 @@ pub struct State {
     view: View,
     /// Whether what is under Advanced is open.
     pub advanced: bool,
-    flash: Option<Leaf>,
+    flashes: u64,
+    flash: Option<(u64, Leaf)>,
     /// The setting that the user is to go on with under Advanced.
     pub wanted: Option<Leaf>,
     /// The corner that is drawn by hand, if the four are not the same.
@@ -188,6 +189,7 @@ impl State {
             page: Page::Shape,
             view: View::Pages,
             advanced: false,
+            flashes: 0,
             flash: None,
             wanted: None,
             corner: 0,
@@ -328,13 +330,15 @@ impl State {
         cx.notify();
     }
 
-    pub fn is_framed(&self, leaf: Leaf) -> bool {
-        self.flash == Some(leaf)
+    pub fn framed_seq(&self, leaf: Leaf) -> Option<u64> {
+        self.flash
+            .filter(|(_, framed)| *framed == leaf)
+            .map(|(seq, _)| seq)
     }
 
     /// The setting that an undo has just changed.
     pub fn framed(&self) -> Option<Leaf> {
-        self.flash
+        self.flash.map(|(_, leaf)| leaf)
     }
 
     pub fn shown(&self, leaf: Leaf) -> Shown {
@@ -574,16 +578,21 @@ impl State {
         self.preview();
         self.save(cx);
         self.flash = match what {
-            What::Setting(leaf) => Some(leaf),
+            What::Setting(leaf) => {
+                self.flashes += 1;
+                Some((self.flashes, leaf))
+            }
             _ => None,
         };
-        self.fading = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(FLASH).await;
-            let _ = this.update(cx, |this, cx| {
-                this.flash = None;
-                cx.notify();
-            });
-        }));
+        self.fading = self.flash.map(|_| {
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(FLASH).await;
+                let _ = this.update(cx, |this, cx| {
+                    this.flash = None;
+                    cx.notify();
+                });
+            })
+        });
         cx.notify();
     }
 

@@ -9,6 +9,7 @@ use crate::words::{W, say, t};
 use gpui::{AnyElement, App, Entity, FocusHandle, InteractiveElement as _, IntoElement};
 use gpui::{ParentElement as _, Role, ScrollHandle, SharedString, StatefulInteractiveElement as _};
 use gpui::{Styled as _, Window, div, prelude::FluentBuilder as _, px};
+use std::cell::Cell;
 use std::rc::Rc;
 
 type Notes = Rc<dyn Fn(&Entity<State>, &App) -> Option<Note>>;
@@ -36,6 +37,8 @@ pub struct Row {
     /// Whether another row is about the same setting and says where it is from.
     pub is_second: bool,
     notes: Option<Notes>,
+    reveal: Reveal,
+    framed: Rc<Cell<u64>>,
 }
 
 /// What a control puts into its row.
@@ -56,6 +59,8 @@ impl Row {
             page: page.clone(),
             is_second: false,
             notes: None,
+            reveal: Reveal::default(),
+            framed: Rc::default(),
         }
     }
 
@@ -85,7 +90,15 @@ impl Row {
     pub fn draw(&self, parts: Parts, focus: &FocusHandle, cx: &App) -> AnyElement {
         let (theme, shown) = (theme(cx), self.shown(cx));
         let state = self.state.read(cx);
-        let is_framed = !self.is_second && state.is_framed(self.leaf);
+        let frame = (!self.is_second)
+            .then(|| state.framed_seq(self.leaf))
+            .flatten();
+        if let Some(seq) = frame
+            && self.framed.replace(seq) != seq
+        {
+            self.reveal.ask();
+        }
+        let is_framed = frame.is_some();
         let id = SharedString::from(format!("{:?} {}", self.name, self.leaf.name()));
         let has_beside = parts.beside.is_some();
         let source = self.source(&shown, focus, cx);
@@ -122,10 +135,8 @@ impl Row {
             .rounded(px(4.))
             .when(is_framed, |row| {
                 let (outer, inner) = (halo(theme.accent, 7.), halo(theme.card, 5.));
-                let reveal = Reveal::default();
-                reveal.ask();
                 row.shadow(vec![outer, inner])
-                    .child(reveal.draw(&self.page))
+                    .child(self.reveal.draw(&self.page))
             })
             .child(head)
             .children(parts.below)
