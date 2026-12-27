@@ -4,6 +4,26 @@ use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+const BOM: &[u8] = b"\xef\xbb\xbf";
+
+/// Strips a leading UTF-8 byte order mark, reporting whether one was there.
+pub fn split_bom(bytes: &[u8]) -> (bool, &[u8]) {
+    match bytes.strip_prefix(BOM) {
+        Some(rest) => (true, rest),
+        None => (false, bytes),
+    }
+}
+
+/// Puts the byte order mark back in front if the file had one.
+pub fn with_bom(bom: bool, text: &str) -> Vec<u8> {
+    let mark: &[u8] = if bom { BOM } else { b"" };
+    [mark, text.as_bytes()].concat()
+}
+
+pub fn is_link(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|meta| meta.is_symlink())
+}
+
 /// None if there is no file.
 pub fn read(path: &Path) -> io::Result<Option<Vec<u8>>> {
     match fs::read(path) {

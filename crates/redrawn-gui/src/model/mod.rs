@@ -778,8 +778,7 @@ impl Model {
     }
 
     fn bytes(&self) -> Vec<u8> {
-        let mark: &[u8] = if self.bom { b"\xef\xbb\xbf" } else { b"" };
-        [mark, self.text.as_bytes()].concat()
+        file::with_bom(self.bom, &self.text)
     }
 
     /// Reads the file again if it is not as it was left. The caller asks now and then.
@@ -803,10 +802,7 @@ impl Model {
         self.disk = disk;
         self.history.clear();
         let bytes = self.disk.as_deref().unwrap_or_default();
-        let (bom, bytes) = match bytes.strip_prefix(b"\xef\xbb\xbf") {
-            Some(rest) => (true, rest),
-            None => (false, bytes),
-        };
+        let (bom, bytes) = file::split_bom(bytes);
         let text = match std::str::from_utf8(bytes) {
             Ok(text) => text,
             Err(e) => {
