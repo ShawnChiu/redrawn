@@ -381,9 +381,12 @@ mod tests {
         let pipe = pipe(&name);
         let (client, _reports) = connect(&name);
         let _guest = guest(&pipe);
+        // As long as one that somebody has written, which takes longer to read.
+        let rule = "\n[[rule]]\nmatch.exe = 'a.exe'\nradius = 3 # All that this one says.";
+        let rest = include_str!("../docs/examples/config.toml").to_string() + &rule.repeat(8);
         let start = Instant::now();
         for number in 1..=500 {
-            let text = format!("[look]\nradius = {}", number % 40);
+            let text = format!("{rest}\n[[rule]]\nmatch = 'true'\nradius = {}", number % 40);
             assert!(client.ask(Ask::Preview { number, text }));
         }
         assert!(client.ask(Ask::List));
@@ -394,7 +397,10 @@ mod tests {
             std::thread::sleep(Duration::from_millis(8));
             let events = pipe.take();
             let previews = events.iter().filter_map(|event| match event {
-                Event::Preview { number, .. } => Some(*number),
+                Event::Preview { number, looks, .. } => {
+                    assert!(looks.is_ok());
+                    Some(*number)
+                }
                 _ => None,
             });
             let previews: Vec<_> = previews.collect();
