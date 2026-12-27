@@ -3,19 +3,23 @@ use crate::controls::field::finish_typing;
 use crate::controls::{Reveal, code, has_ring, marked, sheet};
 use crate::model::{Name, Scope};
 use crate::picture::{self, Icon, icon};
-use crate::state::State;
+use crate::state::{State, View};
 use crate::theme::{SMALL, dip, ring, theme};
 use crate::words::{W, say, t};
 use crate::{names, words};
-use gpui::{App, Bounds, Context, Div, Entity, FocusHandle, FontWeight, InteractiveElement as _};
-use gpui::{IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent};
-use gpui::{ParentElement as _, Pixels, Point, Render, Role, ScrollHandle, SharedString};
-use gpui::{StatefulInteractiveElement as _, Styled as _, Task, Window, canvas, div, point};
-use gpui::{prelude::FluentBuilder as _, px};
+use gpui::{App, Bounds, Context, Div, Entity, FocusHandle, FontWeight, Hsla};
+use gpui::{InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent};
+use gpui::{MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Point, Render, Role};
+use gpui::{
+    ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, Task, Window,
+};
+use gpui::{canvas, div, point, prelude::FluentBuilder as _, px};
 use gpui_base::Button;
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
+
+type Action = Box<dyn Fn(&mut Window, &mut App)>;
 
 /// How far the mouse has to move before a rule starts dragging, so that a click still chooses it.
 const DRAG_START: f32 = 4.;
@@ -39,6 +43,9 @@ pub struct List {
     state: Entity<State>,
     pub focus: FocusHandle,
     button: FocusHandle,
+    add_focus: FocusHandle,
+    sheet_focus: FocusHandle,
+    on_add: Action,
     scroll: ScrollHandle,
     reveal: Reveal,
     /// What was brought into sight last.
@@ -54,9 +61,15 @@ pub struct List {
 }
 
 impl List {
-    pub fn new(state: &Entity<State>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        state: &Entity<State>,
+        on_add: impl Fn(&mut Window, &mut App) + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let focus = cx.focus_handle().tab_stop(true);
-        cx.on_blur(&focus, window, |this, _, cx| {
+        let sheet_focus = cx.focus_handle();
+        cx.on_focus_out(&sheet_focus, window, |this, _, _, cx| {
             this.is_open = false;
             cx.notify();
         })
@@ -71,6 +84,9 @@ impl List {
             state: state.clone(),
             focus,
             button: cx.focus_handle(),
+            add_focus: cx.focus_handle(),
+            sheet_focus,
+            on_add: Box::new(on_add),
             scroll: ScrollHandle::new(),
             reveal: Reveal::default(),
             seen: Scope::All,
@@ -80,6 +96,22 @@ impl List {
             suppress_click: false,
             cancelled_drag: false,
             rule_bounds: Rc::default(),
+        }
+    }
+
+    pub fn add_focus_handle(&self) -> FocusHandle {
+        if self.is_narrow {
+            self.button.clone()
+        } else {
+            self.add_focus.clone()
+        }
+    }
+
+    pub fn scope_focus_handle(&self) -> FocusHandle {
+        if self.is_narrow {
+            self.button.clone()
+        } else {
+            self.focus.clone()
         }
     }
 
@@ -409,7 +441,7 @@ impl List {
         let theme = theme(cx);
         let state = self.state.read(cx);
         let count = state.model().rule_count();
-        let is_chosen = state.scope() == scope;
+        let is_chosen = state.scope() == scope && state.view() != View::Add;
         let (name, _) = name(scope, state, cx);
         let rule_index = match scope {
             Scope::Rule(i) => Some(i),
@@ -551,13 +583,49 @@ impl List {
             .on_key_down(cx.listener(Self::key))
             .flex()
             .flex_col()
-            .size_full()
+            .flex_initial()
+            .min_h_0()
+            .w_full()
             // Room for the frame of the focus.
             .p(px(4.))
             .child(self.item(0, Scope::All, window, cx))
             .child(head)
             .children(none)
             .children((0..count).map(|i| self.item(i + 1, Scope::Rule(i), window, cx)))
+    }
+
+    fn add_button(&self, on: Hsla, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let theme = theme(cx);
+        let is_locked = self.state.read(cx).is_locked();
+        let label = t(W::AddFromWindow, cx);
+        Button::new("add-rule")
+            .debug_selector(|| "add rule".into())
+            .track_focus(&self.add_focus)
+            .accessibility_label(label.clone())
+            .disabled(is_locked)
+            .when(is_locked, |button| button.opacity(0.45))
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_start()
+            .gap(px(8.))
+            .w_full()
+            .min_h(dip(36.))
+            .px(px(8.))
+            .py(px(6.))
+            .mt(px(4.))
+            .rounded(px(4.))
+            .line_height(dip(20.))
+            .hover(move |style| marked(style.bg(theme.hover), theme))
+            .focus_visible(move |style| style.shadow(ring(on, theme)))
+            .child(icon(Icon::Plus, theme.text))
+            .child(div().flex_1().min_w_0().text_left().child(label))
+            .on_click(cx.listener(|this, _, window, cx| {
+                finish_typing(cx);
+                this.is_open = false;
+                (this.on_add)(window, cx);
+                cx.notify();
+            }))
     }
 
     /// What stands for the list in a narrow panel.
@@ -622,18 +690,35 @@ impl Render for List {
             self.reveal.ask();
         }
         if !self.is_narrow {
+            let ground = theme(cx).ground;
             return div()
                 .relative()
+                .flex()
+                .flex_col()
                 .flex_none()
                 .w(px(184.))
                 .h_full()
                 .pl(px(4.))
                 .pb(px(8.))
                 .child(self.all(window, cx))
+                .child(
+                    div()
+                        .flex_none()
+                        .px(px(4.))
+                        .child(self.add_button(ground, cx)),
+                )
                 .child(self.drag_listener(cx));
         }
         let list = self.is_open.then(|| {
+            let theme = theme(cx);
             let place = sheet("rules", cx)
+                .track_focus(&self.sheet_focus)
+                .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                    if event.keystroke.key == "escape" && !event.keystroke.modifiers.modified() {
+                        cx.stop_propagation();
+                        this.open(false, window, cx);
+                    }
+                }))
                 .occlude()
                 .absolute()
                 .top_full()
@@ -641,7 +726,19 @@ impl Render for List {
                 .right_0()
                 .mt(px(4.))
                 .max_h(window.viewport_size().height * 0.6)
-                .child(self.all(window, cx));
+                .flex()
+                .flex_col()
+                .overflow_hidden()
+                .child(self.all(window, cx))
+                .child(
+                    div()
+                        .flex_none()
+                        .px(px(4.))
+                        .pb(px(4.))
+                        .border_t_1()
+                        .border_color(theme.line)
+                        .child(self.add_button(theme.card, cx)),
+                );
             gpui::deferred(place).with_priority(1)
         });
         div()

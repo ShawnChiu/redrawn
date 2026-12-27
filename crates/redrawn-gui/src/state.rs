@@ -1,8 +1,8 @@
 //! What the panel knows and where in it the user is. Whatever changes a setting goes through here.
 use crate::link::{News, Why};
 use crate::model::{
-    At, Desk, Gesture, KEYS, Leaf, Model, Op, Page, Refused, SaveError, Scope, Shown, Value, What,
-    Window,
+    At, Desk, Gesture, KEYS, Leaf, Match, Model, Op, Page, Refused, SaveError, Scope, Shown, Value,
+    What, Window,
 };
 use crate::names;
 use crate::start::{self, Start, Startup};
@@ -103,6 +103,8 @@ pub enum Unstarted {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum View {
     Pages,
+    /// Adding a new rule from a window or a starter condition.
+    Add,
     /// The settings of the panel itself.
     Settings,
 }
@@ -320,8 +322,8 @@ impl State {
     }
 
     pub fn select(&mut self, scope: Scope, cx: &mut Context<Self>) {
-        if scope != self.scope {
-            (self.scope, self.flash, self.unplayed) = (scope, None, None);
+        if scope != self.scope || self.view != View::Pages {
+            (self.scope, self.view, self.flash, self.unplayed) = (scope, View::Pages, None, None);
             cx.notify();
         }
     }
@@ -350,7 +352,7 @@ impl State {
         gesture: Gesture,
         cx: &mut Context<Self>,
     ) -> Result<(), Refused> {
-        let Some(scope) = self.model.apply(op, self.page, gesture)? else {
+        let Some(scope) = self.model.apply_from(op, self.scope, self.page, gesture)? else {
             return Ok(());
         };
         (self.scope, self.flash, self.unplayed) = (scope, None, None);
@@ -401,6 +403,27 @@ impl State {
                 false
             }
             Err(_) => false,
+        }
+    }
+
+    pub fn add_rule(&mut self, condition: Match, cx: &mut Context<Self>) -> bool {
+        if self.is_locked() {
+            return false;
+        }
+        if self.change_rule(Op::Add(condition), cx) {
+            self.view = View::Pages;
+            if let Scope::Rule(i) = self.scope {
+                let name = self.rule_name(i, cx);
+                self.announce(say(W::RuleAdded, &[&name], cx), cx);
+            }
+            return true;
+        }
+        false
+    }
+
+    pub fn ask_list(&self) {
+        if matches!(self.redrawn, Redrawn::Here(_)) {
+            (self.reach.ask)(Ask::List);
         }
     }
 
@@ -669,6 +692,7 @@ fn window(listed: Listed) -> Window {
         title: listed.title,
         dark: listed.dark,
         focused: listed.focused,
+        place: listed.place,
     }
 }
 

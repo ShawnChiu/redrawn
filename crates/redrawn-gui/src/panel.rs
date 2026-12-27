@@ -1,4 +1,5 @@
 //! The panel as a whole: its title bar, the list, the tabs with their pages, and the buttons at the bottom.
+use crate::add::Add;
 use crate::controls::field::finish_typing;
 use crate::controls::switch::switch;
 use crate::controls::{button, icon_button, marked, silent_icon_button, tip_below};
@@ -38,6 +39,7 @@ pub struct Panel {
     list: Entity<List>,
     head: Entity<Head>,
     notices: Entity<Notices>,
+    add: Entity<Add>,
     settings: Entity<Settings>,
     sheets: Vec<Entity<Sheet>>,
     /// Has the focus when nothing else has, so that keys are still heard.
@@ -52,11 +54,26 @@ pub struct Panel {
 
 impl Panel {
     pub fn new(state: Entity<State>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let list = cx.new(|cx| List::new(&state, window, cx));
+        let weak = cx.weak_entity();
+        let on_add = move |window: &mut Window, cx: &mut App| {
+            let _ = weak.update(cx, |panel, cx| panel.start_adding(window, cx));
+        };
+        let list = cx.new(|cx| List::new(&state, on_add, window, cx));
         let sheets = PAGES.map(|(page, _)| cx.new(|cx| Sheet::new(&state, page, window, cx)));
         let (focus, peek, gear) = (cx.focus_handle(), cx.focus_handle(), cx.focus_handle());
         let head = cx.new(|cx| Head::new(&state, window, cx));
         let settings = cx.new(|cx| Settings::new(&state, &gear, window, cx));
+        let leave_list = list.clone();
+        let added_list = list.clone();
+        let add = cx.new(|cx| {
+            Add::new(
+                &state,
+                move |window, cx| leave_list.read(cx).add_focus_handle().focus(window, cx),
+                move |window, cx| added_list.read(cx).scope_focus_handle().focus(window, cx),
+                window,
+                cx,
+            )
+        });
         list.read(cx).focus.clone().focus(window, cx);
         cx.observe(&state, |_, _, cx| cx.notify()).detach();
         cx.observe_global::<Theme>(|_, cx| cx.notify()).detach();
@@ -79,6 +96,7 @@ impl Panel {
             list,
             head,
             notices: cx.new(|_| Notices::new(&its)),
+            add,
             settings,
             sheets: sheets.into(),
             focus,
@@ -112,6 +130,11 @@ impl Panel {
             self.state.read(cx).peek(on);
             cx.notify();
         }
+    }
+
+    fn start_adding(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        finish_typing(cx);
+        self.add.update(cx, |add, cx| add.enter(window, cx));
     }
 
     fn toggle_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -198,36 +221,52 @@ impl Panel {
         scrolls_all: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let page = self.state.read(cx).page();
-        let sheet = PAGES.iter().position(|(p, _)| *p == page).unwrap_or(0);
-        let sheet = self.sheets[sheet].clone();
-        let above: Vec<AnyView> = match (scrolls_all, is_low) {
-            (true, _) => vec![
-                self.notices.clone().into(),
-                self.list.clone().into(),
-                self.head.clone().into(),
-            ],
-            (false, true) => vec![self.head.clone().into()],
-            (false, false) => vec![],
+        let is_add = self.state.read(cx).view() == View::Add;
+        let main = if is_add {
+            let above: Vec<AnyView> = match scrolls_all {
+                true => vec![self.notices.clone().into(), self.list.clone().into()],
+                false => vec![],
+            };
+            self.add.update(cx, |add, _| add.above = above);
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w_0()
+                .min_h_0()
+                .child(self.add.clone())
+        } else {
+            let page = self.state.read(cx).page();
+            let sheet = PAGES.iter().position(|(p, _)| *p == page).unwrap_or(0);
+            let sheet = self.sheets[sheet].clone();
+            let above: Vec<AnyView> = match (scrolls_all, is_low) {
+                (true, _) => vec![
+                    self.notices.clone().into(),
+                    self.list.clone().into(),
+                    self.head.clone().into(),
+                ],
+                (false, true) => vec![self.head.clone().into()],
+                (false, false) => vec![],
+            };
+            let is_new = std::mem::replace(&mut self.seen, page) != page;
+            sheet.update(cx, |sheet, _| {
+                // The tab that was pressed stays where it is.
+                if is_new && (is_low || scrolls_all) {
+                    sheet.to_top();
+                }
+                sheet.above = above;
+            });
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w_0()
+                .min_h_0()
+                .when(!is_low && !scrolls_all, |main| {
+                    main.child(self.head.clone())
+                })
+                .child(sheet)
         };
-        let is_new = std::mem::replace(&mut self.seen, page) != page;
-        sheet.update(cx, |sheet, _| {
-            // The tab that was pressed stays where it is.
-            if is_new && (is_low || scrolls_all) {
-                sheet.to_top();
-            }
-            sheet.above = above;
-        });
-        let main = div()
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_w_0()
-            .min_h_0()
-            .when(!is_low && !scrolls_all, |main| {
-                main.child(self.head.clone())
-            })
-            .child(sheet);
         div()
             .flex()
             .when(is_narrow, |body| body.flex_col())
@@ -372,6 +411,15 @@ impl Render for Panel {
                     && this.list.read(cx).is_dragging()
                 {
                     this.list.update(cx, |list, cx| list.cancel_drag(cx));
+                    cx.stop_propagation();
+                }
+            }))
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                if event.keystroke.key == "escape"
+                    && !event.keystroke.modifiers.modified()
+                    && this.state.read(cx).view() == View::Add
+                {
+                    this.add.update(cx, |add, cx| add.leave(window, cx));
                     cx.stop_propagation();
                 }
             }))

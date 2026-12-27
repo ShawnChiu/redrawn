@@ -83,6 +83,32 @@ words! {
     RuleCopied: "已複製「{0}」", "Duplicated “{0}”";
     RuleDeleted: "已刪除「{0}」", "Deleted “{0}”";
     RulesAreArray: "設定檔的規則寫成 rule = [...]，在這裡不能調整順序、複製或刪除；改成 [[rule]] 就可以。", "Rules written as rule = [...] cannot be moved, duplicated or deleted here; write them as [[rule]] instead.";
+    // Adding a rule.
+    AddFromWindow: "從視窗新增…", "Add from a window…";
+    AddRule: "新增規則", "Add rule";
+    RuleAdded: "已新增「{0}」", "Added “{0}”";
+    AddTitle: "從視窗新增規則", "Add a rule from a window";
+    AddPick: "點桌面上的視窗，或在這裡選。Esc 取消。", "Click a window on the desktop, or choose one here. Esc cancels.";
+    AddOther: "或從條件開始", "Or begin with a condition";
+    AddAgain: "換一個視窗", "Another window";
+    AddRules: "已經符合的規則", "Rules it matches already";
+    AddNoRules: "沒有。它用的是所有視窗的樣子。", "None. It looks as all windows do.";
+    AddFor: "新規則給", "The new rule is for";
+    AddProgram: "{0} 的所有視窗", "All windows of {0}";
+    AddTitleOnly: "只有標題是「{0}」的", "Only those titled “{0}”";
+    AddUntitledNote: "這個視窗沒有標題，所以規則會套用在 {0} 的所有視窗。", "This window has no title, so the rule is for all windows of {0}.";
+    AddWhen: "什麼時候", "When";
+    AddAlways: "一直", "Always";
+    AddFocus: "有焦點時", "With focus";
+    AddNoFocus: "沒有焦點時", "Without focus";
+    AtNight: "晚上（21 點到 6 點）", "At night (21:00 to 6:00)";
+    AddNoWindows: "現在沒有開著的視窗。", "There are no open windows.";
+    AddNoRedrawn: "redrawn 執行後，這裡會列出開著的視窗。", "Once redrawn runs, the open windows are listed here.";
+    AddNoList: "連不上 redrawn，所以看不到開著的視窗。", "redrawn cannot be reached, so open windows cannot be listed.";
+    Untitled: "沒有標題", "No title";
+    Dark: "深色", "Dark";
+    Light: "淺色", "Light";
+    WindowNth: "第 {0} 個", "#{0}";
     // Names of conditions.
     Every: "每個視窗", "Every window";
     ManyPrograms: "{0} 等 {1} 個", "{0} and {1} more";
