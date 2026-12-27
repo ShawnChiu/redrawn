@@ -1027,6 +1027,7 @@ fn act_curves(row: &Row) -> Choices {
                 picture: None,
                 is_chosen: shown.own.is_none(),
                 has_line: false,
+                disabled: false,
             };
             let values = act_curve_values(shown.own.as_ref());
             let named = values.into_iter().enumerate().map(|(i, value)| Item {
@@ -1034,12 +1035,14 @@ fn act_curves(row: &Row) -> Choices {
                 picture: picture_of(&value, state),
                 is_chosen: shown.own.as_ref() == Some(&value),
                 has_line: i == 0,
+                disabled: false,
             });
             let custom = Item {
                 name: t(W::Custom, cx),
                 picture: None,
                 is_chosen: false,
                 has_line: true,
+                disabled: false,
             };
             std::iter::once(follows)
                 .chain(named)
@@ -1375,6 +1378,7 @@ impl SingleTimes {
                         picture: None,
                         is_chosen: false,
                         has_line: false,
+                        disabled: false,
                     })
                     .collect()
             }),

@@ -74,8 +74,12 @@ fn setting_word(name: &str) -> Option<W> {
 
 /// What a step is about, for the buttons that undo and redo. None for what has no name yet.
 pub fn what(what: What, cx: &App) -> Option<SharedString> {
-    let What::Setting(leaf) = what else {
-        return None;
+    let leaf = match what {
+        What::Setting(leaf) => leaf,
+        What::Copied => return Some(t(W::DuplicateRule, cx)),
+        What::Removed => return Some(t(W::DeleteRule, cx)),
+        What::Moved => return Some(t(W::RuleOrder, cx)),
+        What::Added | What::Condition => return None,
     };
     if let Some(word) = setting_word(leaf.name()) {
         return Some(t(word, cx));

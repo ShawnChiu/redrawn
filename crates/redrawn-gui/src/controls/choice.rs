@@ -26,6 +26,7 @@ pub struct Item {
     pub is_chosen: bool,
     /// Whether a line sets it apart from what is above.
     pub has_line: bool,
+    pub disabled: bool,
 }
 
 pub struct Reading {
@@ -130,18 +131,21 @@ impl Named {
                         picture: (how.pictured)(&value, list.state.read(cx)),
                         is_chosen: now == Some(&value),
                         has_line: false,
+                        disabled: false,
                     });
                     let custom = how.is_custom.then(|| Item {
                         name: t(W::Custom, cx),
                         picture: None,
                         is_chosen: false,
                         has_line: true,
+                        disabled: false,
                     });
                     let extras = how.extras.iter().enumerate().map(|(i, extra)| Item {
                         name: t(extra.name, cx),
                         picture: None,
                         is_chosen: false,
                         has_line: i == 0 && !how.is_custom,
+                        disabled: false,
                     });
                     named.chain(custom).chain(extras).collect()
                 }
@@ -261,6 +265,12 @@ impl Menu {
     }
 
     fn choose(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if (self.choices.items)(cx)
+            .get(i)
+            .is_some_and(|item| item.disabled)
+        {
+            return;
+        }
         self.open(false, window, cx);
         let (choose, focus) = (self.choices.choose.clone(), self.focus.clone());
         // It may change what this menu shows, or put the focus somewhere else. `Select` gives it to the list, which is
@@ -316,6 +326,7 @@ impl Menu {
             let is_here = i == self.at;
             let tick = item.is_chosen.then(|| icon(Icon::Check, theme.text));
             let picture = item.picture.map(|picture| picture(theme.text));
+            let disabled = item.disabled;
             let row = div()
                 .id(i)
                 .debug_selector(move || format!("choice {i}"))
@@ -325,6 +336,11 @@ impl Menu {
                 .aria_position_in_set(i + 1)
                 .aria_size_of_set(count)
                 .when(is_here, |row| row.aria_active_descendant())
+                .when(disabled, |row| {
+                    row.text_color(theme.dim)
+                        .opacity(0.45)
+                        .a11y_synthetic_children(|builder| builder.parent_node().set_disabled())
+                })
                 .relative()
                 .flex()
                 .flex_none()
@@ -336,9 +352,12 @@ impl Menu {
                 .pr(px(10.))
                 .rounded(px(4.))
                 .when(is_here, |row| {
-                    let row = row.bg(theme.hover).child(self.reveal.draw(&self.list));
+                    let row = row
+                        .when(!disabled, |row| row.bg(theme.hover))
+                        .child(self.reveal.draw(&self.list));
                     let by_key = window.last_input_was_keyboard();
-                    marked(row, theme).when(by_key, |row| {
+                    let row = if disabled { row } else { marked(row, theme) };
+                    row.when(by_key, |row| {
                         row.shadow(ring(theme.card, theme)[..1].to_vec())
                     })
                 })
@@ -348,12 +367,14 @@ impl Menu {
                 })
                 .child(item.name)
                 .on_mouse_move(cx.listener(move |this, _, _, cx| {
-                    if this.at != i {
+                    if !disabled && this.at != i {
                         this.at = i;
                         cx.notify();
                     }
                 }))
-                .on_click(cx.listener(move |this, _, window, cx| this.choose(i, window, cx)));
+                .when(!disabled, |row| {
+                    row.on_click(cx.listener(move |this, _, window, cx| this.choose(i, window, cx)))
+                });
             let line = div().h(px(1.)).my(px(4.)).flex_none().bg(theme.line);
             let line = item.has_line.then_some(line);
             div()
@@ -420,7 +441,10 @@ impl Render for Menu {
                     .debug_selector(move || format!("{picture:?}"))
                     .size(dip(28.))
                     .justify_center()
-                    .tooltip(tip((self.choices.name)(cx)))
+                    // It would cover the list.
+                    .when(!self.is_open, |button| {
+                        button.tooltip(tip((self.choices.name)(cx)))
+                    })
                     .child(icon(picture, theme.text)),
                 None => button
                     .gap(px(8.))
@@ -442,8 +466,9 @@ impl Render for Menu {
             });
         let mut popup = Popup::new("popup", button).offset(px(4.));
         if self.is_open && !now.disabled {
-            let count = (self.choices.items)(cx).len();
-            let wanted = 32. * count as f32 + 24.;
+            let items = (self.choices.items)(cx);
+            let lines = items.iter().filter(|item| item.has_line).count();
+            let wanted = 32. * items.len() as f32 + 9. * lines as f32 + 24.;
             let (anchor, height) = beside(self.place.get(), wanted, window);
             let list = self.drop_down(height, window, cx);
             popup = popup.anchor(anchor).content(list);

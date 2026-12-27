@@ -322,6 +322,7 @@ impl Four {
             picture: picture_of(value, state),
             is_chosen: false,
             has_line: false,
+            disabled: false,
         };
         Choices {
             name,
@@ -348,6 +349,7 @@ impl Four {
                     picture: None,
                     is_chosen: false,
                     has_line: true,
+                    disabled: false,
                 };
                 all.chain([custom]).collect()
             }),

@@ -25,6 +25,7 @@ mod colour;
 mod drawing;
 mod hlsl;
 mod motion;
+mod rules;
 
 const SAMPLE: &str = r##"# Mine.
 [look]
@@ -1356,14 +1357,20 @@ fn every_leaf_has_a_distinct_undo_name_in_both_languages(cx: &mut TestAppContext
                 leaf.name()
             );
         }
-        // Non-setting steps return None without panicking.
-        for other in [
-            What::Added,
-            What::Copied,
-            What::Removed,
-            What::Moved,
-            What::Condition,
-        ] {
+        // Rule-list steps implemented in phase 9A have their own distinct undo names.
+        for step in [What::Copied, What::Removed, What::Moved] {
+            let label = bench
+                .cx
+                .update(|_, cx| crate::names::what(step, cx))
+                .unwrap_or_else(|| panic!("{tongue:?}: {step:?} has no undo name"));
+            assert!(!label.is_empty(), "{tongue:?}: {step:?} is empty");
+            assert!(
+                seen.insert(label.to_string()),
+                "{tongue:?}: duplicate undo name {label:?} for {step:?}"
+            );
+        }
+        // Steps for parts B and C return None until those pages exist.
+        for other in [What::Added, What::Condition] {
             assert_eq!(bench.cx.update(|_, cx| crate::names::what(other, cx)), None);
         }
     }

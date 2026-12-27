@@ -4,10 +4,11 @@ use crate::model::{
     At, Desk, Gesture, KEYS, Leaf, Model, Op, Page, Refused, SaveError, Scope, Shown, Value, What,
     Window,
 };
+use crate::names;
 use crate::start::{self, Start, Startup};
-use crate::words::W;
+use crate::words::{W, say, t};
 use futures::channel::oneshot;
-use gpui::{App, Context, PathPromptOptions, Task};
+use gpui::{App, Context, PathPromptOptions, SharedString, Task};
 use redrawn_config::look::Act;
 use redrawn_config::pipe::{Ask, Listed, Report, Said, Status};
 use std::io;
@@ -137,6 +138,11 @@ pub struct State {
     /// The curve that the curve editor on Motion is about (`curve` or `<act>.curve`).
     pub curve: Leaf,
     trouble: Option<Trouble>,
+    /// Whether the file writes rules as `rule = [...]`, so reordering, copying and deleting are refused.
+    rule_form_refused: bool,
+    /// Spoken to screen readers after an action. Each gets a fresh id so repeating the same words still speaks.
+    announcements: u64,
+    announcement: Option<(u64, SharedString)>,
     /// The animation that redrawn could not show when it was asked to.
     unplayed: Option<Act>,
     start: Instant,
@@ -179,6 +185,9 @@ impl State {
             corner: 0,
             curve: Leaf::of("curve"),
             trouble: None,
+            rule_form_refused: false,
+            announcements: 0,
+            announcement: None,
             unplayed: None,
             start: cx.background_executor().now(),
             gestures: 0,
@@ -231,6 +240,20 @@ impl State {
 
     pub fn trouble(&self) -> Option<Trouble> {
         self.trouble
+    }
+
+    pub fn rule_form_refused(&self) -> bool {
+        self.rule_form_refused
+    }
+
+    pub fn announcement(&self) -> Option<(u64, &SharedString)> {
+        self.announcement.as_ref().map(|(seq, text)| (*seq, text))
+    }
+
+    fn announce(&mut self, text: SharedString, cx: &mut Context<Self>) {
+        self.announcements += 1;
+        self.announcement = Some((self.announcements, text));
+        cx.notify();
     }
 
     pub fn desk(&self) -> &Desk {
@@ -355,6 +378,69 @@ impl State {
         cx: &mut Context<Self>,
     ) -> Result<(), Refused> {
         self.change(Op::Set(self.scope, leaf, value), gesture, cx)
+    }
+
+    fn rule_name(&self, rule: usize, cx: &App) -> SharedString {
+        self.model
+            .rules()
+            .get(rule)
+            .map(|info| names::rule(&info.name, cx))
+            .unwrap_or_default()
+    }
+
+    fn change_rule(&mut self, op: Op, cx: &mut Context<Self>) -> bool {
+        match self.change(op, Gesture::Once, cx) {
+            Ok(()) => {
+                self.rule_form_refused = false;
+                true
+            }
+            Err(Refused::Form) => {
+                self.rule_form_refused = true;
+                self.announce(t(W::RulesAreArray, cx), cx);
+                cx.notify();
+                false
+            }
+            Err(_) => false,
+        }
+    }
+
+    pub fn move_rule(&mut self, from: usize, to: usize, cx: &mut Context<Self>) {
+        let count = self.model.rule_count();
+        if self.is_locked() || from == to || from >= count || to >= count {
+            return;
+        }
+        let name = self.rule_name(from, cx);
+        if self.change_rule(Op::Move(from, to), cx) {
+            // Also if both are the same and nothing has changed in the file, such as with a new copy.
+            self.scope = Scope::Rule(to);
+            let count = self.model.rule_count();
+            let said = say(
+                W::RuleMoved,
+                &[&name, &(to + 1).to_string(), &count.to_string()],
+                cx,
+            );
+            self.announce(said, cx);
+        }
+    }
+
+    pub fn copy_rule(&mut self, rule: usize, cx: &mut Context<Self>) {
+        if self.is_locked() || rule >= self.model.rule_count() {
+            return;
+        }
+        let name = self.rule_name(rule, cx);
+        if self.change_rule(Op::Copy(rule), cx) {
+            self.announce(say(W::RuleCopied, &[&name], cx), cx);
+        }
+    }
+
+    pub fn remove_rule(&mut self, rule: usize, cx: &mut Context<Self>) {
+        if self.is_locked() || rule >= self.model.rule_count() {
+            return;
+        }
+        let name = self.rule_name(rule, cx);
+        if self.change_rule(Op::Remove(rule), cx) {
+            self.announce(say(W::RuleDeleted, &[&name], cx), cx);
+        }
     }
 
     /// A drag has ended.
@@ -568,6 +654,7 @@ impl State {
             self.scope = Scope::All;
         }
         self.flash = None;
+        self.rule_form_refused = false;
         // What is not saved yet is on top of it.
         if self.unsaved {
             self.preview();

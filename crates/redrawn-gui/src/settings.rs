@@ -132,6 +132,7 @@ fn languages(settings: WeakEntity<Settings>) -> Choices {
                 picture: None,
                 is_chosen: language == now(cx),
                 has_line: false,
+                disabled: false,
             };
             LANGUAGES.map(item).into()
         }),

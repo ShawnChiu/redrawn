@@ -73,6 +73,16 @@ words! {
     PlainOn: "這些視窗照 Windows 原樣，下面的設定先不套用。", "These windows are left as Windows draws them. The settings below have no effect.";
     RedrawAgain: "改回重畫", "Redraw them";
     NowMany: "現在是 {0} 等 {1} 個視窗", "Now for {0} and {1} more";
+    MoveUp: "往上移", "Move up";
+    MoveDown: "往下移", "Move down";
+    Duplicate: "複製", "Duplicate";
+    DeleteRule: "刪除規則", "Delete rule";
+    RuleOrder: "規則順序", "Order of rules";
+    DuplicateRule: "複製規則", "Duplicate rule";
+    RuleMoved: "「{0}」移到第 {1} 個，共 {2} 個", "“{0}” is now {1} of {2}";
+    RuleCopied: "已複製「{0}」", "Duplicated “{0}”";
+    RuleDeleted: "已刪除「{0}」", "Deleted “{0}”";
+    RulesAreArray: "設定檔的規則寫成 rule = [...]，在這裡不能調整順序、複製或刪除；改成 [[rule]] 就可以。", "Rules written as rule = [...] cannot be moved, duplicated or deleted here; write them as [[rule]] instead.";
     // Names of conditions.
     Every: "每個視窗", "Every window";
     ManyPrograms: "{0} 等 {1} 個", "{0} and {1} more";
