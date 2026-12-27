@@ -566,8 +566,10 @@ impl List {
                     .child(t(W::Rules, cx)),
             )
             .children(order);
-        let none = (count == 0).then(|| {
+        // With a mistake in the file, nobody knows whether it has some.
+        let none = (count == 0 && !self.state.read(cx).is_locked()).then(|| {
             div()
+                .debug_selector(|| "no rules".into())
                 .flex_none()
                 .px(px(8.))
                 .text_color(theme.dim)

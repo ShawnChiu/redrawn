@@ -478,6 +478,17 @@ fn without_redrawn_shows_start_button_and_still_offers_the_three_presets(cx: &mu
 }
 
 #[gpui::test]
+fn a_file_with_a_mistake_is_not_said_to_have_no_rules(cx: &mut TestAppContext) {
+    let mut bench = Bench::new("add-none", "[look]\nradius = 12\n", cx);
+    bench.place("no rules");
+    drop(bench);
+    let broken = "[look]\nradius = nope\n\n[[rule]]\nmatch = { dark = true }\nborder = 0\n";
+    let mut bench = Bench::new("add-none-broken", broken, cx);
+    assert!(bench.with(|s| s.is_locked()));
+    assert!(bench.cx.debug_bounds("no rules").is_none());
+}
+
+#[gpui::test]
 fn locked_panel_cannot_add_rules(cx: &mut TestAppContext) {
     let mut bench = Bench::new("add-locked", SAMPLE, cx);
     let broken = "[look]\nradius = nope\n";
