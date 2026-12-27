@@ -281,7 +281,7 @@ impl Drawing {
         self.found.clear();
         self.chosen = self
             .chosen
-            .filter(|part| part.point() < self.line.points.len());
+            .filter(|part| self.line.has(*part, self.is_mirrored));
     }
 
     /// Writes the line, or leaves everything as it was if redrawn would not take it.
@@ -410,7 +410,10 @@ impl Drawing {
     fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let key = &event.keystroke;
         let is_other = key.modifiers.control || key.modifiers.alt || key.modifiers.platform;
-        let Some(part) = self.chosen.filter(|_| !is_other) else {
+        let Some(part) = self
+            .chosen
+            .filter(|part| !is_other && self.line.has(*part, self.is_mirrored))
+        else {
             return;
         };
         if (self.subject.read)(cx).disabled {
