@@ -24,6 +24,20 @@ const WATCH_STEP: Duration = Duration::from_millis(150);
 /// Longest time to wait for the desktop's new focus to arrive after the panel becomes inactive.
 const WATCH_LIMIT: Duration = Duration::from_millis(1000);
 
+#[cfg(test)]
+thread_local! {
+    /// What Windows would say has the focus.
+    pub static FRONT: std::cell::Cell<Option<i64>> = const { std::cell::Cell::new(None) };
+}
+
+/// The window that has the focus by what Windows says.
+fn front() -> Option<i64> {
+    #[cfg(test)]
+    return FRONT.get();
+    #[cfg(not(test))]
+    Some(unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() }.0 as i64)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Target {
     Exe,
@@ -53,7 +67,7 @@ pub struct Add {
     picked: Option<DeskWindow>,
     by: Target,
     when: When,
-    /// The window that already had focus before this page waited, so it is not taken by itself.
+    /// The window that already had focus before this page waited, so it is not taken unless it has it again.
     prior_focused: Option<i64>,
     /// Runs for at most one second after the panel stops being active while waiting for a window.
     watching: Option<Task<()>>,
@@ -225,7 +239,9 @@ impl Add {
                                 return false;
                             }
                             state.ask_list();
-                            true
+                            // If what redrawn tells is the same as before, nobody else says so.
+                            this.on_state_change(cx);
+                            this.picked.is_none()
                         })
                         .unwrap_or(false);
                     if !keep {
@@ -258,8 +274,8 @@ impl Add {
             Some(w) if is_own_window(w, self.our_hwnd) => {
                 // Clicking a window of the panel or of redrawn itself is nothing.
             }
-            Some(w) if Some(w.id) == self.prior_focused => {
-                // Still the window that was focused before this page waited.
+            Some(w) if Some(w.id) == self.prior_focused && front() != Some(w.id) => {
+                // redrawn has not noticed yet. But it may also have been clicked again.
             }
             Some(w) => {
                 self.picked = Some(w.clone());

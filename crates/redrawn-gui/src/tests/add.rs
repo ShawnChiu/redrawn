@@ -257,6 +257,30 @@ fn desktop_click_chooses_newly_focused_window_without_taking_focus(cx: &mut Test
     assert!(saved.contains("match = { exe = \"zen.exe\" }"), "{saved}");
 }
 
+/// While the panel has the focus, redrawn says that the window before it has it. So nothing changes in what it tells.
+#[gpui::test]
+fn the_window_that_was_used_last_can_be_clicked_too(cx: &mut TestAppContext) {
+    let mut bench = Bench::new("add-same-window", SAMPLE, cx);
+    let all = vec![
+        win(10, "code.exe", "main.rs", true, true, [0, 0, 1000, 700]),
+        win(20, "zen.exe", "Docs", true, false, [50, 50, 1050, 750]),
+    ];
+    bench.connected(all.clone());
+    bench.click_on("add rule");
+    bench.cx.deactivate_window();
+    // Something else has been clicked, such as the taskbar, which the list does not have.
+    bench.wait(160);
+    report_windows(&mut bench, all.clone());
+    assert!(bench.cx.debug_bounds("add confirm").is_none());
+    crate::add::FRONT.set(Some(10));
+    bench.wait(160);
+    report_windows(&mut bench, all);
+    bench.place("add confirm");
+    bench.click_on("add confirm");
+    let saved = bench.file();
+    assert!(saved.contains("match = { exe = \"code.exe\" }"), "{saved}");
+}
+
 #[gpui::test]
 fn desktop_click_chooses_nothing_after_one_second(cx: &mut TestAppContext) {
     let mut bench = Bench::new("add-timeout", SAMPLE, cx);
