@@ -194,7 +194,7 @@ words! {
     EditCorner: "改畫的形狀", "Edit the drawing";
     Radius: "圓角大小", "Corner size";
     Round: "圓形", "Round";
-    Squircle: "方圓形（超橢圓）", "Squircle";
+    Squircle: "方圓形", "Squircle";
     Square: "直角", "Square";
     Bevel: "斜切", "Bevel";
     Scoop: "內凹", "Scoop";
