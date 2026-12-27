@@ -1,0 +1,225 @@
+//! One setting on a page: its name, where its value is from or how to take it back, and what there is to say about it.
+use super::{Read, Reveal, icon_button, link, wrong};
+use crate::model::{Gesture, Leaf, Op, Scope, Shown};
+use crate::names;
+use crate::picture::Icon;
+use crate::state::State;
+use crate::theme::{SMALL, dip, halo, theme};
+use crate::words::{W, say, t};
+use gpui::{AnyElement, App, Entity, FocusHandle, InteractiveElement as _, IntoElement};
+use gpui::{ParentElement as _, Role, ScrollHandle, SharedString, StatefulInteractiveElement as _};
+use gpui::{Styled as _, Window, div, prelude::FluentBuilder as _, px};
+use std::rc::Rc;
+
+type Notes = Rc<dyn Fn(&Entity<State>, &App) -> Option<Note>>;
+
+/// Something to say below a control, and what can be done about it.
+pub struct Note {
+    pub text: W,
+    /// What to press, and the change that this makes.
+    pub act: Option<(W, Read<Op>)>,
+}
+
+#[derive(Clone)]
+pub struct Row {
+    pub state: Entity<State>,
+    pub leaf: Leaf,
+    pub name: W,
+    /// The page that it is on.
+    pub page: ScrollHandle,
+    /// Whether another row is about the same setting and says where it is from.
+    pub is_second: bool,
+    notes: Option<Notes>,
+}
+
+/// What a control puts into its row.
+#[derive(Default)]
+pub struct Parts {
+    /// At the end of the line with the name.
+    pub beside: Option<AnyElement>,
+    pub below: Option<AnyElement>,
+    pub wrong: Option<SharedString>,
+}
+
+impl Row {
+    pub fn new(state: &Entity<State>, leaf: &str, name: W, page: &ScrollHandle) -> Self {
+        Self {
+            state: state.clone(),
+            leaf: Leaf::of(leaf),
+            name,
+            page: page.clone(),
+            is_second: false,
+            notes: None,
+        }
+    }
+
+    pub fn second(self) -> Self {
+        Self {
+            is_second: true,
+            ..self
+        }
+    }
+
+    pub fn note(self, notes: impl Fn(&Entity<State>, &App) -> Option<Note> + 'static) -> Self {
+        Self {
+            notes: Some(Rc::new(notes)),
+            ..self
+        }
+    }
+
+    pub fn shown(&self, cx: &App) -> Shown {
+        self.state.read(cx).shown(self.leaf)
+    }
+
+    pub fn is_locked(&self, cx: &App) -> bool {
+        self.state.read(cx).is_locked()
+    }
+
+    /// `focus` is that of the control, which gets it back from the button that resets.
+    pub fn draw(&self, parts: Parts, focus: &FocusHandle, cx: &App) -> AnyElement {
+        let (theme, shown) = (theme(cx), self.shown(cx));
+        let state = self.state.read(cx);
+        let is_framed = !self.is_second && state.is_framed(self.leaf);
+        let id = SharedString::from(format!("{:?} {}", self.name, self.leaf.name()));
+        let head = div()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .min_h(dip(28.))
+            .child(div().flex_none().max_w_full().child(t(self.name, cx)))
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_w_0()
+                    .justify_end()
+                    .children(self.source(&shown, focus, cx)),
+            )
+            .children(parts.beside);
+        let notes = self.notes(&shown, cx);
+        div()
+            .id(id)
+            .debug_selector(|| format!("{:?}", self.name))
+            .role(Role::Group)
+            .aria_label(t(self.name, cx))
+            .relative()
+            .flex()
+            .flex_col()
+            .rounded(px(4.))
+            .when(is_framed, |row| {
+                let (outer, inner) = (halo(theme.accent, 7.), halo(theme.card, 5.));
+                let reveal = Reveal::default();
+                reveal.ask();
+                row.shadow(vec![outer, inner])
+                    .child(reveal.draw(&self.page))
+            })
+            .child(head)
+            .children(parts.below)
+            .children(parts.wrong.map(|text| wrong(text, cx)))
+            .when(!notes.is_empty(), |row| {
+                row.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(4.))
+                        .pt(px(4.))
+                        .text_size(dip(SMALL))
+                        .line_height(dip(17.))
+                        .text_color(theme.dim)
+                        .children(notes),
+                )
+            })
+            .into_any_element()
+    }
+
+    /// The source, or the button that goes back to it.
+    fn source(&self, shown: &Shown, focus: &FocusHandle, cx: &App) -> Option<AnyElement> {
+        if self.is_second {
+            return None;
+        }
+        let theme = theme(cx);
+        let from = names::from(self.leaf, shown, self.state.read(cx), cx);
+        if shown.own.is_none() {
+            let text = div()
+                .min_w_0()
+                .text_size(dip(SMALL))
+                .line_height(dip(16.))
+                .text_color(theme.dim)
+                .text_right()
+                .children(from.map(|from| from.short));
+            return Some(text.into_any_element());
+        }
+        let name = t(self.name, cx);
+        let label = match from {
+            Some(from) => say(W::Reset, &[&name, &from.long], cx),
+            None => say(W::ResetOnly, &[&name], cx),
+        };
+        let (state, leaf, focus) = (self.state.clone(), self.leaf, focus.clone());
+        let reset = icon_button("reset", Icon::Reset, label, theme.card, cx)
+            .mr(px(-4.))
+            .disabled(self.is_locked(cx))
+            .on_click(move |_, window, cx| {
+                focus.focus(window, cx);
+                state.update(cx, |state, cx| {
+                    let op = Op::Reset(state.scope(), leaf);
+                    // It can always go back to what it was without it.
+                    let _ = state.change(op, Gesture::Once, cx);
+                });
+            });
+        Some(reset.into_any_element())
+    }
+
+    fn notes(&self, shown: &Shown, cx: &App) -> Vec<AnyElement> {
+        let mut all = vec![];
+        let state = self.state.read(cx);
+        let say_it = |text: SharedString| div().child(text).into_any_element();
+        if !self.is_second {
+            if shown.own.is_none() && shown.inherited.len() > 1 {
+                all.push(say_it(t(W::WillBeOne, cx)));
+            }
+            // For all windows, only the rules can tell. For a rule, that takes the windows.
+            let is_known = state.scope() == Scope::All || state.lists_windows();
+            match shown.later[..] {
+                _ if !is_known => {}
+                [] => {}
+                [one] => {
+                    let name = names::called(one, state, cx);
+                    all.push(say_it(say(W::LaterOne, &[&name], cx)));
+                }
+                ref many => {
+                    let many = many.len().to_string();
+                    all.push(say_it(say(W::LaterMany, &[&many], cx)));
+                }
+            }
+        }
+        let note = self.notes.as_ref().and_then(|notes| notes(&self.state, cx));
+        if let Some(Note { text, act }) = note {
+            let act = act.map(|(name, op)| {
+                let state = self.state.clone();
+                link("act", t(name, cx), cx)
+                    .disabled(self.is_locked(cx))
+                    .on_click(move |_, _, cx| {
+                        let op = op(cx);
+                        state.update(cx, |state, cx| {
+                            let _ = state.change(op, Gesture::Once, cx);
+                        });
+                    })
+            });
+            let line = div()
+                .flex()
+                .flex_wrap()
+                .gap_x(px(6.))
+                .when(act.is_some(), |line| line.text_color(theme(cx).text))
+                // Without a limit it does not break into lines there.
+                .child(div().max_w_full().child(t(text, cx)))
+                .children(act);
+            all.push(line.into_any_element());
+        }
+        all
+    }
+}
+
+/// So that a control can be put on a page.
+pub trait Control: gpui::Render + Sized {
+    fn make(row: Row, window: &mut Window, cx: &mut gpui::Context<Self>) -> Self;
+}

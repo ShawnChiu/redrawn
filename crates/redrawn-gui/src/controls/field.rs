@@ -1,0 +1,395 @@
+//! A field to type in. What is typed counts after a short rest, with Enter, or when the field is left. What is wrong with
+//! it is said, and until it is right the old value stays.
+use super::Read;
+use crate::caret::Caret;
+use crate::model::{Gesture, Scope};
+use crate::state::State;
+use crate::theme::{dip, theme};
+use gpui::{
+    App, AppContext as _, Context, Entity, EntityInputHandler as _, Focusable as _, Global,
+};
+use gpui::{FocusHandle, Styled as _, Subscription, Task, TextAlign, Window, div, px};
+use gpui::{InteractiveElement as _, IntoElement, ParentElement as _, Render, Role, SharedString};
+use gpui::{WeakEntity, prelude::FluentBuilder as _};
+use gpui_base::input::{Escape, IndentInline, OutdentInline};
+use gpui_base::input::{InputAccessibility, InputBaseState, InputEvent, InputMode, InputModeKind};
+use gpui_base::input::{InputState, MoveDown, MoveUp, TextareaMode, TextareaState};
+use std::rc::Rc;
+use std::time::Duration;
+
+/// Whoever stops typing for so long has said it.
+const REST: Duration = Duration::from_millis(700);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Number,
+    /// Text as in a file.
+    Code,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Reading {
+    pub text: String,
+    /// Instead of no text.
+    pub hint: SharedString,
+    /// Whether it is from somewhere else.
+    pub pale: bool,
+    pub disabled: bool,
+}
+
+type Write = dyn Fn(&str, Gesture, &mut App) -> Result<(), SharedString>;
+type Step = dyn Fn(&str, f64) -> Option<String>;
+
+/// What a field is about.
+#[derive(Clone)]
+pub struct Entry {
+    /// For screen readers.
+    pub name: Read<SharedString>,
+    pub kind: Kind,
+    pub read: Read<Reading>,
+    /// Or what is wrong with it.
+    pub write: Rc<Write>,
+    /// What so many steps make of it, for the arrow keys.
+    pub step: Option<Rc<Step>>,
+}
+
+/// Both kinds of text fields: with one line, and with more.
+pub trait Lines: InputModeKind {
+    fn make(window: &mut Window, cx: &mut Context<InputBaseState<Self>>) -> InputBaseState<Self>;
+}
+
+impl Lines for InputMode {
+    fn make(window: &mut Window, cx: &mut Context<InputState>) -> InputState {
+        InputState::new(window, cx)
+    }
+}
+
+impl Lines for TextareaMode {
+    fn make(window: &mut Window, cx: &mut Context<TextareaState>) -> TextareaState {
+        TextareaState::new(window, cx).rows(2)
+    }
+}
+
+pub struct Field<M: Lines> {
+    state: Entity<State>,
+    entry: Entry,
+    input: Entity<InputBaseState<M>>,
+    /// What stood in it before anything was typed.
+    shown: String,
+    hint: SharedString,
+    /// The scope that this was for.
+    scope: Scope,
+    wrong: Option<SharedString>,
+    /// All that is done from one focus to the next is one step to undo.
+    session: Option<Gesture>,
+    resting: Option<Task<()>>,
+    _events: Subscription,
+}
+
+impl<M: Lines> Field<M> {
+    pub fn new(
+        state: &Entity<State>,
+        entry: Entry,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let is_number = entry.kind == Kind::Number;
+        let input = cx.new(|cx| {
+            let mut new = M::make(window, cx);
+            if is_number {
+                new.set_text_align(TextAlign::Right, cx);
+            }
+            new
+        });
+        let events = cx.subscribe_in(&input, window, |this, _, event, window, cx| match event {
+            InputEvent::Change => this.rest(window, cx),
+            InputEvent::PressEnter { .. } => {
+                this.commit(cx);
+                if this.wrong.is_none() {
+                    this.write_text(window, cx);
+                    this.input.update(cx, |i, cx| i.select_all(window, cx));
+                }
+                this.state.update(cx, |state, cx| state.settle(cx));
+            }
+            InputEvent::Focus => this.enter(window, cx),
+            InputEvent::Blur => this.leave(window, cx),
+        });
+        Self {
+            state: state.clone(),
+            entry,
+            input,
+            shown: String::new(),
+            hint: SharedString::default(),
+            scope: state.read(cx).scope(),
+            wrong: None,
+            session: None,
+            resting: None,
+            _events: events,
+        }
+    }
+
+    pub fn wrong(&self) -> Option<SharedString> {
+        self.wrong.clone()
+    }
+
+    pub fn focus(&self, cx: &App) -> FocusHandle {
+        self.input.focus_handle(cx)
+    }
+
+    fn text(&self, cx: &App) -> String {
+        self.input.read(cx).value().to_string()
+    }
+
+    fn is_typed(&self, cx: &App) -> bool {
+        self.text(cx) != self.shown
+    }
+
+    fn enter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.session = Some(self.state.update(cx, |state, _| state.new_drag()));
+        if self.entry.kind == Kind::Number {
+            self.input.update(cx, |i, cx| i.select_all(window, cx));
+        }
+        let this = cx.weak_entity();
+        cx.set_global(Typing(Some(Rc::new(this))));
+    }
+
+    fn leave(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.commit(cx);
+        // Another one may have come first.
+        if Typing::now(cx).is_some_and(|typing| typing.is(cx.entity_id())) {
+            cx.set_global(Typing(None));
+        }
+        self.session = None;
+        if self.wrong.is_none() {
+            self.write_text(window, cx);
+        }
+        self.state.update(cx, |state, cx| state.settle(cx));
+    }
+
+    fn rest(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.resting = Some(cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(REST).await;
+            let _ = this.update(cx, |this, cx| {
+                // What is still being composed is not meant yet.
+                if !this.input.read(cx).is_composing() {
+                    this.commit(cx);
+                }
+                this.state.update(cx, |state, cx| state.settle(cx));
+            });
+        }));
+    }
+
+    /// Applies what was typed, or says what is wrong with it.
+    fn commit(&mut self, cx: &mut Context<Self>) {
+        self.resting = None;
+        // Never for windows that it was not typed for.
+        if self.scope != self.state.read(cx).scope() {
+            return;
+        }
+        let text = self.text(cx);
+        if text == self.shown {
+            self.wrong = None;
+        } else {
+            let gesture = self.session.unwrap_or(Gesture::Once);
+            self.wrong = (self.entry.write.clone())(text.trim(), gesture, cx).err();
+            if self.wrong.is_none() {
+                self.shown = text;
+            }
+        }
+        cx.notify();
+    }
+
+    /// Shows the value as it is.
+    fn write_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.shown = (self.entry.read)(cx).text;
+        if self.is_typed(cx) {
+            let text = self.shown.clone();
+            self.input
+                .update(cx, |input, cx| input.set_value(text, window, cx));
+        }
+        (self.wrong, self.resting) = (None, None);
+        cx.notify();
+    }
+
+    /// For the arrow keys, which do something else in a text.
+    fn step(&mut self, steps: f64, window: &mut Window, cx: &mut Context<Self>) {
+        let step = self.entry.step.clone();
+        let Some(step) = step.filter(|_| !self.input.read(cx).is_composing()) else {
+            return;
+        };
+        cx.stop_propagation();
+        if let Some(text) = step(&self.text(cx), steps) {
+            self.input.update(cx, |input, cx| {
+                input.set_value(text, window, cx);
+                input.select_all(window, cx);
+            });
+            self.commit(cx);
+            self.rest(window, cx);
+        }
+    }
+
+    fn give_up(&mut self, _: &Escape, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_typed(cx) && !self.input.read(cx).is_composing() {
+            cx.stop_propagation();
+            self.write_text(window, cx);
+        }
+    }
+}
+
+impl<M: Lines> Render for Field<M> {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let (theme, now) = (theme(cx), (self.entry.read)(cx));
+        let scope = self.state.read(cx).scope();
+        // What was typed stays only while it is about the same value.
+        if scope != self.scope || now.text != self.shown {
+            self.scope = scope;
+            self.write_text(window, cx);
+        }
+        let name =
+            InputAccessibility::new(Some(Role::TextInput)).with_label(Some((self.entry.name)(cx)));
+        let focused = self.input.update(cx, |input, cx| {
+            input.set_accessibility(name);
+            input.set_disabled(now.disabled, cx);
+            if self.hint != now.hint {
+                input.set_placeholder(now.hint.clone(), window, cx);
+            }
+            input.focus_handle(cx).is_focused(window)
+        });
+        self.hint = now.hint;
+        let border = match () {
+            _ if self.wrong.is_some() => theme.bad,
+            _ if focused => theme.accent,
+            _ => theme.outline,
+        };
+        let is_strong = focused || self.wrong.is_some();
+        let is_code = self.entry.kind == Kind::Code;
+        div()
+            .w_full()
+            .flex()
+            .items_center()
+            .min_h(dip(28.))
+            .px(px(if is_strong { 6. } else { 7. }))
+            .py(px(if is_strong { 2. } else { 3. }))
+            .rounded(px(4.))
+            .bg(theme.ground)
+            .map(|field| match is_strong {
+                true => field.border_2(),
+                false => field.border_1(),
+            })
+            .border_color(border)
+            .when(now.disabled, |field| field.opacity(0.45))
+            .when(now.pale && !is_strong, |field| field.text_color(theme.dim))
+            .when(is_code, super::code)
+            .capture_action(cx.listener(|this, _: &MoveUp, window, cx| this.step(1., window, cx)))
+            .capture_action(
+                cx.listener(|this, _: &MoveDown, window, cx| this.step(-1., window, cx)),
+            )
+            .capture_action(cx.listener(Self::give_up))
+            // The larger field would take these as text.
+            .capture_action(|_: &IndentInline, window, cx| {
+                cx.stop_propagation();
+                window.focus_next(cx);
+            })
+            .capture_action(|_: &OutdentInline, window, cx| {
+                cx.stop_propagation();
+                window.focus_prev(cx);
+            })
+            .child(div().flex_1().min_w_0().child(self.input.clone()))
+    }
+}
+
+/// The field that the user is in, for what comes from outside of it.
+#[derive(Default)]
+struct Typing(Option<Rc<dyn Active>>);
+
+impl Global for Typing {}
+
+impl Typing {
+    fn now(cx: &App) -> Option<Rc<dyn Active>> {
+        cx.try_global::<Typing>()?.0.clone()
+    }
+}
+
+trait Active {
+    fn is(&self, id: gpui::EntityId) -> bool;
+    fn finish(&self, cx: &mut App) -> bool;
+    fn put_caret(&self, caret: Caret, window: &mut Window, cx: &mut App);
+    /// As an input method does it. Without a text it only tells where the caret is.
+    #[cfg(test)]
+    fn compose(
+        &self,
+        text: Option<&str>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> std::ops::Range<usize>;
+}
+
+impl<M: Lines> Active for WeakEntity<Field<M>> {
+    fn is(&self, id: gpui::EntityId) -> bool {
+        self.entity_id() == id
+    }
+
+    fn finish(&self, cx: &mut App) -> bool {
+        let is_done = self.update(cx, |this, cx| {
+            if this.input.read(cx).is_composing() {
+                return false;
+            }
+            this.commit(cx);
+            this.state.update(cx, |state, cx| state.settle(cx));
+            // What comes now is another step.
+            this.session = Some(this.state.update(cx, |state, _| state.new_drag()));
+            this.wrong.is_none()
+        });
+        is_done.unwrap_or(true)
+    }
+
+    fn put_caret(&self, caret: Caret, window: &mut Window, cx: &mut App) {
+        let _ = self.update(cx, |this, cx| {
+            this.input.update(cx, |input, cx| {
+                let marked = input.marked_text_range(window, cx);
+                // It may have gone on since then.
+                if let Some(all) = marked.filter(|all| all.len() == caret.length) {
+                    let at = all.start + caret.at;
+                    input.set_selected_text_range(at..at, window, cx);
+                }
+            });
+        });
+    }
+
+    #[cfg(test)]
+    fn compose(
+        &self,
+        text: Option<&str>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> std::ops::Range<usize> {
+        let input = self.upgrade().unwrap().read(cx).input.clone();
+        input.update(cx, |input, cx| {
+            if let Some(text) = text {
+                let end = text.encode_utf16().count();
+                input.replace_and_mark_text_in_range(None, text, Some(end..end), window, cx);
+            }
+            let selected = input.selected_text_range(false, window, cx);
+            selected.unwrap().range
+        })
+    }
+}
+
+/// Applies what is being typed, before something else happens to the settings or to what is shown. False if it is wrong or
+/// not finished, and still there.
+pub fn finish_typing(cx: &mut App) -> bool {
+    Typing::now(cx).is_none_or(|typing| typing.finish(cx))
+}
+
+#[cfg(test)]
+pub fn compose(text: Option<&str>, window: &mut Window, cx: &mut App) -> std::ops::Range<usize> {
+    let typing = Typing::now(cx).expect("somebody types");
+    typing.compose(text, window, cx)
+}
+
+/// The caret goes there in what an input method composes.
+pub fn put_caret(caret: Caret, window: &mut Window, cx: &mut App) {
+    if let Some(typing) = Typing::now(cx) {
+        typing.put_caret(caret, window, cx);
+    }
+}

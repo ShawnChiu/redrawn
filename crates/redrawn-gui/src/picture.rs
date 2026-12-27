@@ -1,0 +1,221 @@
+//! Small pictures: a window with its look, the shape of a corner, and icons.
+use crate::theme::dip;
+use gpui::{Background, Bounds, Hsla, IntoElement, Path, PathBuilder, Pixels, Point, Rgba, Window};
+use gpui::{BoxShadow, Corners, Styled as _, Svg, black, canvas, fill, point, px, rgb, size, svg};
+use gpui::{ContentMask, linear_color_stop, linear_gradient};
+use redrawn_config::look::{Corner, Look};
+use redrawn_config::mixture::Mixture;
+
+/// Points along the curve of a corner.
+const POINTS: usize = 24;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Icon {
+    Undo,
+    Redo,
+    Reset,
+    Close,
+    Down,
+    Right,
+    Alert,
+    Check,
+}
+
+impl Icon {
+    fn path(self) -> &'static str {
+        match self {
+            Icon::Undo => "M4 7h7.5a4 4 0 0 1 0 8H7M7 3.5 3.5 7 7 10.5",
+            Icon::Redo => "M14 7H6.5a4 4 0 0 0 0 8H11M11 3.5 14.5 7 11 10.5",
+            Icon::Reset => "M4.2 6.2A6 6 0 1 1 3 9.8M3.6 2.8v3.8h3.8",
+            Icon::Close => "M4 4l10 10M14 4 4 14",
+            Icon::Down => "M4.5 7 9 11.5 13.5 7",
+            Icon::Right => "M7 4.5 11.5 9 7 13.5",
+            Icon::Alert => "M9 2.5 16.5 15.5H1.5zM9 7v4M9 13.2v.1",
+            Icon::Check => "M3.5 9.5 7 13l7.5-8",
+        }
+    }
+}
+
+pub fn icon(icon: Icon, color: Hsla) -> Svg {
+    let data = format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 18 18"><path d="{}" fill="none" stroke="black" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>"#,
+        icon.path()
+    );
+    svg()
+        .data(data.as_bytes())
+        .size(dip(18.))
+        .flex_none()
+        .text_color(color)
+}
+
+/// From the left side to the top, in parts of the size of the corner.
+fn points(corner: &Corner) -> Vec<[f32; 2]> {
+    let n = match corner {
+        Corner::Drawn(points) => return points.to_vec(),
+        Corner::Power(n) => *n,
+        Corner::Between(..) => 2.,
+    };
+    let at = |i: usize| match i {
+        0 => [0., 1.],
+        POINTS => [1., 0.],
+        _ => {
+            let angle = i as f32 / POINTS as f32 * std::f32::consts::FRAC_PI_2;
+            [angle.cos(), angle.sin()].map(|part| 1. - part.powf(2. / n))
+        }
+    };
+    (0..=POINTS).map(at).collect()
+}
+
+/// The shape of a corner, for menus.
+pub fn corner(corner: Corner, color: Hsla) -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _| {
+            let unit = bounds.size.width / 20.;
+            let at = |x: f32, y: f32| bounds.origin + point(unit * x, unit * y);
+            let mut line = PathBuilder::stroke(unit * 1.6);
+            line.move_to(at(3., 18.));
+            for [x, y] in points(&corner) {
+                line.line_to(at(3. + x * 11., 3. + y * 11.));
+            }
+            line.line_to(at(18., 3.));
+            paint(line, color, window);
+        },
+    )
+    .size(dip(20.))
+    .flex_none()
+}
+
+/// The upper left corner of a window on a wallpaper, in real size with the real look.
+pub fn window(look: Look, dark: bool) -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _| {
+            let mask = Some(ContentMask { bounds });
+            window.with_content_mask(mask, |window| paint_window(&look, dark, bounds, window));
+        },
+    )
+    .size(px(SIZE))
+    .flex_none()
+}
+
+const SIZE: f32 = 34.;
+/// Of the picture itself.
+const ROUND: f32 = 4.;
+/// Where the window begins.
+const INSET: f32 = 7.;
+
+fn paint_window(look: &Look, dark: bool, bounds: Bounds<Pixels>, window: &mut Window) {
+    let at = |x: f32, y: f32| bounds.origin + point(px(x), px(y));
+    let wall = linear_gradient(
+        180.,
+        linear_color_stop(rgb(0xa5407f), 0.),
+        linear_color_stop(rgb(0xff9a62), 1.),
+    );
+    window.paint_quad(fill(bounds, wall).corner_radii(px(ROUND)));
+
+    let radius = look.radius[0].min(19.);
+    // A large corner is shown smaller, or nothing else would be seen.
+    if look.shadow {
+        let shadow = BoxShadow {
+            color: black().opacity(look.shadow_opacity * 0.8),
+            offset: point(px(0.), px((look.shadow_y * 0.3).min(3.))),
+            blur_radius: px((look.shadow_size * 0.6).min(8.)),
+            spread_radius: px(0.),
+            inset: false,
+        };
+        let there = Bounds::new(at(INSET, INSET), size(px(60.), px(60.)));
+        window.paint_drop_shadows(there, Corners::all(px(radius)), &[shadow]);
+        // Below glass there is no shadow.
+        let mut below = PathBuilder::fill();
+        outline(&mut below, &look.corner[0], radius, 0., &at);
+        paint(below, rgb(0xd0696f), window);
+    }
+    let colours = look.numbers().colours();
+    let through = |color: u32, part: f32| mixed(&colours, color).opacity(look.opacity * part);
+    let [ground, dot, text] = match dark {
+        true => [0x1f1d28, 0xff9e64, 0xe8e6f0],
+        false => [0xfbfaf8, 0x2f9bd8, 0x26242c],
+    };
+    let mut shape = PathBuilder::fill();
+    outline(&mut shape, &look.corner[0], radius, 0., &at);
+    paint(shape, through(ground, 1.), window);
+    let center = at(INSET + 9. + radius * 0.1, INSET + 10.);
+    let r = px(3.2);
+    let circle = Bounds::new(center - point(r, r), size(r * 2., r * 2.));
+    window.paint_quad(fill(circle, through(dot, 1.)).corner_radii(r));
+    for (x, y) in [(16., 9.), (7., 18.)] {
+        let line = Bounds::from_corners(at(INSET + x, INSET + y), at(SIZE, INSET + y + 2.));
+        window.paint_quad(fill(line, through(text, 0.5)));
+    }
+    if look.border > 0. {
+        let [top, bottom] = look.border_color.map(|[r, g, b, a]| {
+            let [r, g, b, a] = [r, g, b, a].map(|part| part as f32 / 255.);
+            Hsla::from(Rgba { r, g, b, a })
+        });
+        let mut line = PathBuilder::stroke(px(look.border));
+        let half = look.border / 2.;
+        outline(&mut line, &look.corner[0], radius, half, &at);
+        // Only the upper part of the window is seen, and so of the way between the two colours.
+        let seen = linear_color_stop(top.blend(bottom.opacity(0.45)), 1.);
+        paint(
+            line,
+            linear_gradient(180., linear_color_stop(top, 0.), seen),
+            window,
+        );
+    }
+}
+
+/// Of a window that goes on to the right and below the picture. `inside` is how far from its edge.
+fn outline(
+    path: &mut PathBuilder,
+    corner: &Corner,
+    radius: f32,
+    inside: f32,
+    at: &impl Fn(f32, f32) -> Point<Pixels>,
+) {
+    let (start, radius) = (INSET + inside, (radius - inside).max(0.));
+    // Beyond the picture for a border, which has none on those sides.
+    let end = if inside > 0. { SIZE + 20. } else { SIZE };
+    let round = if inside > 0. { 0. } else { ROUND };
+    path.move_to(at(start, end));
+    for [x, y] in points(corner) {
+        path.line_to(at(start + x * radius, start + y * radius));
+    }
+    path.line_to(at(end, start));
+    path.line_to(at(end, end - round));
+    path.curve_to(at(end - round, end), at(end, end));
+    path.close();
+}
+
+fn mixed(colours: &Mixture, color: u32) -> Hsla {
+    let Rgba { r, g, b, .. } = rgb(color);
+    let [r, g, b] = colours.of([r, g, b]).map(|part| part.clamp(0., 1.));
+    Rgba { r, g, b, a: 1. }.into()
+}
+
+fn paint(path: PathBuilder, color: impl Into<Background>, window: &mut Window) {
+    // Nothing is what is left of a path without any size.
+    let path: Option<Path> = path.build().ok();
+    if let Some(path) = path {
+        window.paint_path(path, color);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn corners_go_from_the_left_side_to_the_top() {
+        for n in [0., 0.5, 1., 2., 4., f32::INFINITY] {
+            let all = points(&Corner::Power(n));
+            assert_eq!((all[0], all[POINTS]), ([0., 1.], [1., 0.]));
+            let [x, y] = all[POINTS / 2];
+            assert!((x - y).abs() < 1e-3, "{n}: {x} {y}");
+            // Sharper with a larger number.
+            let wanted = 1. - 0.5_f32.powf(1. / n);
+            assert!((x - wanted).abs() < 1e-3, "{n}: {x}");
+        }
+    }
+}

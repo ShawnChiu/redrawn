@@ -1,22 +1,35 @@
-use crate::log::note;
-use crate::theme::{Theme, dip, ui_font};
+//! The panel as a whole: its title bar, the list, the tabs with their pages, and the buttons at the bottom.
+use crate::controls::field::finish_typing;
+use crate::controls::switch::switch;
+use crate::controls::{button, code, has_ring, icon_button};
+use crate::link::Why;
+use crate::list::{self, List};
+use crate::model::{self, Page, Scope};
+use crate::pages::Sheet;
+use crate::picture::{Icon, icon};
+use crate::state::{Redrawn, State, Trouble};
+use crate::theme::{SMALL, Theme, dip, ring, theme, ui_font};
+use crate::words::{Tongue, W, say, t};
+use crate::{names, window};
+use gpui::{AnyElement, App, AppContext as _, Context, Entity, FocusHandle, FontWeight};
+use gpui::{InteractiveElement as _, IntoElement, KeyBinding, KeyDownEvent, MouseButton};
+use gpui::{ParentElement as _, Render, Role, SharedString, StatefulInteractiveElement as _};
 use gpui::{
-    App, AppContext as _, Context, Entity, FocusHandle, Focusable as _, InteractiveElement as _,
-    IntoElement, KeyBinding, ParentElement as _, Render, Role, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Window, WindowControlArea, div,
-    prelude::FluentBuilder as _, px, relative,
+    Styled as _, Window, WindowControlArea, div, prelude::FluentBuilder as _, px, relative,
 };
-use gpui_base::input::{Input, InputAccessibility, InputEvent, InputState, Redo, Undo};
-use gpui_base::slider::{SliderEvent, SliderState, SliderValue};
-use gpui_base::{
-    Button, NumberInput, Slider, SliderIndicator, SliderThumb, SliderTrack, UndoHistory,
-};
+use gpui_base::input::{Redo, Undo};
+use gpui_base::{Button, StyledExt as _};
 
-const RADIUS: f32 = 13.;
-const MOST: f32 = 64.;
+const PAGES: [(Page, W); 4] = [
+    (Page::Shape, W::Shape),
+    (Page::Glass, W::Glass),
+    (Page::Colour, W::Colour),
+    (Page::Motion, W::Motion),
+];
+/// A panel that is not so wide has no room for the list.
+const NARROW: f32 = 480.;
 
 pub fn bind_keys(cx: &mut App) {
-    // The text fields have the same keys. They pass on what they have no step for.
     cx.bind_keys([
         KeyBinding::new("ctrl-z", Undo, None),
         KeyBinding::new("ctrl-y", Redo, None),
@@ -24,185 +37,114 @@ pub fn bind_keys(cx: &mut App) {
     ]);
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct Step {
-    from: f32,
-    to: f32,
-}
-
 pub struct Panel {
-    radius: f32,
-    /// What it was before the change that is going on now.
-    before: f32,
-    steps: UndoHistory<Step>,
-    slider: Entity<SliderState>,
-    slider_focus: FocusHandle,
-    fold_focus: FocusHandle,
-    number: Entity<InputState>,
-    name: Entity<InputState>,
-    more: bool,
-    sweep: bool,
-    /// What the log has said last.
-    noted: (&'static str, f32, Option<Theme>, String, bool),
-    _subscriptions: [Subscription; 3],
+    state: Entity<State>,
+    list: Entity<List>,
+    sheets: Vec<Entity<Sheet>>,
+    /// Has the focus when nothing else has, so that keys are still heard.
+    focus: FocusHandle,
+    tabs: FocusHandle,
+    power: FocusHandle,
+    peek: FocusHandle,
+    is_peeking: bool,
 }
 
 impl Panel {
-    pub fn new(sweep: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let slider = cx.new(|_| SliderState::new().max(MOST).step(1.).default_value(RADIUS));
-        let number = cx.new(|cx| {
-            let new = InputState::new(window, cx)
-                .min(0.)
-                .max(MOST as f64)
-                .step(1.);
-            new.default_value(RADIUS.to_string())
+    pub fn new(state: Entity<State>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let list = cx.new(|cx| List::new(&state, window, cx));
+        let sheets = PAGES.map(|(page, _)| cx.new(|cx| Sheet::new(&state, page, window, cx)));
+        let (focus, peek) = (cx.focus_handle(), cx.focus_handle());
+        list.read(cx).focus.clone().focus(window, cx);
+        cx.observe(&state, |_, _, cx| cx.notify()).detach();
+        cx.observe_global::<Theme>(|_, cx| cx.notify()).detach();
+        cx.observe_global::<Tongue>(|_, cx| cx.notify()).detach();
+        cx.on_focus_lost(window, |this, window, cx| this.focus.focus(window, cx))
+            .detach();
+        // A key that comes up elsewhere is not heard.
+        cx.on_blur(&peek, window, |this, _, cx| this.hold(false, cx))
+            .detach();
+        cx.observe_window_activation(window, |this, _, cx| this.hold(false, cx))
+            .detach();
+        let its = state.clone();
+        window.on_window_should_close(cx, move |_, cx| {
+            finish_typing(cx);
+            its.update(cx, |state, cx| state.save(cx));
+            true
         });
-        let name = cx.new(|cx| InputState::new(window, cx).placeholder("例如：晚上"));
-        for (field, label) in [(&number, "圓角大小"), (&name, "名稱")] {
-            let named =
-                InputAccessibility::new(Some(Role::TextInput)).with_label(Some(label.into()));
-            field.update(cx, |field, _| field.set_accessibility(named));
-        }
-        let slider_focus = cx.focus_handle().tab_stop(true);
-        window.focus(&slider_focus, cx);
-        let subscriptions = [
-            cx.subscribe_in(&slider, window, |this, _, event, window, cx| match event {
-                SliderEvent::Change(value) => this.change(value.end(), window, cx),
-                SliderEvent::Release(_) => this.settle(cx),
-            }),
-            cx.subscribe_in(
-                &number,
-                window,
-                |this, number, event, window, cx| match event {
-                    InputEvent::Change => {
-                        if let Ok(value) = number.read(cx).value().parse::<f32>()
-                            && (0. ..=MOST).contains(&value)
-                        {
-                            this.change(value, window, cx);
-                        }
-                    }
-                    InputEvent::Blur | InputEvent::PressEnter { .. } => {
-                        this.settle(cx);
-                        this.write_number(window, cx);
-                    }
-                    InputEvent::Focus => {}
-                },
-            ),
-            cx.observe_global::<Theme>(|_, cx| cx.notify()),
-        ];
         Self {
-            radius: RADIUS,
-            before: RADIUS,
-            steps: UndoHistory::new(),
-            slider,
-            slider_focus,
-            fold_focus: cx.focus_handle(),
-            number,
-            name,
-            more: false,
-            sweep,
-            noted: Default::default(),
-            _subscriptions: subscriptions,
+            state,
+            list,
+            sheets: sheets.into(),
+            focus,
+            tabs: cx.focus_handle().tab_stop(true),
+            power: cx.focus_handle(),
+            peek,
+            is_peeking: false,
         }
     }
 
-    /// Takes effect at once. All changes until `settle` are one step to undo.
-    fn change(&mut self, to: f32, window: &mut Window, cx: &mut Context<Self>) {
-        if to == self.radius {
-            return;
-        }
-        self.radius = to;
-        if self.slider.read(cx).value() != SliderValue::Single(to) {
-            self.slider
-                .update(cx, |slider, cx| slider.set_value(to, window, cx));
-        }
-        // Not under the user's hands.
-        if !self.number.focus_handle(cx).is_focused(window) {
-            self.write_number(window, cx);
-        }
-        cx.notify();
+    fn undo(&mut self, _: &Undo, _: &mut Window, cx: &mut Context<Self>) {
+        self.travel(State::undo, cx);
     }
 
-    fn settle(&mut self, cx: &mut App) {
-        if self.before != self.radius {
-            let (from, to) = (self.before, self.radius);
-            self.steps.push(Step { from, to });
-            self.before = to;
-            note(|| format!("step {from} -> {to}"), cx);
+    fn redo(&mut self, _: &Redo, _: &mut Window, cx: &mut Context<Self>) {
+        self.travel(State::redo, cx);
+    }
+
+    fn travel(&mut self, go: fn(&mut State, &mut Context<State>), cx: &mut Context<Self>) {
+        // What is not a value yet is undone in its field.
+        if finish_typing(cx) {
+            cx.stop_propagation();
+            self.state.update(cx, go);
         }
     }
 
-    fn write_number(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let text = self.radius.to_string();
-        if self.number.read(cx).value() != text {
-            self.number
-                .update(cx, |number, cx| number.set_value(text, window, cx));
+    fn hold(&mut self, on: bool, cx: &mut Context<Self>) {
+        if self.is_peeking != on {
+            self.is_peeking = on;
+            self.state.read(cx).peek(on);
+            cx.notify();
         }
     }
 
-    fn go_back(&mut self, _: &Undo, window: &mut Window, cx: &mut Context<Self>) {
-        self.settle(cx);
-        if let Some(step) = self.steps.undo().and_then(|steps| steps.last().copied()) {
-            self.jump(step.from, window, cx);
+    fn turn_to(&mut self, page: Page, cx: &mut Context<Self>) {
+        finish_typing(cx);
+        self.state.update(cx, |state, cx| state.turn_to(page, cx));
+    }
+
+    fn status(&self, cx: &App) -> Option<bool> {
+        match self.state.read(cx).redrawn() {
+            Redrawn::Here(status) => Some(status.on),
+            _ => None,
         }
     }
 
-    fn go_forth(&mut self, _: &Redo, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(step) = self.steps.redo().and_then(|steps| steps.last().copied()) {
-            self.jump(step.to, window, cx);
-        }
-    }
-
-    fn jump(&mut self, to: f32, window: &mut Window, cx: &mut Context<Self>) {
-        self.change(to, window, cx);
-        self.write_number(window, cx);
-        self.before = to;
-        note(|| format!("undo or redo -> {to}"), cx);
-    }
-
-    /// Focus, scale, colours and what is in the text field, when they have changed.
-    fn note_changes(&mut self, theme: Theme, window: &Window, cx: &mut App) {
-        let focus = [
-            ("slider", self.slider_focus.clone()),
-            ("number", self.number.focus_handle(cx)),
-            ("name", self.name.focus_handle(cx)),
-            ("fold", self.fold_focus.clone()),
-        ]
-        .into_iter()
-        .find(|(_, handle)| handle.is_focused(window))
-        .map_or("nothing", |(name, _)| name);
-        let name = self.name.read(cx);
-        let (text, composing) = (name.value().to_string(), name.is_composing());
-        let now = (focus, window.scale_factor(), Some(theme), text, composing);
-        if now != self.noted {
-            let (focus, scale, _, text, composing) = &now;
-            let ground = theme.ground.l;
-            let line = format!(
-                "focus {focus}, scale {scale}, ground {ground:.2}, name {text:?}, composing {composing}"
-            );
-            self.noted = now;
-            note(|| line, cx);
-        }
-    }
-
-    fn title_bar(&self, theme: Theme) -> impl IntoElement {
-        let close = div()
-            .id("close")
+    fn title_bar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let theme = theme(cx);
+        let status = self.status(cx);
+        let state = self.state.clone();
+        let is_on = status == Some(true);
+        let name = t(W::Power, cx);
+        let power = switch(name, is_on, false, theme.ground, &self.power, window, cx)
+            .disabled(status.is_none())
+            .when(status.is_none(), |all| all.opacity(0.45))
+            .mr(px(10.))
+            .on_change(move |on, _, _, cx| state.read(cx).power(on));
+        let close = Button::new("close")
             .window_control_area(WindowControlArea::Close)
-            .role(Role::Button)
-            .aria_label("關閉")
-            .flex()
-            .items_center()
-            .justify_center()
+            .accessibility_label(t(W::Close, cx))
             .w(px(46.))
             .h_full()
-            .hover(|style| style.bg(gpui::rgb(0xc42b1c)).text_color(gpui::white()))
-            .child("✕");
+            .hover(|style| style.bg(gpui::rgb(0xc42b1c)))
+            .focus_visible(move |style| style.border_2().border_color(theme.focus))
+            // Only by a key. The mouse is Windows' own business there.
+            .on_click(|_, window, _| window::close(window))
+            .child(icon(Icon::Close, theme.text));
         div()
             .flex()
+            .flex_none()
             .items_center()
-            .h(px(36.))
-            .text_color(theme.dim)
+            .h(dip(40.))
             .child(
                 div()
                     .window_control_area(WindowControlArea::Drag)
@@ -210,127 +152,312 @@ impl Panel {
                     .flex_1()
                     .h_full()
                     .items_center()
-                    .pl_4()
-                    .child("redrawn"),
+                    .pl(px(16.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(t(W::Redrawn, cx)),
             )
+            .child(power)
             .child(close)
     }
 
-    fn radius_row(&self, theme: Theme, window: &Window, cx: &App) -> impl IntoElement {
-        let at = relative(self.radius / MOST);
-        let thumb = SliderThumb::new(&self.slider)
-            .absolute()
-            .left(at)
-            .top(px(-7.))
-            .ml(px(-9.))
-            .size(px(18.))
-            .rounded_full()
-            .bg(theme.accent)
-            .border_4()
-            .border_color(theme.card)
-            .shadow_sm();
-        let bar = SliderIndicator::new(&self.slider)
-            .relative()
-            .w_full()
-            .h(px(4.))
-            .rounded_full()
-            .bg(theme.outline)
-            .child(div().h_full().w(at).rounded_full().bg(theme.accent))
-            .child(thumb);
-        let by_key = window.last_input_was_keyboard();
-        let ringed = by_key && self.slider_focus.is_focused(window);
-        let slider = Slider::new(&self.slider)
-            .track_focus(&self.slider_focus)
-            .accessibility_label("圓角大小")
-            .flex_1()
-            .px_3()
-            .rounded_md()
-            .border_2()
-            .border_color(if ringed { theme.text } else { theme.card })
-            .child(
-                SliderTrack::new(&self.slider)
-                    .flex()
-                    .items_center()
-                    .h(px(28.))
-                    .child(bar),
-            );
-        row("大小").child(slider).child(
-            NumberInput::new(&self.number)
-                .stepper(false)
-                .accessibility_label("圓角大小")
-                .input(Input::new(&self.number))
-                .map(|field| framed(field, self.is_in(&self.number, window, cx), theme))
-                .w(dip(56.)),
-        )
+    /// What is to be known about the panel as a whole.
+    fn state_of_all(&self, cx: &App) -> Vec<AnyElement> {
+        let state = self.state.read(cx);
+        let mut all = vec![];
+        if let Some(mistake) = state.model().broken() {
+            let line = mistake.line.to_string();
+            let (title, why) = match &mistake.why {
+                model::Why::Unreadable(why) => (t(W::FileUnreadable, cx), why.clone().into()),
+                model::Why::NotUtf8 => (say(W::FileWrong, &[&line], cx), t(W::NotUtf8, cx)),
+                model::Why::Says(why) => (say(W::FileWrong, &[&line], cx), why.clone().into()),
+            };
+            let text = (!mistake.text.is_empty()).then(|| {
+                let text = code(div()).text_size(dip(13.));
+                text.child(mistake.text.clone())
+            });
+            all.push(notice(true, title, cx, |notice| {
+                let notice = notice.children(text).child(why);
+                notice.child(t(W::FileWrongMore, cx))
+            }));
+        }
+        match state.trouble() {
+            Some(Trouble::NotSaved) => all.push(notice(true, t(W::NotSaved, cx), cx, |n| n)),
+            Some(Trouble::Lost) => all.push(notice(true, t(W::Lost, cx), cx, |n| n)),
+            None => {}
+        }
+        match state.redrawn() {
+            Redrawn::Unknown => {}
+            Redrawn::Here(status) if status.on => {}
+            Redrawn::Here(_) => all.push(notice(false, t(W::Paused, cx), cx, |n| n)),
+            Redrawn::Gone(why) => {
+                let title = match why {
+                    Why::NotRunning => W::Stopped,
+                    Why::OtherVersion => W::OtherVersion,
+                    Why::Unreachable => W::Unreachable,
+                };
+                let more = t(W::StoppedMore, cx);
+                all.push(notice(false, t(title, cx), cx, |notice| {
+                    notice.child(div().font_normal().child(more))
+                }));
+            }
+        }
+        all
     }
 
-    fn name_row(&self, theme: Theme, window: &Window, cx: &App) -> impl IntoElement {
-        let field = div().flex().items_center().child(Input::new(&self.name));
-        let focused = self.is_in(&self.name, window, cx);
-        row("名稱").child(framed(field, focused, theme).flex_1().min_w_0())
-    }
-
-    fn is_in(&self, field: &Entity<InputState>, window: &Window, cx: &App) -> bool {
-        field.focus_handle(cx).is_focused(window)
-    }
-
-    fn fold(&self, theme: Theme, cx: &mut Context<Self>) -> impl IntoElement {
-        Button::new("more")
-            .track_focus(&self.fold_focus)
-            .accessibility_label("進階")
-            .aria_expanded(self.more)
-            .justify_start()
-            .gap_2()
-            .min_h(px(28.))
-            .px_2()
-            .rounded_md()
-            .border_2()
-            .border_color(theme.card)
-            .focus_visible(|style| style.border_color(theme.text))
-            .hover(|style| style.bg(theme.ground))
-            .child(if self.more { "▾" } else { "▸" })
-            .child("進階")
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.more = !this.more;
-                cx.notify();
+    /// The name of the scope, and which windows it is for now.
+    fn head(&self, is_narrow: bool, cx: &App) -> impl IntoElement + use<> {
+        let theme = theme(cx);
+        let state = self.state.read(cx);
+        let scope = state.scope();
+        let (name, is_text) = list::name(scope, state, cx);
+        let windows = match scope {
+            Scope::All => Some(t(W::AllMore, cx)),
+            Scope::Rule(i) => state.windows_of(i).map(|all| match all[..] {
+                [] => t(W::NoWindow, cx),
+                [one] => say(W::NowFor, &[&one.title], cx),
+                [first, ..] => names::many(W::NowMany, &first.title, all.len(), cx),
+            }),
+        };
+        let title = div()
+            .line_clamp(3)
+            .text_ellipsis()
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_size(dip(16.))
+            .line_height(dip(22.))
+            .when(is_text, |title| {
+                code(title).font_normal().text_size(dip(13.))
+            })
+            .child(name);
+        div()
+            .flex()
+            .flex_col()
+            .when(!is_narrow, |head| head.min_h(px(46.)).child(title))
+            .children(windows.map(|windows| {
+                div()
+                    .text_size(dip(SMALL))
+                    .line_height(dip(17.))
+                    .text_color(theme.dim)
+                    .line_clamp(2)
+                    .text_ellipsis()
+                    .child(windows)
             }))
     }
+
+    fn tab_key(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let page = self.state.read(cx).page();
+        let at = PAGES.iter().position(|(p, _)| *p == page).unwrap_or(0);
+        let to = match event.keystroke.key.as_str() {
+            _ if event.keystroke.modifiers.modified() => return,
+            "right" => (at + 1) % PAGES.len(),
+            "left" => (at + PAGES.len() - 1) % PAGES.len(),
+            "home" => 0,
+            "end" => PAGES.len() - 1,
+            _ => return,
+        };
+        cx.stop_propagation();
+        self.turn_to(PAGES[to].0, cx);
+    }
+
+    fn tabs(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let theme = theme(cx);
+        let now = self.state.read(cx).page();
+        let is_ringed = has_ring(&self.tabs, window);
+        let tabs = PAGES.into_iter().enumerate().map(|(i, (page, name))| {
+            let is_chosen = page == now;
+            let line = div()
+                .absolute()
+                .left(px(10.))
+                .right(px(10.))
+                .bottom(px(-1.))
+                .h(px(3.))
+                .rounded(px(2.))
+                .bg(theme.accent);
+            div()
+                .id(i)
+                .debug_selector(|| format!("tab {i}"))
+                .role(Role::Tab)
+                .aria_label(t(name, cx))
+                .aria_selected(is_chosen)
+                .aria_position_in_set(i + 1)
+                .aria_size_of_set(PAGES.len())
+                .relative()
+                .min_h(dip(34.))
+                .px(px(12.))
+                .pt(px(5.))
+                .pb(px(7.))
+                .rounded(px(4.))
+                .text_color(theme.dim)
+                .hover(move |style| style.text_color(theme.text))
+                .when(is_chosen, |tab| {
+                    let tab = tab.aria_active_descendant().text_color(theme.text);
+                    let tab = tab.font_weight(FontWeight::SEMIBOLD).child(line);
+                    tab.when(is_ringed, |tab| {
+                        tab.bg(theme.ground).shadow(ring(theme.ground, theme))
+                    })
+                })
+                .child(t(name, cx))
+                .on_click(cx.listener(move |this, _, _, cx| this.turn_to(page, cx)))
+        });
+        div()
+            .id("tabs")
+            .role(Role::TabList)
+            .track_focus(&self.tabs)
+            .on_key_down(cx.listener(Self::tab_key))
+            .flex()
+            .flex_wrap()
+            .gap(px(4.))
+            .mt(px(6.))
+            .border_b_1()
+            .border_color(theme.line)
+            .children(tabs)
+    }
+
+    fn step_button(&self, is_undo: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let model = self.state.read(cx).model();
+        let (picture, name, with) = match is_undo {
+            true => (Icon::Undo, W::Undo, W::UndoWhat),
+            false => (Icon::Redo, W::Redo, W::RedoWhat),
+        };
+        let next = if is_undo {
+            model.undoes()
+        } else {
+            model.redoes()
+        };
+        let what = next.and_then(|at| names::what(at.what));
+        let label = match what {
+            Some(what) => say(with, &[&t(what, cx)], cx),
+            None => t(name, cx),
+        };
+        let id = if is_undo { "undo" } else { "redo" };
+        icon_button(id, picture, label, theme(cx).ground, cx)
+            .debug_selector(move || id.into())
+            .disabled(next.is_none())
+            .when(next.is_none(), |button| button.opacity(0.4))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.travel(if is_undo { State::undo } else { State::redo }, cx);
+            }))
+    }
+
+    fn peek_button(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let theme = theme(cx);
+        let is_there = self.status(cx).is_some();
+        let hold = |on: bool| {
+            cx.listener(move |this: &mut Self, _: &gpui::MouseUpEvent, _, cx| this.hold(on, cx))
+        };
+        let (up, up_outside) = (hold(false), hold(false));
+        button("peek", t(W::Peek, cx), theme.ground, cx)
+            .debug_selector(|| "peek".into())
+            // With large text it takes two lines.
+            .flex_initial()
+            .min_w_0()
+            .track_focus(&self.peek)
+            .disabled(!is_there)
+            .when(!is_there, |button| button.opacity(0.4))
+            .when(self.is_peeking, |button| {
+                button.bg(theme.accent).text_color(theme.on_accent)
+            })
+            .when(is_there, |button| {
+                button
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, _, cx| this.hold(true, cx)),
+                    )
+                    .on_mouse_up(MouseButton::Left, up)
+                    .on_mouse_up_out(MouseButton::Left, up_outside)
+                    .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                        if matches!(event.keystroke.key.as_str(), "space" | "enter") {
+                            this.hold(true, cx);
+                        }
+                    }))
+                    .on_key_up(cx.listener(|this, _, _, cx| this.hold(false, cx)))
+            })
+    }
+
+    fn footer(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(4.))
+            .min_h(px(44.))
+            .pl(px(8.))
+            .pr(px(12.))
+            .py(px(6.))
+            .border_t_1()
+            .border_color(theme(cx).line)
+            .child(self.step_button(true, cx))
+            .child(self.step_button(false, cx))
+            .child(div().flex_1())
+            .child(self.peek_button(cx))
+    }
+}
+
+/// `more` puts in what there is to say below the title.
+fn notice(
+    is_bad: bool,
+    title: SharedString,
+    cx: &App,
+    more: impl FnOnce(gpui::Div) -> gpui::Div,
+) -> AnyElement {
+    let theme = theme(cx);
+    let color = if is_bad { theme.bad } else { theme.text };
+    let body = div().flex().flex_col().flex_1().min_w_0();
+    div()
+        .id(title.clone())
+        .role(if is_bad { Role::Alert } else { Role::Status })
+        .aria_label(title.clone())
+        .flex()
+        .flex_none()
+        .gap(px(10.))
+        .mx(px(12.))
+        .mb(px(8.))
+        .p(px(12.))
+        .rounded(px(6.))
+        .border_1()
+        .border_color(if is_bad { theme.bad } else { theme.line })
+        .bg(theme.card)
+        .child(icon(Icon::Alert, color))
+        .child(more(
+            body.child(div().font_weight(FontWeight::SEMIBOLD).child(title)),
+        ))
+        .into_any_element()
 }
 
 impl Render for Panel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = *cx.global::<Theme>();
+        let theme = theme(cx);
         window.set_rem_size(px(16. * theme.text_scale));
-        self.note_changes(theme, window, cx);
-        if self.sweep {
-            cx.on_next_frame(window, |this, window, cx| {
-                let to = if this.radius >= MOST {
-                    0.
-                } else {
-                    this.radius + 0.25
-                };
-                this.change(to, window, cx);
-            });
-        }
-        let card = div()
+        let room = NARROW * (0.5 + 0.5 * theme.text_scale);
+        let is_narrow = window.viewport_size().width < px(room);
+        self.list.update(cx, |list, _| list.is_narrow = is_narrow);
+        let page = self.state.read(cx).page();
+        let sheet = PAGES.iter().position(|(p, _)| *p == page).unwrap_or(0);
+        let side = px(if is_narrow { 12. } else { 14. });
+        let main = div()
             .flex()
             .flex_col()
-            .gap_2()
-            .p_3()
-            .rounded_lg()
-            .bg(theme.card)
-            .child(self.radius_row(theme, window, cx))
-            .child(self.name_row(theme, window, cx))
-            .child(self.fold(theme, cx))
-            .when(self.more, |card| {
-                card.child(
-                    div()
-                        .pl_6()
-                        .text_color(theme.dim)
-                        .child("這裡之後會有曲線、SVG 路徑和 HLSL 檔。"),
-                )
-            });
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .child(
+                div()
+                    .flex_none()
+                    .pl(side)
+                    .pr(px(12.))
+                    .child(self.head(is_narrow, cx))
+                    .child(self.tabs(window, cx)),
+            )
+            .child(self.sheets[sheet].clone());
+        let body = div()
+            .flex()
+            .when(is_narrow, |body| body.flex_col())
+            .flex_1()
+            .min_h_0()
+            .overflow_hidden()
+            .child(self.list.clone())
+            .child(main);
         div()
+            .track_focus(&self.focus)
             .size_full()
             .flex()
             .flex_col()
@@ -339,156 +466,19 @@ impl Render for Panel {
             .line_height(dip(20.))
             .bg(theme.ground)
             .text_color(theme.text)
-            .on_action(cx.listener(Self::go_back))
-            .on_action(cx.listener(Self::go_forth))
-            .child(self.title_bar(theme))
+            .capture_action(cx.listener(Self::undo))
+            .capture_action(cx.listener(Self::redo))
+            .child(self.title_bar(window, cx))
+            // Never so much that nothing else has room.
             .child(
                 div()
-                    .id("contents")
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .gap_2()
-                    .p_4()
+                    .id("notices")
+                    .flex_none()
+                    .max_h(relative(0.3))
                     .overflow_y_scroll()
-                    .child(
-                        div()
-                            .text_size(dip(20.))
-                            .line_height(dip(28.))
-                            .child("所有視窗"),
-                    )
-                    .child(card)
-                    .child(
-                        div()
-                            .text_size(dip(12.))
-                            .text_color(theme.dim)
-                            .child("Corner radius 圓角：視窗四角的大小，單位是 DIP。"),
-                    ),
+                    .children(self.state_of_all(cx)),
             )
-    }
-}
-
-fn row(label: impl Into<SharedString>) -> gpui::Div {
-    div()
-        .flex()
-        .items_center()
-        .gap_3()
-        .min_h(px(32.))
-        .child(div().w(dip(48.)).flex_none().child(label.into()))
-}
-
-/// The look of a text field.
-fn framed<T: gpui::Styled>(field: T, focused: bool, theme: Theme) -> T {
-    field
-        .h(dip(32.))
-        .px_2()
-        .rounded_md()
-        .bg(theme.ground)
-        .border_2()
-        .border_color(if focused { theme.accent } else { theme.outline })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::system::System;
-    use crate::theme;
-    use gpui::{
-        EntityInputHandler as _, Modifiers, MouseButton, TestAppContext, VisualTestContext, point,
-    };
-    use gpui_base::Root;
-
-    fn open(cx: &mut TestAppContext) -> (Entity<Panel>, &mut VisualTestContext) {
-        cx.update(|cx| {
-            gpui_base::init(cx);
-            bind_keys(cx);
-            let system = System {
-                dark: true,
-                accent: gpui::blue(),
-                text_scale: 1.,
-            };
-            theme::set(Theme::new(system), cx);
-        });
-        let mut panel = None;
-        let (_, cx) = cx.add_window_view(|window, cx| {
-            let new = cx.new(|cx| Panel::new(false, window, cx));
-            panel = Some(new.clone());
-            Root::new(new, window, cx)
-        });
-        cx.run_until_parked();
-        (panel.unwrap(), cx)
-    }
-
-    fn radius(panel: &Entity<Panel>, cx: &mut VisualTestContext) -> f32 {
-        panel.read_with(cx, |panel, _| panel.radius)
-    }
-
-    #[gpui::test]
-    fn a_drag_is_one_step(cx: &mut TestAppContext) {
-        let (panel, cx) = open(cx);
-        let bar = panel.read_with(cx, |panel, cx| panel.slider.read(cx).bounds());
-        let at = |part: f32| point(bar.left() + bar.size.width * part, bar.center().y);
-        cx.simulate_mouse_down(at(0.5), MouseButton::Left, Modifiers::default());
-        for n in 50..75 {
-            cx.simulate_mouse_move(at(n as f32 / 100.), MouseButton::Left, Modifiers::default());
-        }
-        cx.simulate_mouse_move(at(0.75), MouseButton::Left, Modifiers::default());
-        assert_eq!(radius(&panel, cx), 48.);
-        cx.simulate_mouse_up(at(0.75), MouseButton::Left, Modifiers::default());
-        cx.simulate_keystrokes("ctrl-z");
-        assert_eq!(radius(&panel, cx), RADIUS);
-        cx.simulate_keystrokes("ctrl-y");
-        assert_eq!(radius(&panel, cx), 48.);
-    }
-
-    #[gpui::test]
-    fn keys_reach_everything(cx: &mut TestAppContext) {
-        let (panel, cx) = open(cx);
-        cx.simulate_keystrokes("right right left");
-        assert_eq!(radius(&panel, cx), 14.);
-        cx.simulate_keystrokes("tab ctrl-a 3 0 up");
-        assert_eq!(radius(&panel, cx), 31.);
-        cx.simulate_keystrokes("tab a b tab enter");
-        // A button waits for the key to come up, which keystrokes never do.
-        let keystroke = gpui::Keystroke::parse("enter").unwrap();
-        cx.simulate_event(gpui::KeyUpEvent { keystroke });
-        panel.read_with(cx, |panel, cx| {
-            assert_eq!(panel.name.read(cx).value(), "ab");
-            assert!(panel.more);
-        });
-        // The typed number was one step, each of the arrows another.
-        cx.simulate_keystrokes("ctrl-z");
-        assert_eq!(radius(&panel, cx), 14.);
-        cx.simulate_keystrokes("ctrl-z");
-        assert_eq!(radius(&panel, cx), 15.);
-    }
-
-    #[gpui::test]
-    fn an_input_method_composes_in_the_field(cx: &mut TestAppContext) {
-        let (panel, cx) = open(cx);
-        cx.simulate_keystrokes("tab tab");
-        let name = panel.read_with(cx, |panel, _| panel.name.clone());
-        let place = |name: &mut InputState, window: &mut Window, cx: &mut Context<InputState>| {
-            let caret = name.selected_text_range(false, window, cx).unwrap().range;
-            let field = name.input_bounds();
-            name.bounds_for_range(caret, field, window, cx).unwrap()
-        };
-        let before = name.update_in(cx, place);
-        for typed in ["ㄨ", "ㄨㄢ", "晚"] {
-            name.update_in(cx, |name, window, cx| {
-                name.replace_and_mark_text_in_range(None, typed, Some(1..1), window, cx);
-                assert!(name.is_composing());
-            });
-            cx.run_until_parked();
-        }
-        // The list of candidates goes to the caret.
-        assert!(name.update_in(cx, place).left() > before.left());
-        name.update_in(cx, |name, window, cx| {
-            name.replace_text_in_range(None, "晚上", window, cx);
-            assert!(!name.is_composing());
-            assert_eq!(name.value(), "晚上");
-        });
-        cx.simulate_keystrokes("ctrl-z");
-        name.read_with(cx, |name, _| assert_eq!(name.value(), ""));
+            .child(body)
+            .child(self.footer(cx))
     }
 }

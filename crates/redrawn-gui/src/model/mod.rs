@@ -1,7 +1,8 @@
 //! The logic of the panel: what the settings are, where each value comes from, and how they are changed, undone and
 //! saved. Nothing here knows a window of the panel or a word for people.
-// The panel does not use any of this yet.
-#![allow(dead_code, unused_imports)]
+
+// Phase 7b and 9 use the rest.
+#![allow(dead_code)]
 
 mod blocks;
 mod condition;
@@ -12,9 +13,9 @@ mod source;
 mod text;
 mod value;
 
-pub use condition::{Form, Match, Name, NamePart, TitleOp};
+pub use condition::{Form, Match, Name, NamePart};
 pub use history::{At, Gesture, KEYS, Page, Scope, What};
-pub use own::{Language, language, set_language};
+pub use own::{Language, language};
 pub use source::Source;
 pub use value::{Leaf, Value};
 
@@ -673,12 +674,13 @@ impl Model {
         self.without.get_mut().clear();
     }
 
-    pub fn can_undo(&self) -> bool {
-        self.broken.is_none() && self.history.can_undo()
+    /// Where the next step back would change something. None if there is none.
+    pub fn undoes(&self) -> Option<At> {
+        self.history.undoes().filter(|_| self.broken.is_none())
     }
 
-    pub fn can_redo(&self) -> bool {
-        self.broken.is_none() && self.history.can_redo()
+    pub fn redoes(&self) -> Option<At> {
+        self.history.redoes().filter(|_| self.broken.is_none())
     }
 
     /// Goes one step back, and says where that changed something.

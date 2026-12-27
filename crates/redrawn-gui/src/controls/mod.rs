@@ -1,0 +1,255 @@
+//! The pieces that pages are made of. What a control is about, and its name, source and notes, is in `row`.
+pub mod choice;
+pub mod colour;
+pub mod field;
+pub mod number;
+pub mod row;
+// Phase 7b has the first setting for it.
+#[allow(dead_code)]
+pub mod segments;
+pub mod switch;
+
+use crate::picture::{Icon, icon};
+use crate::theme::{Theme, code_font, dip, ring, theme};
+use crate::words::{W, t};
+use gpui::{
+    Anchor, App, Bounds, Div, ElementId, Hsla, InteractiveElement as _, IntoElement,
+    ParentElement as _, Pixels,
+};
+use gpui::{FocusHandle, ScrollHandle, SharedString, Stateful, StatefulInteractiveElement as _};
+use gpui::{Styled, Window, canvas, div, point, prelude::FluentBuilder as _, px};
+use gpui_base::Button;
+use std::cell::Cell;
+use std::rc::Rc;
+
+/// How a control gets to what it shows.
+pub type Read<T> = Rc<dyn Fn(&App) -> T>;
+
+/// Whether the focus is there and was brought by a key, so that it has to be seen.
+pub fn has_ring(focus: &FocusHandle, window: &Window) -> bool {
+    window.last_input_was_keyboard() && focus.is_focused(window)
+}
+
+/// A frame around what has the focus. `on` is what lies around it.
+pub fn ringed<E: Styled>(element: E, is_seen: bool, on: Hsla, theme: Theme) -> E {
+    match is_seen {
+        true => element.shadow(ring(on, theme)),
+        false => element,
+    }
+}
+
+fn plain(id: impl Into<ElementId>, on: Hsla, cx: &App) -> Button {
+    let theme = theme(cx);
+    Button::new(id)
+        .flex_none()
+        .rounded(px(4.))
+        .line_height(dip(20.))
+        .hover(move |style| marked(style.bg(theme.hover), theme))
+        .focus_visible(move |style| style.shadow(ring(on, theme)))
+}
+
+/// What is under the mouse or chosen has no colour of its own in a contrast theme.
+pub fn marked<E: Styled>(element: E, theme: Theme) -> E {
+    match theme.contrast {
+        true => element.border_1().border_color(theme.accent),
+        false => element,
+    }
+}
+
+/// One with a border and words in it.
+pub fn button(id: impl Into<ElementId>, text: SharedString, on: Hsla, cx: &App) -> Button {
+    plain(id, on, cx)
+        .min_h(dip(28.))
+        .px(px(12.))
+        .py(px(3.))
+        .border_1()
+        .border_color(theme(cx).outline)
+        .accessibility_label(text.clone())
+        .child(div().min_w_0().child(text))
+}
+
+/// One with a picture instead of words, which are for screen readers and whoever waits with the mouse on it.
+pub fn icon_button(
+    id: impl Into<ElementId>,
+    picture: Icon,
+    text: SharedString,
+    on: Hsla,
+    cx: &App,
+) -> Button {
+    plain(id, on, cx)
+        .size(dip(28.))
+        .accessibility_label(text.clone())
+        .tooltip(tip(text))
+        .child(icon(picture, theme(cx).text))
+}
+
+/// Within a text or below one.
+pub fn link(id: impl Into<ElementId>, text: SharedString, cx: &App) -> Button {
+    let theme = theme(cx);
+    Button::new(id)
+        .flex_none()
+        .underline()
+        .rounded(px(2.))
+        .line_height(dip(17.))
+        .focus_visible(move |style| style.shadow(ring(theme.card, theme)))
+        .hover(move |style| style.text_color(theme.accent))
+        .accessibility_label(text.clone())
+        .child(div().min_w_0().child(text))
+}
+
+/// Opens and closes what is less often needed.
+pub fn fold(open: bool, cx: &App) -> Button {
+    let theme = theme(cx);
+    let picture = if open { Icon::Down } else { Icon::Right };
+    plain("advanced", theme.ground, cx)
+        .self_start()
+        .justify_start()
+        .gap(px(6.))
+        .min_h(dip(32.))
+        .pl(px(6.))
+        .pr(px(8.))
+        .aria_expanded(open)
+        .accessibility_label(t(W::Advanced, cx))
+        .child(icon(picture, theme.text))
+        .child(t(W::Advanced, cx))
+}
+
+pub fn card(cx: &App) -> Div {
+    let theme = theme(cx);
+    div()
+        .flex()
+        .flex_col()
+        .flex_none()
+        .gap(px(12.))
+        .pt(px(10.))
+        .px(px(12.))
+        .pb(px(12.))
+        .rounded(px(6.))
+        .bg(theme.card)
+        .when(theme.contrast, |card| {
+            card.border_1().border_color(theme.line)
+        })
+}
+
+/// What pops up over the rest.
+pub fn sheet(id: impl Into<ElementId>, cx: &App) -> Stateful<Div> {
+    let theme = theme(cx);
+    div()
+        .id(id)
+        .rounded(px(6.))
+        .bg(theme.card)
+        .text_color(theme.text)
+        .border_1()
+        .border_color(theme.outline)
+        .shadow_lg()
+        .overflow_y_scroll()
+}
+
+/// What is wrong with what was typed.
+pub fn wrong(text: SharedString, cx: &App) -> impl IntoElement {
+    let bad = theme(cx).bad;
+    div()
+        .id("wrong")
+        .role(gpui::Role::Alert)
+        .aria_label(text.clone())
+        .flex()
+        .gap(px(6.))
+        .pt(px(4.))
+        .text_size(dip(12.))
+        .line_height(dip(17.))
+        .text_color(bad)
+        .child(icon(Icon::Alert, bad).size(dip(16.)))
+        .child(div().flex_1().min_w_0().child(text))
+}
+
+/// The words for something that is only a picture.
+pub fn tip(text: SharedString) -> impl Fn(&mut Window, &mut App) -> gpui::AnyView + 'static {
+    move |_, cx| {
+        use gpui::AppContext as _;
+        cx.new(|_| Tip(text.clone())).into()
+    }
+}
+
+struct Tip(SharedString);
+
+impl gpui::Render for Tip {
+    fn render(&mut self, _: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
+        let theme = theme(cx);
+        div()
+            .font(crate::theme::ui_font())
+            .text_size(dip(12.))
+            .line_height(dip(17.))
+            .px(px(8.))
+            .py(px(4.))
+            .rounded(px(4.))
+            .bg(theme.card)
+            .text_color(theme.text)
+            .border_1()
+            .border_color(theme.outline)
+            .max_w(dip(320.))
+            .child(self.0.clone())
+    }
+}
+
+/// Text as in a file.
+pub fn code<E: Styled>(element: E) -> E {
+    element.font(code_font())
+}
+
+/// Where something pops up at a button: below it, or above if only there is room for it. And how high it may be, so that
+/// it never covers the button. `height` is about what it wants, in DIP at the usual size of text.
+pub fn beside(button: Bounds<Pixels>, height: f32, window: &Window) -> (Anchor, Pixels) {
+    /// The gap, and what is kept free at the edge of the window.
+    const AWAY: Pixels = px(12.);
+    let above = button.top() - AWAY;
+    let below = window.viewport_size().height - button.bottom() - AWAY;
+    let wanted = window.rem_size() * (height / 16.);
+    match below < wanted && below < above {
+        true => (Anchor::BottomLeft, above),
+        false => (Anchor::TopLeft, below),
+    }
+}
+
+/// Scrolls something into sight, by as little as is needed, and only when that is asked for: otherwise nobody could
+/// scroll it away again.
+#[derive(Clone, Default)]
+pub struct Reveal(Rc<Cell<u8>>);
+
+impl Reveal {
+    pub fn ask(&self) {
+        // What has just been opened has its place only in the next frame, and its size in the one after that.
+        self.0.set(3);
+    }
+
+    /// To be put into what is to be seen, which has to be `relative`.
+    pub fn draw(&self, list: &ScrollHandle) -> impl IntoElement + use<> {
+        /// From what is above and below.
+        const AWAY: f32 = 10.;
+        let (list, left) = (list.clone(), self.0.clone());
+        canvas(
+            move |it, window, _| {
+                let Some(less) = left.get().checked_sub(1) else {
+                    return;
+                };
+                left.set(less);
+                if less > 0 {
+                    window.on_next_frame(|window, _| window.refresh());
+                }
+                let (seen, away) = (list.bounds(), px(AWAY));
+                let above = seen.top() + away - it.top();
+                let below = it.bottom() + away - seen.bottom();
+                let by = match () {
+                    _ if above > px(0.) => above,
+                    _ if below > px(0.) => -below.min(-above),
+                    _ => return,
+                };
+                let to = list.offset().y + by;
+                list.set_offset(point(px(0.), to.clamp(-list.max_offset().y, px(0.))));
+                window.on_next_frame(|window, _| window.refresh());
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .inset_0()
+    }
+}
