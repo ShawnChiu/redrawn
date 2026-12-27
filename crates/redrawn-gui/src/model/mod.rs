@@ -13,7 +13,7 @@ mod source;
 mod text;
 mod value;
 
-pub use condition::{Form, Match, Name, NamePart};
+pub use condition::{Form, Match, Name, NamePart, TitleOp};
 pub use history::{At, Gesture, KEYS, Page, Scope, What};
 pub use own::{Language, Place, language, place, set_language, set_place};
 pub use source::Source;
@@ -41,6 +41,8 @@ pub struct Window {
     pub title: String,
     pub dark: bool,
     pub focused: bool,
+    /// Left, top, right and bottom in pixels, as redrawn reports them.
+    pub place: [i32; 4],
 }
 
 /// What there is on the desktop now.
@@ -701,6 +703,17 @@ impl Model {
         page: Page,
         gesture: Gesture,
     ) -> Result<Option<Scope>, Refused> {
+        self.apply_from(op, Scope::All, page, gesture)
+    }
+
+    /// Like `apply`, remembering where the user was so undoing `Op::Add` goes back there.
+    pub fn apply_from(
+        &mut self,
+        op: Op,
+        from: Scope,
+        page: Page,
+        gesture: Gesture,
+    ) -> Result<Option<Scope>, Refused> {
         if self.broken.is_some() {
             return Err(Refused::Broken);
         }
@@ -711,7 +724,7 @@ impl Model {
         let looks = self.parsed(&new).map_err(Refused::Wrong)?;
         let count = self.rule_count();
         let target = target_of(&self.text, &op);
-        let (before, after, what) = whereabouts(&op, count);
+        let (before, after, what) = whereabouts(&op, from, count);
         let at = At {
             scope: before,
             page,
@@ -936,16 +949,16 @@ fn set_leaf(old: &str, scope: Scope, leaf: Leaf, value: &Value) -> String {
 }
 
 /// The scope before and after a change, and what it is about. `count` is how many rules there were before.
-fn whereabouts(op: &Op, count: usize) -> (Scope, Scope, What) {
+fn whereabouts(op: &Op, from: Scope, count: usize) -> (Scope, Scope, What) {
     let rule = Scope::Rule;
     match op {
         Op::Set(scope, leaf, _) | Op::Reset(scope, leaf) => (*scope, *scope, What::Setting(*leaf)),
         Op::Several(all) => all
             .first()
             .map_or((Scope::All, Scope::All, What::Condition), |first| {
-                whereabouts(first, count)
+                whereabouts(first, from, count)
             }),
-        Op::Add(_) => (Scope::All, rule(count), What::Added),
+        Op::Add(_) => (from, rule(count), What::Added),
         Op::Copy(i) => (rule(*i), rule(i + 1), What::Copied),
         Op::Remove(i) => {
             let next = match count {

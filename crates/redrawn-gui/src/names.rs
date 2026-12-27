@@ -76,10 +76,11 @@ fn setting_word(name: &str) -> Option<W> {
 pub fn what(what: What, cx: &App) -> Option<SharedString> {
     let leaf = match what {
         What::Setting(leaf) => leaf,
+        What::Added => return Some(t(W::AddRule, cx)),
         What::Copied => return Some(t(W::DuplicateRule, cx)),
         What::Removed => return Some(t(W::DeleteRule, cx)),
         What::Moved => return Some(t(W::RuleOrder, cx)),
-        What::Added | What::Condition => return None,
+        What::Condition => return None,
     };
     if let Some(word) = setting_word(leaf.name()) {
         return Some(t(word, cx));

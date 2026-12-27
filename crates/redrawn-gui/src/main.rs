@@ -1,6 +1,7 @@
 //! The settings panel of redrawn.
 #![windows_subsystem = "windows"]
 
+mod add;
 mod caret;
 mod controls;
 mod head;

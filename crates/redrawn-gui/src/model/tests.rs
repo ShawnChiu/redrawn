@@ -42,6 +42,7 @@ fn window(exe: &str, title: &str, dark: bool, focused: bool) -> Window {
         title: title.into(),
         dark,
         focused,
+        place: [0; 4],
     }
 }
 
