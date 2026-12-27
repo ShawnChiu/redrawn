@@ -313,7 +313,8 @@ impl Drawing {
         let is_near = self
             .chosen
             .is_some_and(|chosen| chosen.point() == part.point());
-        matches!(part, Part::Point(_)) || self.line.points.len() <= FEW || is_near
+        let is_fixed_end = !self.line.has(Part::Point(part.point()), self.is_mirrored);
+        matches!(part, Part::Point(_)) || self.line.points.len() <= FEW || is_near || is_fixed_end
     }
 
     /// The point that the buttons are for.
