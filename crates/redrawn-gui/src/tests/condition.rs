@@ -917,3 +917,29 @@ fn narrow_panel_with_200_percent_text_lays_out_condition_and_other_file_cleanly(
     );
     assert!(wrong.right() <= px(360.), "{wrong:?}");
 }
+
+#[gpui::test]
+fn shrinking_open_programs_menu_does_not_panic_on_keys(cx: &mut TestAppContext) {
+    let mut bench = Bench::new("cond-shrink-menu", SAMPLE, cx);
+    bench.connected(vec![
+        win(1, "a.exe", "A", true, true),
+        win(2, "b.exe", "B", true, false),
+        win(3, "c.exe", "C", true, false),
+        win(4, "d.exe", "D", true, false),
+    ]);
+    bench.click_on("scope 1");
+    bench.click_on("edit condition");
+    bench.click_on("exe open");
+    bench.keys("down down down");
+
+    // Shrink the open list below `at = 3`, then to empty.
+    bench.change(|s, cx| {
+        s.hear(
+            News::Report(Report::Windows(vec![win(1, "a.exe", "A", true, true)])),
+            cx,
+        );
+    });
+    bench.keys("z end");
+    bench.change(|s, cx| s.hear(News::Report(Report::Windows(vec![])), cx));
+    bench.keys("end home a down up escape");
+}
