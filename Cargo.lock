@@ -4473,6 +4473,7 @@ version = "0.1.0"
 dependencies = [
  "regex-lite",
  "toml 1.2.3+spec-1.1.0",
+ "windows 0.62.2",
  "windows-numerics 0.3.1",
 ]
 
