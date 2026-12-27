@@ -1,7 +1,7 @@
 //! The settings of the panel itself, on a page of their own. They are about no windows, so there is no undo for them.
 use crate::controls::choice::{Choices, Item, Menu, Reading};
 use crate::controls::switch::switch;
-use crate::controls::{card, icon_button, link, wrong};
+use crate::controls::{Reveal, card, icon_button, link, wrong};
 use crate::model::{self, Language};
 use crate::notices::Notices;
 use crate::picture::Icon;
@@ -9,8 +9,13 @@ use crate::start::Startup;
 use crate::state::{State, View};
 use crate::theme::{SMALL, dip, theme};
 use crate::words::{self, W, say, t};
-use gpui::{AppContext as _, Context, Entity, FocusHandle, FontWeight, InteractiveElement as _};
-use gpui::{IntoElement, KeyDownEvent, ParentElement as _, Render, Role, Styled as _, WeakEntity};
+use gpui::{
+    App, AppContext as _, Context, Entity, FocusHandle, FontWeight, InteractiveElement as _,
+};
+use gpui::{
+    IntoElement, KeyDownEvent, ParentElement as _, Render, Role, ScrollHandle, Styled as _,
+    WeakEntity,
+};
 use gpui::{StatefulInteractiveElement as _, Window, div, prelude::FluentBuilder as _, px};
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -36,6 +41,10 @@ pub struct Settings {
     with_windows: FocusHandle,
     /// Why Windows could not be asked or told about that.
     refused: Option<String>,
+    scroll: ScrollHandle,
+    reveal: Reveal,
+    focused: Option<FocusHandle>,
+    rows: [FocusHandle; 3],
     /// What scrolls away with the page when the panel is narrow and tight.
     pub notices: Option<Entity<Notices>>,
 }
@@ -60,12 +69,17 @@ impl Settings {
             startup: Startup::default(),
             with_windows: cx.focus_handle(),
             refused: None,
+            scroll: ScrollHandle::new(),
+            reveal: Reveal::default(),
+            focused: None,
+            rows: [(); 3].map(|_| cx.focus_handle()),
             notices: None,
         }
     }
 
     pub fn enter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.look(cx);
+        self.scroll.set_offset(Default::default());
         self.back.focus(window, cx);
         self.state
             .update(cx, |state, cx| state.go(View::Settings, cx));
@@ -104,6 +118,24 @@ impl Settings {
             cx.stop_propagation();
             self.leave(window, cx);
         }
+    }
+
+    fn place(
+        &self,
+        what: impl IntoElement,
+        focus: &FocusHandle,
+        window: &Window,
+        cx: &App,
+    ) -> gpui::Div {
+        let is_here = focus.contains_focused(window, cx);
+        div()
+            .relative()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .track_focus(focus)
+            .child(what)
+            .when(is_here, |all| all.child(self.reveal.draw(&self.scroll)))
     }
 }
 
@@ -209,6 +241,13 @@ impl Settings {
 
 impl Render for Settings {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let focused = window.focused(cx);
+        if focused != self.focused {
+            self.focused = focused;
+            if window.last_input_was_keyboard() {
+                self.reveal.ask();
+            }
+        }
         let theme = theme(cx);
         let back = icon_button("back", Icon::Left, t(W::Back, cx), theme.ground, cx)
             .debug_selector(|| "back".into())
@@ -243,8 +282,10 @@ impl Render for Settings {
             )
             .child(self.languages.clone())
             .children(unsaved);
+        let with_windows = self.with_windows(window, cx);
         div()
             .id("settings")
+            .track_scroll(&self.scroll)
             .on_key_down(cx.listener(Self::key))
             .flex()
             .flex_col()
@@ -262,11 +303,11 @@ impl Render for Settings {
                     .mx(px(-14.))
                     .child(notices)
             }))
-            .child(head)
+            .child(self.place(head, &self.rows[0], window, cx))
             .child(
                 card(cx)
-                    .child(language)
-                    .child(self.with_windows(window, cx)),
+                    .child(self.place(language, &self.rows[1], window, cx))
+                    .child(self.place(with_windows, &self.rows[2], window, cx)),
             )
     }
 }
