@@ -115,7 +115,12 @@ impl Row {
             })
             .child(head)
             .children(parts.below)
-            .children(parts.wrong.map(|text| wrong(text, cx)))
+            .children(parts.wrong.map(|text| {
+                let leaf = self.leaf.name();
+                div()
+                    .debug_selector(move || format!("{leaf} wrong"))
+                    .child(wrong(text, cx))
+            }))
             .when(!notes.is_empty(), |row| {
                 row.child(
                     div()

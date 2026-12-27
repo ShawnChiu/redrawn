@@ -22,6 +22,7 @@ use std::time::Duration;
 use std::{fs, io};
 
 mod drawing;
+mod hlsl;
 mod motion;
 
 const SAMPLE: &str = r##"# Mine.

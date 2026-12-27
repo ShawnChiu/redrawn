@@ -1,8 +1,9 @@
 //! How windows open, close, move and change their size, and how they go from one look to another.
 use super::{Card, Maker};
-use crate::controls::choice::{Menu, Named, Picture};
+use crate::controls::choice::{Named, Picture};
 use crate::controls::drawing::{self, Drawing, Subject};
 use crate::controls::field::{Field, finish_typing};
+use crate::controls::file::Kind as FileKind;
 use crate::controls::number::{Bar, Number, Range, Reading, entry};
 use crate::controls::row::{Control, Note, Parts, Row};
 use crate::controls::segments::{segment, track};
@@ -51,14 +52,16 @@ pub fn cards(make: &mut Maker) -> Vec<Card> {
     let curve = make.row("curve", W::Pace);
     let curves = Named::new(CURVES.into()).pictured(picture_of).custom();
     let acts = [
-        ("open.style", W::Open),
-        ("close.style", W::CloseIt),
-        ("move.style", W::Move),
-        ("resize.style", W::Resize),
+        ("open.style", W::Open, FileKind::Open),
+        ("close.style", W::CloseIt, FileKind::Close),
+        ("move.style", W::Move, FileKind::Move),
+        ("resize.style", W::Resize, FileKind::Resize),
     ];
-    let acts = acts.map(|(leaf, name)| {
-        let row = make.row(leaf, name).note(unplayed(act_of(leaf)));
-        make.make::<Player>(row)
+    let acts = acts.map(|(leaf, name, kind)| {
+        let act = act_of(leaf);
+        let row = make.row(leaf, name).note(unplayed(act));
+        let play = play_button(row.state.clone(), act, name);
+        make.file_choice_beside(row, kind, Named::new(styles(act)), play)
     });
     let transition = make.row("transition.style", W::Transition).note(|_, _| {
         Some(Note {
@@ -73,7 +76,7 @@ pub fn cards(make: &mut Maker) -> Vec<Card> {
             make.choice(curve, |row| curves.of(row)),
         ],
         acts.into(),
-        vec![make.choice(transition, |row| ways.of(row))],
+        vec![make.file_choice(transition, FileKind::Transition, ways)],
     ]
 }
 
@@ -164,31 +167,20 @@ fn unplayed_curve(state: &Entity<State>, cx: &App) -> Option<Note> {
     })
 }
 
-/// How a window does something, with a button that shows it on one.
-struct Player {
-    row: Row,
+/// The ▶ button beside an animation's menu, which plays it on a window.
+fn play_button(
+    state: Entity<State>,
     act: Act,
-    menu: Entity<Menu>,
-}
-
-impl Control for Player {
-    fn make(row: Row, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let act = act_of(row.leaf.name());
-        let choices = Named::new(styles(act)).of(&row);
-        let menu = cx.new(|cx| Menu::new(choices, window, cx));
-        Self { row, act, menu }
-    }
-}
-
-impl Render for Player {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let (state, act, theme) = (self.row.state.clone(), self.act, theme(cx));
+    name: W,
+) -> impl Fn(&App) -> gpui::AnyElement + 'static {
+    move |cx| {
+        let (state, theme) = (state.clone(), theme(cx));
         let why = state.read(cx).to_play(act).err();
         let label = match why {
             Some(why) => t(why, cx),
-            None => say(W::Play, &[&t(self.row.name, cx)], cx),
+            None => say(W::Play, &[&t(name, cx)], cx),
         };
-        let play = icon_button("play", Icon::Play, label, theme.card, cx)
+        icon_button("play", Icon::Play, label, theme.card, cx)
             .debug_selector(move || format!("play {act:?}"))
             .border_1()
             .border_color(theme.outline)
@@ -198,17 +190,8 @@ impl Render for Player {
                 // What is still being typed counts as well.
                 finish_typing(cx);
                 state.update(cx, |state, cx| state.play(act, cx));
-            });
-        let below = div()
-            .flex()
-            .gap(px(8.))
-            .child(div().flex_1().min_w_0().child(self.menu.clone()))
-            .child(play);
-        let parts = Parts {
-            below: Some(below.into_any_element()),
-            ..Default::default()
-        };
-        self.row.draw(parts, &self.menu.read(cx).focus, cx)
+            })
+            .into_any_element()
     }
 }
 
