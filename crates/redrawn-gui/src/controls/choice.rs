@@ -365,7 +365,7 @@ impl Menu {
                 .when(has_pictures, |row| {
                     row.child(div().size(dip(20.)).flex_none().children(picture))
                 })
-                .child(item.name)
+                .child(div().min_w_0().child(item.name))
                 .on_mouse_move(cx.listener(move |this, _, _, cx| {
                     if !disabled && this.at != i {
                         this.at = i;
