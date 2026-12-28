@@ -531,7 +531,7 @@ impl State {
             self.view = View::Pages;
             if let Scope::Rule(i) = self.scope {
                 let name = self.rule_name(i, cx);
-                self.announce(say(W::RuleAdded, &[&name], cx), cx);
+                self.announce(say(W::RuleAdded, &[("name", &name)], cx), cx);
             }
             return true;
         }
@@ -557,7 +557,11 @@ impl State {
             // As it is in the list, where the last one of the file is on top.
             let said = say(
                 W::RuleMoved,
-                &[&name, &(count - to).to_string(), &count.to_string()],
+                &[
+                    ("name", &name),
+                    ("position", &(count - to).to_string()),
+                    ("total", &count.to_string()),
+                ],
                 cx,
             );
             self.announce(said, cx);
@@ -570,7 +574,7 @@ impl State {
         }
         let name = self.rule_name(rule, cx);
         if self.change_rule(Op::Copy(rule), cx) {
-            self.announce(say(W::RuleCopied, &[&name], cx), cx);
+            self.announce(say(W::RuleCopied, &[("name", &name)], cx), cx);
         }
     }
 
@@ -583,7 +587,7 @@ impl State {
             if self.view == View::Condition {
                 self.view = View::Pages;
             }
-            self.announce(say(W::RuleDeleted, &[&name], cx), cx);
+            self.announce(say(W::RuleDeleted, &[("name", &name)], cx), cx);
         }
     }
 

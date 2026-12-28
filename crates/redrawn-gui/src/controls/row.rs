@@ -1,6 +1,6 @@
 //! One setting on a page: its name, where its value is from or how to take it back, and what there is to say about it.
 use super::{Read, Reveal, icon_button, link, wrong};
-use crate::model::{Gesture, Leaf, Op, Scope, Shown};
+use crate::model::{Gesture, Leaf, Op, Shown};
 use crate::names;
 use crate::picture::Icon;
 use crate::state::State;
@@ -123,7 +123,7 @@ impl Row {
                     .children(source),
             )
             .children(parts.beside);
-        let notes = self.notes(&shown, cx);
+        let notes = self.notes(cx);
         div()
             .id(id)
             .debug_selector(|| format!("{:?}", self.name))
@@ -181,8 +181,8 @@ impl Row {
         }
         let name = t(self.name, cx);
         let label = match from {
-            Some(from) => say(W::Reset, &[&name, &from.long], cx),
-            None => say(W::ResetOnly, &[&name], cx),
+            Some(from) => say(W::Reset, &[("setting", &name), ("value", &from.long)], cx),
+            None => say(W::ResetOnly, &[("setting", &name)], cx),
         };
         let (state, leaf, focus) = (self.state.clone(), self.leaf, focus.clone());
         let reset = icon_button("reset", Icon::Reset, label, theme.card, cx)
@@ -200,29 +200,8 @@ impl Row {
         Some(reset.into_any_element())
     }
 
-    fn notes(&self, shown: &Shown, cx: &App) -> Vec<AnyElement> {
+    fn notes(&self, cx: &App) -> Vec<AnyElement> {
         let mut all = vec![];
-        let state = self.state.read(cx);
-        let say_it = |text: SharedString| div().child(text).into_any_element();
-        if !self.is_second {
-            if shown.own.is_none() && shown.inherited.len() > 1 {
-                all.push(say_it(t(W::WillBeOne, cx)));
-            }
-            // For all windows, only the rules can tell. For a rule, that takes the windows.
-            let is_known = state.scope() == Scope::All || state.lists_windows();
-            match shown.later[..] {
-                _ if !is_known => {}
-                [] => {}
-                [one] => {
-                    let name = names::called(one, state, cx);
-                    all.push(say_it(say(W::LaterOne, &[&name], cx)));
-                }
-                ref many => {
-                    let many = many.len().to_string();
-                    all.push(say_it(say(W::LaterMany, &[&many], cx)));
-                }
-            }
-        }
         let note = self.notes.as_ref().and_then(|notes| notes(&self.state, cx));
         if let Some(Note { text, act }) = note {
             let act = act.map(|(name, then)| {

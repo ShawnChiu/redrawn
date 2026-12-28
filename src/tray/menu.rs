@@ -1,52 +1,9 @@
 //! What the menu of the icon says, what each choice does, and how the settings panel is started. Nothing here is shown.
-use redrawn_config::language::Language;
+pub use redrawn_config::language::TrayWords as Words;
 use std::path::Path;
 use std::process::Command;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{HSTRING, PCWSTR, Result};
-
-/// Every word of the icon and its menu.
-pub struct Words {
-    settings: &'static str,
-    pause: &'static str,
-    resume: &'static str,
-    quit: &'static str,
-    running: &'static str,
-    paused: &'static str,
-}
-
-const ENGLISH: Words = Words {
-    settings: "Settings",
-    pause: "Pause",
-    resume: "Resume",
-    quit: "Quit",
-    running: "redrawn",
-    paused: "redrawn (paused)",
-};
-
-/// As used in Taiwan.
-const CHINESE: Words = Words {
-    settings: "設定",
-    pause: "暫停",
-    resume: "繼續",
-    quit: "結束",
-    running: "redrawn",
-    paused: "redrawn（已暫停）",
-};
-
-impl Words {
-    /// `windows` is the name of the language of Windows.
-    pub fn of(chosen: Language, windows: &str) -> &'static Words {
-        match chosen.is_chinese(windows) {
-            true => &CHINESE,
-            false => &ENGLISH,
-        }
-    }
-
-    pub fn tooltip(&self, on: bool) -> &'static str {
-        if on { self.running } else { self.paused }
-    }
-}
 
 /// An entry of the menu, by the number that Windows gives back.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -139,20 +96,29 @@ mod tests {
 
     #[test]
     fn the_words_are_those_of_the_chosen_language() {
-        let settings = |chosen, windows| Words::of(chosen, windows).settings;
+        use redrawn_config::language::{Language, LocaleId};
+
+        let zh = LocaleId::from_code("zh-TW").expect("zh-TW locale");
+        let settings = |chosen: Language, windows| chosen.resolve(&[windows]).tray().settings;
         assert_eq!(settings(Language::System, "zh-TW"), "設定");
         assert_eq!(settings(Language::System, "en-US"), "Settings");
-        assert_eq!(settings(Language::English, "zh-TW"), "Settings");
-        assert_eq!(settings(Language::TraditionalChinese, "en-US"), "設定");
-        assert_eq!(CHINESE.tooltip(true), "redrawn");
-        assert_eq!(ENGLISH.tooltip(false), "redrawn (paused)");
+        assert_eq!(
+            settings(Language::Locale(LocaleId::EN), "zh-TW"),
+            "Settings"
+        );
+        assert_eq!(settings(Language::Locale(zh), "en-US"), "設定");
+        assert_eq!(zh.tray().tooltip(true), "redrawn");
+        assert_eq!(LocaleId::EN.tray().tooltip(false), "redrawn (paused)");
     }
 
     /// The menu is made and read back, but never shown.
     #[test]
     fn the_menu_says_what_can_be_done() {
+        use redrawn_config::language::LocaleId;
+
+        let chinese = LocaleId::from_code("zh-TW").expect("zh-TW locale").tray();
         for (on, has_panel, turn) in [(true, true, "暫停"), (false, false, "繼續")] {
-            let menu = build(&CHINESE, on, has_panel).unwrap();
+            let menu = build(chinese, on, has_panel).unwrap();
             let text = |at| {
                 let mut text = [0; 64];
                 let length = unsafe { GetMenuStringW(menu, at, Some(&mut text), MF_BYPOSITION) };

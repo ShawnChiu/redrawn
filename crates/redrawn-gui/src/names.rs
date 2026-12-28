@@ -1,7 +1,7 @@
 //! How rules and values are called.
 use crate::model::{Leaf, Name, NamePart, Scope, Shown, Source, Value, What};
 use crate::state::State;
-use crate::words::{Tongue, W, or, say, t, tongue};
+use crate::words::{W, or, say, t};
 use gpui::{App, SharedString};
 
 /// Values that take more than this are not named beside their setting.
@@ -17,21 +17,29 @@ pub fn number(number: f64) -> String {
 
 /// The first of many, and how many there are.
 pub fn many(word: W, first: &str, count: usize, cx: &App) -> SharedString {
-    // Chinese says how many there are, and English how many more.
-    let more = (tongue(cx) == Tongue::English) as usize;
-    say(word, &[first, &(count - more).to_string()], cx)
+    let total = count.to_string();
+    let rest = count.saturating_sub(1).to_string();
+    say(
+        word,
+        &[("first", first), ("total", &total), ("rest", &rest)],
+        cx,
+    )
 }
 
 pub fn rule(name: &Name, cx: &App) -> SharedString {
     let part = |part: &NamePart| match part {
         NamePart::Programs { first, count: 1 } => first.into(),
         NamePart::Programs { first, count } => many(W::ManyPrograms, first, *count, cx),
-        NamePart::Title(title) => say(W::Title, &[title], cx),
+        NamePart::Title(title) => say(W::Title, &[("title", title)], cx),
         NamePart::Focused(true) => t(W::WithFocus, cx),
         NamePart::Focused(false) => t(W::WithoutFocus, cx),
         NamePart::Dark(true) => t(W::DarkWindows, cx),
         NamePart::Dark(false) => t(W::LightWindows, cx),
-        NamePart::Hours(from, to) => say(W::Hours, &[&from.to_string(), &to.to_string()], cx),
+        NamePart::Hours(from, to) => say(
+            W::Hours,
+            &[("from", &from.to_string()), ("to", &to.to_string())],
+            cx,
+        ),
     };
     match name {
         Name::Every => t(W::Every, cx),
@@ -50,9 +58,9 @@ pub fn called(i: usize, state: &State, cx: &App) -> SharedString {
         // Counted from the top of the list, where the last one of the file is.
         Some(Name::Text(_)) | None => {
             let place = rules.len().saturating_sub(i);
-            say(W::Nth, &[&place.to_string()], cx)
+            say(W::Nth, &[("index", &place.to_string())], cx)
         }
-        Some(name) => say(W::Quoted, &[&rule(name, cx)], cx),
+        Some(name) => say(W::Quoted, &[("text", &rule(name, cx))], cx),
     }
 }
 
@@ -90,7 +98,7 @@ pub fn what(what: What, cx: &App) -> Option<SharedString> {
     if let Some(word) = setting_word(leaf.name()) {
         return Some(t(word, cx));
     }
-    let pair = |a: W, b: W| say(W::Part, &[&t(a, cx), &t(b, cx)], cx);
+    let pair = |a: W, b: W| say(W::Part, &[("first", &t(a, cx)), ("second", &t(b, cx))], cx);
     let act = |name: &str| match name {
         "open" => Some(W::Open),
         "close" => Some(W::CloseIt),
@@ -128,7 +136,7 @@ pub fn what(what: What, cx: &App) -> Option<SharedString> {
 
 pub fn corner(value: &Value, cx: &App) -> SharedString {
     let name = match value {
-        Value::Number(n) => return say(W::Superellipse, &[&number(*n)], cx),
+        Value::Number(n) => return say(W::Superellipse, &[("power", &number(*n))], cx),
         Value::List(_) => W::FourCorners,
         Value::Text(name) => match name.as_str() {
             "round" => W::Round,
@@ -269,13 +277,17 @@ pub fn from(leaf: Leaf, shown: &Shown, state: &State, cx: &App) -> Option<From> 
                 Source::BuiltIn => t(W::BuiltIn, cx),
                 Source::Given => t(W::Given, cx),
                 Source::All if state.scope() == Scope::All => t(of_the_scope(leaf), cx),
-                Source::All => say(W::From, &[&say(W::Quoted, &[&t(W::All, cx)], cx)], cx),
+                Source::All => say(
+                    W::From,
+                    &[("source", &say(W::Quoted, &[("text", &t(W::All, cx))], cx))],
+                    cx,
+                ),
                 Source::Rule(i) if state.scope() == Scope::Rule(*i) => t(of_the_scope(leaf), cx),
-                Source::Rule(i) => say(W::From, &[&called(*i, state, cx)], cx),
+                Source::Rule(i) => say(W::From, &[("source", &called(*i, state, cx))], cx),
             };
             From {
                 long: match short(value) {
-                    Some(value) => say(W::Says, &[&from, &value], cx),
+                    Some(value) => say(W::Says, &[("label", &from), ("value", &value)], cx),
                     None => from.clone(),
                 },
                 short: from,
@@ -285,7 +297,7 @@ pub fn from(leaf: Leaf, shown: &Shown, state: &State, cx: &App) -> Option<From> 
             let values: Vec<_> = all.iter().map(|(v, _)| value(leaf, v, cx)).collect();
             let values = or(&values, cx);
             both(match values.chars().count() <= LONGEST {
-                true => say(W::Varies, &[&values], cx),
+                true => say(W::Varies, &[("values", &values)], cx),
                 false => t(W::VariesOnly, cx),
             })
         }

@@ -60,7 +60,7 @@ const STIFFNESS: Range = Range::new(1., 100_000., 10.)
 const DAMPING: Range = Range::new(0.1, 10., 0.05).slides_to(2.);
 
 pub fn cards(make: &mut Maker) -> Vec<Card> {
-    let time = make.row("animation", W::Time).note(spring);
+    let time = make.row("animation", W::Time);
     let curve = make.row("curve", W::Pace).note(own_curve);
     let curves = Named::new(CURVES.into()).pictured(picture_of).custom();
     let acts = [
@@ -75,12 +75,7 @@ pub fn cards(make: &mut Maker) -> Vec<Card> {
         let play = play_button(row.state.clone(), act, name);
         make.file_choice_beside(row, kind, Named::new(styles(act)), play)
     });
-    let transition = make.row("transition.style", W::Transition).note(|_, _| {
-        Some(Note {
-            text: Some(W::TransitionMore),
-            act: None,
-        })
-    });
+    let transition = make.row("transition.style", W::Transition);
     let ways = Named::new(vec!["fade", "none"]);
     vec![
         vec![
@@ -121,12 +116,7 @@ pub fn advanced(make: &mut Maker) -> Vec<Card> {
         ]
     });
     let resize = action_fold(make, "resize", W::Resize, |make| {
-        let snapshot = make.row("resize.snapshot", W::Snapshot).note(|_, _| {
-            Some(Note {
-                text: Some(W::SnapshotHint),
-                act: None,
-            })
-        });
+        let snapshot = make.row("resize.snapshot", W::Snapshot);
         let leaf = snapshot.leaf;
         vec![
             time_row(make, "resize.time", W::Time),
@@ -161,16 +151,7 @@ pub fn advanced(make: &mut Maker) -> Vec<Card> {
 
 fn time_row(make: &mut Maker, leaf: &str, name: W) -> (Leaf, AnyView) {
     let key = Leaf::of(leaf);
-    let row = make.row(leaf, name).note(move |state, cx| {
-        let state = state.read(cx);
-        state
-            .model()
-            .has_spring_beside(state.scope(), key)
-            .then_some(Note {
-                text: Some(W::SpringTime),
-                act: None,
-            })
-    });
+    let row = make.row(leaf, name);
     let view = make.slide_disabled_when(row, TIME, move |state, cx| {
         let state = state.read(cx);
         state.model().has_spring_beside(state.scope(), key)
@@ -229,16 +210,6 @@ fn own_curve(state: &Entity<State>, cx: &App) -> Option<Note> {
     is_own.then_some(Note {
         text: None,
         act: Some((W::EditCurve, Then::Open(leaf))),
-    })
-}
-
-/// The time does nothing then.
-fn spring(state: &Entity<State>, cx: &App) -> Option<Note> {
-    let shown = state.read(cx).shown(Leaf::of("curve"));
-    let is_spring = matches!(shown.values()[..], [Value::Table(_)]);
-    is_spring.then_some(Note {
-        text: Some(W::SpringTime),
-        act: None,
     })
 }
 
@@ -346,7 +317,7 @@ fn play_button(
         let why = state.read(cx).to_play(act).err();
         let label = match why {
             Some(why) => t(why, cx),
-            None => say(W::Play, &[&t(name, cx)], cx),
+            None => say(W::Play, &[("action", &t(name, cx))], cx),
         };
         icon_button("play", Icon::Play, label, theme.card, cx)
             .debug_selector(move || format!("play {act:?}"))
@@ -443,7 +414,6 @@ struct SpringSpec {
     key: &'static str,
     name: W,
     range: Range,
-    hint: Option<W>,
     selectors: [&'static str; 3],
 }
 
@@ -451,7 +421,6 @@ const STIFFNESS_SPEC: SpringSpec = SpringSpec {
     key: "stiffness",
     name: W::Stiffness,
     range: STIFFNESS,
-    hint: None,
     selectors: ["Stiffness", "stiffness bar", "stiffness field"],
 };
 
@@ -459,7 +428,6 @@ const DAMPING_SPEC: SpringSpec = SpringSpec {
     key: "damping",
     name: W::Damping,
     range: DAMPING,
-    hint: Some(W::DampingHint),
     selectors: ["Damping", "damping bar", "damping field"],
 };
 
@@ -468,7 +436,6 @@ struct SpringPart {
     name: W,
     bar: Entity<Bar>,
     field: Entity<Field<InputMode>>,
-    hint: Option<W>,
     row_selector: &'static str,
     bar_selector: &'static str,
     field_selector: &'static str,
@@ -485,7 +452,6 @@ impl SpringPart {
             key,
             name,
             range,
-            hint,
             selectors: [row_selector, bar_selector, field_selector],
         } = spec;
         let (its, state) = (row.clone(), row.state.clone());
@@ -533,7 +499,6 @@ impl SpringPart {
             name,
             bar,
             field,
-            hint,
             row_selector,
             bar_selector,
             field_selector,
@@ -580,13 +545,6 @@ impl SpringPart {
             )
             .child(control)
             .children(wrong_text.map(|text| wrong(text, cx)))
-            .children(self.hint.map(|hint| {
-                div()
-                    .text_size(dip(SMALL))
-                    .line_height(dip(17.))
-                    .text_color(theme.dim)
-                    .child(t(hint, cx))
-            }))
     }
 }
 
@@ -835,7 +793,7 @@ impl CurveEditor {
         let why = state.read(cx).to_play(act).err();
         let label = match why {
             Some(why) => t(why, cx),
-            None => say(W::Play, &[&t(act_word(act), cx)], cx),
+            None => say(W::Play, &[("action", &t(act_word(act), cx))], cx),
         };
         let button = icon_button("play-curve", Icon::Play, label, theme.card, cx)
             .debug_selector(|| "play curve".into())
@@ -853,7 +811,7 @@ impl CurveEditor {
     fn target_strip(&self, cx: &App) -> Option<AnyElement> {
         let word = curve_target_word(self.target)?;
         let state = self.row.state.clone();
-        let label = say(W::CurveFor, &[&t(word, cx)], cx);
+        let label = say(W::CurveFor, &[("action", &t(word, cx))], cx);
         let back = link("curve-back", t(W::AllAnimations, cx), cx)
             .debug_selector(|| "curve back".into())
             .on_click(move |_, _, cx| {
@@ -886,7 +844,7 @@ impl CurveEditor {
         let time = curve.as_ref().and_then(|curve| curve.time);
         let plot = curve.map(|curve| curve_plot(curve, is_locked, "spring plot", cx));
         let duration = time.map(|seconds| {
-            let text = say(W::SpringTakes, &[&format!("{seconds:.2}")], cx);
+            let text = say(W::SpringTakes, &[("seconds", &format!("{seconds:.2}"))], cx);
             div()
                 .debug_selector(|| "spring time".into())
                 .text_size(dip(SMALL))
@@ -1333,7 +1291,7 @@ impl SingleTimes {
         let read_now = read.clone();
         let write_state = state.clone();
         let entry = Entry {
-            name: Rc::new(move |cx| say(W::SingleTime, &[&t(name, cx)], cx)),
+            name: Rc::new(move |cx| say(W::SingleTime, &[("setting", &t(name, cx))], cx)),
             kind: FieldKind::Number,
             read,
             write: Rc::new(move |text, gesture, cx| {
@@ -1345,7 +1303,11 @@ impl SingleTimes {
                     .filter(|n| n.is_finite() && (0.0..=10.0).contains(n));
                 let Some(number) = parsed else {
                     let now = (read_now)(cx).text;
-                    return Err(say(W::NotInRange, &["0", "10", &now], cx));
+                    return Err(say(
+                        W::NotInRange,
+                        &[("min", "0"), ("max", "10"), ("current", &now)],
+                        cx,
+                    ));
                 };
                 write_state.update(cx, |state, cx| {
                     let _ = state.set(leaf, Value::Number(number), gesture, cx);
@@ -1434,7 +1396,6 @@ impl SingleTimes {
             item.reveal.ask();
         }
         let is_framed = frame.is_some();
-        let is_spring = state.model().has_spring_beside(state.scope(), item.leaf);
         let setting = item.setting;
         let leaf = item.leaf;
         let name = t(item.name, cx);
@@ -1443,7 +1404,7 @@ impl SingleTimes {
         let remove = icon_button(
             SharedString::from(format!("remove-{setting}")),
             Icon::Close,
-            say(W::RemoveSingle, &[&name], cx),
+            say(W::RemoveSingle, &[("setting", &name)], cx),
             theme.card,
             cx,
         )
@@ -1495,22 +1456,11 @@ impl SingleTimes {
             })
             .child(line)
             .children(wrong_text.map(|text| wrong(text, cx)))
-            .when(is_spring, |row| {
-                row.child(
-                    div()
-                        .pt(px(4.))
-                        .text_size(dip(SMALL))
-                        .line_height(dip(17.))
-                        .text_color(theme.dim)
-                        .child(t(W::SpringTime, cx)),
-                )
-            })
     }
 }
 
 impl Render for SingleTimes {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = theme(cx);
         let state = self.state.read(cx);
         let active: Vec<&SingleItem> = self
             .items
@@ -1518,7 +1468,6 @@ impl Render for SingleTimes {
             .filter(|item| state.shown(item.leaf).own.is_some())
             .collect();
         let has_more = active.len() < self.items.len();
-        let has_any = !active.is_empty();
         let rows: Vec<_> = active.into_iter().map(|i| self.draw_item(i, cx)).collect();
         div()
             .id("single-times")
@@ -1536,15 +1485,6 @@ impl Render for SingleTimes {
                     .child(t(W::SingleTimes, cx)),
             )
             .children(rows)
-            .when(has_any, |all| {
-                all.child(
-                    div()
-                        .text_size(dip(SMALL))
-                        .line_height(dip(17.))
-                        .text_color(theme.dim)
-                        .child(t(W::SingleHint, cx)),
-                )
-            })
             .when(has_more, |all| {
                 all.child(
                     div()

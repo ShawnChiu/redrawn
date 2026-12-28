@@ -154,7 +154,11 @@ struct Well {
 impl Well {
     fn name(&self, cx: &App) -> SharedString {
         let side = t([W::Top, W::Bottom][self.side], cx);
-        say(W::Part, &[&t(self.row.name, cx), &side], cx)
+        say(
+            W::Part,
+            &[("first", &t(self.row.name, cx)), ("second", &side)],
+            cx,
+        )
     }
 
     fn open(&mut self, is_open: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -216,7 +220,7 @@ impl Well {
             .shadow(vec![halo(theme.outline, 1.)])
             .child(chip);
         let (pale, is_locked) = (shown.own.is_none(), self.row.is_locked(cx));
-        let label = say(W::Says, &[&self.name(cx), &text], cx);
+        let label = say(W::Says, &[("label", &self.name(cx)), ("value", &text)], cx);
         let side = t([W::Top, W::Bottom][self.side], cx);
         let (focus, place, this) = (self.focus.clone(), self.place.clone(), cx.weak_entity());
         let measure = canvas(move |it, _, _| place.set(it), |_, _, _, _| {});

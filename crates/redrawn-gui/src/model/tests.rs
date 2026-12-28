@@ -1606,12 +1606,14 @@ fn settings_that_are_a_link_are_written_where_it_points() {
 
 #[test]
 fn the_language_has_a_file_only_when_it_is_not_that_of_the_system() {
+    let en = Language::Locale(LocaleId::EN);
+    let zh = Language::Locale(LocaleId::from_code("zh-TW").unwrap());
     let folder = Folder::new("language");
     let file = folder.join("redrawn").join("panel.toml");
     assert_eq!(language(&file), Language::System);
     set_language(&file, Language::System).unwrap();
     assert!(!file.parent().unwrap().exists());
-    for wanted in [Language::English, Language::TraditionalChinese] {
+    for wanted in [en, zh] {
         set_language(&file, wanted).unwrap();
         assert_eq!(language(&file), wanted);
     }
@@ -1621,11 +1623,11 @@ fn the_language_has_a_file_only_when_it_is_not_that_of_the_system() {
     // One that cannot be understood is left untouched, never overwritten or deleted.
     fs::write(&file, "language = ").unwrap();
     assert_eq!(language(&file), Language::System);
-    assert!(set_language(&file, Language::English).is_err());
+    assert!(set_language(&file, en).is_err());
     assert_eq!(fs::read_to_string(&file).unwrap(), "language = ");
     // Others' lines stay.
     fs::write(&file, "# mine\nsomething = 1\n").unwrap();
-    set_language(&file, Language::English).unwrap();
+    set_language(&file, en).unwrap();
     set_language(&file, Language::System).unwrap();
     assert_eq!(
         fs::read_to_string(&file).unwrap(),
@@ -1675,7 +1677,8 @@ fn unreadable_or_broken_panel_settings_are_not_wiped_or_rewritten() {
     let mut locked = before.clone();
     locked.set_readonly(true);
     fs::set_permissions(&file, locked).unwrap();
-    set_language(&file, Language::TraditionalChinese).unwrap();
+    let zh = Language::Locale(LocaleId::from_code("zh-TW").unwrap());
+    set_language(&file, zh).unwrap();
     fs::set_permissions(&file, before).unwrap();
 }
 
@@ -1685,13 +1688,14 @@ fn panel_settings_keep_a_byte_order_mark() {
     let file = folder.join("panel.toml");
     let bom = b"\xef\xbb\xbf";
     fs::write(&file, [bom, b"[extra]\nfoo = 1\n".as_slice()].concat()).unwrap();
-    set_language(&file, Language::English).unwrap();
+    let en = Language::Locale(LocaleId::EN);
+    set_language(&file, en).unwrap();
     let raw = fs::read(&file).unwrap();
     assert!(raw.starts_with(bom), "{raw:?}");
     let body = std::str::from_utf8(&raw[bom.len()..]).unwrap();
     assert!(!body.contains('\u{feff}'), "{body:?}");
     assert!(body.parse::<toml_edit::DocumentMut>().is_ok(), "{body:?}");
-    assert_eq!(language(&file), Language::English);
+    assert_eq!(language(&file), en);
 
     let where_it_is = Place {
         at: [50, 60],
@@ -1745,8 +1749,9 @@ fn child_header_before_parent_does_not_misplace_root_keys_or_headers() {
     // panel.toml with child table before parent table.
     let own = folder.join("panel.toml");
     fs::write(&own, "[a.b]\nx = 1\n\n[a]\n").unwrap();
-    set_language(&own, Language::English).unwrap();
-    assert_eq!(language(&own), Language::English);
+    let en = Language::Locale(LocaleId::EN);
+    set_language(&own, en).unwrap();
+    assert_eq!(language(&own), en);
     assert!(
         fs::read_to_string(&own)
             .unwrap()
@@ -1822,7 +1827,8 @@ fn the_place_of_the_window_is_kept_beside_the_language() {
     let folder = Folder::new("place");
     let file = folder.join("panel.toml");
     assert_eq!(place(&file), None);
-    set_language(&file, Language::English).unwrap();
+    let en = Language::Locale(LocaleId::EN);
+    set_language(&file, en).unwrap();
     // A screen on the left of the first one has places below zero.
     let left = Place {
         at: [-1200, 40],
@@ -1830,7 +1836,7 @@ fn the_place_of_the_window_is_kept_beside_the_language() {
     };
     set_place(&file, left).unwrap();
     assert_eq!(place(&file), Some(left));
-    assert_eq!(language(&file), Language::English);
+    assert_eq!(language(&file), en);
     set_language(&file, Language::System).unwrap();
     assert_eq!(place(&file), Some(left));
     fs::write(&file, "window = [1, 2, 3]\n").unwrap();

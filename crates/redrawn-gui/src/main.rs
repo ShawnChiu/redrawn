@@ -32,7 +32,7 @@ use futures::channel::mpsc::unbounded;
 use gpui::{App, AppContext as _, Entity, TaskExt as _, TitlebarOptions, WindowOptions, px, size};
 use gpui_base::Root;
 use link::Link;
-use model::{Language, Model, Page, Scope};
+use model::{Language, LocaleId, Model, Page, Scope};
 use panel::Panel;
 use single::First;
 use state::{Reach, State};
@@ -76,11 +76,16 @@ impl Args {
                 "--contrast" => new.contrast = true,
                 "--text-scale" => new.text_scale = Some(args.next()?.parse().ok()?),
                 "--language" => {
-                    new.language = Some(match args.next()?.as_str() {
-                        "en" => Language::English,
-                        "zh-Hant" => Language::TraditionalChinese,
-                        _ => return None,
-                    })
+                    let code = args.next()?;
+                    let id = LocaleId::from_code(&code).or_else(|| {
+                        LocaleId::all().find(|id| {
+                            id.info()
+                                .matches
+                                .iter()
+                                .any(|pat| pat.eq_ignore_ascii_case(&code))
+                        })
+                    })?;
+                    new.language = Some(Language::Locale(id));
                 }
                 "--dpi" => new.dpi = Some(args.next()?.parse().ok()?),
                 "--seconds" => new.seconds = Some(args.next()?.parse().ok()?),

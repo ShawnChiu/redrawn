@@ -12,7 +12,7 @@ mod value;
 
 pub use condition::{Form, Match, Name, NamePart, TitleOp};
 pub use history::{At, Gesture, KEYS, Page, Scope, What};
-pub use own::{Language, Place, language, place, set_language, set_place};
+pub use own::{Language, LocaleId, Place, language, place, set_language, set_place};
 pub use source::Source;
 pub use value::{Leaf, Value};
 

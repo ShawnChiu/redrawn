@@ -141,11 +141,11 @@ fn dragging_a_rule_up_and_down_moves_it_with_comments_and_writes_once(cx: &mut T
     assert_eq!(bench.with(|s| s.scope()), Scope::Rule(2));
     assert_eq!(
         bench.rule_names(),
-        ["zen.exe and 1 more", "Light windows", "Without focus"]
+        ["zen.exe and 1 more", "Light", "Unfocused"]
     );
     assert_eq!(
         bench.spoken().as_deref(),
-        Some("“Without focus” is now 1 of 3")
+        Some("Moved “Unfocused” to 1 of 3")
     );
 
     // Comments moved along with their rule.
@@ -174,7 +174,7 @@ fn dragging_a_rule_up_and_down_moves_it_with_comments_and_writes_once(cx: &mut T
     assert_eq!(bench.file(), RULES);
     assert_eq!(
         bench.spoken().as_deref(),
-        Some("“Without focus” is now 3 of 3")
+        Some("Moved “Unfocused” to 3 of 3")
     );
 
     // Each drag is one step to undo.
@@ -244,7 +244,7 @@ fn escape_cancels_a_rule_drag_and_puts_it_back(cx: &mut TestAppContext) {
     assert!(bench.with(|s| s.model().undoes().is_none()));
     assert_eq!(
         bench.rule_names(),
-        ["Without focus", "zen.exe and 1 more", "Light windows"]
+        ["Unfocused", "zen.exe and 1 more", "Light"]
     );
 }
 
@@ -292,11 +292,11 @@ fn alt_up_and_down_move_the_rule_and_keep_focus_on_it(cx: &mut TestAppContext) {
     assert_eq!(bench.focused_id(), focus);
     assert_eq!(
         bench.rule_names(),
-        ["zen.exe and 1 more", "Without focus", "Light windows"]
+        ["zen.exe and 1 more", "Unfocused", "Light"]
     );
     assert_eq!(
         bench.spoken().as_deref(),
-        Some("“Without focus” is now 2 of 3")
+        Some("Moved “Unfocused” to 2 of 3")
     );
 
     bench.keys("alt-up");
@@ -304,7 +304,7 @@ fn alt_up_and_down_move_the_rule_and_keep_focus_on_it(cx: &mut TestAppContext) {
     assert_eq!(bench.focused_id(), focus);
     assert_eq!(
         bench.rule_names(),
-        ["zen.exe and 1 more", "Light windows", "Without focus"]
+        ["zen.exe and 1 more", "Light", "Unfocused"]
     );
     assert!(bench.file().contains("# First rule comment"));
     assert!(bench.file().contains("# trailing comment of first"));
@@ -335,9 +335,9 @@ fn delete_chooses_the_next_rule_and_undo_restores_rule_and_choice(cx: &mut TestA
     bench.keys("delete");
     assert_eq!(bench.with(|s| s.model().rule_count()), 2);
     assert_eq!(bench.with(|s| s.scope()), Scope::Rule(0));
-    assert_eq!(bench.rule_names(), ["zen.exe and 1 more", "Light windows"]);
+    assert_eq!(bench.rule_names(), ["zen.exe and 1 more", "Light"]);
     assert_eq!(bench.own("radius"), number(12.));
-    assert_eq!(bench.spoken().as_deref(), Some("Deleted “Without focus”"));
+    assert_eq!(bench.spoken().as_deref(), Some("Deleted “Unfocused”"));
 
     // Undo brings back both the deleted rule and the choice on it.
     bench.keys("ctrl-z");
@@ -350,7 +350,7 @@ fn delete_chooses_the_next_rule_and_undo_restores_rule_and_choice(cx: &mut TestA
     bench.click_on("scope 2");
     bench.keys("delete");
     assert_eq!(bench.with(|s| s.scope()), Scope::Rule(0));
-    assert_eq!(bench.rule_names(), ["Without focus", "Light windows"]);
+    assert_eq!(bench.rule_names(), ["Unfocused", "Light"]);
     bench.keys("ctrl-z");
     assert_eq!(bench.file(), RULES);
     assert_eq!(bench.with(|s| s.scope()), Scope::Rule(1));
@@ -359,7 +359,7 @@ fn delete_chooses_the_next_rule_and_undo_restores_rule_and_choice(cx: &mut TestA
     bench.keys("delete");
     assert_eq!(bench.with(|s| s.model().rule_count()), 2);
     assert_eq!(bench.with(|s| s.scope()), Scope::Rule(1));
-    assert_eq!(bench.rule_names(), ["Without focus", "zen.exe and 1 more"]);
+    assert_eq!(bench.rule_names(), ["Unfocused", "zen.exe and 1 more"]);
     bench.keys("ctrl-z");
     assert_eq!(bench.file(), RULES);
     assert_eq!(bench.with(|s| s.scope()), Scope::Rule(2));
@@ -390,17 +390,9 @@ fn duplicate_copies_the_rule_and_undoes_in_one_step(cx: &mut TestAppContext) {
     assert_eq!(bench.own("border"), number(1.));
     assert_eq!(
         bench.rule_names(),
-        [
-            "Without focus",
-            "Without focus",
-            "zen.exe and 1 more",
-            "Light windows"
-        ]
+        ["Unfocused", "Unfocused", "zen.exe and 1 more", "Light"]
     );
-    assert_eq!(
-        bench.spoken().as_deref(),
-        Some("Duplicated “Without focus”")
-    );
+    assert_eq!(bench.spoken().as_deref(), Some("Duplicated “Unfocused”"));
 
     bench.keys("ctrl-z");
     assert_eq!(bench.file(), RULES);
@@ -473,9 +465,7 @@ fn rules_as_an_array_say_why_they_cannot_be_changed_here(cx: &mut TestAppContext
     assert_eq!(bench.file(), ARRAY_RULES);
     assert_eq!(
         bench.spoken().as_deref(),
-        Some(
-            "Rules written as rule = [...] cannot be added, moved, duplicated or deleted here; write them as [[rule]] instead."
-        )
+        Some("Rules written as rule = [...] cannot be edited here; use [[rule]]")
     );
 
     bench.keys("delete");
@@ -510,7 +500,7 @@ fn everything_in_the_rule_list_works_with_keys_only(cx: &mut TestAppContext) {
     assert_eq!(bench.with(|s| s.scope()), Scope::Rule(1));
     assert_eq!(
         bench.rule_names(),
-        ["zen.exe and 1 more", "Without focus", "Light windows"]
+        ["zen.exe and 1 more", "Unfocused", "Light"]
     );
     bench.keys("alt-down");
     assert_eq!(bench.with(|s| s.scope()), Scope::Rule(0));
@@ -550,11 +540,11 @@ fn rule_actions_speak_both_languages(cx: &mut TestAppContext) {
     bench.keys("alt-up");
     assert_eq!(
         bench.spoken().as_deref(),
-        Some("“Without focus” is now 2 of 3")
+        Some("Moved “Unfocused” to 2 of 3")
     );
     assert_eq!(
         bench.cx.update(|_, cx| crate::names::what(What::Moved, cx)),
-        Some("Order of rules".into())
+        Some("Rule order".into())
     );
     assert_eq!(
         bench
@@ -572,20 +562,20 @@ fn rule_actions_speak_both_languages(cx: &mut TestAppContext) {
     // Switch to Traditional Chinese.
     bench
         .cx
-        .update(|_, cx| words::speak(crate::model::Language::TraditionalChinese, cx));
+        .update(|_, cx| words::speak(Language::Locale(zh_tw()), cx));
     bench.cx.run_until_parked();
 
     bench.keys("alt-down");
     assert_eq!(
         bench.spoken().as_deref(),
-        Some("「沒有焦點」移到第 3 個，共 3 個")
+        Some("「未聚焦」移至第 3 項（共 3 項）")
     );
     bench.click_on("More");
     bench.click_on("choice 2");
-    assert_eq!(bench.spoken().as_deref(), Some("已複製「沒有焦點」"));
+    assert_eq!(bench.spoken().as_deref(), Some("已複製「未聚焦」"));
     bench.click_on("More");
     bench.click_on("choice 5");
-    assert_eq!(bench.spoken().as_deref(), Some("已刪除「沒有焦點」"));
+    assert_eq!(bench.spoken().as_deref(), Some("已刪除「未聚焦」"));
     assert_eq!(
         bench.cx.update(|_, cx| crate::names::what(What::Moved, cx)),
         Some("規則順序".into())
@@ -610,9 +600,7 @@ fn rule_actions_speak_both_languages(cx: &mut TestAppContext) {
     bench.keys("alt-up");
     assert_eq!(
         bench.spoken().as_deref(),
-        Some(
-            "設定檔的規則寫成 rule = [...]，在這裡不能新增、調整順序、複製或刪除；改成 [[rule]] 就可以。"
-        )
+        Some("rule = [...] 陣列語法無法在面板中編輯規則清單，請改用 [[rule]]")
     );
 }
 
@@ -644,7 +632,7 @@ fn narrow_panel_moves_duplicates_and_deletes_from_more(cx: &mut TestAppContext) 
     assert_eq!(bench.with(|s| s.scope()), Scope::Rule(1));
     assert_eq!(
         bench.rule_names(),
-        ["zen.exe and 1 more", "Without focus", "Light windows"]
+        ["zen.exe and 1 more", "Unfocused", "Light"]
     );
     assert!(bench.file().contains("# First rule comment"));
 
@@ -714,7 +702,7 @@ fn changing_the_rule_list_mid_drag_cancels_the_drag(cx: &mut TestAppContext) {
     assert!(bench.cx.debug_bounds("drop line").is_none());
     bench.drop_rule_at(end);
     assert_eq!(bench.file(), two);
-    assert_eq!(bench.rule_names(), ["zen.exe and 1 more", "Light windows"]);
+    assert_eq!(bench.rule_names(), ["zen.exe and 1 more", "Light"]);
 }
 
 #[gpui::test]

@@ -13,7 +13,6 @@ use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use windows::Win32::Foundation::*;
-use windows::Win32::Globalization::{GetUserPreferredUILanguages, MUI_LANGUAGE_NAME};
 use windows::Win32::System::Console::SetConsoleCtrlHandler;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
@@ -151,8 +150,12 @@ impl Icon {
 
     /// Read every time, so that a change of the language needs no restart.
     fn words(&self) -> &'static Words {
-        let chosen = self.language.as_deref().map(Language::of_file);
-        Words::of(chosen.unwrap_or_default(), &windows_language())
+        self.language
+            .as_deref()
+            .map(Language::of_file)
+            .unwrap_or_default()
+            .resolve_system()
+            .tray()
     }
 
     /// The icon with its tooltip, but without its picture.
@@ -353,15 +356,4 @@ extern "system" fn console_ends(_: u32) -> BOOL {
     remove(HWND(WINDOW.load(SeqCst) as _));
     // Windows goes on to end the program, as it did before.
     false.into()
-}
-
-/// The first of those that the user wants Windows to speak. Empty, and so English, if it cannot be had.
-fn windows_language() -> String {
-    let (mut count, mut length) = (0, 64);
-    let mut names = [0u16; 64];
-    let to = Some(PWSTR(names.as_mut_ptr()));
-    // Names with a zero after each. Without room for all of them there are none.
-    let _ = unsafe { GetUserPreferredUILanguages(MUI_LANGUAGE_NAME, &mut count, to, &mut length) };
-    let first = names.split(|c| *c == 0).next().unwrap_or_default();
-    String::from_utf16_lossy(first)
 }

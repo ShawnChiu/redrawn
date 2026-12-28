@@ -32,8 +32,13 @@ impl Notices {
             let line = mistake.line.to_string();
             let (title, why) = match &mistake.why {
                 model::Why::Unreadable(why) => (t(W::FileUnreadable, cx), why.clone().into()),
-                model::Why::NotUtf8 => (say(W::FileWrong, &[&line], cx), t(W::NotUtf8, cx)),
-                model::Why::Says(why) => (say(W::FileWrong, &[&line], cx), why.clone().into()),
+                model::Why::NotUtf8 => {
+                    (say(W::FileWrong, &[("line", &line)], cx), t(W::NotUtf8, cx))
+                }
+                model::Why::Says(why) => (
+                    say(W::FileWrong, &[("line", &line)], cx),
+                    why.clone().into(),
+                ),
             };
             let text = (!mistake.text.is_empty()).then(|| {
                 let text = code(div()).text_size(dip(13.));
@@ -83,7 +88,7 @@ impl Notices {
         let state = self.state.clone();
         let why = state.read(cx).unstarted().map(|why| match why {
             Unstarted::Missing => t(W::StartMissing, cx),
-            Unstarted::Failed(why) => say(W::StartFailed, &[why], cx),
+            Unstarted::Failed(why) => say(W::StartFailed, &[("error", why)], cx),
             Unstarted::Silent => t(W::StartSilent, cx),
         });
         let start = button("start", t(W::Start, cx), theme(cx).card, cx)
@@ -161,8 +166,8 @@ impl Notices {
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(title),
                     )
-                    .child(line(say(W::OtherFileRedrawn, &[&redrawn], cx)))
-                    .child(line(say(W::OtherFilePanel, &[&panel], cx))),
+                    .child(line(say(W::OtherFileRedrawn, &[("path", &redrawn)], cx)))
+                    .child(line(say(W::OtherFilePanel, &[("path", &panel)], cx))),
             )
             .child(dismiss)
             .into_any_element()
