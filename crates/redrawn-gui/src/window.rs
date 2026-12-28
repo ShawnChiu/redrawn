@@ -5,11 +5,12 @@ use futures::channel::mpsc::UnboundedSender;
 use futures::channel::oneshot;
 use gpui::{AsyncApp, Window, WindowHandle};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+use std::rc::Rc;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dwm::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, GetDpiForWindow, MDT_EFFECTIVE_DPI};
-use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
+use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 /// In DIP.
@@ -71,8 +72,11 @@ pub struct Listeners {
 
 /// GPUI still gets every message, and before the listeners.
 pub fn listen(hwnd: HWND, listeners: Listeners) {
-    let all = Box::into_raw(Box::new(listeners));
-    let _ = unsafe { SetWindowSubclass(hwnd, Some(heard), 1, all as usize) };
+    let all = Rc::into_raw(Rc::new(listeners));
+    let ok = unsafe { SetWindowSubclass(hwnd, Some(heard), 1, all as usize) }.as_bool();
+    if !ok {
+        drop(unsafe { Rc::from_raw(all) });
+    }
 }
 
 unsafe extern "system" fn heard(
@@ -83,33 +87,36 @@ unsafe extern "system" fn heard(
     _: usize,
     listeners: usize,
 ) -> LRESULT {
+    let ptr = listeners as *const Listeners;
+    // Keep `Listeners` alive while `DefSubclassProc` may destroy the window re-entrantly.
+    unsafe { Rc::increment_strong_count(ptr) };
+    let guard = unsafe { Rc::from_raw(ptr) };
     let result = unsafe { DefSubclassProc(hwnd, message, wparam, lparam) };
-    let listeners = listeners as *mut Listeners;
     if message == WM_NCDESTROY {
         // There is no message after this one.
-        drop(unsafe { Box::from_raw(listeners) });
+        let _ = unsafe { RemoveWindowSubclass(hwnd, Some(heard), 1) };
+        drop(unsafe { Rc::from_raw(ptr) });
         return result;
     }
-    let listeners = unsafe { &*listeners };
     match message {
         WM_SETTINGCHANGE | WM_SYSCOLORCHANGE => {
-            if let Some(settings) = &listeners.settings {
+            if let Some(settings) = &guard.settings {
                 let _ = settings.unbounded_send(());
             }
         }
         WM_EXITSIZEMOVE => {
             if let Some(place) = placed(hwnd) {
-                let _ = listeners.place.unbounded_send(place);
+                let _ = guard.place.unbounded_send(place);
             }
         }
         WM_IME_COMPOSITION => {
             if let Some(caret) = caret::said(hwnd, lparam) {
-                let _ = listeners.caret.unbounded_send(caret);
+                let _ = guard.caret.unbounded_send(caret);
             }
         }
         // Of those that say so, this one comes when it is done.
         WM_WINDOWPOSCHANGED => {
-            let _ = listeners.in_sight.unbounded_send(is_in_sight(hwnd));
+            let _ = guard.in_sight.unbounded_send(is_in_sight(hwnd));
         }
         _ => {}
     }
@@ -245,10 +252,94 @@ pub fn hwnd(window: &Window) -> HWND {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use futures::channel::mpsc::unbounded;
+    use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows::core::w;
 
     #[test]
     fn zero_dpi_window_does_not_panic() {
         pretend_dpi(HWND::default(), 144);
         assert_eq!(placed(HWND::default()), None);
+    }
+
+    #[test]
+    fn listen_drops_listeners_when_subclass_fails() {
+        let (settings_tx, mut settings_rx) = unbounded();
+        let (caret_tx, _caret_rx) = unbounded();
+        let (place_tx, _place_rx) = unbounded();
+        let (in_sight_tx, _in_sight_rx) = unbounded();
+        listen(
+            HWND::default(),
+            Listeners {
+                settings: Some(settings_tx),
+                caret: caret_tx,
+                place: place_tx,
+                in_sight: in_sight_tx,
+            },
+        );
+        // Subclassing a null HWND fails, so Listeners must be dropped rather than leaked.
+        assert!(matches!(settings_rx.try_recv(), Err(e) if e.is_closed()));
+    }
+
+    #[test]
+    fn subclass_survives_reentrant_destroy_during_message() {
+        unsafe extern "system" fn destroy_on_setting_change(
+            hwnd: HWND,
+            message: u32,
+            wparam: WPARAM,
+            lparam: LPARAM,
+        ) -> LRESULT {
+            if message == WM_SETTINGCHANGE {
+                let _ = unsafe { DestroyWindow(hwnd) };
+                return LRESULT(0);
+            }
+            unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
+        }
+
+        let (settings_tx, mut settings_rx) = unbounded();
+        let (caret_tx, _caret_rx) = unbounded();
+        let (place_tx, _place_rx) = unbounded();
+        let (in_sight_tx, _in_sight_rx) = unbounded();
+
+        unsafe {
+            let class = w!("RedrawnGuiSubclassTest");
+            let instance = GetModuleHandleW(None).unwrap().into();
+            let wc = WNDCLASSW {
+                lpfnWndProc: Some(destroy_on_setting_change),
+                hInstance: instance,
+                lpszClassName: class,
+                ..Default::default()
+            };
+            let _ = RegisterClassW(&wc);
+            let hwnd = CreateWindowExW(
+                WINDOW_EX_STYLE::default(),
+                class,
+                w!(""),
+                WS_OVERLAPPED,
+                0,
+                0,
+                0,
+                0,
+                None,
+                None,
+                Some(instance),
+                None,
+            )
+            .unwrap();
+            listen(
+                hwnd,
+                Listeners {
+                    settings: Some(settings_tx),
+                    caret: caret_tx,
+                    place: place_tx,
+                    in_sight: in_sight_tx,
+                },
+            );
+            // Triggers WM_SETTINGCHANGE -> DestroyWindow -> re-entrant WM_NCDESTROY -> returns to WM_SETTINGCHANGE.
+            SendMessageW(hwnd, WM_SETTINGCHANGE, Some(WPARAM(0)), Some(LPARAM(0)));
+        }
+        // Listeners must stay alive through the outer WM_SETTINGCHANGE handler and send once, then drop.
+        assert_eq!(settings_rx.try_recv().ok(), Some(()));
+        assert!(matches!(settings_rx.try_recv(), Err(e) if e.is_closed()));
     }
 }
