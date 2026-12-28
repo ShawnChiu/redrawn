@@ -5,12 +5,18 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use toml::de::{DeTable, DeValue};
 
-include!("../../assets/icon.rs");
-
 fn main() {
-    let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
-    embed_icon(&manifest_dir.join("../../assets"));
+    println!("cargo:rerun-if-changed=../../assets/redrawn.ico");
+    // For the program alone: `compile` would put these into the tests as well.
+    winresource::WindowsResource::new()
+        .set_icon("../../assets/redrawn.ico")
+        .set("ProductName", "redrawn")
+        // What Windows calls the program, in the Task Manager for example.
+        .set("FileDescription", "redrawn settings")
+        .compile_for("redrawn-gui")
+        .unwrap();
 
+    let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
     let locales_dir = manifest_dir.join("../../locales");
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=../../locales");
