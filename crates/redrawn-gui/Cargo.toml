@@ -25,7 +25,6 @@ usvg = { version = "=0.49.0", default-features = false }
 windows = { version = "=0.62.2", features = [
   "Foundation",
   "UI_ViewManagement",
-  "Win32_Globalization",
   "Win32_Graphics_Dwm",
   "Win32_Graphics_Gdi",
   "Win32_Security",
@@ -39,6 +38,9 @@ windows = { version = "=0.62.2", features = [
   "Win32_UI_Shell",
   "Win32_UI_WindowsAndMessaging",
 ] }
+
+[build-dependencies]
+toml = { version = "=1.2.3", default-features = false, features = ["std", "parse"] }
 
 [dev-dependencies]
 gpui = { version = "=0.3.0", features = ["test-support"] }

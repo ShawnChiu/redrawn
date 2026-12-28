@@ -729,17 +729,21 @@ impl Drawing {
         let what = match part {
             Part::Point(0) => t(W::Beginning, cx),
             Part::Point(_) if i + 1 == count => t(W::End, cx),
-            Part::Point(_) => say(W::PointOf, &[&nth, &count.to_string()], cx),
-            Part::Before(_) => say(W::HandleBefore, &[&nth], cx),
-            Part::After(_) => say(W::HandleAfter, &[&nth], cx),
+            Part::Point(_) => say(
+                W::PointOf,
+                &[("index", &nth), ("total", &count.to_string())],
+                cx,
+            ),
+            Part::Before(_) => say(W::HandleBefore, &[("index", &nth)], cx),
+            Part::After(_) => say(W::HandleAfter, &[("index", &nth)], cx),
         };
         let [x, y] = self.line.place(part).map(|v| (v * 100.).round() / 100.);
         let [x, y] = [x, y].map(names::number);
-        let place = match self.line.kind {
-            Kind::Corner => W::AcrossDown,
-            Kind::Motion => W::TimeDone,
+        let coords = match self.line.kind {
+            Kind::Corner => say(W::AcrossDown, &[("x", &x), ("y", &y)], cx),
+            Kind::Motion => say(W::TimeDone, &[("time", &x), ("progress", &y)], cx),
         };
-        say(W::Part, &[&what, &say(place, &[&x, &y], cx)], cx)
+        say(W::Part, &[("first", &what), ("second", &coords)], cx)
     }
 
     fn draw_dot(
@@ -987,7 +991,11 @@ impl Drawing {
         let all = self.found.iter().enumerate().map(|(i, line)| {
             let is_used = self.seen.as_ref() == Some(&line.value());
             let (color, its) = (theme.text, line.clone());
-            let name = say(W::LineOf, &[&(i + 1).to_string(), &count], cx);
+            let name = say(
+                W::LineOf,
+                &[("index", &(i + 1).to_string()), ("total", &count)],
+                cx,
+            );
             button(("line", i), "".into(), theme.card, cx)
                 .debug_selector(move || format!("line {i}"))
                 .accessibility_label(name)
@@ -1033,11 +1041,6 @@ impl Render for Drawing {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.update(cx);
         let is_disabled = (self.subject.read)(cx).disabled;
-        let hint = div()
-            .text_size(dip(SMALL))
-            .line_height(dip(17.))
-            .text_color(theme(cx).dim)
-            .child(t(W::DrawHint, cx));
         div()
             .relative()
             .flex()
@@ -1048,7 +1051,6 @@ impl Render for Drawing {
                     .when(is_disabled, |all| all.opacity(0.45))
                     .child(self.draw_picture(is_disabled, window, cx)),
             )
-            .child(hint)
             .child(self.tools(is_disabled, cx))
             .child(self.svg(is_disabled, cx))
     }

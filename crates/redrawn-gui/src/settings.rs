@@ -2,7 +2,7 @@
 use crate::controls::choice::{Choices, Item, Menu, Reading};
 use crate::controls::switch::switch;
 use crate::controls::{Reveal, card, icon_button, link, wrong};
-use crate::model::{self, Language};
+use crate::model::{self, Language, LocaleId};
 use crate::notices::Notices;
 use crate::picture::Icon;
 use crate::start::Startup;
@@ -13,19 +13,23 @@ use gpui::{
     App, AppContext as _, Context, Entity, FocusHandle, FontWeight, InteractiveElement as _,
 };
 use gpui::{
-    IntoElement, KeyDownEvent, ParentElement as _, Render, Role, ScrollHandle, Styled as _,
-    WeakEntity,
+    IntoElement, KeyDownEvent, ParentElement as _, Render, Role, ScrollHandle, SharedString,
+    Styled as _, WeakEntity,
 };
 use gpui::{StatefulInteractiveElement as _, Window, div, prelude::FluentBuilder as _, px};
 use std::path::PathBuf;
 use std::rc::Rc;
 
-/// Each in its own language.
-const LANGUAGES: [(Language, W); 3] = [
-    (Language::System, W::SystemLanguage),
-    (Language::English, W::English),
-    (Language::TraditionalChinese, W::TraditionalChinese),
-];
+fn language_label(language: Language, cx: &App) -> SharedString {
+    match language {
+        Language::System => t(W::SystemLanguage, cx),
+        Language::Locale(id) => SharedString::from(id.name()),
+    }
+}
+
+fn all_languages() -> impl Iterator<Item = Language> {
+    std::iter::once(Language::System).chain(LocaleId::all().map(Language::Locale))
+}
 
 pub struct Settings {
     state: Entity<State>,
@@ -148,28 +152,28 @@ fn languages(settings: WeakEntity<Settings>) -> Choices {
     let read = now.clone();
     Choices {
         name: Rc::new(|cx| t(W::Language, cx)),
-        read: Rc::new(move |cx| {
-            let now = read(cx);
-            let name = LANGUAGES.iter().find(|(language, _)| *language == now);
-            Reading {
-                name: name.map(|(_, name)| t(*name, cx)).unwrap_or_default(),
-                picture: None,
-                pale: false,
-                disabled: false,
-            }
+        read: Rc::new(move |cx| Reading {
+            name: language_label(read(cx), cx),
+            picture: None,
+            pale: false,
+            disabled: false,
         }),
         items: Rc::new(move |cx| {
-            let item = |(language, name)| Item {
-                name: t(name, cx),
-                picture: None,
-                is_chosen: language == now(cx),
-                has_line: false,
-                disabled: false,
-            };
-            LANGUAGES.map(item).into()
+            let current = now(cx);
+            all_languages()
+                .map(|language| Item {
+                    name: language_label(language, cx),
+                    picture: None,
+                    is_chosen: language == current,
+                    has_line: false,
+                    disabled: false,
+                })
+                .collect()
         }),
         choose: Rc::new(move |i, _, cx| {
-            let _ = settings.update(cx, |settings, cx| settings.speak(LANGUAGES[i].0, cx));
+            if let Some(language) = all_languages().nth(i) {
+                let _ = settings.update(cx, |settings, cx| settings.speak(language, cx));
+            }
         }),
     }
 }
@@ -215,7 +219,7 @@ impl Settings {
             _ => None,
         };
         let refused = self.refused.as_ref();
-        let refused = refused.map(|why| wrong(say(W::NotChanged, &[why], cx), cx));
+        let refused = refused.map(|why| wrong(say(W::NotChanged, &[("error", why)], cx), cx));
         div()
             .id("with windows")
             .debug_selector(|| "with windows".into())

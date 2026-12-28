@@ -482,11 +482,11 @@ fn several_windows_of_one_program_and_untitled_windows_are_told_apart(cx: &mut T
     );
     // Same title: told apart by focus and dark/light.
     assert_ne!(labels[2].details, labels[3].details);
-    assert!(labels[2].details.contains("With focus") && labels[2].details.contains("Dark"));
+    assert!(labels[2].details.contains("Focused") && labels[2].details.contains("Dark"));
     assert!(labels[3].details.contains("Light"));
     // Two untitled windows of same program & size: told apart by position.
     assert!(labels[4].untitled && labels[5].untitled);
-    assert_eq!(labels[4].title, "No title");
+    assert_eq!(labels[4].title, "(Untitled)");
     assert!(labels[4].details.contains("800×600") && labels[4].details.contains("(0, 0)"));
     assert!(labels[5].details.contains("800×600") && labels[5].details.contains("(300, 100)"));
     // Completely identical metadata: numbered #1, #2.
@@ -587,9 +587,7 @@ fn array_rules_refuse_adding_with_same_sentence_and_lose_nothing(cx: &mut TestAp
     let spoken = bench.with(|s| s.announcement().map(|(_, t)| t.to_string()));
     assert_eq!(
         spoken.as_deref(),
-        Some(
-            "Rules written as rule = [...] cannot be added, moved, duplicated or deleted here; write them as [[rule]] instead."
-        )
+        Some("Rules written as rule = [...] cannot be edited here; use [[rule]]")
     );
 
     // The other way refuses it as well, without touching the file.
@@ -734,13 +732,13 @@ fn add_page_speaks_both_languages(cx: &mut TestAppContext) {
         bench
             .with(|s| s.announcement().map(|(_, t)| t.to_string()))
             .as_deref(),
-        Some("Added “Every window”")
+        Some("Added “Any window”")
     );
 
     // Switch to Traditional Chinese.
     bench
         .cx
-        .update(|_, cx| words::speak(crate::model::Language::TraditionalChinese, cx));
+        .update(|_, cx| words::speak(Language::Locale(zh_tw()), cx));
     bench.cx.run_until_parked();
     assert_eq!(
         bench.cx.update(|_, cx| crate::names::what(What::Added, cx)),
@@ -751,7 +749,7 @@ fn add_page_speaks_both_languages(cx: &mut TestAppContext) {
         let refs: Vec<&DeskWindow> = state.desk().windows.iter().collect();
         describe_window_list(&refs, cx)
     });
-    assert_eq!(labels[0].title, "沒有標題");
+    assert_eq!(labels[0].title, "（無標題）");
     assert!(labels[0].details.contains("第 1 個"), "{:?}", labels[0]);
     assert!(labels[1].details.contains("第 2 個"), "{:?}", labels[1]);
 
@@ -760,7 +758,7 @@ fn add_page_speaks_both_languages(cx: &mut TestAppContext) {
         bench
             .with(|s| s.announcement().map(|(_, t)| t.to_string()))
             .as_deref(),
-        Some("已新增「每個視窗」")
+        Some("已新增「任意視窗」")
     );
 }
 
@@ -845,7 +843,7 @@ fn narrow_panel_with_200_percent_text_lays_out_add_page_without_overlapping(
     // Also works with Traditional Chinese at 200% text.
     bench
         .cx
-        .update(|_, cx| words::speak(crate::model::Language::TraditionalChinese, cx));
+        .update(|_, cx| words::speak(Language::Locale(zh_tw()), cx));
     bench.frames();
     let confirm_zh = bench.place("add confirm");
     assert!(confirm_zh.right() <= px(360.), "{confirm_zh:?}");

@@ -2,7 +2,7 @@
 use super::file;
 use super::text::{self, path};
 use super::value::Value;
-pub use redrawn_config::language::Language;
+pub use redrawn_config::language::{Language, LocaleId};
 use std::io;
 use std::path::Path;
 

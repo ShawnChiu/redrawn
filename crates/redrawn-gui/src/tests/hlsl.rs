@@ -407,17 +407,15 @@ fn both_languages_work_for_hlsl_files(cx: &mut TestAppContext) {
         W::FileNotUsed,
         W::ExampleNotSaved,
     ];
-    for (name, tongue) in [
-        ("hlsl-lang-zh", Tongue::Chinese),
-        ("hlsl-lang-en", Tongue::English),
-    ] {
+    for locale in LocaleId::all() {
+        let code = locale.code();
         let text = "[look]\nshader = \"missing.hlsl\"\nopen = \"open.hlsl\"\n";
-        let mut bench = Bench::new(name, text, cx);
+        let mut bench = Bench::new(&format!("hlsl-lang-{code}"), text, cx);
         fs::write(bench.folder.join("open.hlsl"), "// open").unwrap();
-        bench.cx.update(|_, cx| cx.set_global(tongue));
+        bench.cx.update(|_, cx| words::set_locale(locale, cx));
         for word in words_to_check {
             let text = bench.cx.update(|_, cx| words::t(word, cx));
-            assert!(!text.is_empty(), "{tongue:?} {word:?}");
+            assert!(!text.is_empty(), "{code} {word:?}");
         }
         // Colour page: missing file shown and said.
         bench.click_on("tab 2");
@@ -430,7 +428,7 @@ fn both_languages_work_for_hlsl_files(cx: &mut TestAppContext) {
         assert!(bench.cx.debug_bounds("shader path").is_none());
         assert!(
             open.bottom() <= missing.top() && choose.bottom() <= missing.top(),
-            "{tongue:?} {open:?} {choose:?} {missing:?}"
+            "{code} {open:?} {choose:?} {missing:?}"
         );
         // Motion page: existing file with Open in editor, Choose another…, and ▶ button.
         bench.click_on("tab 3");
@@ -439,7 +437,7 @@ fn both_languages_work_for_hlsl_files(cx: &mut TestAppContext) {
         let close_row = bench.place("CloseIt");
         assert!(
             open_row.bottom() <= close_row.top(),
-            "{tongue:?} {open_row:?} {close_row:?}"
+            "{code} {open_row:?} {close_row:?}"
         );
         // Narrow 360 DIP + 200% text scale: buttons wrap without overlapping the next row.
         bench.cx.update(|_, cx| {
@@ -457,7 +455,7 @@ fn both_languages_work_for_hlsl_files(cx: &mut TestAppContext) {
         let close_row = bench.place("CloseIt");
         assert!(
             open_row.bottom() <= close_row.top(),
-            "{tongue:?} narrow: {open_row:?} {close_row:?}"
+            "{code} narrow: {open_row:?} {close_row:?}"
         );
     }
 }

@@ -350,7 +350,11 @@ pub fn entry(number: &Number) -> Entry {
                 let all = read(cx).values.into_iter().map(names::number);
                 let now = or(&all.collect::<Vec<_>>(), cx);
                 let ends = [range.min, range.max].map(names::number);
-                return Err(say(W::NotInRange, &[&ends[0], &ends[1], &now], cx));
+                return Err(say(
+                    W::NotInRange,
+                    &[("min", &ends[0]), ("max", &ends[1]), ("current", &now)],
+                    cx,
+                ));
             };
             write(number, gesture, cx);
             Ok(())

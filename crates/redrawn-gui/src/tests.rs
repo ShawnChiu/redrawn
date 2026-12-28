@@ -2,13 +2,13 @@
 use crate::caret::Caret;
 use crate::controls::field::{carets, compose, put_caret};
 use crate::link::{News, Why};
-use crate::model::{Leaf, Model, Page, Scope, Value};
+use crate::model::{Language, Leaf, LocaleId, Model, Page, Scope, Value};
 use crate::panel::{Panel, bind_keys};
 use crate::start::{Start, Startup};
 use crate::state::{Reach, Redrawn, State, Trouble, Unstarted, View};
 use crate::system::System;
 use crate::theme::{self, Theme};
-use crate::words::{self, Tongue, W};
+use crate::words::{self, W};
 use gpui::{AppContext as _, Bounds, Entity, KeyUpEvent, Keystroke, Modifiers};
 use gpui::{MouseButton, Pixels, Point, TestAppContext, VisualTestContext};
 use gpui::{point, px, size};
@@ -60,10 +60,14 @@ impl Drop for Bench<'_> {
     }
 }
 
-fn dress(tongue: Tongue, cx: &mut gpui::App) {
+fn zh_tw() -> LocaleId {
+    LocaleId::from_code("zh-TW").expect("zh-TW locale must exist")
+}
+
+fn dress(locale: LocaleId, cx: &mut gpui::App) {
     gpui_base::init(cx);
     bind_keys(cx);
-    cx.set_global(tongue);
+    words::set_locale(locale, cx);
     let system = System {
         dark: true,
         accents: [gpui::rgb(0x60cdff).into(); 3],
@@ -80,7 +84,7 @@ impl<'a> Bench<'a> {
         let folder = std::env::temp_dir().join(name);
         fs::create_dir_all(&folder).unwrap();
         fs::write(folder.join("config.toml"), text).unwrap();
-        cx.update(|cx| dress(Tongue::English, cx));
+        cx.update(|cx| dress(LocaleId::EN, cx));
         let asked: Rc<RefCell<Vec<Ask>>> = Rc::default();
         let (its, file) = (asked.clone(), folder.join("config.toml"));
         let state = cx.new(|cx| {
@@ -397,9 +401,6 @@ fn several_values_become_one(cx: &mut TestAppContext) {
     bench.click_on("scope 2");
     let inherited = bench.with(|state| state.shown(Leaf::of("border")).inherited.len());
     assert_eq!(inherited, 2);
-    let (row, plain) = (bench.place("Border"), bench.place("ShadowOpacity"));
-    // It says so.
-    assert!(row.size.height > plain.size.height);
     bench.drag("Border", 0.2, 0.6);
     bench.drop_at("Border", 0.6);
     assert_eq!(bench.own("border"), number(6.));
@@ -679,15 +680,15 @@ fn everything_is_said_in_both_languages(cx: &mut TestAppContext) {
     };
     assert_eq!(
         count(&mut bench),
-        ("zen.exe and 1 more".into(), "1 window now".into())
+        ("zen.exe and 1 more".into(), "1 window".into())
     );
     bench
         .cx
-        .update(|_, cx| words::speak(crate::model::Language::TraditionalChinese, cx));
+        .update(|_, cx| words::speak(Language::Locale(zh_tw()), cx));
     bench.cx.run_until_parked();
     assert_eq!(
         count(&mut bench),
-        ("zen.exe 等 2 個".into(), "現在有 1 個視窗".into())
+        ("zen.exe 等 2 個".into(), "1 個視窗".into())
     );
 }
 
@@ -706,18 +707,18 @@ fn sources_are_named(cx: &mut TestAppContext) {
     let two = Scope::Rule(1);
     assert_eq!(
         from(&mut bench, Scope::All, "radius"),
-        ["Built in", "Built in: 13"]
+        ["Default", "Default: 13"]
     );
     let all = ["From “All windows”", "From “All windows”: Squircle"];
     assert_eq!(from(&mut bench, two, "corner"), all);
-    let both = "Depends on the window: 1 / 2";
+    let both = "Varies: 1 / 2";
     assert_eq!(from(&mut bench, two, "border"), [both, both]);
     // Without a setting there are a few, too many to name.
     fs::write(bench.folder.join("config.toml"), "").unwrap();
     bench.wait(600);
-    let corner = ["Built in", "Built in: Superellipse 2.618"];
+    let corner = ["Default", "Default: Superellipse 2.618"];
     assert_eq!(from(&mut bench, Scope::All, "corner"), corner);
-    let colours = ["Depends on the window"; 2];
+    let colours = ["Varies"; 2];
     assert_eq!(from(&mut bench, Scope::All, "border_color"), colours);
 }
 
@@ -868,15 +869,12 @@ fn the_caret_moves_in_a_composition(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn glass_says_what_a_choice_costs(cx: &mut TestAppContext) {
+fn glass_controls_update_settings(cx: &mut TestAppContext) {
     let mut bench = Bench::new("glass", SAMPLE, cx);
     bench.click_on("tab 1");
-    // By default nothing shows through, and a note says so.
-    let solid = bench.place("Opacity").size.height;
     bench.drag("Opacity", 0.9, 0.5);
     bench.drop_at("Opacity", 0.5);
     assert_eq!(bench.own("opacity"), number(0.5));
-    assert!(bench.place("Opacity").size.height < solid);
     bench.click_field("Blur");
     // Further than the slider goes.
     bench.keys("8 0 enter");
@@ -888,7 +886,6 @@ fn glass_says_what_a_choice_costs(cx: &mut TestAppContext) {
     // The second is below the first in the wide letters of a test.
     bench.click(point(cheap.right() - px(40.), cheap.bottom() - px(14.)));
     assert_eq!(bench.own("xray"), Some(Value::Bool(false)));
-    assert!(bench.place("ShowsThrough").size.height > cheap.size.height);
     bench.keys("left");
     assert_eq!(bench.own("xray"), Some(Value::Bool(true)));
     assert!(bench.file().contains("xray = true"));
@@ -915,9 +912,9 @@ fn colours_have_names(cx: &mut TestAppContext) {
     bench.keys("enter down down enter");
     assert_eq!(bench.own("shader"), Some(Value::text("warm")));
     let rows = Value::List(vec![Value::List(vec![Value::Number(1.)])]);
-    assert_eq!(name(&mut bench, &rows), "Mixture");
+    assert_eq!(name(&mut bench, &rows), "Colour matrix");
     let amounts = Value::List(vec![Value::Number(1.); 3]);
-    assert_eq!(name(&mut bench, &amounts), "Own red, green, blue");
+    assert_eq!(name(&mut bench, &amounts), "RGB scale");
 }
 
 #[gpui::test]
@@ -1054,7 +1051,12 @@ fn the_panel_has_settings_of_its_own(cx: &mut TestAppContext) {
     assert_eq!(bench.with(|state| state.view()), View::Settings);
     assert!(bench.cx.debug_bounds("Corner").is_none());
     bench.click_menu("language");
-    bench.keys("end enter");
+    let zh_choice = LocaleId::from_code("zh-TW").unwrap().index() + 1;
+    bench.keys("home");
+    for _ in 0..zh_choice {
+        bench.keys("down");
+    }
+    bench.keys("enter");
     let title = |bench: &mut Bench| bench.cx.update(|_, cx| words::t(W::Settings, cx));
     assert_eq!(title(&mut bench), "設定");
     assert_eq!(
@@ -1176,7 +1178,7 @@ fn what_redrawn_was_started_with_counts(cx: &mut TestAppContext) {
         let from = crate::names::from(leaf, &state.shown(leaf), state, cx);
         from.unwrap().short.to_string()
     });
-    assert_eq!(from, "How redrawn was started");
+    assert_eq!(from, "Launch flag");
     bench.change(|state, cx| state.hear(News::Gone(Why::NotRunning), cx));
     assert!(!bench.with(|state| state.is_plain()));
 }
@@ -1383,18 +1385,19 @@ fn every_leaf_has_a_distinct_undo_name_in_both_languages(cx: &mut TestAppContext
     use std::collections::HashSet;
 
     let mut bench = Bench::new("undo-names", SAMPLE, cx);
-    for tongue in [Tongue::Chinese, Tongue::English] {
-        bench.cx.update(|_, cx| cx.set_global(tongue));
+    for locale in LocaleId::all() {
+        let code = locale.code();
+        bench.cx.update(|_, cx| words::set_locale(locale, cx));
         let mut seen = HashSet::new();
         for leaf in Leaf::all() {
             let label = bench
                 .cx
                 .update(|_, cx| crate::names::what(What::Setting(leaf), cx))
-                .unwrap_or_else(|| panic!("{tongue:?}: {} has no undo name", leaf.name()));
-            assert!(!label.is_empty(), "{tongue:?}: {} is empty", leaf.name());
+                .unwrap_or_else(|| panic!("{code}: {} has no undo name", leaf.name()));
+            assert!(!label.is_empty(), "{code}: {} is empty", leaf.name());
             assert!(
                 seen.insert(label.to_string()),
-                "{tongue:?}: duplicate undo name {label:?} for {}",
+                "{code}: duplicate undo name {label:?} for {}",
                 leaf.name()
             );
         }
@@ -1409,17 +1412,17 @@ fn every_leaf_has_a_distinct_undo_name_in_both_languages(cx: &mut TestAppContext
             let label = bench
                 .cx
                 .update(|_, cx| crate::names::what(step, cx))
-                .unwrap_or_else(|| panic!("{tongue:?}: {step:?} has no undo name"));
-            assert!(!label.is_empty(), "{tongue:?}: {step:?} is empty");
+                .unwrap_or_else(|| panic!("{code}: {step:?} has no undo name"));
+            assert!(!label.is_empty(), "{code}: {step:?} is empty");
             assert!(
                 seen.insert(label.to_string()),
-                "{tongue:?}: duplicate undo name {label:?} for {step:?}"
+                "{code}: duplicate undo name {label:?} for {step:?}"
             );
         }
     }
 
     // Spot-check compound names in both languages, and live undo state after editing an advanced leaf.
-    bench.cx.update(|_, cx| cx.set_global(Tongue::English));
+    bench.cx.update(|_, cx| words::set_locale(LocaleId::EN, cx));
     let label_of = |bench: &mut Bench, leaf: &str| {
         bench
             .cx
@@ -1427,47 +1430,44 @@ fn every_leaf_has_a_distinct_undo_name_in_both_languages(cx: &mut TestAppContext
             .unwrap()
             .to_string()
     };
-    assert_eq!(label_of(&mut bench, "open.time"), "Open, Time in seconds");
+    assert_eq!(label_of(&mut bench, "open.time"), "Open, Duration (s)");
     assert_eq!(
         label_of(&mut bench, "close.opacity"),
-        "Close, Opacity at the end"
+        "Close, Final opacity"
     );
     assert_eq!(
         label_of(&mut bench, "resize.snapshot"),
-        "Resize, Keep old picture"
+        "Resize, Keep snapshot"
     );
     assert_eq!(
         label_of(&mut bench, "transition.in.time"),
-        "Change of look, When the rule begins (s)"
+        "Transition, Enter duration (s)"
     );
     assert_eq!(
         label_of(&mut bench, "transition.opacity"),
-        "Change of look, Opacity"
+        "Transition, Opacity"
     );
     assert_eq!(
         label_of(&mut bench, "transition.shader"),
-        "Change of look, Tint"
+        "Transition, Tint"
     );
 
-    bench.cx.update(|_, cx| cx.set_global(Tongue::Chinese));
-    assert_eq!(label_of(&mut bench, "open.time"), "開啟，時間（秒）");
-    assert_eq!(
-        label_of(&mut bench, "close.opacity"),
-        "關閉，結束的不透明度"
-    );
+    bench.cx.update(|_, cx| words::set_locale(zh_tw(), cx));
+    assert_eq!(label_of(&mut bench, "open.time"), "開啟，時長（秒）");
+    assert_eq!(label_of(&mut bench, "close.opacity"), "關閉，結束不透明度");
     assert_eq!(
         label_of(&mut bench, "resize.snapshot"),
-        "改變大小，留著舊畫面"
+        "調整大小，保留縮放前快照"
     );
     assert_eq!(
         label_of(&mut bench, "transition.in.time"),
-        "換外觀，規則開始時（秒）"
+        "狀態過場，套用時長（秒）"
     );
     assert_eq!(
         label_of(&mut bench, "transition.opacity"),
-        "換外觀，不透明度"
+        "狀態過場，不透明度"
     );
-    assert_eq!(label_of(&mut bench, "transition.shader"), "換外觀，色調");
+    assert_eq!(label_of(&mut bench, "transition.shader"), "狀態過場，色調");
 
     // Live edit on an advanced leaf populates model.undoes() with a named step.
     bench.click_on("tab 3");
@@ -1485,7 +1485,7 @@ fn every_leaf_has_a_distinct_undo_name_in_both_languages(cx: &mut TestAppContext
         .cx
         .update(|_, cx| crate::names::what(step.what, cx))
         .unwrap();
-    assert_eq!(undo_name, "改變大小，留著舊畫面");
+    assert_eq!(undo_name, "調整大小，保留縮放前快照");
 }
 
 #[gpui::test]
@@ -1713,10 +1713,7 @@ fn accessibility_tree_and_keyboard_gaps_are_fixed(cx: &mut TestAppContext) {
     let glass = bench.cx.update(|w, _| w.debug_a11y_tree_json()).unwrap();
     assert!(glass.contains("\"role\": \"RadioGroup\""), "{glass}");
     assert!(glass.contains("\"orientation\": \"Horizontal\""), "{glass}");
-    assert!(
-        glass.contains("\"label\": \"What shows through\""),
-        "{glass}"
-    );
+    assert!(glass.contains("\"label\": \"Backdrop source\""), "{glass}");
 
     // Settings has Region role, ignores Ctrl+Escape, and closes on plain Escape even from outside its body.
     bench.click_on("gear");

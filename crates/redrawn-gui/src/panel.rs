@@ -13,7 +13,7 @@ use crate::picture::{Icon, icon};
 use crate::settings::Settings;
 use crate::state::{Redrawn, State, View};
 use crate::theme::{Theme, dip, theme, ui_font};
-use crate::words::{Tongue, W, say, t};
+use crate::words::{ActiveLocale, W, say, t};
 use crate::{names, window};
 use gpui::{AnyView, App, AppContext as _, Context, Entity, FocusHandle, FontWeight, IntoElement};
 use gpui::{InteractiveElement as _, KeyBinding, KeyDownEvent, MouseButton, ParentElement as _};
@@ -108,7 +108,8 @@ impl Panel {
         })
         .detach();
         cx.observe_global::<Theme>(|_, cx| cx.notify()).detach();
-        cx.observe_global::<Tongue>(|_, cx| cx.notify()).detach();
+        cx.observe_global::<ActiveLocale>(|_, cx| cx.notify())
+            .detach();
         cx.on_focus_lost(window, |this, window, cx| this.focus.focus(window, cx))
             .detach();
         // A key that comes up elsewhere is not heard.
@@ -361,7 +362,7 @@ impl Panel {
         };
         let what = next.and_then(|at| names::what(at.what, cx));
         let label = match what {
-            Some(what) => say(with, &[&what], cx),
+            Some(what) => say(with, &[("action", &what)], cx),
             None => t(name, cx),
         };
         let id = if is_undo { "undo" } else { "redo" };

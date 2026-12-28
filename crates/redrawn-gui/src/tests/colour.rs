@@ -354,18 +354,15 @@ fn colour_advanced_works_with_keys_only_and_both_languages(cx: &mut TestAppConte
         W::MixBlue,
         W::MixAdd,
         W::MixCell,
-        W::MixHint,
         W::FileInUse,
     ];
-    for (name, tongue) in [
-        ("colour-lang-zh", Tongue::Chinese),
-        ("colour-lang-en", Tongue::English),
-    ] {
-        let mut bench = Bench::new(name, BASE, cx);
-        bench.cx.update(|_, cx| cx.set_global(tongue));
+    for locale in LocaleId::all() {
+        let code = locale.code();
+        let mut bench = Bench::new(&format!("colour-lang-{code}"), BASE, cx);
+        bench.cx.update(|_, cx| words::set_locale(locale, cx));
         for word in words_to_check {
             let text = bench.cx.update(|_, cx| words::t(word, cx));
-            assert!(!text.is_empty(), "{tongue:?} {word:?}");
+            assert!(!text.is_empty(), "{code} {word:?}");
         }
         bench.open_colour_advanced();
         bench.cx.update(|_, cx| {
@@ -384,7 +381,7 @@ fn colour_advanced_works_with_keys_only_and_both_languages(cx: &mut TestAppConte
         // Amounts rows do not overlap vertically and stay within 360 DIP.
         for pair in [["tint red", "tint green"], ["tint green", "tint blue"]] {
             let (a, b) = (bench.place(pair[0]), bench.place(pair[1]));
-            assert!(a.bottom() <= b.top() + px(0.5), "{tongue:?} {a:?} {b:?}");
+            assert!(a.bottom() <= b.top() + px(0.5), "{code} {a:?} {b:?}");
             assert!(a.right() <= px(360.5) && b.right() <= px(360.5));
         }
 
@@ -415,21 +412,21 @@ fn colour_advanced_works_with_keys_only_and_both_languages(cx: &mut TestAppConte
             for c in 0..3 {
                 assert!(
                     row[c].right() <= row[c + 1].left() + px(0.5),
-                    "{tongue:?} row {r} col {c}: {:?} {:?}",
+                    "{code} row {r} col {c}: {:?} {:?}",
                     row[c],
                     row[c + 1]
                 );
             }
             assert!(
                 row[3].right() <= px(360.5),
-                "{tongue:?} row {r} overflows 360: {:?}",
+                "{code} row {r} overflows 360: {:?}",
                 row[3]
             );
         }
         for r in 0..2 {
             assert!(
                 cells[r][0].bottom() <= cells[r + 1][0].top() + px(0.5),
-                "{tongue:?} row {r} overlaps {next}: {:?} {:?}",
+                "{code} row {r} overlaps {next}: {:?} {:?}",
                 cells[r][0],
                 cells[r + 1][0],
                 next = r + 1

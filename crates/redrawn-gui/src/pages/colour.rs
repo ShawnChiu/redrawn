@@ -11,7 +11,7 @@ use crate::model::{Gesture, Leaf, Scope, Shown, Value, look_of};
 use crate::picture;
 use crate::state::State;
 use crate::theme::{SMALL, dip, theme};
-use crate::words::{Tongue, W, say, t, tongue};
+use crate::words::{W, say, t};
 use gpui::{
     App, AppContext as _, Axis, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, Role, StatefulInteractiveElement as _, Styled as _, Window, div,
@@ -275,7 +275,13 @@ impl TintEditor {
         let (its, state) = (row.clone(), row.state.clone());
         let (row_name, col_name) = (ROW_NAMES[r], COL_NAMES[c]);
         let number = Number {
-            name: Rc::new(move |cx| say(W::MixCell, &[&t(row_name, cx), &t(col_name, cx)], cx)),
+            name: Rc::new(move |cx| {
+                say(
+                    W::MixCell,
+                    &[("channel", &t(row_name, cx)), ("input", &t(col_name, cx))],
+                    cx,
+                )
+            }),
             range: MIX_CELL,
             read: Rc::new(move |cx| {
                 let shown = its.shown(cx);
@@ -400,10 +406,18 @@ impl TintEditor {
 
     fn mixture_body(&self, cx: &App) -> impl IntoElement + use<> {
         let theme = theme(cx);
-        let label_w = match tongue(cx) {
-            Tongue::Chinese => 20.,
-            Tongue::English => 42.,
-        };
+        let label_w = ROW_NAMES
+            .into_iter()
+            .map(|name| {
+                let text = t(name, cx);
+                let chars_w: f32 = text
+                    .chars()
+                    .map(|c| if c >= '\u{2E80}' { 12.0 } else { 6.5 })
+                    .sum();
+                chars_w + 4.0
+            })
+            .fold(20.0_f32, f32::max)
+            .clamp(20.0, 44.0);
         let header = div()
             .flex()
             .items_center()
@@ -429,6 +443,7 @@ impl TintEditor {
                     div()
                         .w(dip(label_w))
                         .flex_none()
+                        .truncate()
                         .text_size(dip(SMALL))
                         .line_height(dip(17.))
                         .text_color(theme.dim)
@@ -459,14 +474,6 @@ impl TintEditor {
                     .debug_selector(|| "mix wrong".into())
                     .child(wrong(text, cx))
             }))
-            .child(
-                div()
-                    .pt(px(2.))
-                    .text_size(dip(SMALL))
-                    .line_height(dip(17.))
-                    .text_color(theme.dim)
-                    .child(t(W::MixHint, cx)),
-            )
     }
 }
 

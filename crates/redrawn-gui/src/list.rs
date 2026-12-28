@@ -436,7 +436,7 @@ impl List {
             Scope::Rule(i) => state.windows_of(i).map(|all| match all.len() {
                 0 => t(W::NoWindow, cx),
                 1 => t(W::OneWindow, cx),
-                n => say(W::Windows, &[&n.to_string()], cx),
+                n => say(W::Windows, &[("count", &n.to_string())], cx),
             }),
         };
         div()
@@ -710,7 +710,11 @@ impl List {
             .debug_selector(|| "scope".into())
             .relative()
             .track_focus(&self.button)
-            .accessibility_label(say(W::Says, &[&t(W::Scopes, cx), &name], cx))
+            .accessibility_label(say(
+                W::Says,
+                &[("label", &t(W::Scopes, cx)), ("value", &name)],
+                cx,
+            ))
             .aria_expanded(self.is_open)
             .w_full()
             .justify_between()

@@ -300,7 +300,7 @@ fn a_wrong_program_name_is_refused_and_changes_nothing(cx: &mut TestAppContext) 
         bench.place("exe wrong");
         assert_eq!(
             bench.exe_wrong().as_deref(),
-            Some("Has to be the file name of a program, such as zen.exe"),
+            Some("Enter an executable name, e.g. zen.exe"),
             "{bad}"
         );
         assert_eq!(bench.file(), SAMPLE, "{bad}");
@@ -404,7 +404,7 @@ fn hours_over_midnight_and_same_hour_twice(cx: &mut TestAppContext) {
     bench.place("hour wrong");
     assert_eq!(
         bench.hour_wrong().as_deref(),
-        Some("The beginning and the end have to differ")
+        Some("Start and end hours must differ")
     );
     assert_eq!(bench.file(), before);
     assert_eq!(bench.previews(), previews);
@@ -736,7 +736,7 @@ fn condition_and_other_file_speak_both_languages(cx: &mut TestAppContext) {
     );
     assert_eq!(
         bench.cx.update(|_, cx| words::t(W::OtherFile, cx)),
-        "redrawn uses another settings file"
+        "redrawn is using a different config file"
     );
 
     bench.click_on("scope 1");
@@ -747,13 +747,13 @@ fn condition_and_other_file_speak_both_languages(cx: &mut TestAppContext) {
     bench.frames();
     assert_eq!(
         bench.exe_wrong().as_deref(),
-        Some("Has to be the file name of a program, such as zen.exe")
+        Some("Enter an executable name, e.g. zen.exe")
     );
 
     // Switch to Traditional Chinese.
     bench
         .cx
-        .update(|_, cx| words::speak(crate::model::Language::TraditionalChinese, cx));
+        .update(|_, cx| words::speak(Language::Locale(zh_tw()), cx));
     bench.cx.run_until_parked();
     assert_eq!(
         bench
@@ -763,7 +763,7 @@ fn condition_and_other_file_speak_both_languages(cx: &mut TestAppContext) {
     );
     assert_eq!(
         bench.cx.update(|_, cx| words::t(W::OtherFile, cx)),
-        "redrawn 用的是另一個設定檔"
+        "redrawn 使用不同的設定檔"
     );
     assert_eq!(
         bench.cx.update(|_, cx| words::t(W::EditConditionMenu, cx)),
@@ -777,7 +777,7 @@ fn condition_and_other_file_speak_both_languages(cx: &mut TestAppContext) {
     bench.frames();
     assert_eq!(
         bench.exe_wrong().as_deref(),
-        Some("要是程式的檔名，例如 zen.exe")
+        Some("請輸入執行檔名稱，例如 zen.exe")
     );
 
     bench.click_on("time between");
@@ -785,7 +785,10 @@ fn condition_and_other_file_speak_both_languages(cx: &mut TestAppContext) {
     bench.click_on("hour to");
     bench.click_on("choice 21");
     bench.frames();
-    assert_eq!(bench.hour_wrong().as_deref(), Some("開始和結束要不一樣"));
+    assert_eq!(
+        bench.hour_wrong().as_deref(),
+        Some("開始與結束時間不可相同")
+    );
 }
 
 #[gpui::test]

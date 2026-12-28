@@ -74,10 +74,10 @@ impl Head {
         let scope = state.scope();
         let (name, is_text) = list::name(scope, state, cx);
         let windows = match scope {
-            Scope::All => Some(t(W::AllMore, cx)),
+            Scope::All => None,
             Scope::Rule(i) => state.windows_of(i).map(|all| match all[..] {
                 [] => t(W::NoWindow, cx),
-                [one] => say(W::NowFor, &[&one.title], cx),
+                [one] => say(W::NowFor, &[("window", &one.title)], cx),
                 [first, ..] => names::many(W::NowMany, &first.title, all.len(), cx),
             }),
         };

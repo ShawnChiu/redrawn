@@ -304,7 +304,7 @@ impl Add {
             .collect()
     }
 
-    fn heading(&self, subtitle: Option<SharedString>, cx: &mut Context<Self>) -> impl IntoElement {
+    fn heading(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = theme(cx);
         let back = icon_button("add-back", Icon::Left, t(W::Back, cx), theme.ground, cx)
             .debug_selector(|| "add back".into())
@@ -313,32 +313,18 @@ impl Add {
         div()
             .flex()
             .flex_none()
-            .items_start()
+            .items_center()
             .gap(px(6.))
             .ml(px(-6.))
             .child(back)
             .child(
                 div()
-                    .flex()
-                    .flex_col()
                     .flex_1()
                     .min_w_0()
-                    .pt(px(2.))
-                    .child(
-                        div()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_size(dip(16.))
-                            .line_height(dip(22.))
-                            .child(t(W::AddTitle, cx)),
-                    )
-                    .children(subtitle.map(|text| {
-                        div()
-                            .max_w_full()
-                            .text_size(dip(SMALL))
-                            .line_height(dip(17.))
-                            .text_color(theme.dim)
-                            .child(text)
-                    })),
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_size(dip(16.))
+                    .line_height(dip(22.))
+                    .child(t(W::AddTitle, cx)),
             )
     }
 
@@ -547,7 +533,7 @@ impl Add {
                 0,
                 "by exe",
                 Target::Exe,
-                say(W::AddProgram, &[&current.exe], cx),
+                say(W::AddProgram, &[("program", &current.exe)], cx),
                 &self.by_exe,
                 by_total,
             ));
@@ -556,19 +542,11 @@ impl Add {
                 1,
                 "by title",
                 Target::Title,
-                say(W::AddTitleOnly, &[&current.title], cx),
+                say(W::AddTitleOnly, &[("title", &current.title)], cx),
                 &self.by_title,
                 by_total,
             ));
         }
-        let untitled_note = (!has_title).then(|| {
-            div()
-                .max_w_full()
-                .text_size(dip(SMALL))
-                .line_height(dip(17.))
-                .text_color(theme.dim)
-                .child(say(W::AddUntitledNote, &[&current.exe], cx))
-        });
 
         let when_choices = [
             (When::Always, W::AddAlways, "when always"),
@@ -651,8 +629,7 @@ impl Add {
                     .flex_col()
                     .gap(px(4.))
                     .child(div().child(t(W::AddFor, cx)))
-                    .child(by_group)
-                    .children(untitled_note),
+                    .child(by_group),
             )
             .child(
                 div()
@@ -665,7 +642,7 @@ impl Add {
             .child(confirm);
 
         vec![
-            self.heading(None, cx).into_any_element(),
+            self.heading(cx).into_any_element(),
             chosen_card.into_any_element(),
             rules_card.into_any_element(),
             make_card.into_any_element(),
@@ -685,14 +662,10 @@ impl Render for Add {
         let picked = self.picked.clone();
         let sections = match &picked {
             Some(chosen) => self.picked_view(chosen, cx),
-            None => {
-                let connected = matches!(self.state.read(cx).redrawn(), Redrawn::Here(_));
-                let subtitle = connected.then(|| t(W::AddPick, cx));
-                vec![
-                    self.heading(subtitle, cx).into_any_element(),
-                    self.windows_card(cx).into_any_element(),
-                ]
-            }
+            None => vec![
+                self.heading(cx).into_any_element(),
+                self.windows_card(cx).into_any_element(),
+            ],
         };
         let body = sections.into_iter().enumerate().map(|(i, section)| {
             let focus = &self.sections[i];
@@ -879,13 +852,13 @@ pub(crate) fn describe_window_list(windows: &[&DeskWindow], cx: &App) -> Vec<Win
             let rank = (0..=i)
                 .filter(|&j| keys[j] == keys[i] && joined[j] == joined[i])
                 .count();
-            details.push(say(W::WindowNth, &[&rank.to_string()], cx).into());
+            details.push(say(W::WindowNth, &[("index", &rank.to_string())], cx).into());
         }
         let details_str: SharedString = details.join(&join).into();
         let accessible = if details_str.is_empty() {
             title.clone()
         } else {
-            say(W::Part, &[&title, &details_str], cx)
+            say(W::Part, &[("first", &title), ("second", &details_str)], cx)
         };
         out.push(WindowLabel {
             title,

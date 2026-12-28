@@ -207,46 +207,27 @@ impl Condition {
         }
     }
 
-    fn heading(&self, show_form: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn heading(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = theme(cx);
         let back = icon_button("cond-back", Icon::Left, t(W::Back, cx), theme.ground, cx)
             .debug_selector(|| "condition back".into())
             .track_focus(&self.back)
             .on_click(cx.listener(|this, _, window, cx| this.leave(window, cx)));
-        let is_empty = self.current_form(cx) == Some(Form::default());
-        let subtitle = show_form.then(|| match is_empty {
-            true => t(W::CondEvery, cx),
-            false => t(W::CondSub, cx),
-        });
         div()
             .flex()
             .flex_none()
-            .items_start()
+            .items_center()
             .gap(px(6.))
             .ml(px(-6.))
             .child(back)
             .child(
                 div()
-                    .flex()
-                    .flex_col()
                     .flex_1()
                     .min_w_0()
-                    .pt(px(2.))
-                    .child(
-                        div()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_size(dip(16.))
-                            .line_height(dip(22.))
-                            .child(t(W::CondTitle, cx)),
-                    )
-                    .children(subtitle.map(|text| {
-                        div()
-                            .max_w_full()
-                            .text_size(dip(SMALL))
-                            .line_height(dip(17.))
-                            .text_color(theme.dim)
-                            .child(text)
-                    })),
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_size(dip(16.))
+                    .line_height(dip(22.))
+                    .child(t(W::CondTitle, cx)),
             )
     }
 
@@ -282,7 +263,7 @@ impl Condition {
         } else {
             let tokens = form.exe.iter().enumerate().map(|(idx, exe)| {
                 let name = exe.clone();
-                let remove_label = say(W::CondRemoveProgram, &[exe], cx);
+                let remove_label = say(W::CondRemoveProgram, &[("program", exe)], cx);
                 let remove = icon_button(
                     ("remove-exe", idx),
                     Icon::Close,
@@ -640,14 +621,6 @@ impl Condition {
         card(cx)
             .children(odd_note)
             .child(self.place(expr_row, &self.text_rows[0], window, cx))
-            .child(
-                div()
-                    .max_w_full()
-                    .text_size(dip(SMALL))
-                    .line_height(dip(17.))
-                    .text_color(theme.dim)
-                    .child(say(W::CondExprHelp, &["!"], cx)),
-            )
             .children(to_form.map(|btn| self.place(btn, &self.text_rows[1], window, cx)))
     }
 
@@ -660,7 +633,7 @@ impl Condition {
         let count_text = match all.len() {
             0 => t(W::NoWindow, cx),
             1 => t(W::OneWindow, cx),
-            n => say(W::Windows, &[&n.to_string()], cx),
+            n => say(W::Windows, &[("count", &n.to_string())], cx),
         };
         let body: AnyElement = if all.is_empty() {
             div()
@@ -772,12 +745,7 @@ impl Render for Condition {
                 .into_any_element()
         });
 
-        let heading = self.place(
-            self.heading(!show_text, cx),
-            &self.heading_focus,
-            window,
-            cx,
-        );
+        let heading = self.place(self.heading(cx), &self.heading_focus, window, cx);
         let matching = matching.map(|card| self.place(card, &self.matching_focus, window, cx));
         let as_text_btn = as_text_btn.map(|btn| self.place(btn, &self.as_text_focus, window, cx));
         let above = (!self.above.is_empty()).then(|| {
@@ -1044,7 +1012,7 @@ fn hour_choices(state: &Entity<State>, condition: WeakEntity<Condition>, is_end:
                 .and_then(|(_, f)| f.hours)
                 .map_or(0, |(from, to)| if is_end { to } else { from });
             ChoiceReading {
-                name: say(W::CondHour, &[&hour.to_string()], cx),
+                name: say(W::CondHour, &[("hour", &hour.to_string())], cx),
                 picture: None,
                 pale: false,
                 disabled: state.is_locked(),
@@ -1056,7 +1024,7 @@ fn hour_choices(state: &Entity<State>, condition: WeakEntity<Condition>, is_end:
                 .map(|(from, to)| if is_end { to } else { from });
             (0..24u8)
                 .map(|h| Item {
-                    name: say(W::CondHour, &[&h.to_string()], cx),
+                    name: say(W::CondHour, &[("hour", &h.to_string())], cx),
                     picture: None,
                     is_chosen: current == Some(h),
                     has_line: false,

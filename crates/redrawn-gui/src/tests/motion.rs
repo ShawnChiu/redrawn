@@ -458,20 +458,17 @@ fn both_languages_work_for_the_curve_editor(cx: &mut TestAppContext) {
         W::OwnCurveChoice,
         W::Stiffness,
         W::Damping,
-        W::DampingHint,
         W::SpringTakes,
         W::CurveNotDrawn,
         W::CurveMixed,
     ];
-    for (name, tongue) in [
-        ("motion-lang-zh", Tongue::Chinese),
-        ("motion-lang-en", Tongue::English),
-    ] {
-        let mut bench = Bench::new(name, EASE, cx);
-        bench.cx.update(|_, cx| cx.set_global(tongue));
+    for locale in LocaleId::all() {
+        let code = locale.code();
+        let mut bench = Bench::new(&format!("motion-lang-{code}"), EASE, cx);
+        bench.cx.update(|_, cx| words::set_locale(locale, cx));
         for word in words_to_check {
             let text = bench.cx.update(|_, cx| words::t(word, cx));
-            assert!(!text.is_empty(), "{tongue:?} {word:?}");
+            assert!(!text.is_empty(), "{code} {word:?}");
         }
         bench.open_curve();
         bench.place("OwnCurve");
@@ -505,10 +502,7 @@ fn both_languages_work_for_the_curve_editor(cx: &mut TestAppContext) {
         bench.frames();
         let stiff = bench.place("Stiffness");
         let damp = bench.place("Damping");
-        assert!(
-            stiff.bottom() <= damp.top(),
-            "{tongue:?} {stiff:?} {damp:?}"
-        );
+        assert!(stiff.bottom() <= damp.top(), "{code} {stiff:?} {damp:?}");
     }
 }
 
@@ -679,7 +673,7 @@ fn time_beside_a_spring_is_disabled_and_says_why(cx: &mut TestAppContext) {
     bench.frames();
     let normal_h = bench.place("row open.time").size.height;
 
-    // Switch open.curve to a spring via Custom…: open.time is removed, disabled, and explains why.
+    // Switch open.curve to a spring via Custom…: open.time is removed and disabled.
     bench.click_menu("row open.curve");
     bench.keys("end enter");
     bench.frames();
@@ -689,10 +683,6 @@ fn time_beside_a_spring_is_disabled_and_says_why(cx: &mut TestAppContext) {
     assert_eq!(bench.own("open.time"), None);
     let with_spring = bench.file();
     parse_look(&with_spring);
-    assert!(
-        bench.place("row open.time").size.height > normal_h,
-        "expected spring note below open.time"
-    );
 
     // Dragging or typing into disabled open.time does nothing and leaves the file valid.
     bench.drag("row open.time", 0.2, 0.8);
@@ -702,7 +692,7 @@ fn time_beside_a_spring_is_disabled_and_says_why(cx: &mut TestAppContext) {
     assert_eq!(bench.own("open.time"), None);
     assert_eq!(bench.file(), with_spring);
 
-    // Going back to "Same as all animations" re-enables open.time and removes the note.
+    // Going back to "Follow global" re-enables open.time.
     bench.click_menu("row open.curve");
     bench.click_on("choice 0");
     bench.frames();
@@ -719,9 +709,6 @@ fn time_beside_a_spring_is_disabled_and_says_why(cx: &mut TestAppContext) {
     bench.open_motion_advanced();
     bench.click_on("fold transition");
     bench.frames();
-    let out_h = bench.place("row transition.out.time").size.height;
-    assert!(bench.place("row transition.time").size.height > out_h);
-    assert!(bench.place("row transition.in.time").size.height > out_h);
     // Disabled fields ignore typing while transition.out.time (no spring) still works.
     bench.click_field("row transition.time");
     bench.keys("0 . 4 enter");
@@ -1192,11 +1179,9 @@ fn both_languages_and_narrow_large_text_work_for_motion_advanced(cx: &mut TestAp
         W::OpacityStart,
         W::OpacityEnd,
         W::Snapshot,
-        W::SnapshotHint,
         W::TransitionIn,
         W::TransitionOut,
         W::SingleTimes,
-        W::SingleHint,
         W::AddSingle,
         W::SingleTime,
         W::RemoveSingle,
@@ -1207,15 +1192,13 @@ open = { curve = { stiffness = 800, damping = 0.7 } }
 resize = { snapshot = false }
 transition = { opacity = \"none\", blur_saturation = 0.4 }
 ";
-    for (name, tongue) in [
-        ("motion-adv-lang-zh", Tongue::Chinese),
-        ("motion-adv-lang-en", Tongue::English),
-    ] {
-        let mut bench = Bench::new(name, start, cx);
-        bench.cx.update(|_, cx| cx.set_global(tongue));
+    for locale in LocaleId::all() {
+        let code = locale.code();
+        let mut bench = Bench::new(&format!("motion-adv-lang-{code}"), start, cx);
+        bench.cx.update(|_, cx| words::set_locale(locale, cx));
         for word in words_to_check {
             let text = bench.cx.update(|_, cx| words::t(word, cx));
-            assert!(!text.is_empty(), "{tongue:?} {word:?}");
+            assert!(!text.is_empty(), "{code} {word:?}");
         }
         bench.open_motion_advanced();
         // Open from bottom to top so every fold stays inside the 2400 DIP test viewport when clicked.
@@ -1250,7 +1233,7 @@ transition = { opacity = \"none\", blur_saturation = 0.4 }
                 let (a, b) = (bench.place(pair[0]), bench.place(pair[1]));
                 assert!(
                     a.bottom() <= b.top() + px(0.5),
-                    "{tongue:?} {} ({a:?}) overlaps {} ({b:?})",
+                    "{code} {} ({a:?}) overlaps {} ({b:?})",
                     pair[0],
                     pair[1]
                 );
@@ -1307,7 +1290,7 @@ transition = { opacity = \"none\", blur_saturation = 0.4 }
             let bounds = bench.place(item);
             assert!(
                 bounds.right() <= px(360.5),
-                "{tongue:?} {item} overflows 360 wide: {bounds:?}"
+                "{code} {item} overflows 360 wide: {bounds:?}"
             );
         }
     }
@@ -1326,9 +1309,9 @@ fn numbers_of_a_style_do_not_say_that_they_follow_all_animations(cx: &mut TestAp
             from.unwrap().short.to_string()
         })
     };
-    assert_eq!(from("open.y"), "Set by the style");
-    assert_eq!(from("open.time"), "Same as all animations");
-    assert_eq!(from("close.size"), "Built in");
+    assert_eq!(from("open.y"), "Preset");
+    assert_eq!(from("open.time"), "Follow global");
+    assert_eq!(from("close.size"), "Default");
 }
 
 #[gpui::test]

@@ -327,7 +327,7 @@ impl FileChoice {
             div()
                 .id(SharedString::from(format!("{leaf}-missing")))
                 .debug_selector(move || format!("{leaf} missing"))
-                .child(wrong(say(W::FileMissing, &[&file_name], cx), cx))
+                .child(wrong(say(W::FileMissing, &[("name", &file_name)], cx), cx))
         });
         div()
             .debug_selector(move || format!("{leaf} file"))

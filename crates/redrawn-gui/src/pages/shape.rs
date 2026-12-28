@@ -153,7 +153,7 @@ fn no_number(state: &Entity<State>, cx: &App) -> Option<Note> {
     };
     let is_drawn = !shown.values().into_iter().any(has_number);
     is_drawn.then_some(Note {
-        text: Some(W::DrawnHasNone),
+        text: None,
         act: Some((W::EditCorner, Then::Open(leaf))),
     })
 }
@@ -311,7 +311,13 @@ impl Four {
     fn cell(state: &Entity<State>, i: usize, window: &mut Window, cx: &mut Context<Self>) -> Cell {
         let name = SIDES[i];
         let called = |what: W| -> Read<SharedString> {
-            Rc::new(move |cx| say(W::Part, &[&t(name, cx), &t(what, cx)], cx))
+            Rc::new(move |cx| {
+                say(
+                    W::Part,
+                    &[("first", &t(name, cx)), ("second", &t(what, cx))],
+                    cx,
+                )
+            })
         };
         let menu = Self::menu(state.clone(), i, called(W::Corner));
         let entry = Self::entry(state.clone(), i, called(W::Radius));
