@@ -449,3 +449,27 @@ fn losing_activation_mid_drag_finishes_a_drawing_drag(cx: &mut TestAppContext) {
     assert_ne!(bench.file(), CORNER);
     assert_eq!(bench.file(), CORNER.replace("round", &bench.path()));
 }
+
+#[gpui::test]
+fn deleting_a_point_during_a_drag_does_not_panic(cx: &mut TestAppContext) {
+    // A symmetrical 4-point corner: deleting Point(2) removes both Point(2) and Point(1).
+    let mut line = Line::read(Kind::Corner, &Value::text("round")).unwrap();
+    line.add(0, 0.3, true).unwrap();
+    assert_eq!(line.points.len(), 4);
+    assert!(line.is_symmetrical());
+    let Value::Text(svg) = line.value() else {
+        panic!("expected svg");
+    };
+    let four = format!("[look]\ncorner = {svg:?}\n");
+    let mut bench = Bench::new("draw-delete-mid-drag", &four, cx);
+    bench.draw();
+    let start = bench.place("Point(2)").center();
+    let (left, none) = (MouseButton::Left, Modifiers::default());
+    bench.cx.simulate_mouse_down(start, left, none);
+    bench.keys("delete");
+    bench
+        .cx
+        .simulate_mouse_move(start + point(px(10.), px(10.)), left, none);
+    bench.let_go();
+    assert_eq!(bench.line().points.len(), 2);
+}
