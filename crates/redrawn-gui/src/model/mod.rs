@@ -243,6 +243,8 @@ pub struct Model {
     history: History,
     /// What is changed and not saved.
     pending: Vec<Pending>,
+    /// Where the last replayed pending change ended up on the most recent load, if it was not lost.
+    replayed: Option<Scope>,
     built_in: usize,
     /// The settings without one value of a scope, for what would be there instead.
     without: RefCell<HashMap<(Scope, Leaf), Rc<Read>>>,
@@ -266,6 +268,7 @@ impl Model {
             broken: None,
             history: History::default(),
             pending: vec![],
+            replayed: None,
             without: RefCell::default(),
         };
         match file::read(&model.path) {
@@ -343,6 +346,27 @@ impl Model {
             found.into_iter().map(Option::unwrap_or_default).collect()
         });
         all.get(i)
+    }
+
+    /// What stands behind `match` of a rule, to find it again after an outside change.
+    pub fn rule_match(&self, rule: usize) -> Option<Value> {
+        self.written_match(rule).cloned()
+    }
+
+    /// Finds a rule again by its condition: the only one with it, or `old` if several have it.
+    pub fn find_rule(&self, old: usize, target: &Value) -> Option<usize> {
+        let same: Vec<usize> = (0..self.rule_count())
+            .filter(|&i| self.written_match(i) == Some(target))
+            .collect();
+        match same[..] {
+            [one] => Some(one),
+            _ => same.contains(&old).then_some(old),
+        }
+    }
+
+    /// Where the last replayed pending change ended up on the most recent load, or None if it was lost.
+    pub fn replayed(&self) -> Option<Scope> {
+        self.replayed
     }
 
     fn form_of(&self, i: usize) -> Option<Form> {
@@ -743,6 +767,7 @@ impl Model {
             op: Some(op),
             target,
         });
+        self.replayed = None;
         Ok(Some(after))
     }
 
@@ -782,6 +807,7 @@ impl Model {
             op: None,
             target: None,
         });
+        self.replayed = None;
         Some(at)
     }
 
@@ -809,6 +835,7 @@ impl Model {
     fn load(&mut self, disk: Option<Vec<u8>>) -> usize {
         self.disk = disk;
         self.history.clear();
+        self.replayed = None;
         let bytes = self.disk.as_deref().unwrap_or_default();
         let (bom, bytes) = file::split_bom(bytes);
         let text = match std::str::from_utf8(bytes) {
@@ -844,22 +871,32 @@ impl Model {
             return pending.len();
         }
         let mut lost = 0;
+        let mut last = None;
         for Pending { op, target } in pending {
             let op = op.and_then(|op| found_again(&self.text, op, target.as_ref()));
             let done = op.and_then(|op| {
+                let count = self.rule_count();
                 let text = self.run(&self.text, &op).ok()?;
                 let looks = self.parsed(&text).ok()?;
+                let (_, after, _) = whereabouts(&op, Scope::All, count);
                 self.take(text, looks);
-                Some(op)
+                Some((op, after))
             });
             match done {
-                Some(op) => self.pending.push(Pending {
-                    op: Some(op),
-                    target,
-                }),
-                None => lost += 1,
+                Some((op, after)) => {
+                    last = Some(after);
+                    self.pending.push(Pending {
+                        op: Some(op),
+                        target,
+                    });
+                }
+                None => {
+                    last = None;
+                    lost += 1;
+                }
             }
         }
+        self.replayed = last;
         lost
     }
 

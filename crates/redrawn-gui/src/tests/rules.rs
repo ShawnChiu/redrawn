@@ -722,3 +722,262 @@ fn list_keys_do_not_change_rules_during_add_view(cx: &mut TestAppContext) {
     bench.keys("up");
     assert_eq!(bench.with(|s| s.view()), View::Pages);
 }
+
+#[gpui::test]
+fn moving_a_rule_when_external_edit_removes_rules_does_not_panic(cx: &mut TestAppContext) {
+    let mut bench = Bench::new("rules-move-external-shrink", RULES, cx);
+    let empty = "[look]\nradius = 20\n";
+    // Overwrite disk without waiting for the 500ms poll, then move a rule.
+    fs::write(bench.folder.join("config.toml"), empty).unwrap();
+    bench.change(|state, cx| state.move_rule(0, 2, cx));
+    assert_eq!(bench.with(|s| s.model().rule_count()), 0);
+    assert_eq!(bench.with(|s| s.scope()), Scope::All);
+}
+
+#[gpui::test]
+fn scope_follows_rule_when_another_is_inserted_above_by_poll(cx: &mut TestAppContext) {
+    let mut bench = Bench::new("rules-follow-poll", RULES, cx);
+    bench.click_on("scope 1");
+    assert_eq!(bench.with(|s| s.scope()), Scope::Rule(0));
+
+    let inserted = RULES.replace(
+        "# First rule comment",
+        "[[rule]]\nmatch = { exe = \"extra.exe\" }\n\n# First rule comment",
+    );
+    fs::write(bench.folder.join("config.toml"), &inserted).unwrap();
+    bench.wait(600);
+    assert_eq!(bench.with(|s| s.scope()), Scope::Rule(1));
+
+    bench.click_field("Border");
+    bench.keys("5 enter");
+    let disk = Model::open(bench.folder.join("config.toml"));
+    let desk = Default::default();
+    assert_eq!(
+        disk.shown(Scope::Rule(0), Leaf::of("border"), &desk).own,
+        None
+    );
+    assert_eq!(
+        disk.shown(Scope::Rule(1), Leaf::of("border"), &desk).own,
+        number(5.)
+    );
+}
+
+#[gpui::test]
+fn scope_follows_rule_when_external_edit_is_found_on_save(cx: &mut TestAppContext) {
+    let mut bench = Bench::new("rules-follow-save", RULES, cx);
+    bench.click_on("scope 1");
+
+    let inserted = RULES.replace(
+        "# First rule comment",
+        "[[rule]]\nmatch = { exe = \"extra.exe\" }\n\n# First rule comment",
+    );
+    fs::write(bench.folder.join("config.toml"), &inserted).unwrap();
+
+    // Save discovers the outside edit before the 500 ms poll runs.
+    bench.click_field("Border");
+    bench.keys("5 enter");
+    assert_eq!(bench.with(|s| s.scope()), Scope::Rule(1));
+    let disk = Model::open(bench.folder.join("config.toml"));
+    let desk = Default::default();
+    assert_eq!(
+        disk.shown(Scope::Rule(0), Leaf::of("border"), &desk).own,
+        None
+    );
+    assert_eq!(
+        disk.shown(Scope::Rule(1), Leaf::of("border"), &desk).own,
+        number(5.)
+    );
+
+    // Another edit in the same field still goes to the moved rule.
+    bench.keys("ctrl-a 6 enter");
+    let disk = Model::open(bench.folder.join("config.toml"));
+    assert_eq!(
+        disk.shown(Scope::Rule(0), Leaf::of("border"), &desk).own,
+        None
+    );
+    assert_eq!(
+        disk.shown(Scope::Rule(1), Leaf::of("border"), &desk).own,
+        number(6.)
+    );
+}
+
+#[gpui::test]
+fn scope_becomes_all_when_chosen_rule_is_removed_outside_with_same_count(cx: &mut TestAppContext) {
+    let mut bench = Bench::new("rules-follow-removed", RULES, cx);
+    bench.click_on("scope 1");
+    let replaced = RULES.replace(
+        "match = { focused = false }",
+        "match = { exe = \"other.exe\" }",
+    );
+    fs::write(bench.folder.join("config.toml"), &replaced).unwrap();
+    bench.wait(600);
+    assert_eq!(bench.with(|s| s.model().rule_count()), 3);
+    assert_eq!(bench.with(|s| s.scope()), Scope::All);
+}
+
+#[gpui::test]
+fn scope_follows_rule_when_rules_are_reordered_outside(cx: &mut TestAppContext) {
+    let mut bench = Bench::new("rules-follow-reordered", RULES, cx);
+    bench.click_on("scope 1");
+    let reordered = "\
+[look]
+radius = 20
+
+[[rule]]
+match = { exe = [\"zen.exe\", \"photos.exe\"] }
+radius = 12
+
+[[rule]]
+match = { dark = false }
+opacity = 0.9
+
+[[rule]]
+match = { focused = false }
+border = 1
+";
+    fs::write(bench.folder.join("config.toml"), reordered).unwrap();
+    bench.wait(600);
+    assert_eq!(bench.with(|s| s.scope()), Scope::Rule(2));
+
+    // Condition stays open on the moved rule when the rule count and its condition are unchanged.
+    bench.click_on("edit condition");
+    assert_eq!(bench.with(|s| s.view()), View::Condition);
+    fs::write(bench.folder.join("config.toml"), RULES).unwrap();
+    bench.wait(600);
+    assert_eq!(
+        bench.with(|s| (s.scope(), s.view())),
+        (Scope::Rule(0), View::Condition)
+    );
+}
+
+#[gpui::test]
+fn lost_move_rule_restores_scope_and_stays_silent(cx: &mut TestAppContext) {
+    let mut bench = Bench::new("rules-lost-move", RULES, cx);
+    bench.click_on("scope 1");
+    let rewritten = RULES.replace(
+        "match = { focused = false }",
+        "match = { exe = \"other.exe\" }",
+    );
+    fs::write(bench.folder.join("config.toml"), &rewritten).unwrap();
+    bench.change(|state, cx| state.move_rule(0, 2, cx));
+    assert_eq!(bench.with(|s| s.scope()), Scope::All);
+    assert_eq!(bench.file(), rewritten);
+    assert_eq!(bench.spoken(), None);
+    assert_eq!(bench.with(|s| s.trouble()), Some(Trouble::Lost));
+}
+
+#[gpui::test]
+fn lost_copy_rule_restores_scope_and_stays_silent(cx: &mut TestAppContext) {
+    let mut bench = Bench::new("rules-lost-copy", RULES, cx);
+    bench.click_on("scope 1");
+    let rewritten = RULES.replace(
+        "match = { focused = false }",
+        "match = { exe = \"other.exe\" }",
+    );
+    fs::write(bench.folder.join("config.toml"), &rewritten).unwrap();
+    bench.change(|state, cx| state.copy_rule(0, cx));
+    assert_eq!(bench.with(|s| s.scope()), Scope::All);
+    assert_eq!(bench.file(), rewritten);
+    assert_eq!(bench.spoken(), None);
+    assert_eq!(bench.with(|s| s.trouble()), Some(Trouble::Lost));
+}
+
+#[gpui::test]
+fn lost_remove_rule_restores_scope_and_stays_silent(cx: &mut TestAppContext) {
+    let mut bench = Bench::new("rules-lost-remove", RULES, cx);
+    bench.click_on("scope 1");
+    let rewritten = RULES.replace(
+        "match = { focused = false }",
+        "match = { exe = \"other.exe\" }",
+    );
+    fs::write(bench.folder.join("config.toml"), &rewritten).unwrap();
+    bench.change(|state, cx| state.remove_rule(0, cx));
+    assert_eq!(bench.with(|s| s.scope()), Scope::All);
+    assert_eq!(bench.file(), rewritten);
+    assert_eq!(bench.spoken(), None);
+    assert_eq!(bench.with(|s| s.trouble()), Some(Trouble::Lost));
+}
+
+#[gpui::test]
+fn copy_rule_after_outside_insert_chooses_the_new_copy(cx: &mut TestAppContext) {
+    let mut bench = Bench::new("rules-copy-outside-insert", RULES, cx);
+    bench.click_on("scope 1");
+    let inserted = RULES.replace(
+        "# First rule comment",
+        "[[rule]]\nmatch = { exe = \"extra.exe\" }\n\n# First rule comment",
+    );
+    fs::write(bench.folder.join("config.toml"), &inserted).unwrap();
+    bench.change(|state, cx| state.copy_rule(0, cx));
+    assert_eq!(bench.with(|s| s.model().rule_count()), 5);
+    assert_eq!(bench.with(|s| s.scope()), Scope::Rule(2));
+    assert_eq!(
+        bench.rule_names(),
+        [
+            "extra.exe",
+            "Unfocused",
+            "Unfocused",
+            "zen.exe and 1 more",
+            "Light"
+        ]
+    );
+    assert_eq!(bench.spoken().as_deref(), Some("Duplicated “Unfocused”"));
+    assert_eq!(bench.with(|s| s.trouble()), None);
+}
+
+#[gpui::test]
+fn moving_past_an_identical_rule_works_despite_earlier_lost_trouble(cx: &mut TestAppContext) {
+    let pair = "\
+[look]
+radius = 20
+
+[[rule]]
+match = { focused = false }
+border = 1
+
+[[rule]]
+match = { focused = false }
+border = 1
+";
+    let start = format!("{pair}\n[[rule]]\nmatch = {{ dark = false }}\nopacity = 0.9\n");
+    let mut bench = Bench::new("rules-move-identical-after-lost", &start, cx);
+
+    // Leave Trouble::Lost from an earlier edit to rule 2, which disappeared outside.
+    bench.click_on("scope 3");
+    fs::write(bench.folder.join("config.toml"), pair).unwrap();
+    bench.change(|state, cx| {
+        let _ = state.set(
+            Leaf::of("border"),
+            Value::Number(3.),
+            crate::model::Gesture::Once,
+            cx,
+        );
+    });
+    assert_eq!(bench.with(|s| s.trouble()), Some(Trouble::Lost));
+
+    bench.click_on("scope 1");
+    assert_eq!(bench.with(|s| s.scope()), Scope::Rule(0));
+    bench.change(|state, cx| state.move_rule(0, 1, cx));
+    assert_eq!(bench.with(|s| s.scope()), Scope::Rule(1));
+    assert_eq!(
+        bench.spoken().as_deref(),
+        Some("Moved “Unfocused” to 1 of 2")
+    );
+}
+
+#[gpui::test]
+fn a_lost_undo_of_a_move_keeps_the_rule_chosen(cx: &mut TestAppContext) {
+    let mut bench = Bench::new("rules-lost-undo", RULES, cx);
+    bench.click_on("scope 1");
+    bench.change(|state, cx| state.move_rule(0, 2, cx));
+    assert_eq!(bench.with(|s| s.scope()), Scope::Rule(2));
+
+    let inserted = format!(
+        "[[rule]]\nmatch = {{ exe = \"extra.exe\" }}\n\n{}",
+        bench.file()
+    );
+    fs::write(bench.folder.join("config.toml"), &inserted).unwrap();
+    bench.change(|state, cx| state.undo(cx));
+    assert_eq!(bench.file(), inserted);
+    assert_eq!(bench.with(|s| s.trouble()), Some(Trouble::Lost));
+    assert_eq!(bench.with(|s| s.scope()), Scope::Rule(3));
+}

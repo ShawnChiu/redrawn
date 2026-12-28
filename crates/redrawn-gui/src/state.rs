@@ -125,6 +125,13 @@ pub enum Trouble {
     Lost,
 }
 
+/// The chosen rule and its condition before the model reads the file again.
+struct Chosen {
+    scope: Scope,
+    condition: Option<Value>,
+    view_condition: Option<(usize, String)>,
+}
+
 pub struct State {
     model: Model,
     pub reach: Reach,
@@ -437,28 +444,35 @@ impl State {
         gesture: Gesture,
         cx: &mut Context<Self>,
     ) -> Result<(), Refused> {
-        self.change_on(op, self.page, gesture, cx)
+        self.change_on(op, self.page, gesture, cx)?;
+        Ok(())
     }
 
+    /// Returns whether this change was lost to an outside edit of the file.
     fn change_on(
         &mut self,
         op: Op,
         page: Page,
         gesture: Gesture,
         cx: &mut Context<Self>,
-    ) -> Result<(), Refused> {
+    ) -> Result<bool, Refused> {
+        let before = self.chosen();
         let Some(scope) = self.model.apply_from(op, self.scope, page, gesture)? else {
-            return Ok(());
+            return Ok(false);
         };
         (self.scope, self.flash, self.unplayed) = (scope, None, None);
         if self.trouble == Some(Trouble::Lost) {
             self.trouble = None;
         }
+        let mut lost = false;
         match gesture {
             Gesture::Once => {
-                let outside = self.save(cx);
+                let after_cond = self.condition_snapshot();
+                let outside = self.save_from(before, after_cond, true, cx);
                 if !outside.changed {
                     self.preview();
+                } else if !self.is_locked() && self.model.replayed().is_none() {
+                    lost = true;
                 }
             }
             Gesture::Keys(_) => {
@@ -474,7 +488,7 @@ impl State {
             }
         }
         cx.notify();
-        Ok(())
+        Ok(lost)
     }
 
     /// Changes the condition of a rule, keeping that rule chosen and remembering the condition page for undo.
@@ -485,7 +499,8 @@ impl State {
         gesture: Gesture,
         cx: &mut Context<Self>,
     ) -> Result<(), Refused> {
-        self.change_on(Op::Condition(rule, condition), Page::Condition, gesture, cx)
+        self.change_on(Op::Condition(rule, condition), Page::Condition, gesture, cx)?;
+        Ok(())
     }
 
     /// The same for one setting of the scope that is shown.
@@ -508,10 +523,10 @@ impl State {
     }
 
     fn change_rule(&mut self, op: Op, cx: &mut Context<Self>) -> bool {
-        match self.change(op, Gesture::Once, cx) {
-            Ok(()) => {
+        match self.change_on(op, self.page, Gesture::Once, cx) {
+            Ok(lost) => {
                 self.rule_form_refused = false;
-                true
+                !lost && !self.is_locked()
             }
             Err(Refused::Form) => {
                 self.rule_form_refused = true;
@@ -551,9 +566,12 @@ impl State {
         }
         let name = self.rule_name(from, cx);
         if self.change_rule(Op::Move(from, to), cx) {
+            let count = self.model.rule_count();
+            if to >= count {
+                return;
+            }
             // Also if both are the same and nothing has changed in the file, such as with a new copy.
             self.scope = Scope::Rule(to);
-            let count = self.model.rule_count();
             // As it is in the list, where the last one of the file is on top.
             let said = say(
                 W::RuleMoved,
@@ -627,7 +645,40 @@ impl State {
         Some((self.model.rule_count(), self.model.expression(i)))
     }
 
+    fn chosen(&self) -> Chosen {
+        let condition = match self.scope {
+            Scope::Rule(i) => self.model.rule_match(i),
+            Scope::All => None,
+        };
+        Chosen {
+            scope: self.scope,
+            condition,
+            view_condition: self.condition_snapshot(),
+        }
+    }
+
+    fn follow(&self, chosen: &Chosen) -> Scope {
+        match (chosen.scope, &chosen.condition) {
+            (Scope::Rule(old), Some(target)) => self
+                .model
+                .find_rule(old, target)
+                .map_or(Scope::All, Scope::Rule),
+            _ => Scope::All,
+        }
+    }
+
     pub fn save(&mut self, cx: &mut Context<Self>) -> crate::model::Outside {
+        let chosen = self.chosen();
+        self.save_from(chosen, None, false, cx)
+    }
+
+    fn save_from(
+        &mut self,
+        chosen: Chosen,
+        after_cond: Option<(usize, String)>,
+        use_replayed: bool,
+        cx: &mut Context<Self>,
+    ) -> crate::model::Outside {
         self.saving = None;
         if !self.model.has_pending() {
             self.wants_save = false;
@@ -635,10 +686,9 @@ impl State {
         }
         self.wants_save = true;
         let old_trouble = self.trouble;
-        let old_cond = self.condition_snapshot();
         let (outside, done) = self.model.save();
         if outside.changed {
-            self.changed_outside(outside, old_cond, true);
+            self.changed_outside(outside, chosen, after_cond, true, use_replayed);
         }
         let trouble = match done {
             Ok(()) => {
@@ -678,21 +728,23 @@ impl State {
     }
 
     pub fn undo(&mut self, cx: &mut Context<Self>) {
+        let before = self.chosen();
         let at = self.model.undo();
-        self.go_to(at, cx);
+        self.go_to(at, before, cx);
     }
 
     pub fn redo(&mut self, cx: &mut Context<Self>) {
+        let before = self.chosen();
         let at = self.model.redo();
-        self.go_to(at, cx);
+        self.go_to(at, before, cx);
     }
 
     /// To where something was changed, or nobody would see what an undo has done.
-    fn go_to(&mut self, at: Option<At>, cx: &mut Context<Self>) {
+    fn go_to(&mut self, at: Option<At>, before: Chosen, cx: &mut Context<Self>) {
         let Some(At { scope, page, what }) = at else {
             return;
         };
-        let outside = self.save(cx);
+        let outside = self.save_from(before, None, false, cx);
         if outside.changed {
             cx.notify();
             return;
@@ -875,10 +927,10 @@ impl State {
         if self.in_sight && self.needs_windows() {
             self.ask_list();
         }
-        let old_cond = self.condition_snapshot();
+        let chosen = self.chosen();
         let outside = self.model.check();
         if outside.changed {
-            self.changed_outside(outside, old_cond, false);
+            self.changed_outside(outside, chosen, None, false, false);
         }
         if self.wants_save && self.model.has_pending() && !self.is_locked() && self.saving.is_none()
         {
@@ -895,19 +947,26 @@ impl State {
     fn changed_outside(
         &mut self,
         outside: crate::model::Outside,
-        old_cond: Option<(usize, String)>,
+        chosen: Chosen,
+        after_cond: Option<(usize, String)>,
         force_preview: bool,
+        use_replayed: bool,
     ) {
         let count = self.model.rule_count();
-        if let Scope::Rule(i) = self.scope
-            && i >= count
-        {
-            self.scope = Scope::All;
-            if self.view == View::Condition {
-                self.view = View::Pages;
-            }
+        let replayed = if use_replayed {
+            self.model.replayed()
+        } else {
+            None
+        };
+        if !self.is_locked() {
+            self.scope = replayed.unwrap_or_else(|| self.follow(&chosen));
         }
         if self.view == View::Condition {
+            let old_cond = if replayed.is_some() {
+                after_cond
+            } else {
+                chosen.view_condition
+            };
             let still_same = match (self.scope, old_cond) {
                 (Scope::Rule(i), Some((old_count, old_expr))) => {
                     i < count && count == old_count && self.model.expression(i) == old_expr
