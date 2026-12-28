@@ -39,7 +39,7 @@ the screen or take the focus. The tests need Windows 11 24H2 or later, and they 
 - Split it into small commits, as the Commits section says. Put them in an order where each one needs only the ones
   before it. Every commit should build, so that `git bisect` can land on any of them. The checks have to pass on the
   pull request as a whole.
-- A change to how windows look or move comes with a test that checks it, like the ones in [tests](tests). A fix comes
+- A change to how windows look or move comes with a test that checks it, like the ones in [crates/redrawn/tests](crates/redrawn/tests). A fix comes
   with a test that fails without it.
 - When you add or change a setting, describe it in [docs/examples/config.toml](docs/examples/config.toml).
 

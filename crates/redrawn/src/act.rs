@@ -474,7 +474,10 @@ mod tests {
     fn the_examples_are_good() {
         let mut names = vec![];
         for of in ["open", "move"] {
-            let folder = format!("{}/docs/examples/shaders/{of}", env!("CARGO_MANIFEST_DIR"));
+            let folder = format!(
+                "{}/../../docs/examples/shaders/{of}",
+                env!("CARGO_MANIFEST_DIR")
+            );
             for file in std::fs::read_dir(folder).unwrap() {
                 let file = file.unwrap();
                 let name = format!("{of}/{}", file.file_name().into_string().unwrap());
