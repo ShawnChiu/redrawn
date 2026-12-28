@@ -73,14 +73,15 @@ impl Fronts {
     }
 
     /// Which one is to look as if it had the focus: while the panel has it, the one that had it before. Otherwise nobody
-    /// could see there what he is changing.
+    /// could see there what he is changing. A panel that is not topmost is a window like any other.
     pub fn choose(
         &self,
         now: Front,
         panel: Option<u32>,
+        is_topmost: bool,
         is_there: impl Fn(&Front) -> bool,
     ) -> HWND {
-        if panel != Some(now.process) {
+        if !is_topmost || panel != Some(now.process) {
             return now.hwnd;
         }
         let before = self
@@ -210,7 +211,8 @@ impl App {
         }
         let panel = self.panel.as_ref().map(|panel| panel.guest.process);
         let is_there = |front: &Front| desktop::is_the_same(front.hwnd, front.thread);
-        self.fronts.choose(front, panel, is_there)
+        let is_topmost = desktop::is_topmost(front.hwnd);
+        self.fronts.choose(front, panel, is_topmost, is_there)
     }
 
     /// The windows of programs that are drawn, also those that are to be as Windows draws them. The same during a pause.
@@ -289,7 +291,7 @@ mod tests {
         all.iter().for_each(|now| fronts.note(*now));
         let is_there = |front: &Front| front.hwnd.0 as isize != gone;
         let now = *all.last().unwrap();
-        fronts.choose(now, panel, is_there).0 as isize
+        fronts.choose(now, panel, true, is_there).0 as isize
     }
 
     #[test]
@@ -311,11 +313,23 @@ mod tests {
     fn a_topmost_panel_is_not_among_those_that_are_drawn() {
         let mut fronts = Fronts::default();
         fronts.note(front(1, 10));
-        let chosen = fronts.choose(front(9, 20), Some(20), |_| true);
+        let chosen = fronts.choose(front(9, 20), Some(20), true, |_| true);
         assert_eq!(chosen.0 as isize, 1);
         // Before any other had it.
-        let chosen = Fronts::default().choose(front(9, 20), Some(20), |f| !f.hwnd.is_invalid());
+        let is_there = |f: &Front| !f.hwnd.is_invalid();
+        let chosen = Fronts::default().choose(front(9, 20), Some(20), true, is_there);
         assert_eq!(chosen.0 as isize, 9);
+    }
+
+    #[test]
+    fn a_panel_that_is_not_topmost_has_the_focus_like_any_other_window() {
+        let mut fronts = Fronts::default();
+        fronts.note(front(1, 10));
+        fronts.note(front(9, 20));
+        let chosen = |is_topmost| fronts.choose(front(9, 20), Some(20), is_topmost, |_| true);
+        assert_eq!(chosen(false).0 as isize, 9);
+        // Once it is topmost again, the one before it.
+        assert_eq!(chosen(true).0 as isize, 1);
     }
 
     #[test]
@@ -327,7 +341,7 @@ mod tests {
         fronts.note(prev);
         fronts.note(hidden_tray);
         // Only `prev` is visible/present; `hidden_tray` is not.
-        let chosen = fronts.choose(panel, Some(20), |f| f.hwnd == prev.hwnd);
+        let chosen = fronts.choose(panel, Some(20), true, |f| f.hwnd == prev.hwnd);
         assert_eq!(chosen.0 as isize, 1);
     }
 }

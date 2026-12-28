@@ -56,6 +56,8 @@ pub struct Wanted {
     pub place: Option<Place>,
     /// In DIP, instead of what it was.
     pub size: Option<(i32, i32)>,
+    /// Whether it floats above normal windows.
+    pub on_top: bool,
 }
 
 /// Whom to tell of what only windows are told by Windows.
@@ -219,8 +221,13 @@ fn place(hwnd: HWND, wanted: Wanted, cloak: bool) {
                 (work.top + scaled(MARGIN)).min(work.bottom - h),
             ],
         };
+        let after = if wanted.on_top {
+            HWND_TOPMOST
+        } else {
+            HWND_NOTOPMOST
+        };
         let flags = SWP_NOACTIVATE | SWP_FRAMECHANGED | SWP_SHOWWINDOW;
-        let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), x, y, w, h, flags);
+        let _ = SetWindowPos(hwnd, Some(after), x, y, w, h, flags);
         let mut all = RECT::default();
         let _ = GetWindowRect(hwnd, &mut all);
         if let Some(seen) = seen(hwnd) {
@@ -230,6 +237,21 @@ fn place(hwnd: HWND, wanted: Wanted, cloak: bool) {
             let _ = SetWindowPos(hwnd, None, x, y, w, h, SWP_NOACTIVATE | SWP_NOZORDER);
         }
     }
+}
+
+/// Keeps the window above all normal windows, or lets it sit among them.
+pub fn set_on_top(window: &Window, on: bool) {
+    if let Ok(RawWindowHandle::Win32(handle)) =
+        HasWindowHandle::window_handle(window).map(|handle| handle.as_raw())
+    {
+        set_hwnd_on_top(HWND(handle.hwnd.get() as _), on);
+    }
+}
+
+fn set_hwnd_on_top(hwnd: HWND, on: bool) {
+    let after = if on { HWND_TOPMOST } else { HWND_NOTOPMOST };
+    let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
+    let _ = unsafe { SetWindowPos(hwnd, Some(after), 0, 0, 0, 0, flags) };
 }
 
 /// As if the user had closed it.
@@ -341,5 +363,53 @@ mod tests {
         // Listeners must stay alive through the outer WM_SETTINGCHANGE handler and send once, then drop.
         assert_eq!(settings_rx.try_recv().ok(), Some(()));
         assert!(matches!(settings_rx.try_recv(), Err(e) if e.is_closed()));
+    }
+
+    #[test]
+    fn set_hwnd_on_top_toggles_topmost_style() {
+        unsafe extern "system" fn wnd_proc(
+            hwnd: HWND,
+            message: u32,
+            wparam: WPARAM,
+            lparam: LPARAM,
+        ) -> LRESULT {
+            unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
+        }
+
+        unsafe {
+            let class = w!("RedrawnGuiOnTopTest");
+            let instance = GetModuleHandleW(None).unwrap().into();
+            let wc = WNDCLASSW {
+                lpfnWndProc: Some(wnd_proc),
+                hInstance: instance,
+                lpszClassName: class,
+                ..Default::default()
+            };
+            let _ = RegisterClassW(&wc);
+            let hwnd = CreateWindowExW(
+                WINDOW_EX_STYLE::default(),
+                class,
+                w!(""),
+                WS_OVERLAPPED,
+                0,
+                0,
+                0,
+                0,
+                None,
+                None,
+                Some(instance),
+                None,
+            )
+            .unwrap();
+            let is_topmost = || {
+                WINDOW_EX_STYLE(GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32).contains(WS_EX_TOPMOST)
+            };
+            assert!(!is_topmost());
+            set_hwnd_on_top(hwnd, true);
+            assert!(is_topmost());
+            set_hwnd_on_top(hwnd, false);
+            assert!(!is_topmost());
+            let _ = DestroyWindow(hwnd);
+        }
     }
 }

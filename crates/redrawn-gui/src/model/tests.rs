@@ -1844,6 +1844,38 @@ fn the_place_of_the_window_is_kept_beside_the_language() {
 }
 
 #[test]
+fn on_top_is_kept_beside_the_language_and_removed_when_default() {
+    let folder = Folder::new("on-top");
+    let file = folder.join("panel.toml");
+    assert!(on_top(&file));
+    assert!(!file.exists());
+    // Default writes nothing.
+    set_on_top(&file, true).unwrap();
+    assert!(!file.exists());
+    set_on_top(&file, false).unwrap();
+    assert!(!on_top(&file));
+    assert_eq!(fs::read_to_string(&file).unwrap().trim(), "on_top = false");
+    // Coexists with language, and removing it leaves language intact.
+    let en = Language::Locale(LocaleId::EN);
+    set_language(&file, en).unwrap();
+    assert!(!on_top(&file));
+    assert_eq!(language(&file), en);
+    set_on_top(&file, true).unwrap();
+    assert!(on_top(&file));
+    assert_eq!(language(&file), en);
+    assert_eq!(
+        fs::read_to_string(&file).unwrap().trim(),
+        "language = \"en\""
+    );
+    // Back to default with no other keys deletes panel.toml.
+    set_language(&file, Language::System).unwrap();
+    assert!(!file.exists());
+    // An invalid value falls back to true.
+    fs::write(&file, "on_top = \"no\"\n").unwrap();
+    assert!(on_top(&file));
+}
+
+#[test]
 fn what_redrawn_was_started_with_is_a_source() {
     let folder = Folder::new("said");
     let file = folder.join("config.toml");
