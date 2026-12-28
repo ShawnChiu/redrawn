@@ -513,11 +513,16 @@ impl Render for TintEditor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let now = (self.row.state.read(cx).scope(), self.row.shown(cx));
         if now != self.seen {
-            if now.0 != self.seen.0 {
+            let scope_changed = now.0 != self.seen.0;
+            let kind_changed = std::mem::discriminant(&classify(&now.1))
+                != std::mem::discriminant(&classify(&self.seen.1));
+            if scope_changed {
                 self.left = None;
             }
             self.seen = now;
-            self.reset_fields(window, cx);
+            if scope_changed || kind_changed {
+                self.reset_fields(window, cx);
+            }
         }
         if self.row.state.read(cx).is_wanted(self.row.leaf) {
             let (state, this) = (self.row.state.clone(), cx.weak_entity());
