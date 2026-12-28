@@ -450,6 +450,10 @@ mod tests {
             let name = format!("redrawn-{}-{name}.toml", std::process::id());
             let file = std::env::temp_dir().join(name);
             std::fs::write(&file, radius(1)).unwrap();
+            // The clock may tick only every 16 ms, and what is saved next has to have another time.
+            let before = SystemTime::now() - Duration::from_secs(1);
+            let first = std::fs::File::options().write(true).open(&file);
+            first.unwrap().set_modified(before).unwrap();
             let args = Args {
                 config: Some(file.clone()),
                 ..Args::default()
