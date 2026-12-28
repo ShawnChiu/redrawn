@@ -76,9 +76,14 @@ fn custom_in_tint_opens_advanced_without_changing_file(cx: &mut TestAppContext) 
     assert_eq!(bench.file(), warm);
     let scroll = bench.place("scroll");
     let kind = bench.place("KindOfTint");
+    let preview = bench.place("tint preview");
     let red = bench.place("tint red");
     let blue = bench.place("tint blue");
     assert!(kind.top() >= scroll.top(), "{kind:?} {scroll:?}");
+    assert!(
+        preview.bottom() <= red.top() + px(0.5),
+        "{preview:?} {red:?}"
+    );
     assert!(
         red.top() >= scroll.top() && blue.bottom() <= scroll.bottom(),
         "{red:?} {blue:?} {scroll:?}"
@@ -96,6 +101,7 @@ fn custom_in_tint_opens_advanced_without_changing_file(cx: &mut TestAppContext) 
     bench.frames();
     assert!(bench.with(|s| s.advanced));
     assert_eq!(bench.file(), invert);
+    bench.place("tint preview");
     bench.place("tint matrix");
     assert!(bench.cx.debug_bounds("tint red").is_none());
 
@@ -143,6 +149,7 @@ fn chosen_hlsl_file_is_never_replaced_without_a_click(cx: &mut TestAppContext) {
     assert_eq!(bench.own("shader"), Some(Value::text("mine.hlsl")));
     bench.place("shader file");
     bench.place("tint file note");
+    assert!(bench.cx.debug_bounds("tint preview").is_none());
     assert!(bench.cx.debug_bounds("tint red").is_none());
     assert!(bench.cx.debug_bounds("tint matrix").is_none());
 
@@ -151,6 +158,7 @@ fn chosen_hlsl_file_is_never_replaced_without_a_click(cx: &mut TestAppContext) {
     bench.frames();
     assert_eq!(bench.own("shader"), amounts(1., 1., 1.));
     parse_look(&bench.file());
+    bench.place("tint preview");
     bench.place("tint red");
     assert!(bench.cx.debug_bounds("tint file note").is_none());
     assert!(bench.cx.debug_bounds("shader file").is_none());
@@ -161,6 +169,7 @@ fn chosen_hlsl_file_is_never_replaced_without_a_click(cx: &mut TestAppContext) {
     assert_eq!(bench.own("shader"), Some(Value::text("mine.hlsl")));
     bench.place("tint file note");
     bench.place("shader file");
+    assert!(bench.cx.debug_bounds("tint preview").is_none());
 
     // Only an explicit click on Mixture replaces the file, and Ctrl+Z brings it back.
     bench.click_on("tint mode 1");
@@ -170,6 +179,7 @@ fn chosen_hlsl_file_is_never_replaced_without_a_click(cx: &mut TestAppContext) {
         matrix([[1., 0., 0., 0.], [0., 1., 0., 0.], [0., 0., 1., 0.]])
     );
     parse_look(&bench.file());
+    bench.place("tint preview");
     bench.place("tint matrix");
 
     bench.keys("ctrl-z");
@@ -177,6 +187,7 @@ fn chosen_hlsl_file_is_never_replaced_without_a_click(cx: &mut TestAppContext) {
     assert_eq!(bench.file(), start);
     assert_eq!(bench.own("shader"), Some(Value::text("mine.hlsl")));
     bench.place("tint file note");
+    assert!(bench.cx.debug_bounds("tint preview").is_none());
 }
 
 #[gpui::test]
@@ -378,7 +389,14 @@ fn colour_advanced_works_with_keys_only_and_both_languages(cx: &mut TestAppConte
         bench.cx.simulate_resize(size(px(360.), px(2400.)));
         bench.frames();
 
-        // Amounts rows do not overlap vertically and stay within 360 DIP.
+        // Preview and Amounts rows do not overlap vertically and stay within 360 DIP.
+        let preview = bench.place("tint preview");
+        let red = bench.place("tint red");
+        assert!(preview.right() <= px(360.5), "{code} {preview:?}");
+        assert!(
+            preview.bottom() <= red.top() + px(0.5),
+            "{code} {preview:?} {red:?}"
+        );
         for pair in [["tint red", "tint green"], ["tint green", "tint blue"]] {
             let (a, b) = (bench.place(pair[0]), bench.place(pair[1]));
             assert!(a.bottom() <= b.top() + px(0.5), "{code} {a:?} {b:?}");

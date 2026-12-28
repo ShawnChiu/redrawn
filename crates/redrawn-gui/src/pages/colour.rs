@@ -58,6 +58,20 @@ enum TintKind {
     Mixed,
 }
 
+impl TintKind {
+    fn mixture(self) -> Option<Mixture> {
+        match self {
+            Self::Amounts([r, g, b]) => Some(Mixture([
+                [r as f32, 0., 0., 0.],
+                [0., g as f32, 0., 0.],
+                [0., 0., b as f32, 0.],
+            ])),
+            Self::Mixture(rows) => Some(Mixture(rows.map(|row| row.map(|n| n as f32)))),
+            Self::File | Self::Mixed => None,
+        }
+    }
+}
+
 fn clean_f32(n: f32) -> f64 {
     match Value::number(n) {
         Value::Number(v) => v,
@@ -535,11 +549,21 @@ impl Render for TintEditor {
             ),
             TintKind::Mixed => None,
         };
+        let border = match theme.contrast {
+            true => theme.outline,
+            false => theme.outline.opacity(0.35),
+        };
+        let preview = kind.mixture().map(|colours| {
+            div()
+                .debug_selector(|| "tint preview".into())
+                .child(picture::tint_preview(colours, border))
+        });
         let below = div()
             .flex()
             .flex_col()
             .gap(px(10.))
             .child(self.mode_bar(chosen, pale, is_locked, cx))
+            .children(preview)
             .children(body);
         let parts = Parts {
             below: Some(below.into_any_element()),
