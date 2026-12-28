@@ -179,6 +179,20 @@ impl Wire {
         end: Option<Instant>,
         start: impl FnOnce(*mut OVERLAPPED) -> windows::core::Result<()>,
     ) -> windows::core::Result<usize> {
+        let limit = match end {
+            None => INFINITE,
+            Some(end) => {
+                let left = end
+                    .checked_duration_since(Instant::now())
+                    .filter(|left| !left.is_zero())
+                    .ok_or_else(|| windows::core::Error::from(ERROR_TIMEOUT))?;
+                // Round up sub-millisecond remainders, and stay below INFINITE.
+                let extra = u128::from(left.subsec_nanos() % 1_000_000 != 0);
+                left.as_millis()
+                    .saturating_add(extra)
+                    .min(u128::from(INFINITE - 1)) as u32
+            }
+        };
         let done = event()?;
         let mut state = OVERLAPPED {
             hEvent: HANDLE(done.as_raw_handle()),
@@ -188,11 +202,6 @@ impl Wire {
             Err(e) if !is(&e, ERROR_IO_PENDING) => return Err(e),
             _ => {}
         }
-        // Rounded up, or the last wait would be none.
-        let limit = end.map_or(INFINITE, |end| {
-            let left = end.saturating_duration_since(Instant::now());
-            left.as_millis() as u32 + 1
-        });
         // The first one counts if it is both.
         let events = [self.over(), state.hEvent];
         let woken = unsafe { WaitForMultipleObjects(&events, false, limit) };
@@ -210,5 +219,82 @@ impl Wire {
             _ if !is_done => Err(ERROR_TIMEOUT.into()),
             _ => result.map(|_| bytes as usize),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs::OpenOptions;
+    use std::io::Write;
+    use windows::Win32::Storage::FileSystem::{FILE_FLAG_OVERLAPPED, PIPE_ACCESS_DUPLEX};
+    use windows::core::HSTRING;
+
+    fn pair(tag: &str) -> (Wire, std::fs::File) {
+        let name = format!("redrawn-wire-test-{}-{tag}", std::process::id());
+        let pipe_path = path(&name);
+        let pipe = unsafe {
+            let h = CreateNamedPipeW(
+                &HSTRING::from(&pipe_path),
+                PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED,
+                PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT,
+                1,
+                4096,
+                4096,
+                0,
+                None,
+            );
+            assert!(!h.is_invalid());
+            OwnedHandle::from_raw_handle(h.0)
+        };
+        let wire = Wire::new(pipe).unwrap();
+        let client = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&pipe_path)
+            .unwrap();
+        wire.wait().unwrap();
+        (wire, client)
+    }
+
+    #[test]
+    fn trickle_peer_cannot_bypass_deadline() {
+        let (wire, mut client) = pair("trickle");
+        let writer = std::thread::spawn(move || {
+            for _ in 0..2000 {
+                if client.write_all(b"x").is_err() {
+                    break;
+                }
+                let until = Instant::now() + Duration::from_micros(100);
+                while Instant::now() < until {
+                    std::hint::spin_loop();
+                }
+            }
+        });
+        std::thread::sleep(Duration::from_millis(5));
+        let start = Instant::now();
+        let mut buf = [0u8; 2000];
+        let result = wire.fill(&mut buf, Some(start + Duration::from_millis(20)));
+        assert!(
+            result.is_err(),
+            "fill succeeded in {:?} despite 20ms deadline",
+            start.elapsed()
+        );
+        assert!(
+            start.elapsed() < Duration::from_millis(60),
+            "fill bypassed 20ms deadline and took {:?}",
+            start.elapsed()
+        );
+        drop(wire);
+        let _ = writer.join();
+    }
+
+    #[test]
+    fn expired_deadline_fails_immediately() {
+        let (wire, mut client) = pair("expired");
+        client.write_all(b"hello").unwrap();
+        let past = Instant::now() - Duration::from_millis(1);
+        let mut buf = [0u8; 5];
+        assert!(wire.fill(&mut buf, Some(past)).is_err());
     }
 }
