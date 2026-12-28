@@ -152,6 +152,33 @@ pub fn tint(colours: Mixture) -> impl IntoElement {
         .child(all)
 }
 
+/// Reference colours for the advanced tint preview: neutrals and five hues so tone shifts, bias,
+/// inversion, and channel mixes all show up at a glance.
+const SWATCHES: [u32; 8] = [
+    0x000000, 0x808080, 0xffffff, 0xed4c47, 0xf2bf38, 0x38bf5c, 0x2f7cf6, 0xa855d8,
+];
+
+/// Original colours on top and the result of `colours` below, edge to edge for direct comparison.
+pub fn tint_preview(colours: Mixture, border: Hsla) -> impl IntoElement {
+    let row = |paint: fn(&Mixture, u32) -> Hsla, height| {
+        let cells = SWATCHES
+            .into_iter()
+            .map(|color| div().flex_1().h_full().bg(paint(&colours, color)));
+        div().flex().w_full().h(height).children(cells)
+    };
+    let original = |_: &Mixture, color: u32| -> Hsla { rgb(color).into() };
+    div()
+        .flex()
+        .flex_col()
+        .w_full()
+        .rounded(px(5.))
+        .overflow_hidden()
+        .border_1()
+        .border_color(border)
+        .child(row(original, px(8.)))
+        .child(row(mixed, px(24.)))
+}
+
 /// The upper left corner of a window on a wallpaper, in real size with the real look.
 pub fn window(look: Look, dark: bool) -> impl IntoElement {
     canvas(
