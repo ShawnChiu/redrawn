@@ -383,7 +383,7 @@ mod tests {
         let _guest = guest(&pipe);
         // As long as one that somebody has written, which takes longer to read.
         let rule = "\n[[rule]]\nmatch.exe = 'a.exe'\nradius = 3 # All that this one says.";
-        let rest = include_str!("../docs/examples/config.toml").to_string() + &rule.repeat(8);
+        let rest = include_str!("../../../docs/examples/config.toml").to_string() + &rule.repeat(8);
         let start = Instant::now();
         for number in 1..=500 {
             let text = format!("{rest}\n[[rule]]\nmatch = 'true'\nradius = {}", number % 40);
