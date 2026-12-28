@@ -144,7 +144,13 @@ fn other_panel() {
         return;
     };
     let _alone = alone();
-    let _window = TestWindow::new(BLUE, (0, 0, 50, 50));
+    // The panel is topmost unless the user has it otherwise.
+    let ex = if name.is_empty() {
+        WINDOW_EX_STYLE(0)
+    } else {
+        WS_EX_TOPMOST
+    };
+    let _window = TestWindow::with(BLUE, (0, 0, 50, 50), WS_POPUP, ex);
     let panel = (!name.is_empty()).then(|| Panel::new(&name));
     match (&panel, std::env::var("REDRAWN_PREVIEW")) {
         (Some(panel), Ok(text)) => assert_eq!(panel.preview(1, &text), None),
@@ -461,6 +467,13 @@ fn put_in_front(program: &Program, hwnd: HWND) {
     unsafe { SetPropW(program.desk.hwnd, w!("RedrawnTestFront"), front).unwrap() };
 }
 
+/// As the switch of the panel does it.
+fn keep_on_top(hwnd: HWND, on: bool) {
+    let after = if on { HWND_TOPMOST } else { HWND_NOTOPMOST };
+    let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
+    unsafe { SetWindowPos(hwnd, Some(after), 0, 0, 0, 0, flags).unwrap() };
+}
+
 #[test]
 fn the_window_before_the_panel_keeps_the_look_of_the_focus() {
     let _alone = alone();
@@ -503,6 +516,11 @@ fn the_window_before_the_panel_keeps_the_look_of_the_focus() {
     );
     put_in_front(&program, other.window());
     pump(Duration::from_millis(600));
+    expect_focus(true);
+    // Among the others it has the focus for itself.
+    keep_on_top(other.window(), false);
+    expect_focus(false);
+    keep_on_top(other.window(), true);
     expect_focus(true);
     other.kill();
     expect_focus(false);

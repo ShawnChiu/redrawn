@@ -203,6 +203,7 @@ fn run(args: Args, settings: PathBuf, first: Option<First>, cx: &mut App) {
         let wanted = window::Wanted {
             place: model::place(&own),
             size: args.size,
+            on_top: model::on_top(&own),
         };
         window::show(window, wanted, args.cloak, cx).await?;
         let is_in_sight = window::is_in_sight(hwnd);

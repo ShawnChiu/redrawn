@@ -1079,6 +1079,44 @@ fn the_panel_has_settings_of_its_own(cx: &mut TestAppContext) {
     assert_eq!(bench.file(), SAMPLE);
 }
 
+#[gpui::test]
+fn the_panel_can_leave_the_top_layer(cx: &mut TestAppContext) {
+    let mut bench = Bench::new("on-top", SAMPLE, cx);
+    let own = bench.folder.join("panel.toml");
+    let turn = |bench: &mut Bench| {
+        let row = bench.place("on top");
+        bench.click(point(row.right() - px(20.), row.top() + px(14.)));
+    };
+    bench.click_on("gear");
+    assert!(!own.exists());
+    turn(&mut bench);
+    assert_eq!(fs::read_to_string(&own).unwrap().trim(), "on_top = false");
+    // It is none of the changes that can be undone, and config.toml is untouched.
+    assert!(bench.with(|state| state.model().undoes().is_none()));
+    assert_eq!(bench.file(), SAMPLE);
+    // Turning it back on returns to the default and removes the empty panel.toml.
+    turn(&mut bench);
+    assert!(!own.exists());
+    // When panel.toml cannot be written, the notice appears below the row.
+    let height = bench.place("on top").size.height;
+    fs::create_dir(&own).unwrap();
+    turn(&mut bench);
+    assert!(bench.place("on top").size.height > height);
+    fs::remove_dir(&own).unwrap();
+    // There it is a window like any other, so animations are played on it when it is in front.
+    bench.click_on("back");
+    let panel = listed("redrawn-gui.exe", "redrawn", true);
+    let id = panel.window;
+    bench.connected(vec![
+        panel,
+        Listed {
+            window: id + 1,
+            ..listed("notepad.exe", "notes.txt", false)
+        },
+    ]);
+    assert_eq!(bench.with(|s| s.to_play(Act::Open).map(|w| w.id)), Ok(id));
+}
+
 thread_local! {
     /// What a test has instead of the registry.
     static STARTUP: Cell<bool> = const { Cell::new(false) };

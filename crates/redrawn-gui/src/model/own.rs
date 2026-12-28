@@ -29,6 +29,22 @@ pub fn set_language(file: &Path, language: Language) -> io::Result<()> {
     write(file, "language", language.code().map(Value::text))
 }
 
+/// True if there is no file, or nothing else is said there.
+pub fn on_top(file: &Path) -> bool {
+    let Some((_, text)) = read(file).ok().flatten() else {
+        return true;
+    };
+    match text::get(&text, &path(&["on_top"])) {
+        Some(Value::Bool(on)) => on,
+        _ => true,
+    }
+}
+
+/// There is no file as long as nothing differs from the default.
+pub fn set_on_top(file: &Path, on: bool) -> io::Result<()> {
+    write(file, "on_top", (!on).then_some(Value::Bool(false)))
+}
+
 /// Where the window of the panel is, and how large.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Place {

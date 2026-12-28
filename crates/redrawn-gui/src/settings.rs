@@ -8,6 +8,7 @@ use crate::picture::Icon;
 use crate::start::Startup;
 use crate::state::{State, View};
 use crate::theme::{SMALL, dip, theme};
+use crate::window;
 use crate::words::{self, W, say, t};
 use gpui::{
     App, AppContext as _, Context, Entity, FocusHandle, FontWeight, InteractiveElement as _,
@@ -37,10 +38,13 @@ pub struct Settings {
     file: PathBuf,
     language: Language,
     languages: Entity<Menu>,
+    on_top: bool,
+    keep_on_top: FocusHandle,
     back: FocusHandle,
     /// The button that leads here.
     from: FocusHandle,
     is_unsaved: bool,
+    on_top_unsaved: bool,
     startup: Startup,
     with_windows: FocusHandle,
     /// Why Windows could not be asked or told about that.
@@ -48,7 +52,7 @@ pub struct Settings {
     scroll: ScrollHandle,
     reveal: Reveal,
     focused: Option<FocusHandle>,
-    rows: [FocusHandle; 3],
+    rows: [FocusHandle; 4],
     /// What scrolls away with the page when the panel is narrow and tight.
     pub notices: Option<Entity<Notices>>,
 }
@@ -62,21 +66,26 @@ impl Settings {
     ) -> Self {
         let file = state.read(cx).model().path().with_file_name("panel.toml");
         let choices = languages(cx.weak_entity());
+        let language = model::language(&file);
+        let on_top = model::on_top(&file);
         Self {
             state: state.clone(),
-            language: model::language(&file),
+            language,
             file,
             languages: cx.new(|cx| Menu::new(choices, window, cx)),
+            on_top,
+            keep_on_top: cx.focus_handle(),
             back: cx.focus_handle(),
             from: from.clone(),
             is_unsaved: false,
+            on_top_unsaved: false,
             startup: Startup::default(),
             with_windows: cx.focus_handle(),
             refused: None,
             scroll: ScrollHandle::new(),
             reveal: Reveal::default(),
             focused: None,
-            rows: [(); 3].map(|_| cx.focus_handle()),
+            rows: [(); 4].map(|_| cx.focus_handle()),
             notices: None,
         }
     }
@@ -114,6 +123,13 @@ impl Settings {
         self.language = language;
         self.is_unsaved = model::set_language(&self.file, language).is_err();
         words::speak(language, cx);
+        cx.notify();
+    }
+
+    fn set_on_top(&mut self, on: bool, window: &Window, cx: &mut Context<Self>) {
+        self.on_top = on;
+        window::set_on_top(window, on);
+        self.on_top_unsaved = model::set_on_top(&self.file, on).is_err();
         cx.notify();
     }
 
@@ -179,6 +195,42 @@ fn languages(settings: WeakEntity<Settings>) -> Choices {
 }
 
 impl Settings {
+    fn on_top(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let theme = theme(cx);
+        let name = t(W::OnTop, cx);
+        let its = cx.weak_entity();
+        let switch = switch(
+            name.clone(),
+            self.on_top,
+            false,
+            theme.card,
+            &self.keep_on_top,
+            window,
+            cx,
+        )
+        .on_change(move |on, _, window, cx| {
+            let _ = its.update(cx, |this, cx| this.set_on_top(on, window, cx));
+        });
+        let unsaved = self
+            .on_top_unsaved
+            .then(|| wrong(t(W::PanelNotSaved, cx), cx));
+        div()
+            .id("on top")
+            .debug_selector(|| "on top".into())
+            .role(Role::Group)
+            .aria_label(name.clone())
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .min_h(dip(28.))
+                    .child(div().flex_1().min_w_0().child(name))
+                    .child(switch),
+            )
+            .children(unsaved)
+    }
+
     fn with_windows(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let Startup {
             on,
@@ -286,6 +338,7 @@ impl Render for Settings {
             )
             .child(self.languages.clone())
             .children(unsaved);
+        let on_top = self.on_top(window, cx);
         let with_windows = self.with_windows(window, cx);
         div()
             .id("settings")
@@ -313,7 +366,8 @@ impl Render for Settings {
             .child(
                 card(cx)
                     .child(self.place(language, &self.rows[1], window, cx))
-                    .child(self.place(with_windows, &self.rows[2], window, cx)),
+                    .child(self.place(on_top, &self.rows[2], window, cx))
+                    .child(self.place(with_windows, &self.rows[3], window, cx)),
             )
     }
 }
