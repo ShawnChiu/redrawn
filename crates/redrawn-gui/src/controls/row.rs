@@ -1,4 +1,5 @@
 //! One setting on a page: its name, where its value is from or how to take it back, and what there is to say about it.
+use super::field::finish_typing;
 use super::{Read, Reveal, icon_button, link, wrong};
 use crate::model::{Gesture, Leaf, Op, Shown};
 use crate::names;
@@ -190,6 +191,7 @@ impl Row {
             .mr(px(-4.))
             .disabled(self.is_locked(cx))
             .on_click(move |_, window, cx| {
+                finish_typing(cx);
                 focus.focus(window, cx);
                 state.update(cx, |state, cx| {
                     let op = Op::Reset(state.scope(), leaf);
