@@ -1754,3 +1754,38 @@ fn accessibility_tree_and_keyboard_gaps_are_fixed(cx: &mut TestAppContext) {
     // The numbers can still be read, so their six fields stay.
     assert!(stops <= 12, "disabled controls remained tab stops: {stops}");
 }
+
+#[gpui::test]
+fn resetting_row_when_own_equals_inherited_does_not_commit_uncommitted_edit(
+    cx: &mut TestAppContext,
+) {
+    let text = "[look]\nradius = 12\n\n[[rule]]\nmatch = { focused = false }\nradius = 12\n";
+    let mut bench = Bench::new("row-reset-equal-blur", text, cx);
+    bench.click_on("scope 1");
+    bench.frames();
+    bench.click_field("Radius");
+    bench.cx.simulate_input("15");
+    let at = bench.place("reset radius").center();
+    bench.cx.update(|window, cx| {
+        window.dispatch_event(
+            gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+                position: at,
+                button: MouseButton::Left,
+                click_count: 1,
+                ..Default::default()
+            }),
+            cx,
+        );
+        window.dispatch_event(
+            gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+                position: at,
+                button: MouseButton::Left,
+                click_count: 1,
+                ..Default::default()
+            }),
+            cx,
+        );
+    });
+    bench.frames();
+    assert_eq!(bench.own("radius"), None);
+}
