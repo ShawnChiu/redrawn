@@ -4,7 +4,7 @@ use crate::controls::Read;
 use crate::controls::choice::{Choices, Item, Menu, Named, Picture, Reading};
 use crate::controls::colour::Colours;
 use crate::controls::drawing::{self, Drawing, Subject};
-use crate::controls::field::{Entry, Field};
+use crate::controls::field::{Entry, Field, finish_typing};
 use crate::controls::number::{How, Range};
 use crate::controls::row::{Control, Note, Parts, Row, Then};
 use crate::controls::segments::{segment, track};
@@ -443,10 +443,17 @@ impl Render for Four {
         let state = self.row.state.clone();
         let is_locked = self.row.is_locked(cx);
         let (name, card) = (t(self.row.name, cx), theme(cx).card);
+        let fields: Vec<_> = self.cells.iter().map(|cell| cell.field.clone()).collect();
         let switch = switch(name, is_on, false, card, &self.focus, window, cx)
             .disabled(is_locked)
             .when(is_locked, |all| all.opacity(0.45))
-            .on_change(move |on, _, _, cx| {
+            .on_change(move |on, _, window, cx| {
+                finish_typing(cx);
+                if !on {
+                    for field in &fields {
+                        field.update(cx, |field, cx| field.reset(window, cx));
+                    }
+                }
                 state.update(cx, |state, cx| {
                     let op = state.model().four(state.scope(), on, state.desk());
                     let _ = state.change(op, Gesture::Once, cx);

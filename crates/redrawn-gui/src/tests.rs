@@ -1756,6 +1756,82 @@ fn accessibility_tree_and_keyboard_gaps_are_fixed(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn turning_off_four_corners_with_uncommitted_edit_keeps_it_off(cx: &mut TestAppContext) {
+    let text = "[look]\nradius = [10, 20, 10, 20]\n";
+    let mut bench = Bench::new("four-off-blur", text, cx);
+    bench.change(|state, cx| {
+        state.advanced = true;
+        cx.notify();
+    });
+    bench.frames();
+    let row = bench.place("Four");
+    // Upper-left radius field; its value becomes the single radius when per-corner is turned off.
+    bench.click(point(row.left() + px(40.), row.center().y));
+    bench.cx.simulate_input("15");
+    let row = bench.place("Four");
+    let at = point(row.right() - px(20.), row.top() + px(14.));
+    bench.cx.update(|window, cx| {
+        window.dispatch_event(
+            gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+                position: at,
+                button: MouseButton::Left,
+                click_count: 1,
+                ..Default::default()
+            }),
+            cx,
+        );
+        window.dispatch_event(
+            gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+                position: at,
+                button: MouseButton::Left,
+                click_count: 1,
+                ..Default::default()
+            }),
+            cx,
+        );
+    });
+    bench.frames();
+    assert_eq!(bench.own("radius"), number(15.));
+
+    // An invalid uncommitted edit is discarded, leaving 10 and no list.
+    drop(bench);
+    let mut bench = Bench::new("four-off-wrong", text, cx);
+    bench.change(|state, cx| {
+        state.advanced = true;
+        cx.notify();
+    });
+    bench.frames();
+    let row = bench.place("Four");
+    bench.click(point(row.left() + px(40.), row.center().y));
+    bench.cx.simulate_input("abc");
+    let row = bench.place("Four");
+    let at = point(row.right() - px(20.), row.top() + px(14.));
+    bench.cx.update(|window, cx| {
+        window.dispatch_event(
+            gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+                position: at,
+                button: MouseButton::Left,
+                click_count: 1,
+                ..Default::default()
+            }),
+            cx,
+        );
+        window.dispatch_event(
+            gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+                position: at,
+                button: MouseButton::Left,
+                click_count: 1,
+                ..Default::default()
+            }),
+            cx,
+        );
+    });
+    bench.frames();
+    assert_eq!(bench.own("radius"), number(10.));
+    assert!(bench.file().contains("radius = 10\n"), "{}", bench.file());
+}
+
+#[gpui::test]
 fn resetting_row_when_own_equals_inherited_does_not_commit_uncommitted_edit(
     cx: &mut TestAppContext,
 ) {
