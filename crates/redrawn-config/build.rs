@@ -163,6 +163,13 @@ fn parse_locale(code: &str, path: &Path) -> LocaleEntry {
                     DeValue::String(s) if !s.is_empty() => s.to_string(),
                     _ => panic!("{} [tray].{key} must be a non-empty string", path.display()),
                 };
+                if matches!(key, "running" | "paused") {
+                    assert!(
+                        value.encode_utf16().count() <= 127,
+                        "{} [tray].{key} must fit in NOTIFYICONDATAW::szTip (<= 127 UTF-16 code units)",
+                        path.display()
+                    );
+                }
                 tray.insert(key.to_string(), value);
             }
         }

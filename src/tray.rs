@@ -168,10 +168,7 @@ impl Icon {
             uCallbackMessage: WM_ICON,
             ..Default::default()
         };
-        let tip = self.words().tooltip(self.on()).encode_utf16();
-        for (to, from) in data.szTip.iter_mut().zip(tip) {
-            *to = from;
-        }
+        write_tip(&mut data.szTip, self.words().tooltip(self.on()));
         data
     }
 
@@ -351,9 +348,43 @@ fn remove(window: HWND) {
     let _ = unsafe { Shell_NotifyIconW(NIM_DELETE, &data) };
 }
 
+fn write_tip(to: &mut [u16; 128], text: &str) {
+    let limit = to.len() - 1;
+    let mut len = 0;
+    for ch in text.chars() {
+        let mut buf = [0u16; 2];
+        let encoded = ch.encode_utf16(&mut buf);
+        if len + encoded.len() > limit {
+            break;
+        }
+        to[len..len + encoded.len()].copy_from_slice(encoded);
+        len += encoded.len();
+    }
+    to[len] = 0;
+}
+
 /// Ctrl+C, or the end of the console, ends the program without dropping anything: the icon would stay behind.
 extern "system" fn console_ends(_: u32) -> BOOL {
     remove(HWND(WINDOW.load(SeqCst) as _));
     // Windows goes on to end the program, as it did before.
     false.into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tooltip_keeps_nul_terminator_and_valid_utf16() {
+        let mut tip = [1u16; 128];
+        write_tip(&mut tip, &"a".repeat(200));
+        assert_eq!(tip[127], 0);
+        assert_eq!(String::from_utf16(&tip[..127]).unwrap(), "a".repeat(127));
+
+        let mut tip = [1u16; 128];
+        let with_emoji = format!("{}😀", "a".repeat(126));
+        write_tip(&mut tip, &with_emoji);
+        assert_eq!(tip[126], 0);
+        assert_eq!(String::from_utf16(&tip[..126]).unwrap(), "a".repeat(126));
+    }
 }
