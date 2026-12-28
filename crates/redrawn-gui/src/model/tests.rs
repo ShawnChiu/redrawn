@@ -1865,3 +1865,69 @@ fn what_redrawn_was_started_with_is_a_source() {
     let shown = model.shown(Scope::All, leaf, &desk);
     assert_eq!(shown.inherited[..], [(Value::text(""), Source::BuiltIn)]);
 }
+
+#[test]
+fn find_rule_and_replayed_track_rules_across_outside_changes() {
+    let folder = Folder::new("find-replayed");
+    let start = "\
+[[rule]]
+match = { focused = false }
+border = 1
+
+[[rule]]
+match = { dark = false }
+opacity = 0.9
+
+[[rule]]
+match = { dark = false }
+radius = 8
+";
+    let mut model = folder.model(start);
+    let unfocused = model.rule_match(0).unwrap();
+    let light = model.rule_match(1).unwrap();
+    assert_eq!(model.find_rule(0, &unfocused), Some(0));
+    assert_eq!(model.find_rule(2, &light), Some(2));
+    assert_eq!(model.find_rule(0, &light), None);
+
+    // Inserting a rule above shifts the unique rule and leaves the duplicate ambiguous for index 1.
+    let inserted = format!("[[rule]]\nmatch = {{ exe = \"x.exe\" }}\n\n{start}");
+    fs::write(model.path(), &inserted).unwrap();
+    assert!(model.check().changed);
+    assert_eq!(model.find_rule(0, &unfocused), Some(1));
+    assert_eq!(model.find_rule(2, &light), Some(2));
+    assert_eq!(model.find_rule(1, &light), None);
+    assert_eq!(model.replayed(), None);
+
+    // Replaying Copy(1) after another insert at the top reports the copy's new index (3).
+    model
+        .apply(Op::Copy(1), Page::Shape, Gesture::Once)
+        .unwrap();
+    let inserted2 = format!("[[rule]]\nmatch = {{ exe = \"y.exe\" }}\n\n{inserted}");
+    fs::write(model.path(), &inserted2).unwrap();
+    let (outside, done) = model.save();
+    done.unwrap();
+    assert_eq!(
+        outside,
+        Outside {
+            changed: true,
+            lost: 0
+        }
+    );
+    assert_eq!(model.replayed(), Some(Scope::Rule(3)));
+
+    // A lost operation leaves replayed as None.
+    model
+        .apply(Op::Copy(0), Page::Shape, Gesture::Once)
+        .unwrap();
+    fs::write(model.path(), "[[rule]]\nmatch = { exe = \"z.exe\" }\n").unwrap();
+    let (outside, done) = model.save();
+    done.unwrap();
+    assert_eq!(
+        outside,
+        Outside {
+            changed: true,
+            lost: 1
+        }
+    );
+    assert_eq!(model.replayed(), None);
+}
