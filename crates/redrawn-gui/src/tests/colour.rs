@@ -452,3 +452,15 @@ fn colour_advanced_works_with_keys_only_and_both_languages(cx: &mut TestAppConte
         }
     }
 }
+
+#[gpui::test]
+fn pausing_mid_number_in_tint_keeps_what_was_typed(cx: &mut TestAppContext) {
+    let mut bench = Bench::new("colour-tint-pause-typing", BASE, cx);
+    bench.open_colour_advanced();
+    bench.click_bottom_field("tint red");
+    bench.cx.simulate_input("0.");
+    bench.wait(800);
+    bench.cx.simulate_input("85");
+    bench.keys("enter");
+    assert_eq!(bench.own("shader"), amounts(0.85, 1.0, 1.0));
+}
