@@ -83,8 +83,10 @@ impl Fronts {
         if panel != Some(now.process) {
             return now.hwnd;
         }
-        let before = self.0.iter().find(|front| front.process != now.process);
-        let before = before.filter(|front| is_there(front));
+        let before = self
+            .0
+            .iter()
+            .find(|front| front.process != now.process && is_there(front));
         before.map_or(now.hwnd, |front| front.hwnd)
     }
 }
@@ -199,7 +201,11 @@ impl App {
     /// The window that is to look as if it had the focus, of those in `below` or any other.
     pub fn front(&mut self, below: &[HWND], progman: HWND) -> HWND {
         let front = Front::of(desktop::front(progman, self.args.only_pid));
-        if front.hwnd != progman && below.contains(&front.hwnd) {
+        if front.hwnd != progman
+            && front.process != std::process::id()
+            && below.contains(&front.hwnd)
+            && desktop::is_showing(front.hwnd, self.args.only_pid)
+        {
             self.fronts.note(front);
         }
         let panel = self.panel.as_ref().map(|panel| panel.guest.process);
@@ -310,5 +316,18 @@ mod tests {
         // Before any other had it.
         let chosen = Fronts::default().choose(front(9, 20), Some(20), |f| !f.hwnd.is_invalid());
         assert_eq!(chosen.0 as isize, 9);
+    }
+
+    #[test]
+    fn an_invisible_window_does_not_hide_the_previous_focused_window() {
+        let mut fronts = Fronts::default();
+        let prev = front(1, 10);
+        let hidden_tray = front(2, 30);
+        let panel = front(9, 20);
+        fronts.note(prev);
+        fronts.note(hidden_tray);
+        // Only `prev` is visible/present; `hidden_tray` is not.
+        let chosen = fronts.choose(panel, Some(20), |f| f.hwnd == prev.hwnd);
+        assert_eq!(chosen.0 as isize, 1);
     }
 }
