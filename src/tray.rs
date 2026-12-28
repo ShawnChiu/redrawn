@@ -200,12 +200,12 @@ impl Icon {
     /// What the shell says: `at` is where the menu belongs.
     fn heard(&self, window: HWND, at: WPARAM, event: LPARAM) {
         match event.0 as u32 & 0xFFFF {
-            NIN_SELECT | NIN_KEYSELECT => self.choose(window, Item::Settings),
+            NIN_SELECT | NIN_KEYSELECT => self.choose(window, Item::Settings, self.on()),
             WM_CONTEXTMENU => {
                 // Two numbers with a sign, for screens left of the first one or above it.
                 let (x, y) = (at.0 as i16, (at.0 >> 16) as i16);
-                if let Some(item) = self.ask(window, x.into(), y.into()) {
-                    self.choose(window, item);
+                if let Some((item, on)) = self.ask(window, x.into(), y.into()) {
+                    self.choose(window, item, on);
                 }
             }
             _ => {}
@@ -213,9 +213,10 @@ impl Icon {
     }
 
     /// Shows the menu until something is chosen or it is dismissed.
-    fn ask(&self, window: HWND, x: i32, y: i32) -> Option<Item> {
+    fn ask(&self, window: HWND, x: i32, y: i32) -> Option<(Item, bool)> {
         self.retitle(window);
-        let menu = menu::build(self.words(), self.on(), self.panel.is_file()).ok()?;
+        let on = self.on();
+        let menu = menu::build(self.words(), on, self.panel.is_file()).ok()?;
         unsafe {
             // Otherwise a click elsewhere would not close it.
             let _ = SetForegroundWindow(window);
@@ -227,12 +228,12 @@ impl Icon {
             let chosen = TrackPopupMenuEx(menu, how.0, x, y, window, None);
             let _ = DestroyMenu(menu);
             let _ = PostMessageW(Some(window), WM_NULL, WPARAM(0), LPARAM(0));
-            Item::of(chosen.0)
+            Item::of(chosen.0).map(|item| (item, on))
         }
     }
 
-    fn choose(&self, window: HWND, item: Item) {
-        match item.choice(self.on()) {
+    fn choose(&self, window: HWND, item: Item, on: bool) {
+        match item.choice(on) {
             Choice::Open => self.open(window),
             Choice::Tell(chosen) => {
                 self.shared.chosen.lock().unwrap().push(chosen);
@@ -373,6 +374,112 @@ extern "system" fn console_ends(_: u32) -> BOOL {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::{Duration, Instant};
+    use windows::Win32::UI::Input::KeyboardAndMouse::{VK_DOWN, VK_RETURN};
+
+    unsafe extern "system" fn default_proc(
+        hwnd: HWND,
+        msg: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> LRESULT {
+        unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+    }
+
+    fn test_window() -> HWND {
+        let class = w!("RedrawnTrayMenuTest");
+        unsafe {
+            let instance = GetModuleHandleW(None).unwrap().into();
+            let new = WNDCLASSW {
+                lpfnWndProc: Some(default_proc),
+                hInstance: instance,
+                lpszClassName: class,
+                ..Default::default()
+            };
+            let _ = RegisterClassW(&new);
+            CreateWindowExW(
+                WS_EX_TOOLWINDOW,
+                class,
+                w!("redrawn-test"),
+                WS_POPUP,
+                0,
+                0,
+                0,
+                0,
+                None,
+                None,
+                Some(instance),
+                None,
+            )
+            .unwrap()
+        }
+    }
+
+    #[test]
+    #[ignore = "opens a menu on the screen and takes the focus"]
+    fn pause_toggled_while_menu_is_open_does_not_invert_choice() {
+        let shared = Arc::new(Shared {
+            on: AtomicBool::new(true),
+            chosen: Mutex::default(),
+        });
+        let icon = Icon {
+            shared: shared.clone(),
+            panel: PathBuf::new(),
+            pipe: None,
+            config: None,
+            language: None,
+            taskbar_created: 0,
+        };
+        let hwnd = test_window();
+        let hwnd_raw = hwnd.0 as isize;
+        let pid = std::process::id();
+        let bg_shared = shared.clone();
+        let driver = std::thread::spawn(move || {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            loop {
+                if let Ok(found) = unsafe { FindWindowW(w!("#32768"), None) } {
+                    let mut menu_pid = 0;
+                    unsafe { GetWindowThreadProcessId(found, Some(&mut menu_pid)) };
+                    if menu_pid == pid && unsafe { IsWindowVisible(found) }.as_bool() {
+                        break;
+                    }
+                }
+                assert!(Instant::now() < deadline, "tray popup menu never appeared");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            // Hot key pauses redrawn while the open menu is still showing "Pause".
+            bg_shared.on.store(false, SeqCst);
+            let owner = HWND(hwnd_raw as _);
+            unsafe {
+                // Item 0 (Settings) is grayed out; Down moves to Item 0, Down moves to Item 1 (Pause), Enter activates it.
+                let _ = PostMessageW(
+                    Some(owner),
+                    WM_KEYDOWN,
+                    WPARAM(VK_DOWN.0 as usize),
+                    LPARAM(0),
+                );
+                let _ = PostMessageW(
+                    Some(owner),
+                    WM_KEYDOWN,
+                    WPARAM(VK_DOWN.0 as usize),
+                    LPARAM(0),
+                );
+                let _ = PostMessageW(
+                    Some(owner),
+                    WM_KEYDOWN,
+                    WPARAM(VK_RETURN.0 as usize),
+                    LPARAM(0),
+                );
+            }
+        });
+
+        icon.heard(hwnd, WPARAM(0), LPARAM(WM_CONTEXTMENU as isize));
+        driver.join().unwrap();
+        let _ = unsafe { DestroyWindow(hwnd) };
+
+        let chosen = shared.chosen.lock().unwrap().clone();
+        assert_eq!(chosen, vec![Chosen::On(false)]);
+    }
 
     #[test]
     fn tooltip_keeps_nul_terminator_and_valid_utf16() {
