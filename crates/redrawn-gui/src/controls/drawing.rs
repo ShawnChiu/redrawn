@@ -396,7 +396,8 @@ impl Drawing {
             return;
         };
         let (part, off, gesture, area) = (drag.part, drag.off, drag.gesture, drag.area);
-        if event.pressed_button != Some(MouseButton::Left) {
+        if event.pressed_button != Some(MouseButton::Left) || !self.line.has(part, self.is_mirrored)
+        {
             return self.up(cx);
         }
         let mouse = area.from(event.position, drag.bounds);
@@ -456,6 +457,7 @@ impl Drawing {
     }
 
     fn add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.up(cx);
         let mut line = self.line.clone();
         let near = self.chosen.map(Part::point);
         if let Some(new) = line.add_somewhere(near, self.is_mirrored)
@@ -466,6 +468,7 @@ impl Drawing {
     }
 
     fn remove(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.up(cx);
         let Some(i) = self.point() else {
             return;
         };
@@ -483,6 +486,7 @@ impl Drawing {
     }
 
     fn smooth(&mut self, cx: &mut Context<Self>) {
+        self.up(cx);
         let Some(i) = self.point() else {
             return;
         };
@@ -492,6 +496,7 @@ impl Drawing {
     }
 
     fn mirror(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.up(cx);
         let mut line = self.line.clone();
         if on && !line.is_symmetrical() {
             line.make_symmetrical();
@@ -572,6 +577,7 @@ impl Drawing {
     }
 
     fn use_line(&mut self, line: Line, cx: &mut Context<Self>) {
+        self.up(cx);
         let is_symmetrical = line.is_symmetrical();
         if self.put(line, Gesture::Once, cx) {
             (self.is_mirrored, self.chosen) = (is_symmetrical, None);
