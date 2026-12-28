@@ -508,6 +508,49 @@ fn the_window_before_the_panel_keeps_the_look_of_the_focus() {
     expect_focus(false);
 }
 
+#[test]
+fn a_hidden_window_before_the_panel_does_not_steal_previous_focus() {
+    let _alone = alone();
+    let window = window();
+    set_look(&window, false, false);
+    let hidden = TestWindow::hidden(AT);
+    let without = Numbers {
+        radius: 0.0,
+        ..BUILT_IN
+    };
+    let with = Numbers {
+        border: 4.0,
+        colors: Some([(GREEN_OUT, 255); 2]),
+        inactive_colour: 1.0,
+        ..without
+    };
+    let config = Config::new(
+        "[look]\nradius = 0\ntransition = 'none'\n[[rule]]\nmatch = 'focused'\nborder = 4\nborder_color = '#00ff00'",
+    );
+    let name = pipe_name();
+    let program = with_pipe(&name, &config);
+    let mut camera = Camera::on(&program);
+    let mut expect_focus = |on: bool| {
+        let look = if on { &with } else { &without };
+        let ideal = Ideal::with(look, RED, SIZE, (false, on));
+        expect_look(&mut camera, &ideal, AT, WAYS[0].1);
+    };
+    put_in_front(&program, window.hwnd);
+    expect_focus(true);
+    // Mimics opening from the tray icon: a hidden non-topmost window briefly takes foreground before the panel.
+    put_in_front(&program, hidden.hwnd);
+    pump(Duration::from_millis(200));
+    let other = Other::start(
+        &name,
+        Some(&std::fs::read_to_string(config.path()).unwrap()),
+    );
+    put_in_front(&program, other.window());
+    pump(Duration::from_millis(600));
+    expect_focus(true);
+    other.kill();
+    says_nothing(program);
+}
+
 /// Waits until the window is seen in its place.
 fn settle(camera: &mut Camera, at: Place) {
     wait_for(|| {
