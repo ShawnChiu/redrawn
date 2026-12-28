@@ -190,6 +190,16 @@ impl Condition {
         self.state.read(cx).model().rules().get(i)?.form.clone()
     }
 
+    fn update_form(&mut self, cx: &mut Context<Self>, edit: impl FnOnce(&mut Form) -> bool) {
+        finish_typing(cx);
+        let Some(mut form) = self.current_form(cx) else {
+            return;
+        };
+        if edit(&mut form) {
+            self.set_form(form, cx);
+        }
+    }
+
     fn set_form(&mut self, form: Form, cx: &mut Context<Self>) {
         finish_typing(cx);
         let Some(i) = self.current_rule(cx) else {
@@ -399,12 +409,14 @@ impl Condition {
                 .set_position(i + 1, 3)
                 .on_change(move |_, _, _, cx| {
                     let _ = weak.update(cx, |this, cx| {
-                        if let Some(mut f) = this.current_form(cx)
-                            && f.focused != val
-                        {
-                            f.focused = val;
-                            this.set_form(f, cx);
-                        }
+                        this.update_form(cx, |f| {
+                            if f.focused != val {
+                                f.focused = val;
+                                true
+                            } else {
+                                false
+                            }
+                        });
                     });
                 })
             });
@@ -447,12 +459,14 @@ impl Condition {
                 .set_position(i + 1, 3)
                 .on_change(move |_, _, _, cx| {
                     let _ = weak.update(cx, |this, cx| {
-                        if let Some(mut f) = this.current_form(cx)
-                            && f.dark != val
-                        {
-                            f.dark = val;
-                            this.set_form(f, cx);
-                        }
+                        this.update_form(cx, |f| {
+                            if f.dark != val {
+                                f.dark = val;
+                                true
+                            } else {
+                                false
+                            }
+                        });
                     });
                 })
             });
@@ -495,12 +509,14 @@ impl Condition {
                 .on_change(move |_, _, _, cx| {
                     let _ = weak.update(cx, |this, cx| {
                         this.hour_wrong = None;
-                        if let Some(mut f) = this.current_form(cx)
-                            && f.hours.is_some() != on
-                        {
-                            f.hours = on.then_some((21, 6));
-                            this.set_form(f, cx);
-                        }
+                        this.update_form(cx, |f| {
+                            if f.hours.is_some() != on {
+                                f.hours = on.then_some((21, 6));
+                                true
+                            } else {
+                                false
+                            }
+                        });
                     });
                 })
             });

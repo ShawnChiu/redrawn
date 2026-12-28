@@ -1000,3 +1000,39 @@ fn tabbing_down_a_tall_condition_form_scrolls_each_row_into_sight(cx: &mut TestA
         "{time:?}"
     );
 }
+
+#[gpui::test]
+fn clicking_condition_segment_keeps_typed_program_and_title(cx: &mut TestAppContext) {
+    let mut bench = Bench::new("cond-segment-keeps-typing", SAMPLE, cx);
+    bench.click_on("scope 1");
+    bench.click_on("edit condition");
+    // Type a program name without pressing Enter, then click a Focus segment within one frame
+    // (as with a fast click or touchpad tap where MouseDown and MouseUp arrive before redraw).
+    bench.click_on("exe field");
+    bench.cx.simulate_input("code.exe");
+    let at = bench.place("focus with").center();
+    bench.cx.update(|window, cx| {
+        window.dispatch_event(
+            gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+                position: at,
+                button: MouseButton::Left,
+                click_count: 1,
+                ..Default::default()
+            }),
+            cx,
+        );
+        window.dispatch_event(
+            gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+                position: at,
+                button: MouseButton::Left,
+                click_count: 1,
+                ..Default::default()
+            }),
+            cx,
+        );
+    });
+    bench.frames();
+    let form = bench.form_of(0).unwrap();
+    assert_eq!(form.exe, vec!["code.exe".to_string()]);
+    assert_eq!(form.focused, Some(true));
+}
