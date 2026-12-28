@@ -1324,3 +1324,37 @@ fn bounce_keeps_its_start_and_end_handles_visible(cx: &mut TestAppContext) {
     bench.place("After(0)");
     bench.place("Before(4)");
 }
+
+#[gpui::test]
+fn removing_single_time_with_uncommitted_edit_does_not_resurrect_it(cx: &mut TestAppContext) {
+    let text = "[look]\ntransition.opacity = 0.2\n";
+    let mut bench = Bench::new("motion-single-remove-blur", text, cx);
+    bench.open_motion_advanced();
+    bench.click_on("fold transition");
+    bench.frames();
+    bench.click_on("single opacity field");
+    bench.cx.simulate_input("0.5");
+    let at = bench.place("single opacity remove").center();
+    bench.cx.update(|window, cx| {
+        window.dispatch_event(
+            gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+                position: at,
+                button: MouseButton::Left,
+                click_count: 1,
+                ..Default::default()
+            }),
+            cx,
+        );
+        window.dispatch_event(
+            gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+                position: at,
+                button: MouseButton::Left,
+                click_count: 1,
+                ..Default::default()
+            }),
+            cx,
+        );
+    });
+    bench.frames();
+    assert_eq!(bench.own("transition.opacity"), None);
+}

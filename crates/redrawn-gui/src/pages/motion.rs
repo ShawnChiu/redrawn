@@ -1400,6 +1400,7 @@ impl SingleTimes {
         let leaf = item.leaf;
         let name = t(item.name, cx);
         let remove_state = self.state.clone();
+        let remove_field = item.field.clone();
         let add_focus = self.add.read(cx).focus.clone();
         let remove = icon_button(
             SharedString::from(format!("remove-{setting}")),
@@ -1412,6 +1413,7 @@ impl SingleTimes {
         .disabled(is_locked)
         .when(is_locked, |button| button.opacity(0.45))
         .on_click(move |_, window, cx| {
+            remove_field.update(cx, |field, cx| field.reset(window, cx));
             add_focus.focus(window, cx);
             remove_state.update(cx, |state, cx| {
                 let op = Op::Reset(state.scope(), leaf);
