@@ -25,12 +25,15 @@ The [README](README.md#getting-started) says how to build and run redrawn. Befor
 
 ```
 cargo fmt --all --check
-cargo clippy --workspace --all-targets
+cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
 
 The tests open windows of their own and compare what redrawn makes of them pixel by pixel. These windows never show on
 the screen or take the focus. The tests need Windows 11 24H2 or later, and they take a while.
+
+GitHub runs the same checks on every pull request, except for the tests of redrawn that need a real desktop with a GPU,
+which GitHub's machines do not have. So please run those yourself.
 
 ## Pull requests
 

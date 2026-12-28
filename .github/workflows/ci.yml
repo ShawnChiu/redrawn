@@ -1,0 +1,57 @@
+name: CI
+
+on:
+  pull_request:
+  # Also so that pull requests find a cache: they only see their own and that of main.
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_INCREMENTAL: 0
+  # Nobody debugs here, and the cache is much smaller without.
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_TERM_COLOR: always
+
+jobs:
+  # The rules of main ask for this job by its name.
+  check:
+    # The same build of Windows as 24H2.
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the Rust of rust-toolchain.toml
+        run: rustup toolchain install
+
+      - name: Check the format
+        run: cargo fmt --all --check
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Run Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: Build everything
+        run: cargo test --workspace --locked --no-run
+
+      - name: Test the settings and the panel
+        # Not with -p: that would build much of it a second time.
+        run: cargo test --workspace --locked --lib --bin redrawn-gui
+
+      # Only the unit tests of redrawn's modules; the rest need a real desktop with a GPU,
+      # which these machines do not have.
+      - name: Test redrawn without a desktop
+        run: >-
+          cargo test --workspace --locked --bin redrawn --
+          ::tests::
+          --skip desktop::tests::a_restarted_compositor_is_noticed
