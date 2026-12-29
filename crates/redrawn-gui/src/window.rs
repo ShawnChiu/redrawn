@@ -21,7 +21,7 @@ const MARGIN: i32 = 24;
 /// How much of its upper side has to be on a screen, in pixels, so that it can be taken hold of.
 const HOLD: i32 = 100;
 
-/// Shows a window that GPUI has created hidden, on top of all others and without a flash. Not with `Window::activate`,
+/// Shows a window that GPUI has created hidden, in front of the others and without a flash. Not with `Window::activate`,
 /// which sends a false press of Alt. All that sends messages to the window has to be outside of `update`: GPUI misses
 /// a new size otherwise.
 pub async fn show<V: 'static>(
