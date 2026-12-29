@@ -220,6 +220,36 @@ fn window_list_puts_front_one_first_and_choosing_in_list_adds_rule_and_undoes(
 }
 
 #[gpui::test]
+fn a_panel_that_is_not_on_top_can_have_a_rule_of_its_own(cx: &mut TestAppContext) {
+    let start = "[look]\nopacity = 0.5\n";
+    let mut bench = Bench::new("add-own", start, cx);
+    // redrawn lists it only then.
+    bench.connected(vec![
+        win(
+            1,
+            "redrawn-gui.exe",
+            "redrawn",
+            true,
+            true,
+            [0, 0, 540, 720],
+        ),
+        win(2, "code.exe", "main.rs", true, false, [0, 0, 1000, 700]),
+    ]);
+    bench.click_on("add from window");
+    bench.click_on("pick window 0");
+    bench.click_on("add confirm");
+    let rule = "\n[[rule]]\nmatch = { exe = \"redrawn-gui.exe\" }\n";
+    assert_eq!(bench.file(), format!("{start}{rule}"));
+
+    // Among the programs for a condition, too.
+    bench.keys("ctrl-z");
+    bench.click_on("add rule");
+    bench.click_on("exe open");
+    bench.click_on("choice 0");
+    assert_eq!(bench.file(), format!("{start}{rule}"));
+}
+
+#[gpui::test]
 fn desktop_click_chooses_newly_focused_window_without_taking_focus(cx: &mut TestAppContext) {
     let mut bench = Bench::new("add-desktop-click", SAMPLE, cx);
     let code_focused = win(10, "code.exe", "main.rs", true, true, [0, 0, 1000, 700]);
