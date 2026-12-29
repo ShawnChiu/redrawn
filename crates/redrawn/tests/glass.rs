@@ -340,6 +340,33 @@ fn a_program_window_lets_a_little_through() {
     }
 }
 
+/// What is transparent in it shows the glass even if the rest lets nothing through.
+#[test]
+fn an_opaque_look_has_glass_where_the_window_is_transparent() {
+    let _alone = alone();
+    let config = Config::new("[look]\nopacity = 1");
+    for only in [false, true] {
+        let way = [xray(only), &["--config", config.path()]].concat();
+        let program = Program::with_glass(&way);
+        let mut camera = Camera::on(&program);
+        let (_patches, behind) = patched(&mut camera, &program, only);
+        let through = if only { through_xray } else { through };
+        let window = hollow(AT);
+        set_look(&window, false, true);
+        expect_through(through, &mut camera, &behind, AT);
+        // Half of it is painted, and that stays as it is.
+        window.paint(RED, (0, 0, AT.2 / 2, AT.3));
+        expect_pixel(&mut camera, (AT.0 + 100, AT.1 + 150), RED);
+        let glass = through(&behind, AT);
+        let is_painted = |x| x < AT.0 + AT.2 / 2;
+        let wanted = |glass, x, _| if is_painted(x) { floats(RED) } else { glass };
+        wait_for(|| {
+            let seen = camera.look().ok_or("no picture arrived")?;
+            difference_inside(seen, AT, &glass, AT, CLOSE, wanted)
+        });
+    }
+}
+
 /// While the colour goes and comes back, the picture lets as much through as before and after.
 #[test]
 fn a_change_of_colour_leaves_the_opacity() {

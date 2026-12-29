@@ -281,10 +281,9 @@ impl Settings {
         choice
     }
 
-    /// Does any window let through what lies behind it?
+    /// May any window show what lies behind it blurred? All that have a look do so where they are transparent themselves.
     pub fn see_through(&self) -> bool {
-        let mut all = self.looks.parts.iter();
-        all.any(|look| look.opacity < 1.0)
+        self.looks.parts.iter().any(|look| !look.plain)
     }
 
     /// The files that windows go through, at any time or while their look changes.
@@ -419,7 +418,7 @@ mod tests {
         assert_eq!(brings(""), of("", true));
         // Those that say so for all windows.
         let shader = "[look]\nopacity = 1\nshader = 'a.hlsl'";
-        assert_eq!(brings(shader), of("a.hlsl", false));
+        assert_eq!(brings(shader), of("a.hlsl", true));
         // Colours alone need no file.
         assert_eq!(brings("[look]\nshader = 'warm'"), of("", true));
         let text = "[[rule]]\nmatch = 'dark'\nshader = 'a.hlsl'\n[[rule]]\nmatch = '!dark'\nshader = 'b.hlsl'\nopen = 'c.hlsl'";
@@ -428,7 +427,7 @@ mod tests {
             "[look]\ntransition = 'a.hlsl'\n[[rule]]\nmatch = 'dark'\ntransition.out = 'b.hlsl'";
         assert_eq!(brings(text), of("a.hlsl b.hlsl", true));
         // What holds for all takes the place of what is built in.
-        assert_eq!(brings("[look]\nopacity = 1"), of("", false));
+        assert_eq!(brings("[look]\nopacity = 1"), of("", true));
         let one = "[look]\nopacity = 1\n[[rule]]\nmatch = 'dark'\nopacity = 0.5";
         assert_eq!(brings(one), of("", true));
         // Windows as Windows draws them need nothing.
