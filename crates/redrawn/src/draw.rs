@@ -104,7 +104,7 @@ pub struct Painter {
     pub glass: Option<Glass>,
     /// Whether nothing is to be seen through windows, whatever they look like.
     opaque: bool,
-    /// Whether any window lets something through. If not, there need be no wallpaper on the stage.
+    /// Whether any window may let something through. If not, there need be no wallpaper on the stage.
     see_through: bool,
     /// Whether windows are seen closing, for which a picture of each has to be at hand.
     closing: bool,
@@ -2018,17 +2018,13 @@ impl Painter {
         drawn.tint.set(&self.dcomp, content, bare)
     }
 
-    /// Lets what lies behind a program window through, blurred.
+    /// Lets what lies behind a program window through, blurred. Also behind one whose look is opaque: something in the window
+    /// itself may be transparent, and no picture of it tells that for sure without a look at every pixel.
     fn glaze(&mut self, drawn: &mut Drawn, monitor: &RECT) -> Result<()> {
         let (Some(_), Some(state), Some(_)) = (&drawn.dress, &drawn.window.look, &self.wallpaper)
         else {
             return unglaze(drawn);
         };
-        let (now, later) = (state.numbers.opacity, state.choice.numbers.opacity);
-        // One that is about to let something through has it from the beginning.
-        if now >= 1.0 && later >= 1.0 {
-            return unglaze(drawn);
-        }
         let (Some(glass), dresser, Some(front)) =
             (&mut self.glass, &mut self.dresser, &drawn.front)
         else {
@@ -2050,7 +2046,7 @@ impl Painter {
         glass.fit(pane, dresser, inside(&drawn.window), seen, state)?;
         let (x, y) = (rect.left - monitor.left, rect.top - monitor.top);
         pane.seen_from(x, y)?;
-        front.set_opacity(now)
+        front.set_opacity(state.numbers.opacity)
     }
 
     /// Puts our shadow under a window that is to have one and cuts its picture to the frame, or

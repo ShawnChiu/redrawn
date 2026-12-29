@@ -28,7 +28,8 @@ shadow = true                       # false for none
 # shadow_y = 3.3                    # how far down it is
 shadow_opacity = 0.62               # how dark it is, from 0 to 1
 
-# opacity = 0.92                    # how opaque windows are; 1 lets nothing through
+# opacity = 0.92                    # how opaque windows are; with 1, something shows through only where a window is
+                                    # transparent itself
 blur = 20                           # of what shows through; 0 for none
 blur_saturation = 1.8               # how strong its colours are; 1 leaves them as they are
 xray = true                         # only the wallpaper shows through, blurred once for all windows. With false, the

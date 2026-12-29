@@ -911,9 +911,13 @@ fn glass_comes_and_goes_with_the_file() {
         );
         before = after;
     }
-    // Nor is the wallpaper left on the stage.
-    let seen = camera.look().unwrap();
-    assert_eq!(seen.pixels[800 * seen.width + 1000][3], 0);
+    // Nor is the wallpaper left on the stage once no window has a look.
+    config.write("[look]\nplain = true");
+    wait_for(|| {
+        let seen = camera.look().ok_or("no picture arrived")?;
+        let alpha = seen.pixels[800 * seen.width + 1000][3];
+        (alpha == 0).then_some(()).ok_or(format!("{alpha}"))
+    });
 }
 
 /// The one in front lets only the wallpaper through, the other one all that lies behind it.
@@ -991,7 +995,11 @@ fn colours_behind_a_window_go_by_the_file() {
 fn what_is_off_costs_nothing() {
     let _alone = alone();
     let _window = bare_window(RED, AT, FRAMED, NO_STYLE);
-    for (text, there) in [("opacity = 1", false), ("", true), ("xray = false", true)] {
+    for (text, there) in [
+        ("plain = true", false),
+        ("opacity = 1", true),
+        ("xray = false", true),
+    ] {
         let config = Config::new(&format!("[look]\n{text}"));
         let program = Program::with_glass(&["--config", config.path()]);
         let mut camera = Camera::on(&program);
