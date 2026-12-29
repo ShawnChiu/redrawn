@@ -1,5 +1,5 @@
 //! Editing the condition (`match`) of a rule, with a form or as an expression.
-use crate::add::{describe_window_list, is_own_window, window_line};
+use crate::add::{describe_window_list, window_line};
 use crate::controls::choice::{Choices, Item, Menu, Reading as ChoiceReading};
 use crate::controls::field::{Entry, Field, Kind, Reading as FieldReading, finish_typing};
 use crate::controls::{Reveal, button, card, icon_button, link, segments, wrong};
@@ -841,7 +841,7 @@ fn open_programs(state: &State) -> Vec<String> {
         .unwrap_or_default();
     let mut out: Vec<String> = vec![];
     for w in &state.desk().windows {
-        if w.exe.is_empty() || is_own_window(w, None) {
+        if w.exe.is_empty() {
             continue;
         }
         if existing.iter().any(|e| e.eq_ignore_ascii_case(&w.exe))

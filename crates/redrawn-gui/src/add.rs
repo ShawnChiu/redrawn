@@ -295,15 +295,6 @@ impl Add {
         }
     }
 
-    fn open_windows<'a>(&self, state: &'a State) -> Vec<&'a DeskWindow> {
-        state
-            .desk()
-            .windows
-            .iter()
-            .filter(|w| !is_own_window(w, self.our_hwnd))
-            .collect()
-    }
-
     fn heading(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = theme(cx);
         let back = icon_button("add-back", Icon::Left, t(W::Back, cx), theme.ground, cx)
@@ -333,7 +324,7 @@ impl Add {
         let state = self.state.read(cx);
         let redrawn = state.redrawn().clone();
         let lists_windows = state.lists_windows();
-        let windows = self.open_windows(state);
+        let windows: Vec<_> = state.desk().windows.iter().collect();
         let labels = describe_window_list(&windows, cx);
 
         let body: AnyElement = match redrawn {
@@ -396,7 +387,7 @@ impl Add {
         let theme = theme(cx);
         let state = self.state.read(cx);
         let is_locked = state.is_locked();
-        let windows = self.open_windows(state);
+        let windows: Vec<_> = state.desk().windows.iter().collect();
         // Use the live entry if the window is still open so its rules and title stay current.
         let live_pos = windows.iter().position(|w| w.id == picked.id);
         let current = live_pos.map_or(picked, |pos| windows[pos]).clone();
@@ -771,7 +762,8 @@ fn window_hwnd(window: &gpui::Window) -> Option<i64> {
     }
 }
 
-pub(crate) fn is_own_window(window: &DeskWindow, our_hwnd: Option<i64>) -> bool {
+/// To click on it is to use it, not to choose it.
+fn is_own_window(window: &DeskWindow, our_hwnd: Option<i64>) -> bool {
     our_hwnd == Some(window.id)
         || window.exe.eq_ignore_ascii_case("redrawn-gui.exe")
         || window.exe.eq_ignore_ascii_case("redrawn.exe")
