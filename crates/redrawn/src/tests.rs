@@ -235,7 +235,8 @@ fn the_wallpaper_is_blurred_once() {
         ("", (3, 1)),
         ("[look]\nxray = false", (3, 0)),
         ("[look]\nblur = 5", (3, 1)),
-        ("[look]\nopacity = 1", (0, 0)),
+        ("[look]\nopacity = 1", (3, 1)),
+        ("[look]\nplain = true", (0, 0)),
         ("[look]\nopacity = 0.5", (3, 1)),
         ("[look]\nxray = false\nopacity = 0.5", (3, 0)),
         // Without a picture that stays for a while when a window closes.
