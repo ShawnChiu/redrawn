@@ -153,7 +153,8 @@ impl Screen {
             panel.play(&mut self.view.plays, &windows, now);
         }
         let is_the_same = |h, thread| desktop::thread(h) == thread;
-        if self.view.look(&mut windows, monitor, now, is_the_same) {
+        let on = |w: &Window| desktop::monitor_of(&w.frame).unwrap_or(*monitor);
+        if self.view.look(&mut windows, on, now, is_the_same) {
             CHANGED.set(); // Comes round with every frame, or nobody tells when it is over.
         }
         let has_gone = |h| !desktop::is_there(h) || self.view.plays.has_closed(h);

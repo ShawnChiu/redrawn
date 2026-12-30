@@ -51,12 +51,12 @@ impl Plays {
         true
     }
 
-    /// Changes `windows` to what they are taken for. `is_the_same` tells whether a handle still belongs to that thread. True as
-    /// long as that is anything else than what they are.
+    /// Changes `windows` to what they are taken for. `monitor` tells which one a window is on, and `is_the_same`
+    /// whether a handle still belongs to that thread. True as long as that is anything else than what they are.
     pub fn step(
         &mut self,
         windows: &mut Vec<Window>,
-        monitor: &RECT,
+        monitor: impl Fn(&Window) -> RECT,
         now: f64,
         is_the_same: impl Fn(HWND, u32) -> bool,
     ) -> bool {
@@ -66,7 +66,10 @@ impl Plays {
             match self.of(window.hwnd) {
                 None => {}
                 Some(Act::Open | Act::Close) => return false,
-                Some(Act::Move) => aside(window, monitor),
+                Some(Act::Move) => {
+                    let on = monitor(window);
+                    aside(window, &on);
+                }
                 Some(Act::Resize) => smaller(window),
             }
             true
@@ -166,7 +169,7 @@ mod tests {
         } else {
             OTHER
         };
-        let goes_on = plays.step(&mut windows, &screen, now, |_, _| true);
+        let goes_on = plays.step(&mut windows, |_| screen, now, |_, _| true);
         (windows.pop(), goes_on)
     }
 
@@ -198,6 +201,26 @@ mod tests {
             assert!(after(&mut plays, &window, end - 0.01).1);
             assert!(after(&mut plays, &window, end) == (Some(window), false));
         }
+    }
+
+    #[test]
+    fn each_window_is_moved_aside_on_the_monitor_that_it_is_on() {
+        let beside = RECT {
+            left: -1920,
+            right: 0,
+            ..SCREEN
+        };
+        let monitor = |w: &Window| if w.frame.left < 0 { beside } else { SCREEN };
+        // One at the right edge of the left monitor, and one at the left edge of the right one.
+        let both = [window(ONE, -710), window(HWND(2 as _), 10)];
+        let mut plays = Plays::default();
+        for window in &both {
+            assert!(plays.begin(&both, window.hwnd, Act::Move, 1.0));
+        }
+        let mut windows = both.to_vec();
+        plays.step(&mut windows, monitor, 1.1, |_, _| true);
+        let by = [0, 1].map(|i| windows[i].frame.left - both[i].frame.left);
+        assert_eq!(by, [-150, 150]);
     }
 
     #[test]
@@ -256,14 +279,16 @@ mod tests {
         let both = [one, two];
         assert!(plays.begin(&both, ONE, Act::Close, 1.0));
         let mut windows = both.to_vec();
-        assert!(
-            plays.step(&mut windows, &SCREEN, 1.1, |h, thread| (h, thread)
-                == (ONE, 5))
-        );
+        assert!(plays.step(
+            &mut windows,
+            |_| SCREEN,
+            1.1,
+            |h, thread| (h, thread) == (ONE, 5)
+        ));
         assert!(windows == both[1..]);
         // It is gone, and another one has its handle.
         let mut windows = both.to_vec();
-        assert!(!plays.step(&mut windows, &SCREEN, 1.2, |_, _| false));
+        assert!(!plays.step(&mut windows, |_| SCREEN, 1.2, |_, _| false));
         assert!(windows == both);
     }
 }

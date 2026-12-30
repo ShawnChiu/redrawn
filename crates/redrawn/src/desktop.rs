@@ -622,6 +622,19 @@ fn shadows_wanted() -> bool {
     on.as_bool()
 }
 
+/// The monitor that most of `place` is on, or else the nearest one.
+pub fn monitor_of(place: &RECT) -> Option<RECT> {
+    let mut info = MONITORINFO {
+        cbSize: size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    unsafe {
+        let monitor = MonitorFromRect(place, MONITOR_DEFAULTTONEAREST);
+        GetMonitorInfoW(monitor, &mut info).ok().ok()?;
+    }
+    Some(info.rcMonitor)
+}
+
 /// The one that a window is scaled by now.
 fn dpi(hwnd: HWND) -> Option<u32> {
     let (mut x, mut y) = (0, 0);
