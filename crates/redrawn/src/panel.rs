@@ -153,7 +153,7 @@ impl App {
     fn let_go(&mut self) {
         self.switch(|app| app.panel = None);
         self.settings.end_preview();
-        self.view.plays = Default::default();
+        self.screen.view.plays = Default::default();
     }
 
     fn tell(&mut self, report: Report) {

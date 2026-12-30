@@ -25,6 +25,7 @@ mod pictures;
 mod pipe;
 mod play;
 mod resize;
+mod screen;
 mod settings;
 mod shader;
 mod shadow;
@@ -36,17 +37,14 @@ mod view;
 
 use args::Args;
 use desktop::Dwm;
-use draw::{Painter, Wallpaper};
 use events::{CHANGED, Ears, Signal, URGENT};
-use overlay::Overlay;
 use panel::{Fronts, Panel};
 use pipe::Pipe;
+use screen::{Desk, Screen};
 use settings::Settings;
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 use tray::Tray;
-use trouble::Trouble;
-use view::{Moment, View};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::DirectComposition::DCompositionWaitForCompositorClock;
 use windows::Win32::System::Threading::*;
@@ -189,11 +187,7 @@ struct App {
     on: bool,
     ears: Option<Ears>,
     dwm: Option<Dwm>,
-    // Dropped in this order.
-    wallpaper: Option<Wallpaper>,
-    painter: Option<Painter>,
-    overlay: Overlay,
-    view: View,
+    screen: Screen,
     fronts: Fronts,
     /// None for tests that have not asked for one.
     pipe: Option<Pipe>,
@@ -202,7 +196,6 @@ struct App {
     tray: Option<Tray>,
     /// When it last looked at the desktop.
     last: Option<Instant>,
-    trouble: Trouble,
     updates: u32,
     most: usize,
     spent: Duration,
@@ -211,25 +204,21 @@ struct App {
 
 impl App {
     fn new(args: Args) -> Result<Self> {
-        let overlay = Overlay::new(desktop::monitor()?, args.cloak)?;
+        let monitor = desktop::monitor()?;
         let settings = Settings::new(&args);
-        let painter = Painter::new(overlay.stage, &args, &settings)?;
+        let screen = Screen::new(monitor, &args, &settings)?;
         let reading = panel::reading(&args, &settings);
         Ok(Self {
             settings,
             on: true,
             ears: Some(Ears::new(args.only_pid)),
             dwm: Dwm::find(),
-            wallpaper: None,
-            painter: Some(painter),
-            overlay,
-            view: View::default(),
+            screen,
             fronts: Fronts::default(),
             pipe: args.pipe_name().map(|name| Pipe::new(name, reading)),
             panel: None,
             tray: (!args.is_test()).then(|| Tray::new(&args)).flatten(),
             last: None,
-            trouble: Trouble::default(),
             updates: 0,
             most: 0,
             spent: Duration::ZERO,
@@ -261,18 +250,12 @@ impl App {
     /// After a change of `is_on`.
     fn go_or_rest(&mut self) {
         self.ears = self.is_on().then(|| Ears::new(self.args.only_pid));
-        self.rest();
-    }
-
-    fn rest(&mut self) {
-        if let Some(painter) = &mut self.painter {
-            painter.rest();
-        }
+        self.screen.rest();
     }
 
     fn is_due(&self) -> bool {
         let poll = self.last.is_none_or(|t| t.elapsed() >= POLL);
-        CHANGED.is_set() || (poll && (self.looks_again() || !self.overlay.is_off()))
+        CHANGED.is_set() || (poll && (self.looks_again() || !self.screen.overlay.is_off()))
     }
 
     /// Whether anything can change without anybody telling. The panel wants to know of the file also during a pause.
@@ -296,20 +279,11 @@ impl App {
         if !URGENT.clear() {
             return;
         }
-        // A minimized window has become tiny, too.
-        let is_gone = |h| !desktop::is_there(h);
         let since = self.last.unwrap_or_else(Instant::now);
-        if self.wallpaper.as_ref().is_some_and(|w| is_gone(w.progman)) {
+        if self.screen.has_lost_wallpaper() {
             self.update(); // Steps aside.
-        } else if let (Some(painter), Ok(monitor)) = (&mut self.painter, desktop::monitor()) {
-            let done = painter.take_off(is_gone);
-            let known = painter.known(&[], desktop::rect_and_frame);
-            let moment = moment(painter, since);
-            let (covers, changed) = self.view.catch_up(&known, moment);
-            let done = done.and_then(|_| painter.cover_all(covers));
-            if let Err(e) = done.and_then(|_| painter.show(&changed, &monitor)) {
-                self.complain(e);
-            }
+        } else if let Ok(monitor) = desktop::monitor() {
+            self.screen.catch_up(&monitor, since);
         }
     }
 
@@ -322,93 +296,54 @@ impl App {
         let start = Instant::now();
         let since = self.last.replace(start).unwrap_or(start);
         let mut ready = false;
-        if self.is_on() && !self.trouble.is_waiting(start) {
+        if self.is_on() && !self.screen.is_waiting(start) {
             match self.draw(since) {
                 Ok(complete) => ready = complete,
-                Err(e) => {
-                    self.complain(e);
-                    // Whatever it was, a lost graphics device or Explorer closing: start afresh.
-                    self.wallpaper = None;
-                    self.painter = None;
-                    self.trouble.begin(start);
-                }
+                Err(e) => self.screen.fail(&e, start),
             }
             let spent = start.elapsed();
             self.updates += 1;
             self.spent += spent;
             self.worst = self.worst.max(spent);
         }
-        match self.overlay.step(ready) {
-            Ok(true) => {}
-            Ok(false) => CHANGED.set(), // The rest in the next frame.
-            Err(e) => self.complain(e),
-        }
-        if ready {
-            self.trouble.end();
-        } else {
-            // Windows that come back with the stage are where they are, and as they are.
-            self.view = View::default();
-        }
+        self.screen.show(ready);
         self.report();
     }
 
-    fn complain(&mut self, e: Error) {
-        let text = format!("stepping aside: {e}");
-        if self.trouble.is_new(&text) {
-            complain(&text);
-        }
-    }
-
-    /// Brings both windows up to date with the desktop, at which it looked last at the time `since`. False when they may not
-    /// be shown.
+    /// Brings the screen up to date with the desktop, at which it looked last at the time `since`. False when it may not be
+    /// shown.
     fn draw(&mut self, since: Instant) -> Result<bool> {
         let before = events::places();
         let only_pid = self.args.only_pid;
         let Some(progman) = desktop::progman(only_pid) else {
-            self.wallpaper = None;
-            if let Some(painter) = &mut self.painter {
-                painter.clear_wallpaper()?;
-            }
+            self.screen.forget_wallpaper()?;
             return Ok(false);
         };
         let monitor = desktop::monitor()?;
-        let ours = [self.overlay.stage, self.overlay.wallpaper];
+        let overlay = &mut self.screen.overlay;
+        let ours = [overlay.stage, overlay.wallpaper];
         let mut list = desktop::top_level(&ours);
         if desktop::full_screen(&list, progman, &monitor, only_pid) {
-            self.rest();
+            self.screen.rest();
             return Ok(false);
         }
 
-        self.overlay.fit(monitor)?;
-        if self.overlay.below(&list, only_pid).is_none() {
-            self.overlay.place(&list, only_pid)?;
+        overlay.fit(monitor)?;
+        if overlay.below(&list, only_pid).is_none() {
+            overlay.place(&list, only_pid)?;
             list = desktop::top_level(&ours);
         }
         // Still out of place when others were faster; then the next look has to do it.
-        let Some(below) = self.overlay.below(&list, only_pid) else {
+        let Some(below) = overlay.below(&list, only_pid) else {
             return Ok(false);
         };
         let front = self.front(below, progman);
-        let painter = match &mut self.painter {
-            Some(painter) => painter,
-            none => none.insert(Painter::new(
-                self.overlay.stage,
-                &self.args,
-                &self.settings,
-            )?),
-        };
-        painter.check_device()?;
+        self.screen.prepare(&self.args, &self.settings)?;
         self.settings.refresh(&self.args);
         if self.settings.have_changed() {
-            painter.renew_looks(&self.settings);
+            self.screen.renew_looks(&self.settings);
         }
-        // Before they are looked at: one that comes in between still counts as new the next time. So does one that nobody
-        // has seen yet, because its program cloaks it until it has painted.
-        let is_there = |&h: &HWND| match self.view.motion.was_there(h) {
-            true => desktop::is_there(h),
-            false => desktop::is_showing(h, only_pid),
-        };
-        let there: Vec<HWND> = list.iter().copied().filter(is_there).collect();
+        let there = self.screen.there(&list, only_pid);
         let look = |hwnd, dark, active| self.settings.look(hwnd, dark, active);
         let mut windows = desktop::to_draw(below, progman, only_pid, front, look);
         let places = windows.iter().map(|w| (w.hwnd, (w.rect, w.frame)));
@@ -418,53 +353,16 @@ impl App {
         if self.args.no_motion {
             windows.iter_mut().for_each(|w| w.moves = false);
         }
-        let now = painter.next_frame();
-        if let Some(panel) = &mut self.panel {
-            panel.play(&mut self.view.plays, &windows, now);
-        }
-        let is_the_same = |h, thread| desktop::thread(h) == thread;
-        if self.view.look(&mut windows, &monitor, now, is_the_same) {
-            CHANGED.set(); // Comes round with every frame, or nobody tells when it is over.
-        }
-        let has_gone = |h| !desktop::is_there(h) || self.view.plays.has_closed(h);
-        let is_gone = |h| !windows.iter().any(|w| w.hwnd == h) && has_gone(h);
-        painter.take_off(is_gone)?;
-        let waiting = painter.choose(&mut windows, progman, &monitor, &mut self.view.turns);
-        let place = |h: HWND| {
-            let known = before.iter().find(|(id, _)| *id == h.0 as isize);
-            known.map(|(_, place)| *place)
+        let desk = Desk {
+            progman,
+            windows,
+            before,
+            since,
         };
-        let known = painter.known(&windows, place);
-        let moment = moment(painter, since);
-        let step = self
-            .view
-            .step(&mut windows, &known, waiting, &there, moment);
-        painter.expect(step.expected.into_iter());
-        painter.cover_all(step.covers)?;
-        if step.goes_on {
-            CHANGED.set();
-        }
-        if !step.waiting.is_empty() && self.overlay.is_off() {
-            return Ok(false); // Rather a little later than without them.
-        }
-        windows.retain(|w| w.is_on(&monitor));
-
-        let desktop = desktop::rect(progman);
-        if let Some(place) = desktop {
-            painter.draw_wallpaper(progman, &place, &monitor)?;
-        }
-        let complete = painter.draw(&windows, &monitor)?;
-        if painter.covers() {
-            CHANGED.set();
-        }
-        self.most = self.most.max(painter.count());
-
-        if self.wallpaper.as_ref().is_none_or(|w| w.progman != progman) {
-            self.wallpaper = Some(Wallpaper::new(self.overlay.wallpaper, progman)?);
-        }
-        if let (Some(wallpaper), Some(place)) = (&mut self.wallpaper, desktop) {
-            wallpaper.draw(&place, &monitor)?;
-        }
+        let complete = self
+            .screen
+            .draw(&desk, &there, &monitor, self.panel.as_mut())?;
+        self.most = self.most.max(self.screen.count());
         Ok(complete)
     }
 
@@ -472,23 +370,13 @@ impl App {
         let ms = |d: Duration| d.as_secs_f64() * 1e3;
         println!(
             "windows drawn {} (most {}), failed {}, updates {}, mean {:.2} ms, worst {:.2} ms",
-            self.painter.as_ref().map_or(0, Painter::count),
+            self.screen.count(),
             self.most,
             FAILURES.load(Relaxed),
             self.updates,
             ms(self.spent) / self.updates.max(1) as f64,
             ms(self.worst),
         );
-    }
-}
-
-/// `since` is when somebody looked at the desktop last.
-fn moment(painter: &Painter, since: Instant) -> Moment {
-    Moment {
-        now: painter.next_frame(),
-        at: Instant::now(),
-        since,
-        dragged: events::dragged(),
     }
 }
 
