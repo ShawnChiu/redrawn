@@ -32,8 +32,10 @@ pub struct View {
 /// Times and what the user does.
 #[derive(Clone, Copy)]
 pub struct Moment {
-    /// When the frame is seen, in seconds.
+    /// In seconds, when what has changed has done so, and when the frame is seen. The first one is the same for all monitors,
+    /// so that a window on several of them is in one piece. It is not after the other one.
     pub now: f64,
+    pub seen: f64,
     /// The present, and when somebody looked at the desktop last. Never to be compared with the other one, see `Cover`.
     pub at: Instant,
     pub since: Instant,
@@ -87,19 +89,19 @@ pub struct Step {
 
 impl View {
     /// Gives each of `windows` the look that it has now on its way to another one, and takes them for what the panel wants to
-    /// see. `monitor` tells which one a window is on. True as long as that goes on.
+    /// see. `monitor` tells which one a window is on. For the times, see `Moment`. True as long as that goes on.
     pub fn look(
         &mut self,
         windows: &mut Vec<Window>,
         monitor: impl Fn(&Window) -> RECT,
-        now: f64,
+        (now, seen): (f64, f64),
         is_the_same: impl Fn(HWND, u32) -> bool,
     ) -> bool {
         let choices = windows.iter().filter_map(|w| {
             let state = w.state.as_ref()?;
             Some((w.id(), &state.choice, state.active))
         });
-        let turns = self.turns.step(choices, now);
+        let turns = self.turns.step(choices, seen);
         for window in windows.iter_mut() {
             if let Some(numbers) = self.turns.numbers(window.id()) {
                 window.wear(numbers.clone());
@@ -120,7 +122,9 @@ impl View {
         there: &[HWND],
         moment: Moment,
     ) -> Step {
-        let Moment { now, dragged, .. } = moment;
+        let Moment {
+            now, seen, dragged, ..
+        } = moment;
         let of = |id: Id| known.iter().find(|k| k.id == id);
         let mut step = Step {
             waiting: self.wait(windows, monitor, known, moment.at),
@@ -143,7 +147,7 @@ impl View {
         let stack = known.iter();
         let stack = stack.filter_map(|k| Some((k.id, k.shown.as_ref()?.window.kept)));
         let stack: Vec<_> = stack.collect();
-        close::add_kept(windows, &stack, |h| self.motion.kept(h, now));
+        close::add_kept(windows, &stack, |h| self.motion.kept(h, seen));
         for window in windows.iter_mut().filter(|w| w.moves) {
             let Some(known) = of(window.id()) else {
                 continue;
@@ -161,7 +165,7 @@ impl View {
         let there = there.iter();
         let there = there.filter(|h| !waits(h) && !self.plays.will_open(**h));
         let there = there.map(|h| h.0 as isize).collect();
-        step.goes_on |= self.motion.step(windows, there, now, dragged);
+        step.goes_on |= self.motion.step(windows, there, now, seen, dragged);
 
         for known in known {
             if let (Some(cover), Some(shown)) = (self.covers.get_mut(&known.id), &known.shown)
@@ -172,7 +176,7 @@ impl View {
             }
         }
         for window in windows.iter_mut().filter(|w| !w.kept) {
-            let glides = self.motion.glides(window.hwnd, now, dragged);
+            let glides = self.motion.glides(window.hwnd, seen, dragged);
             let Some(known) = of(window.id()) else {
                 continue;
             };
@@ -196,7 +200,7 @@ impl View {
                 cover.fades = false;
                 self.covers.insert(known.id, cover);
             }
-            self.uncover(window, known, now);
+            self.uncover(window, known, seen);
         }
         step
     }
@@ -204,7 +208,9 @@ impl View {
     /// The same for what cannot wait for the next frame: windows that are smaller or have jumped by now. Those that have to
     /// be shown otherwise are returned. Both go by `known.place`, or one that changes in between would be left out.
     pub fn catch_up(&mut self, known: &[Known], moment: Moment) -> (Vec<Order>, Vec<Window>) {
-        let Moment { now, dragged, .. } = moment;
+        let Moment {
+            now, seen, dragged, ..
+        } = moment;
         let (mut covers, mut changed) = (vec![], vec![]);
         self.forget(known);
         for known in known {
@@ -219,8 +225,8 @@ impl View {
                 let to = (size(&place.1), false);
                 covers.extend(cover(&mut self.covers, known, to, moment));
             }
-            if window.limit(place, self.motion.glides(window.hwnd, now, dragged)) {
-                self.uncover(&mut window, known, now);
+            if window.limit(place, self.motion.glides(window.hwnd, seen, dragged)) {
+                self.uncover(&mut window, known, seen);
                 changed.push(window);
             }
         }
@@ -259,11 +265,11 @@ impl View {
     }
 
     /// Lets the old contents of a window give way, if there are any.
-    fn uncover(&mut self, window: &mut Window, known: &Known, now: f64) {
+    fn uncover(&mut self, window: &mut Window, known: &Known, seen: f64) {
         let look = window.chosen();
         window.covered = self.covers.get_mut(&known.id).and_then(|cover| {
             let newest = known.newest.map(|came| came.seen);
-            cover.step(newest, known.blank, now, look)
+            cover.step(newest, known.blank, seen, look)
         });
         if window.covered.is_none() {
             self.covers.remove(&known.id);
@@ -328,6 +334,8 @@ mod tests {
         begin: Instant,
         looked: Instant,
         dragged: isize,
+        /// How many seconds after another monitor this one shows a frame.
+        later: f64,
         /// As they really are, top to bottom.
         windows: Vec<Window>,
         /// On another workspace, or cloaked for a while.
@@ -346,6 +354,7 @@ mod tests {
             begin,
             looked: begin,
             dragged: 0,
+            later: 0.0,
             windows: vec![],
             away: vec![],
             known: vec![],
@@ -457,8 +466,10 @@ mod tests {
 
         fn moment(&mut self, ms: u64) -> Moment {
             let at = self.at(ms);
+            let now = (ms + AHEAD) as f64 / 1000.0;
             Moment {
-                now: (ms + AHEAD) as f64 / 1000.0,
+                now,
+                seen: now + self.later,
                 at,
                 since: std::mem::replace(&mut self.looked, at),
                 dragged: HWND(self.dragged as _),
@@ -469,8 +480,12 @@ mod tests {
         fn frame(&mut self, ms: u64) -> String {
             let moment = self.moment(ms);
             let mut windows = self.windows.clone();
-            self.view
-                .look(&mut windows, |_| SCREEN, moment.now, |_, _| true);
+            self.view.look(
+                &mut windows,
+                |_| SCREEN,
+                (moment.now, moment.seen),
+                |_, _| true,
+            );
             self.take_off(&windows);
             let there = self.windows.iter().chain(&self.away);
             let there: Vec<_> = there.map(|w| w.hwnd).collect();
@@ -719,6 +734,28 @@ mod tests {
             let is = (step.expected.len(), step.waiting.len(), windows.len());
             assert_eq!(is, if waits { (1, 1, 0) } else { (0, 0, 1) }, "{left}");
         }
+    }
+
+    #[test]
+    fn a_window_on_two_monitors_is_in_one_piece() {
+        // The second one shows each frame a little later, but goes by when that is.
+        let mut both = [0.0, 0.007].map(|later| {
+            let mut desktop = desktop(&[(1, [100, 100, 600, 400])]);
+            desktop.later = later;
+            desktop
+        });
+        for desktop in &mut both {
+            desktop.place(1, [900, 100, 600, 400]);
+            desktop.frame(1000);
+            desktop.frame(1048);
+            // Sent back before it has got there.
+            desktop.place(1, [100, 100, 600, 400]);
+            desktop.frame(1112);
+        }
+        both[1].later = 0.0;
+        let [one, two] = both.each_mut().map(|desktop| desktop.frame(1160));
+        assert_eq!(one, two);
+        assert_ne!(one, "1: 600×400 at 100,100");
     }
 
     #[test]

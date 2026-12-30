@@ -5,13 +5,14 @@ use crate::desktop::{self, Window};
 use crate::events::{CHANGED, Signal};
 use crate::files::Sheet;
 use crate::overlay::size;
+use crate::refresh::{self, Refresh};
 use crate::turn::{Recipe, Turns};
 use crate::{complain, resize, wait_for_frame};
 use redrawn_config::mixture::Mixture;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::SeqCst};
-use std::sync::{Arc, LazyLock, Mutex, Weak};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant, SystemTime};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Direct3D::Fxc::*;
@@ -35,8 +36,8 @@ cbuffer Window : register(b0) { float Time; float Scale; float2 Size; float4 Bla
 /// For windows that go through a shader only to be drawn at all.
 const PLAIN: &str = "float4 main(float4 at : SV_Position) : SV_Target { return Picture[at.xy]; }";
 
-/// When redrawn began. `Time` is the same for all files, or the two halves of a window on two monitors would not fit.
-pub static START: LazyLock<Instant> = LazyLock::new(Instant::now);
+/// Times that are nearer to each other than this, in seconds, are of one refresh, for they are only known roughly.
+const SOONEST: f64 = 0.001;
 
 /// Where `Time` and `Amount` are in there, in bytes, whatever a file calls them.
 const TIME: u32 = 0;
@@ -140,6 +141,7 @@ pub struct Shaders {
     /// Those that went through one until now.
     left: Vec<Arc<Shaded>>,
     lends: bool,
+    refresh: Refresh,
 }
 
 struct Shown {
@@ -155,8 +157,13 @@ struct Shown {
 
 impl Shaders {
     /// See `load`.
-    pub fn new(files: impl Iterator<Item = (&'static Path, Use)>, lends: bool) -> Self {
+    pub fn new(
+        files: impl Iterator<Item = (&'static Path, Use)>,
+        lends: bool,
+        refresh: &Refresh,
+    ) -> Self {
         let mut new = Self {
+            refresh: refresh.clone(),
             all: vec![],
             plain: None,
             wallpaper: None,
@@ -178,7 +185,10 @@ impl Shaders {
             let known = before.iter().position(|(f, _)| *f == file);
             self.all.push(match known {
                 Some(at) => before.swap_remove(at),
-                None => (file, Shader::new(Some(file.0.into()), file.1)),
+                None => (
+                    file,
+                    Shader::new(Some(file.0.into()), file.1, &self.refresh),
+                ),
             });
         }
         self.lends = lends;
@@ -205,7 +215,7 @@ impl Shaders {
         if !every {
             (self.plain, self.wallpaper) = (None, None);
         } else if self.plain.is_none() {
-            let plain = Shader::new(None, Use::Look);
+            let plain = Shader::new(None, Use::Look, &self.refresh);
             self.plain.insert(plain).lend(self.lends);
         }
         if self.all.is_empty() && !every {
@@ -354,7 +364,7 @@ impl Shaders {
 }
 
 impl Shader {
-    pub fn new(file: Option<PathBuf>, is_for: Use) -> Self {
+    pub fn new(file: Option<PathBuf>, is_for: Use, refresh: &Refresh) -> Self {
         let shared = Arc::new(Shared {
             wake: Signal::new(true),
             new: Mutex::default(),
@@ -367,6 +377,8 @@ impl Shader {
             files: Loaded::new(file, is_for),
             gpu: None,
             jobs: vec![],
+            refresh: refresh.clone(),
+            last: 0.0,
         };
         std::thread::spawn(move || worker.run());
         Self(shared)
@@ -461,6 +473,9 @@ struct Worker {
     files: Loaded,
     gpu: Option<Gpu>,
     jobs: Vec<Job>,
+    refresh: Refresh,
+    /// The time for which it has drawn last because that has gone on.
+    last: f64,
 }
 
 /// The files that a worker draws with.
@@ -471,6 +486,8 @@ struct Loaded {
     program: Option<Program>,
     /// Those that some window comes from or goes to. Whoever has one as his own says what is wrong with it.
     others: Vec<(&'static Path, Source, Option<Program>)>,
+    /// What they are told now, in seconds.
+    time: f32,
 }
 
 /// A file on the device of a worker.
@@ -532,7 +549,7 @@ impl Worker {
     fn run(mut self) {
         loop {
             // A new picture never waits for the next frame.
-            let frame = if self.files.use_time() && !self.jobs.is_empty() {
+            let is_next = if self.files.use_time() && !self.jobs.is_empty() {
                 wait_for_frame(&self.shared.wake)
             } else {
                 let part = |job: &Job| job.drawn.as_ref().is_some_and(|d| d.0.size != d.2);
@@ -556,7 +573,15 @@ impl Worker {
                 job.values = values.unwrap_or(job.values);
                 values.is_some()
             });
-            let again = self.load() || frame;
+            // When this will be seen: it is on the stage with the next frame. Drawn for the same time again, it would be the same.
+            let time = self.refresh.shows(|period| refresh::now() + 3.0 * period);
+            let time = time.unwrap_or_else(refresh::now);
+            self.files.time = refresh::since_start(time);
+            let goes_on = is_next && time > self.last + SOONEST;
+            if goes_on {
+                self.last = time;
+            }
+            let again = self.load() || goes_on;
             if let Err(e) = self.draw(again) {
                 let source = &mut self.files.source;
                 source.complain(format!("{}: {e}", source.name()));
@@ -666,6 +691,7 @@ impl Loaded {
             is_for,
             program: None,
             others: vec![],
+            time: 0.0,
         }
     }
 
@@ -925,12 +951,12 @@ impl Gpu {
         let is_alone = below.is_none() && above.uses_amount;
         if part < 1.0 && !is_alone {
             match below {
-                Some(below) => self.through(below, values, 1.0, (picture, back), 1.0),
+                Some(below) => self.through(below, files.time, values, 1.0, (picture, back), 1.0),
                 None => copy(),
             }
         }
         let (amount, much) = if is_alone { (part, 1.0) } else { (1.0, part) };
-        self.through(above, values, amount, (picture, back), much);
+        self.through(above, files.time, values, amount, (picture, back), much);
     }
 
     /// Fills `to` with what the picture of a window looks like after a file and with other colours.
@@ -947,7 +973,14 @@ impl Gpu {
         };
         let from = match files.find(file) {
             Some(program) => {
-                self.through(program, values, 1.0, (&canvas.picture, between), 1.0);
+                self.through(
+                    program,
+                    files.time,
+                    values,
+                    1.0,
+                    (&canvas.picture, between),
+                    1.0,
+                );
                 between
             }
             None => &canvas.picture,
@@ -961,13 +994,14 @@ impl Gpu {
     fn through(
         &self,
         program: &Program,
+        time: f32,
         values: &Values,
         amount: f32,
         (from, to): (&Sheet, &Sheet),
         much: f32,
     ) {
         let numbers = [
-            START.elapsed().as_secs_f32(),
+            time,
             values.scale,
             to.size.0 as f32,
             to.size.1 as f32,

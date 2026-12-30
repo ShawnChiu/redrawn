@@ -24,6 +24,7 @@ mod panel;
 mod pictures;
 mod pipe;
 mod play;
+mod refresh;
 mod resize;
 mod screen;
 mod settings;
@@ -83,7 +84,7 @@ fn main() {
 
 fn run(args: Args) -> Result<()> {
     let started = Instant::now();
-    LazyLock::force(&shader::START);
+    LazyLock::force(&refresh::START);
     if !args.cloak {
         // First of all: without it nobody could get rid of the stage.
         take_hotkey()?;
@@ -291,8 +292,10 @@ impl App {
         if self.screens.iter().any(Screen::has_lost_wallpaper) {
             self.update(); // Steps aside.
         } else {
-            let screens = self.screens.iter_mut();
-            screens.for_each(|screen| screen.catch_up(since));
+            let times = screen::times(&self.screens);
+            for (screen, times) in self.screens.iter_mut().zip(times) {
+                screen.catch_up(times, since);
+            }
         }
     }
 
@@ -385,8 +388,9 @@ impl App {
             before,
             since,
         };
-        for (screen, there) in shown.into_iter().zip(there) {
-            if let Err(e) = screen.draw(&desk, &there, self.panel.as_mut()) {
+        let times = screen::times(shown.iter().map(|screen| &**screen));
+        for ((screen, there), times) in shown.into_iter().zip(there).zip(times) {
+            if let Err(e) = screen.draw(&desk, &there, times, self.panel.as_mut()) {
                 screen.fail(&e, start);
             }
         }
