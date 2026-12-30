@@ -1413,12 +1413,15 @@ impl Painter {
     fn mix(&self, drawn: &mut Drawn, covered: &Covered) -> Result<()> {
         let has_own = drawn.old.as_ref().is_some_and(|old| old.own.is_some());
         let newest = has_own.then(|| contents(drawn)).flatten();
+        let cut = cut_off(drawn);
         let Some(old) = &mut drawn.old else {
             return Ok(());
         };
         let Some(own) = &mut old.own else {
             return Ok(());
         };
+        // It may have got to a monitor with another scale since the old ones were taken.
+        own.cut = cut;
         own.go_to(covered.to)?;
         // Only what has the size that the window has now is taken.
         if let (true, Some(new)) = (covered.is_painted, &newest) {
