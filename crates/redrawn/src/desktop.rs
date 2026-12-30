@@ -481,7 +481,7 @@ pub fn state(
         return None;
     }
     let dark = is_dark(hwnd);
-    let active = hwnd == front || (looks_active(&info) && (testing || goes_with(hwnd, front)));
+    let active = is_active(hwnd, front, looks_active(&info), testing, thread);
     let choice = look(hwnd, dark, active)?;
     Some(State {
         numbers: choice.numbers.clone(),
@@ -493,11 +493,18 @@ pub fn state(
     })
 }
 
-/// Can its title bar be right about being active? A window that is slow to hear that it has lost the
-/// focus still looks active, but only those of one thread can do so together. During a change there
-/// is no window in front for a moment. A test may not take the focus, and has to do without.
-fn goes_with(hwnd: HWND, front: HWND) -> bool {
-    front.is_invalid() || thread(hwnd) == thread(front)
+/// Does a window count as active, and can its title bar be right if it says so? One that is slow to hear that it has lost the
+/// focus still looks active, but only those of one thread can do so together. During a change there is no window in `front`
+/// for a moment. A test may not take the focus, and has to do without.
+fn is_active(
+    hwnd: HWND,
+    front: HWND,
+    looks_active: bool,
+    testing: bool,
+    thread: impl Fn(HWND) -> u32,
+) -> bool {
+    let goes_with = || testing || front.is_invalid() || thread(hwnd) == thread(front);
+    hwnd == front || looks_active && goes_with()
 }
 
 /// That of a window with a look.
@@ -676,6 +683,40 @@ mod tests {
             bottom,
         };
         is_full_screen(&frame, style | WS_VISIBLE, false, &MONITOR)
+    }
+
+    #[test]
+    fn only_what_goes_with_the_window_in_front_is_active() {
+        // The second one is of the same thread, and the third one of another.
+        let [window, same, other] = [1, 2, 3].map(|h| HWND(h as _));
+        let thread = |h: HWND| if h == other { 2 } else { 1 };
+        let active = |front, looks, testing| is_active(window, front, looks, testing, thread);
+        assert!(!active(other, true, false) && active(other, true, true));
+        assert!(active(same, true, false) && active(HWND::default(), true, false));
+        for front in [other, same, HWND::default()] {
+            assert!(!active(front, false, false) && !active(front, false, true));
+        }
+        assert!(
+            active(window, false, false),
+            "slow to hear that it has got it"
+        );
+    }
+
+    #[test]
+    fn only_program_windows_have_a_frame() {
+        assert!(has_frame(WS_POPUP | WS_CAPTION) && has_frame(WS_POPUP | WS_THICKFRAME));
+        assert!(has_frame(WS_OVERLAPPEDWINDOW));
+        // A menu has a line around it, which is a part of a title bar for Windows.
+        assert!(!has_frame(WS_POPUP) && !has_frame(WS_POPUP | WS_BORDER));
+    }
+
+    #[test]
+    fn a_window_that_somebody_hides_is_not_there() {
+        // Hidden by somebody else, as on another virtual desktop, is hidden for tests too.
+        for (cloaked, for_a_test) in [(0, true), (1, true), (2, false), (4, false), (3, false)] {
+            assert_eq!(counts(cloaked, None), cloaked == 0);
+            assert_eq!(counts(cloaked, Some(1)), for_a_test, "{cloaked}");
+        }
     }
 
     /// With `--no-motion`, such as a maximized one.
