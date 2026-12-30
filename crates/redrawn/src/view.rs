@@ -87,11 +87,11 @@ pub struct Step {
 
 impl View {
     /// Gives each of `windows` the look that it has now on its way to another one, and takes them for what the panel wants to
-    /// see. True as long as that goes on.
+    /// see. `monitor` tells which one a window is on. True as long as that goes on.
     pub fn look(
         &mut self,
         windows: &mut Vec<Window>,
-        monitor: &RECT,
+        monitor: impl Fn(&Window) -> RECT,
         now: f64,
         is_the_same: impl Fn(HWND, u32) -> bool,
     ) -> bool {
@@ -470,7 +470,7 @@ mod tests {
             let moment = self.moment(ms);
             let mut windows = self.windows.clone();
             self.view
-                .look(&mut windows, &SCREEN, moment.now, |_, _| true);
+                .look(&mut windows, |_| SCREEN, moment.now, |_, _| true);
             self.take_off(&windows);
             let there = self.windows.iter().chain(&self.away);
             let there: Vec<_> = there.map(|w| w.hwnd).collect();
