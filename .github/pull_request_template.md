@@ -19,8 +19,8 @@ doesn't explain, what else you tried and why you chose this way. -->
 <!-- Which tests are new, and whether they fail without this change. What you tried by hand, on which build of Windows,
 graphics card and screens with their scaling, and what you could not try. -->
 
-- [ ] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo test --workspace`
-      pass on the pull request, and each commit builds
+- [ ] The checks in CONTRIBUTING.md pass on the pull request, and each commit builds
+- [ ] If windows look or move differently, I have looked at them myself and added pictures above
 - [ ] Commit messages follow CONTRIBUTING.md
 - [ ] New or changed settings are described in `docs/examples/config.toml`
 
