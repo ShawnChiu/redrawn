@@ -3,6 +3,7 @@
 mod act;
 mod args;
 mod capture;
+mod coming;
 mod contents;
 mod corner;
 mod cover;
@@ -31,7 +32,8 @@ mod tree;
 mod turn;
 
 use args::Args;
-use desktop::Dwm;
+use coming::Coming;
+use desktop::{Dwm, Window};
 use draw::{Painter, Wallpaper};
 use events::{CHANGED, Ears, Signal, URGENT};
 use motion::Motion;
@@ -194,6 +196,7 @@ struct App {
     pipe: Option<Pipe>,
     panel: Option<Panel>,
     plays: Plays,
+    coming: Coming,
     /// The icon in the notification area. None for tests, or if there can be none.
     tray: Option<Tray>,
     /// When it last looked at the desktop, and until when it stays away after a failure.
@@ -226,6 +229,7 @@ impl App {
             pipe: args.pipe_name().map(|name| Pipe::new(name, reading)),
             panel: None,
             plays: Plays::default(),
+            coming: Coming::default(),
             tray: (!args.is_test()).then(|| Tray::new(&args)).flatten(),
             last: None,
             retry: None,
@@ -265,6 +269,7 @@ impl App {
     }
 
     fn rest(&mut self) {
+        self.coming = Coming::default();
         if let Some(painter) = &mut self.painter {
             painter.rest();
         }
@@ -347,7 +352,7 @@ impl App {
             self.trouble.clear();
         } else {
             // Windows that come back with the stage are where they are, and as they are.
-            (self.motion, self.turns, self.plays) = Default::default();
+            (self.motion, self.turns, self.plays, self.coming) = Default::default();
         }
         self.report();
     }
@@ -445,8 +450,13 @@ impl App {
         let is_gone = |h| !windows.iter().any(|w| w.hwnd == h) && has_gone(h);
         painter.take_off(is_gone)?;
         let mut waiting = painter.choose(&mut windows, progman, &monitor, &mut self.turns);
-        let is_new = |h| !self.motion.was_there(h);
-        waiting.extend(painter.await_pictures(&mut windows, is_new));
+        let needs = |w: &Window| {
+            !self.args.no_motion && !self.motion.was_there(w.hwnd) && painter.opens_with_file(w)
+        };
+        let is_coming = |w: &Window| painter.is_coming(w);
+        let coming = &mut self.coming;
+        waiting.extend(coming.step(&mut windows, Instant::now(), needs, is_coming));
+        painter.expect(self.coming.all());
         if !waiting.is_empty() {
             CHANGED.set(); // Nobody tells when they have waited long enough.
         }

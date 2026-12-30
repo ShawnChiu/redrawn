@@ -16,7 +16,7 @@ use crate::settings::Settings;
 use crate::shader::{Output, Shaded, Shaders};
 use crate::shadow::{self, Kind, Shadows, WindowShadow};
 use crate::tree::{Outer, Tree};
-use crate::turn::Turns;
+use crate::turn::{Id, Turns};
 use redrawn_config::mixture::Mixture;
 use std::cell::RefCell;
 use std::collections::HashSet;
@@ -52,8 +52,6 @@ const MARK_WIDTH: i32 = 3;
 const PICTURES: Duration = Duration::from_millis(250);
 /// How long something may shine through a window that was opaque until it is believed. The window may be about to go.
 const SHINING: Duration = Duration::from_millis(100);
-/// How long a new window is held back at most until there is a picture of it for the file that draws it.
-const COMING: Duration = Duration::from_millis(500);
 /// How much of the old contents, from their right and their lower end, does not lie over the new ones of a window that
 /// grows, in DIPs. There often is a border or a scroll bar, which would be seen in the middle of it.
 const END: f32 = 20.0;
@@ -101,8 +99,8 @@ pub struct Painter {
     pub shaders: Shaders,
     resizers: Files,
     actors: Files,
-    /// New windows that wait for a first picture, each since then.
-    coming: Vec<(Window, Capture, Instant)>,
+    /// Of new windows that are not on the stage yet.
+    coming: Vec<(Id, Capture)>,
     /// Windows are opaque as long as there is none.
     pub wallpaper: Option<Behind>,
     /// The last try to draw it failed, which is said only once.
@@ -755,43 +753,39 @@ impl Painter {
         waiting
     }
 
-    /// Leaves out new windows that a file is to draw while they open, until there is a picture of them for it, and returns
-    /// them.
-    pub fn await_pictures(
-        &mut self,
-        windows: &mut Vec<Window>,
-        is_new: impl Fn(HWND) -> bool,
-    ) -> Vec<HWND> {
+    /// Is a file to draw a window that is not on the stage yet while it opens, for which there has to be a picture first?
+    pub fn opens_with_file(&self, window: &Window) -> bool {
+        let is_drawn = || self.drawn.iter().any(|d| same(&d.window, window));
+        window.output == 0 && !is_drawn() && self.can_act(window, Act::Open)
+    }
+
+    /// May there still be a first picture of a window that is not on the stage yet?
+    pub fn is_coming(&self, window: &Window) -> bool {
+        let capture = self.expected(window);
+        capture.is_none_or(|c| c.newest().is_none() && !c.has_failed())
+    }
+
+    fn expected(&self, window: &Window) -> Option<&Capture> {
+        let mut all = self.coming.iter();
+        all.find(|(id, _)| *id == window.id()).map(|(_, c)| c)
+    }
+
+    /// Has pictures taken of those windows that are not on the stage yet, and of no others.
+    pub fn expect(&mut self, windows: impl Iterator<Item = Id>) {
         let mut before = std::mem::take(&mut self.coming);
-        let mut waiting = vec![];
-        windows.retain(|window| {
-            let is_drawn = || self.drawn.iter().any(|d| same(&d.window, window));
-            if !self.closing
-                || window.output != 0
-                || !is_new(window.hwnd)
-                || is_drawn()
-                || !self.can_act(window, Act::Open)
-            {
-                return true;
-            }
-            let known = before.iter().position(|(w, ..)| same(w, window));
-            let (_, capture, since) = match known {
+        for id in windows {
+            let known = before.iter().position(|(known, _)| *known == id);
+            self.coming.push(match known {
                 Some(at) => before.swap_remove(at),
                 None => {
-                    let tell = || CHANGED.set();
-                    let new = Capture::new(&self.device, window.hwnd, EVERY_FRAME, true, tell);
-                    (window.clone(), new, Instant::now())
+                    let (hwnd, tell) = (HWND(id.0 as _), || CHANGED.set());
+                    (
+                        id,
+                        Capture::new(&self.device, hwnd, EVERY_FRAME, true, tell),
+                    )
                 }
-            };
-            let is_hopeless = capture.has_failed() || since.elapsed() >= COMING;
-            let waits = capture.newest().is_none() && !is_hopeless;
-            if waits {
-                waiting.push(window.hwnd);
-            }
-            self.coming.push((window.clone(), capture, since));
-            !waits
-        });
-        waiting
+            });
+        }
     }
 
     /// Is there a file that is to draw a window while it does that, and can?
@@ -816,8 +810,7 @@ impl Painter {
                 None => self.shaders.output(window).and_then(|o| o.lent.as_ref()),
             };
             let has_last = acts || last.is_some() || shaded.is_some();
-            let coming = self.coming.iter().find(|(w, ..)| same(w, window));
-            let capture = drawn.map_or(coming.map(|(_, c, _)| c), |d| d.capture.as_ref());
+            let capture = drawn.map_or(self.expected(window), |d| d.capture.as_ref());
             let has_picture = has_last || capture.is_some_and(|c| c.newest().is_some());
             // Until it closes, there will be one. One that comes from beyond the screen can be drawn as soon as there is.
             let will_have = has_last || !window.kept && window.output == 0;
@@ -1488,7 +1481,7 @@ impl Painter {
                 acting: None,
                 output,
             };
-            let coming = self.coming.iter().position(|(w, ..)| same(w, window));
+            let coming = self.coming.iter().position(|(id, _)| *id == window.id());
             if let Some(at) = coming {
                 drawn.capture = Some(self.coming.swap_remove(at).1);
             }
