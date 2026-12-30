@@ -17,7 +17,7 @@ use windows::core::*;
 /// None when another scene has been picked, or the program is to end.
 type Scene = fn() -> Option<()>;
 
-const SCENES: [(&str, &str, Scene); 16] = [
+const SCENES: [(&str, &str, Scene); 19] = [
     (
         "Open and close",
         "The window comes and goes smoothly. Nothing of it stays behind, and it never flashes.",
@@ -98,6 +98,21 @@ const SCENES: [(&str, &str, Scene); 16] = [
         "The stripes show through the upper window, blurred if redrawn has glass for it.",
         transparent,
     ),
+    (
+        "Across two screens",
+        "Both halves fit, border and shadow go on over the gap, and nothing flashes on the other screen.",
+        across,
+    ),
+    (
+        "Jump to another screen",
+        "It glides over, and arrives sharp with the right corners.",
+        jump_across,
+    ),
+    (
+        "Full screen on another screen",
+        "redrawn steps aside on that screen only. The window on this one keeps its look all the time.",
+        full_screen,
+    ),
 ];
 
 const LIGHT: u32 = rgb(244, 244, 240);
@@ -160,6 +175,97 @@ fn rest(milliseconds: u64) -> Option<()> {
     }
 }
 
+/// What a scene needs to know of a monitor, in real pixels.
+struct Screen {
+    whole: RECT,
+    work: RECT,
+    dpi: u32,
+}
+
+extern "system" fn add_monitor(monitor: HMONITOR, _: HDC, _: *mut RECT, to: LPARAM) -> BOOL {
+    unsafe { &mut *(to.0 as *mut Vec<HMONITOR>) }.push(monitor);
+    true.into()
+}
+
+fn screen(monitor: HMONITOR) -> Option<Screen> {
+    let mut info = MONITORINFO {
+        cbSize: size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    let (mut dpi, mut down) = (0, 0);
+    unsafe {
+        GetMonitorInfoW(monitor, &mut info).ok().ok()?;
+        GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi, &mut down).ok()?;
+    }
+    let (whole, work) = (info.rcMonitor, info.rcWork);
+    Some(Screen { whole, work, dpi })
+}
+
+/// The monitor of the control window and the first other one, if there is one.
+fn two_screens() -> Option<[Screen; 2]> {
+    let mut all: Vec<HMONITOR> = Vec::new();
+    let to = LPARAM(&raw mut all as isize);
+    let _ = unsafe { EnumDisplayMonitors(None, None, Some(add_monitor), to) };
+    let here = unsafe { MonitorFromWindow(handle(&CONTROL), MONITOR_DEFAULTTONEAREST) };
+    let other = all.into_iter().find(|&monitor| monitor != here)?;
+    Some([screen(here)?, screen(other)?])
+}
+
+/// As `two_screens`, but says that a second one is needed and waits for it.
+fn wait_for_screens() -> Option<[Screen; 2]> {
+    let mut waited = false;
+    loop {
+        if let Some(found) = two_screens() {
+            if waited {
+                say(chosen().1);
+            }
+            return Some(found);
+        }
+        if !waited {
+            say("This needs a second screen.");
+            waited = true;
+        }
+        rest(500)?;
+    }
+}
+
+fn around(x: i32, y: i32, w: i32, h: i32) -> RECT {
+    let (left, top) = (x - w / 2, y - h / 2);
+    let (right, bottom) = (left + w, top + h);
+    RECT {
+        left,
+        top,
+        right,
+        bottom,
+    }
+}
+
+/// Where a window is in the middle of a screen, in the size that the scale there asks for. `aside` is at 100 %.
+fn middle(screen: &Screen, aside: f32) -> RECT {
+    let scale = screen.dpi as f32 / 96.0;
+    let area = screen.work;
+    let x = (area.left + area.right) / 2 + (aside * scale) as i32;
+    let y = (area.top + area.bottom) / 2;
+    around(x, y, (360.0 * scale) as i32, (260.0 * scale) as i32)
+}
+
+/// Where a window is half on each of two screens that touch. `off` moves it across: -1 and 1 for all on one side. Its size
+/// stays, since a window that changed it on the way would hide what is to be seen.
+fn between([here, other]: &[Screen; 2], off: f32) -> RECT {
+    let (a, b) = (here.whole, other.whole);
+    let (left, right) = (a.left.max(b.left), a.right.min(b.right));
+    let (top, bottom) = (a.top.max(b.top), a.bottom.min(b.bottom));
+    let (w, h) = (px(360), px(260));
+    let (mut x, mut y) = ((left + right) / 2, (top + bottom) / 2);
+    // Side by side, they share no stretch from left to right.
+    if left >= right {
+        x += (off * (w / 2) as f32) as i32;
+    } else {
+        y += (off * (h / 2) as f32) as i32;
+    }
+    around(x, y, w, h)
+}
+
 /// One of the windows of a scene. Places are in pixels at 100 %, from the right of the control window on.
 struct Window(HWND);
 
@@ -170,29 +276,69 @@ impl Window {
     }
 
     fn with(ex: WINDOW_EX_STYLE, colour: u32, at: (i32, i32, i32, i32)) -> Self {
+        let window = Self::framed(ex, colour);
+        window.place(at.0, at.1, at.2, at.3);
+        window.show(SW_SHOWNOACTIVATE);
+        window
+    }
+
+    /// Like `new`, at real pixels.
+    fn at(colour: u32, at: RECT) -> Self {
+        let window = Self::framed(WS_EX_TOOLWINDOW, colour);
+        window.put(at);
+        window.show(SW_SHOWNOACTIVATE);
+        window
+    }
+
+    /// All of a screen, as a program in full screen has it: no frame, not topmost, and no tool window.
+    fn covering(screen: RECT) -> Self {
+        let window = Self::hidden(WINDOW_EX_STYLE(0), WS_POPUP, DARK);
+        window.put(screen);
+        window.show(SW_SHOWNOACTIVATE);
+        window
+    }
+
+    fn hidden(ex: WINDOW_EX_STYLE, style: WINDOW_STYLE, colour: u32) -> Self {
         unsafe {
-            let (class, name, style) = (w!("RedrawnScene"), w!("scene"), WS_OVERLAPPEDWINDOW);
+            let (class, name) = (w!("RedrawnScene"), w!("scene"));
             let hwnd = CreateWindowExW(ex, class, name, style, 0, 0, 0, 0, None, None, None, None);
             let window = Self(hwnd.unwrap());
+            SetWindowLongPtrW(window.0, GWLP_USERDATA, colour as isize);
+            window
+        }
+    }
+
+    fn framed(ex: WINDOW_EX_STYLE, colour: u32) -> Self {
+        let window = Self::hidden(ex, WS_OVERLAPPEDWINDOW, colour);
+        unsafe {
             let dark = BOOL::from(colour & 0xffffff == DARK);
             let which = DWMWA_USE_IMMERSIVE_DARK_MODE;
             let _ = DwmSetWindowAttribute(window.0, which, &raw const dark as _, 4);
             let corners = DWMWCP_ROUND;
             let which = DWMWA_WINDOW_CORNER_PREFERENCE;
             let _ = DwmSetWindowAttribute(window.0, which, &raw const corners as _, 4);
-            SetWindowLongPtrW(window.0, GWLP_USERDATA, colour as isize);
-            window.place(at.0, at.1, at.2, at.3);
-            window.show(SW_SHOWNOACTIVATE);
-            window
         }
+        window
     }
 
     fn place(&self, x: i32, y: i32, w: i32, h: i32) {
         let area = work_area();
-        let (x, y) = (area.left + px(380 + x), area.top + px(20 + y));
+        let (left, top) = (area.left + px(380 + x), area.top + px(20 + y));
+        let (right, bottom) = (left + px(w), top + px(h));
+        self.put(RECT {
+            left,
+            top,
+            right,
+            bottom,
+        });
+    }
+
+    /// At real pixels of the desktop.
+    fn put(&self, at: RECT) {
+        let (w, h) = (at.right - at.left, at.bottom - at.top);
         let flags = SWP_NOZORDER | SWP_NOACTIVATE;
         unsafe {
-            let _ = SetWindowPos(self.0, None, x, y, px(w), px(h), flags);
+            let _ = SetWindowPos(self.0, None, at.left, at.top, w, h, flags);
             let _ = UpdateWindow(self.0);
         }
     }
@@ -406,6 +552,59 @@ fn transparent() -> Option<()> {
     }
 }
 
+fn across() -> Option<()> {
+    let start = Instant::now();
+    loop {
+        let window = Window::at(LIGHT, between(&wait_for_screens()?, 0.0));
+        while let Some(screens) = two_screens() {
+            window.put(between(&screens, start.elapsed().as_secs_f32().sin()));
+            rest(14)?;
+        }
+    }
+}
+
+fn jump_across() -> Option<()> {
+    loop {
+        let window = Window::at(LIGHT, middle(&wait_for_screens()?[0], 0.0));
+        for there in [1, 0].into_iter().cycle() {
+            rest(1200)?;
+            let Some(screens) = two_screens() else { break };
+            window.put(middle(&screens[there], 0.0));
+        }
+    }
+}
+
+fn full_screen() -> Option<()> {
+    loop {
+        let window = Window::at(LIGHT, middle(&wait_for_screens()?[0], 0.0));
+        let mut cover: Option<Window> = None;
+        let start = Instant::now();
+        while let Some([here, other]) = two_screens() {
+            let seconds = start.elapsed().as_secs_f32();
+            window.put(middle(&here, seconds.sin() * 200.0));
+            if seconds % 6.0 < 3.0 {
+                cover = None;
+            } else {
+                let cover = cover.get_or_insert_with(|| Window::covering(other.whole));
+                cover.put(other.whole);
+            }
+            rest(14)?;
+        }
+    }
+}
+
+/// The scene that is picked in the list.
+fn chosen() -> (&'static str, &'static str, Scene) {
+    let chosen = unsafe { SendMessageW(handle(&LIST), LB_GETCURSEL, None, None).0 };
+    SCENES[chosen.max(0) as usize]
+}
+
+/// In the line below the list.
+fn say(what: &str) {
+    let what = HSTRING::from(what);
+    let _ = unsafe { SetWindowTextW(handle(&TEXT), &what) };
+}
+
 fn main() -> Result<()> {
     unsafe {
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)?;
@@ -428,11 +627,9 @@ fn main() -> Result<()> {
         control()?;
     }
     while pump() {
-        let chosen = unsafe { SendMessageW(handle(&LIST), LB_GETCURSEL, None, None).0 };
-        let (_, what, scene) = SCENES[chosen.max(0) as usize];
+        let (_, what, scene) = chosen();
         CHANGED.store(false, Relaxed);
-        let what = HSTRING::from(what);
-        let _ = unsafe { SetWindowTextW(handle(&TEXT), &what) };
+        say(what);
         scene();
     }
     Ok(())
@@ -447,7 +644,7 @@ fn control() -> Result<()> {
         CONTROL.store(window.0 as isize, Relaxed);
         let area = work_area();
         let (x, y) = (area.left + px(10), area.top + px(20));
-        SetWindowPos(window, None, x, y, px(340), px(520), SWP_NOZORDER)?;
+        SetWindowPos(window, None, x, y, px(340), px(580), SWP_NOZORDER)?;
         let font = font(px(15));
         let child = |class, style: i32, y, h| -> Result<HWND> {
             let style = WS_CHILD | WS_VISIBLE | WINDOW_STYLE(style as u32);
@@ -459,8 +656,8 @@ fn control() -> Result<()> {
             SendMessageW(child, WM_SETFONT, font, None);
             Ok(child)
         };
-        let list = child(w!("LISTBOX"), LBS_NOTIFY | WS_BORDER.0 as i32, 8, 370)?;
-        let text = child(w!("STATIC"), 0, 390, 80)?;
+        let list = child(w!("LISTBOX"), LBS_NOTIFY | WS_BORDER.0 as i32, 8, 430)?;
+        let text = child(w!("STATIC"), 0, 450, 80)?;
         LIST.store(list.0 as isize, Relaxed);
         TEXT.store(text.0 as isize, Relaxed);
         for (name, ..) in SCENES {
@@ -512,6 +709,8 @@ extern "system" fn scene_proc(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) ->
         WM_ERASEBKGND => return LRESULT(1),
         // The scene says when they go.
         WM_CLOSE => {}
+        // And how large they are, on a screen of any scale.
+        WM_DPICHANGED => {}
         // A window with the focus passes the arrow keys on, so that they still pick scenes.
         WM_KEYDOWN => unsafe {
             let _ = SetForegroundWindow(handle(&CONTROL));
