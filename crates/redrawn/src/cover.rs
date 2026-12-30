@@ -160,3 +160,205 @@ impl Cover {
 fn is_nudge((w, h): (i32, i32), (new_w, new_h): (i32, i32)) -> bool {
     (new_w - w).abs().max((new_h - h).abs()) <= 2
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::look::LOOK;
+    use std::time::Duration;
+    use windows::Win32::Foundation::RECT;
+
+    const SMALL: (i32, i32) = (600, 400);
+    const LARGE: (i32, i32) = (1200, 400);
+    /// So many edges are in the old contents, in new ones that anybody would take for new, and in new ones that are only known
+    /// for that if there was nothing in between.
+    const MANY: usize = 100;
+    const FEW: usize = 10;
+    /// How much later than now the frame is that is drawn next.
+    const AHEAD: f64 = 0.016;
+
+    fn seen((w, h): (i32, i32), edges: usize) -> Seen {
+        Seen {
+            size: (w, h),
+            solid: RECT {
+                right: w,
+                bottom: h,
+                ..Default::default()
+            },
+            edges,
+            last: (w - 20, h - 20),
+            early: false,
+        }
+    }
+
+    /// A window that has got another size at the time 0. All times are in seconds since then.
+    struct Test {
+        cover: Cover,
+        begin: Instant,
+        newest: Option<Seen>,
+        blank: Blank,
+    }
+
+    impl Test {
+        fn new(from: Seen, to: (i32, i32)) -> Self {
+            let begin = Instant::now();
+            Self {
+                cover: Cover::new(from, to, AHEAD, begin),
+                begin,
+                newest: None,
+                blank: Blank::default(),
+            }
+        }
+
+        fn at(&self, time: f64) -> Instant {
+            self.begin + Duration::from_secs_f64(time)
+        }
+
+        /// There is a new picture.
+        fn comes(&mut self, time: f64, size: (i32, i32), edges: usize) {
+            let new = seen(size, edges);
+            self.blank.note(&new, self.at(time));
+            self.newest = Some(new);
+        }
+
+        /// Its size has changed again since the time `since`.
+        fn hold(&mut self, time: f64, since: f64, to: (i32, i32)) -> bool {
+            let since = self.at(since);
+            self.cover.hold(to, time + AHEAD, since, &LOOK)
+        }
+
+        /// How much is seen of the old contents.
+        fn looks(&mut self, time: f64) -> f32 {
+            let now = time + AHEAD;
+            self.cover.look(self.newest, self.blank, now, &LOOK);
+            self.cover.opacity(now, &LOOK)
+        }
+
+        /// The frames in which all of them are seen, and those in which any of them are, from this time on. In seconds.
+        fn goes(&mut self, from: f64) -> (f64, f64) {
+            let frames = (0..200).map(|i| from + i as f64 / 100.0);
+            let all: Vec<_> = frames.map(|time| (time, self.looks(time))).collect();
+            assert!(all.is_sorted_by(|a, b| a.1 >= b.1), "{all:?}");
+            let last = |least: f32| all.iter().rfind(|(_, much)| *much >= least);
+            [last(1.0), last(f32::MIN_POSITIVE)]
+                .map(|found| found.map_or(from, |(time, _)| *time))
+                .into()
+        }
+    }
+
+    #[track_caller]
+    fn is_about((all, any): (f64, f64), wanted: (f64, f64)) {
+        let is_near = |a: f64, b: f64| (a - b).abs() < 0.02;
+        assert!(
+            is_near(all, wanted.0) && is_near(any, wanted.1),
+            "{all:.2} and {any:.2}, not {wanted:?}"
+        );
+    }
+
+    #[test]
+    fn old_contents_wait_for_new_ones() {
+        let old = seen(SMALL, MANY);
+        assert!(LOOK.resize.time() == 0.25);
+        // Gone when the window has got there.
+        let mut test = Test::new(old, LARGE);
+        test.comes(0.04, LARGE, MANY);
+        is_about(test.goes(0.0), (0.03, 0.25));
+        // Until then if nothing comes, whether there is no picture at all or none for that size.
+        is_about(Test::new(old, LARGE).goes(0.0), (0.25, 0.35));
+        let mut test = Test::new(old, LARGE);
+        test.comes(0.04, SMALL, MANY);
+        is_about(test.goes(0.0), (0.25, 0.35));
+        let mut test = Test::new(old, LARGE);
+        test.comes(0.04, LARGE, 0);
+        is_about(test.goes(0.0), (0.25, 0.35));
+        // Not as long if nobody could tell, and not at all if there will be none.
+        is_about(Test::new(seen(SMALL, 2), LARGE).goes(0.0), (0.1, 0.25));
+        let mut test = Test::new(old, LARGE);
+        test.cover.same = true;
+        is_about(test.goes(0.0), (0.02, 0.25));
+    }
+
+    #[test]
+    fn new_contents_that_go_again_are_waited_for() {
+        let mut test = Test::new(seen(SMALL, MANY), LARGE);
+        test.comes(0.03, LARGE, MANY);
+        assert!(test.looks(0.03) == 1.0);
+        let part = test.looks(0.1);
+        assert!(part > 0.0 && part < 1.0, "{part}");
+        test.comes(0.1, LARGE, 0);
+        for time in [0.1, 0.15, 0.2] {
+            assert_eq!(test.looks(time), part, "at {time}");
+        }
+    }
+
+    /// There can be another picture before the stage has looked at the one with nothing in it.
+    #[test]
+    fn nobody_has_to_see_that_a_window_was_empty() {
+        for (is_empty, wanted) in [(true, (0.04, 0.25)), (false, (0.25, 0.35))] {
+            let mut test = Test::new(seen(SMALL, MANY), LARGE);
+            test.looks(0.01);
+            if is_empty {
+                test.comes(0.03, LARGE, 0);
+            }
+            test.comes(0.035, LARGE, FEW);
+            is_about(test.goes(0.04), wanted);
+        }
+        // One of another size says nothing.
+        let mut test = Test::new(seen(SMALL, MANY), LARGE);
+        test.comes(0.03, SMALL, 0);
+        test.comes(0.035, LARGE, FEW);
+        is_about(test.goes(0.04), (0.25, 0.35));
+    }
+
+    /// A window that becomes smaller is covered at once, and the stage hears of its new size once more with the next frame.
+    #[test]
+    fn a_window_that_was_empty_stays_so_when_its_size_is_told_twice() {
+        let mut test = Test::new(seen(LARGE, MANY), SMALL);
+        test.comes(0.004, SMALL, 0);
+        test.comes(0.008, SMALL, FEW);
+        assert!(test.hold(0.01, 0.01, SMALL));
+        is_about(test.goes(0.01), (0.03, 0.26));
+        // Also if somebody has seen it.
+        let mut test = Test::new(seen(LARGE, MANY), SMALL);
+        test.comes(0.004, SMALL, 0);
+        test.looks(0.005);
+        test.comes(0.008, SMALL, FEW);
+        assert!(test.hold(0.01, 0.01, SMALL));
+        is_about(test.goes(0.01), (0.03, 0.26));
+    }
+
+    #[test]
+    fn a_window_that_never_rests_is_seen_after_half_a_second() {
+        let mut test = Test::new(seen(SMALL, MANY), LARGE);
+        // Not in the frames in which it begins and ends.
+        for i in (1..100).filter(|i| ![50, 74].contains(i)) {
+            let time = i as f64 / 100.0;
+            let size = (LARGE.0 + i % 7, LARGE.1);
+            assert_eq!(test.hold(time, time, size), time < 0.5, "at {time}");
+            let much = test.looks(time);
+            assert_eq!(much == 1.0, time < 0.5, "{much} at {time}");
+            assert_eq!(much > 0.0, time < 0.74, "{much} at {time}");
+        }
+    }
+
+    #[test]
+    fn a_nudge_takes_less_time() {
+        let old = seen(SMALL, MANY);
+        let nudged = (SMALL.0 - 1, SMALL.1);
+        let begin = || {
+            let mut test = Test::new(old, nudged);
+            test.comes(0.02, nudged, MANY);
+            test
+        };
+        is_about(begin().goes(0.0), (0.02, 0.1));
+        let mut test = begin();
+        assert!(test.hold(0.04, 0.04, SMALL));
+        test.comes(0.05, SMALL, MANY);
+        is_about(test.goes(0.04), (0.06, 0.14));
+        // It was the beginning of more.
+        let mut test = begin();
+        assert!(test.hold(0.04, 0.04, LARGE));
+        test.comes(0.05, LARGE, MANY);
+        is_about(test.goes(0.04), (0.06, 0.29));
+    }
+}
