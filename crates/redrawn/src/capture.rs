@@ -86,6 +86,13 @@ pub struct Seen {
     pub early: bool,
 }
 
+/// A picture, for those who only want to know what it is like, and when it came.
+#[derive(Clone, Copy, Debug)]
+pub struct Came {
+    pub seen: Seen,
+    pub at: Instant,
+}
+
 impl Seen {
     /// If nobody has looked at more than that.
     pub fn of_size(size: (i32, i32)) -> Self {
@@ -93,6 +100,35 @@ impl Seen {
             size,
             ..Self::default()
         }
+    }
+
+    /// Nothing behind the window shines through, but for its edges: those may belong to a frame.
+    pub fn is_opaque(&self) -> bool {
+        let RECT {
+            left,
+            top,
+            right,
+            bottom,
+        } = self.solid;
+        let is_all = |from, to, length| from <= length / 16 && to >= length - length / 16;
+        is_all(left, right, self.size.0) && is_all(top, bottom, self.size.1)
+    }
+
+    /// The part of it that DWM's picture hides when this one lies below that, if it is most of the window.
+    pub fn hidden(&self) -> Option<RECT> {
+        let ((w, h), solid) = (self.size, self.solid);
+        // What is only a part of the window, beside something else, may have round corners.
+        let from = |at: i32| if at > 4 { at + 8 } else { at };
+        let [left, top] = [solid.left, solid.top].map(from);
+        let [right, bottom] =
+            [(w, solid.right), (h, solid.bottom)].map(|(all, to)| all - from(all - to));
+        let is_most = 2 * (right - left) > w && 2 * (bottom - top) > h;
+        is_most.then_some(RECT {
+            left,
+            top,
+            right,
+            bottom,
+        })
     }
 
     /// Is there enough in it to tell whether a later one is painted?
@@ -263,16 +299,9 @@ impl Picture {
         unsafe { access.GetInterface() }
     }
 
-    /// Nothing behind the window shines through, but for its edges: those may belong to a frame.
-    pub fn is_opaque(&self) -> bool {
-        let RECT {
-            left,
-            top,
-            right,
-            bottom,
-        } = self.solid;
-        let is_all = |from, to, length| from <= length / 16 && to >= length - length / 16;
-        is_all(left, right, self.size.0) && is_all(top, bottom, self.size.1)
+    pub fn came(&self) -> Came {
+        let (seen, at) = (self.seen(), self.at);
+        Came { seen, at }
     }
 
     pub fn seen(&self) -> Seen {
