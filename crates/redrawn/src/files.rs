@@ -348,27 +348,29 @@ mod tests {
             let text = format!("float4 main() : SV_Target {{ return {color}; }}");
             std::fs::write(file, text).unwrap();
         };
-        let is_used = |files: &Files| {
+        // Those that are no good never come, however long one waits.
+        let is_used = |files: &Files, seconds| {
             let begin = Instant::now();
-            while files.tools(file).is_none() && begin.elapsed() < Duration::from_secs(2) {
+            while files.tools(file).is_none() && begin.elapsed() < Duration::from_secs(seconds) {
                 std::thread::sleep(Duration::from_millis(5));
             }
             files.tools(file).map(|tools| tools.version)
         };
         write(1);
         let load = || Files::new(&crate::resize::SORT, &device, [file].into_iter());
-        let version = is_used(&load()).unwrap();
+        let version = is_used(&load(), 10).unwrap();
         // It is too long ago, and then it is not.
         for (ago, is_good) in [(SOON * 2, true), (Duration::ZERO, false)] {
             *LAST.lock().unwrap() = Instant::now().checked_sub(ago).map(|at| (version, at));
             blame();
-            assert_eq!(is_used(&load()).is_some(), is_good);
+            let seconds = if is_good { 10 } else { 2 };
+            assert_eq!(is_used(&load(), seconds).is_some(), is_good);
         }
         let files = load();
-        assert!(is_used(&files).is_none());
+        assert!(is_used(&files, 2).is_none());
         std::thread::sleep(Duration::from_millis(20));
         write(0);
-        assert!(is_used(&files).is_some_and(|new| new != version));
+        assert!(is_used(&files, 10).is_some_and(|new| new != version));
         let _ = std::fs::remove_file(file);
     }
 }

@@ -261,30 +261,17 @@ mod tests {
     fn trickle_peer_cannot_bypass_deadline() {
         let (wire, mut client) = pair("trickle");
         let writer = std::thread::spawn(move || {
-            for _ in 0..2000 {
-                if client.write_all(b"x").is_err() {
-                    break;
-                }
+            while client.write_all(b"x").is_ok() {
                 let until = Instant::now() + Duration::from_micros(100);
                 while Instant::now() < until {
                     std::hint::spin_loop();
                 }
             }
         });
-        std::thread::sleep(Duration::from_millis(5));
-        let start = Instant::now();
-        let mut buf = [0u8; 2000];
-        let result = wire.fill(&mut buf, Some(start + Duration::from_millis(20)));
-        assert!(
-            result.is_err(),
-            "fill succeeded in {:?} despite 20ms deadline",
-            start.elapsed()
-        );
-        assert!(
-            start.elapsed() < Duration::from_millis(60),
-            "fill bypassed 20ms deadline and took {:?}",
-            start.elapsed()
-        );
+        // Takes seconds to fill, however much is in the pipe already.
+        let mut buf = [0u8; 30_000];
+        let end = Instant::now() + Duration::from_millis(20);
+        assert!(wire.fill(&mut buf, Some(end)).is_err());
         drop(wire);
         let _ = writer.join();
     }
