@@ -365,6 +365,7 @@ mod tests {
         assert!(matches!(settings_rx.try_recv(), Err(e) if e.is_closed()));
     }
 
+    #[cfg(feature = "visual")] // Windows does not always let a program do this.
     #[test]
     fn set_hwnd_on_top_toggles_topmost_style() {
         unsafe extern "system" fn wnd_proc(

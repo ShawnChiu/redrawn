@@ -183,3 +183,28 @@ extern "system" fn on_event(
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn listens_to_everything_that_changes_the_picture() {
+        // The visual tests cannot bring about all of these.
+        for event in [
+            EVENT_SYSTEM_FOREGROUND,
+            EVENT_SYSTEM_MOVESIZESTART,
+            EVENT_SYSTEM_MOVESIZEEND,
+            EVENT_OBJECT_DESTROY,
+            EVENT_OBJECT_SHOW,
+            EVENT_OBJECT_HIDE,
+            EVENT_OBJECT_REORDER,
+            EVENT_OBJECT_LOCATIONCHANGE,
+            EVENT_OBJECT_CLOAKED,
+            EVENT_OBJECT_UNCLOAKED,
+        ] {
+            let heard = EVENTS.iter().any(|(a, b)| (*a..=*b).contains(&event));
+            assert!(heard, "{event:#x}");
+        }
+    }
+}
