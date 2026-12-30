@@ -596,8 +596,9 @@ fn a_window_that_gets_the_focus_is_live_all_the_time() {
     let mut changes = vec![];
     set_look(&window, true, true);
     let start = std::time::Instant::now();
-    let film = camera.film_while(step * 9, |time| {
-        if time >= step * next {
+    // Long enough to see the last one as well.
+    let film = camera.film_while(step * 11, |time| {
+        if next <= 8 && time >= step * next {
             recolour(&window, if next % 2 == 1 { GREEN } else { RED });
             changes.push(start.elapsed().as_secs_f32());
             next += 1;

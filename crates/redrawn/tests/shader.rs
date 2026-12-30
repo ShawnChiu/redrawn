@@ -166,8 +166,11 @@ fn a_shader_of_windows_terminal_is_told_the_same() {
     std::fs::write(file.path(), text).unwrap();
     let seen = seen(&["--no-glass", "--shader", file.path()]);
     let colors = [350, 450, 600].map(|x| seen.at(x, 350));
-    let scale = (ideal::scale() / 2.0 * 255.0).round() as u8;
-    assert_eq!(colors, [(0, 0, 0), (20, 40, 200), (255, 191, scale)]);
+    assert_eq!(colors[..2], [(0, 0, 0), (20, 40, 200)]);
+    let (r, g, b) = colors[2];
+    // At 100 % it lies right between two shades.
+    let off = b as f32 - ideal::scale() / 2.0 * 255.0;
+    assert!((r, g) == (255, 191) && off.abs() < 1.0, "{:?}", colors[2]);
 }
 
 /// No picture without a shader in between, and none that is empty.

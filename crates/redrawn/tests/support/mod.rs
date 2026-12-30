@@ -82,6 +82,11 @@ pub fn alone() -> MutexGuard<'static, ()> {
         assert_ne!(RegisterClassW(&wallpaper), 0);
     });
     unsafe { RoInitialize(RO_INIT_MULTITHREADED).unwrap() };
+    let (w, h) = screen();
+    assert!(
+        w >= 1920 && h >= 1080,
+        "the tests need a primary screen of 1920x1080 or more, not {w}x{h}"
+    );
     limit();
     guard
 }
@@ -720,13 +725,15 @@ pub fn at_60_hz(frames: usize) -> f32 {
     frames as f32 * 60.0 / refresh_rate() as f32
 }
 
+/// How many frames DWM draws in a second. The mode of the screen may say something else, above all that of a virtual one.
 pub fn refresh_rate() -> i32 {
-    unsafe {
-        let screen = GetDC(None);
-        let hertz = GetDeviceCaps(Some(screen), VREFRESH);
-        ReleaseDC(None, screen);
-        hertz
-    }
+    let mut timing = DWM_TIMING_INFO {
+        cbSize: size_of::<DWM_TIMING_INFO>() as u32,
+        ..Default::default()
+    };
+    unsafe { DwmGetCompositionTimingInfo(HWND::default(), &mut timing).unwrap() };
+    let rate = timing.rateRefresh;
+    (rate.uiNumerator as f32 / rate.uiDenominator as f32).round() as i32
 }
 
 pub fn pid_of(hwnd: HWND) -> u32 {

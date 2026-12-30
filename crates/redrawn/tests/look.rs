@@ -25,8 +25,9 @@ fn corners_follow_the_superellipse_at_every_size() {
         println!("with {way:?}");
         let program = Program::with_looks(way);
         let mut camera = Camera::on(&program);
-        // The last two are too small for whole corners.
-        for (w, h) in [(400, 300), (701, 90), (1201, 803), (60, 24), (25, 25)] {
+        // The last two are too small for whole corners, at any scale.
+        let [w, h, side] = [48.0, 19.0, 20.0].map(|v| (v * scale()).round() as i32);
+        for (w, h) in [(400, 300), (701, 90), (1201, 803), (w, h), (side, side)] {
             let at = (300, 200, w, h);
             println!("{w} by {h}");
             window.place(at);
