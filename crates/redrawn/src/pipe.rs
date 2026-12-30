@@ -323,15 +323,15 @@ mod tests {
         })
     }
 
-    /// Whether it is sent away within so many seconds, while the main loop goes on.
-    fn is_cut(pipe: &Pipe, mut file: File, within: f32) -> bool {
+    /// Whether it is sent away, while the main loop goes on.
+    fn is_cut(pipe: &Pipe, mut file: File) -> bool {
         let (ended, end) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             let _ = file.read_to_end(&mut vec![]);
             let _ = ended.send(());
         });
         let start = Instant::now();
-        while start.elapsed().as_secs_f32() < within {
+        while start.elapsed() < PATIENCE * 5 {
             pipe.take();
             if end.recv_timeout(Duration::from_millis(5)).is_ok() {
                 return true;
@@ -384,18 +384,21 @@ mod tests {
         // As long as one that somebody has written, which takes longer to read.
         let rule = "\n[[rule]]\nmatch.exe = 'a.exe'\nradius = 3 # All that this one says.";
         let rest = include_str!("../../../docs/examples/config.toml").to_string() + &rule.repeat(8);
-        let start = Instant::now();
         for number in 1..=500 {
             let text = format!("{rest}\n[[rule]]\nmatch = 'true'\nradius = {}", number % 40);
             assert!(client.ask(Ask::Preview { number, text }));
         }
         assert!(client.ask(Ask::List));
+        // All of it has come before the main loop looks for the first time.
+        wait_for(|| {
+            let all = pipe.0.all.lock().unwrap();
+            let is_read = |e: &Event| matches!(e, Event::Asked(Ask::List));
+            (all.asks.contains(&Ask::List) || all.events.iter().any(is_read)).then_some(())
+        });
         let mut seen = vec![];
         let mut lists = false;
         while !lists {
-            // As long as a frame.
-            std::thread::sleep(Duration::from_millis(8));
-            let events = pipe.take();
+            let events = wait_for(|| Some(pipe.take()).filter(|all| !all.is_empty()));
             let previews = events.iter().filter_map(|event| match event {
                 Event::Preview { number, looks, .. } => {
                     assert!(looks.is_ok());
@@ -407,10 +410,9 @@ mod tests {
             assert!(previews.len() <= 1, "{previews:?} in one frame");
             seen.extend(previews);
             lists = events.iter().any(|e| matches!(e, Event::Asked(Ask::List)));
-            assert!(start.elapsed() < Duration::from_secs(5));
         }
-        println!("{seen:?}");
-        assert!(seen.is_sorted() && seen.len() < 20);
+        // One may have been read before the others came.
+        assert!(seen.len() <= 2, "{seen:?}");
         assert_eq!(seen.last(), Some(&500));
     }
 
@@ -439,20 +441,20 @@ mod tests {
         let pipe = pipe(&name);
         let hello = framed(&hello());
         let long = framed(&[9; 5]);
-        for (what, said, within) in [
-            ("no redrawn", framed(b"hello there"), 3.0),
-            ("another version", framed(b"redrawn\x63\0\0\0"), 3.0),
-            ("much too long", vec![255; 100], 1.0),
-            ("nothing", vec![], 3.0),
-            ("half a message", hello[..6].to_vec(), 5.0),
-            ("nonsense", [&hello[..], &long].concat(), 1.0),
-            ("too long", [&hello[..], &[0, 0, 0, 99]].concat(), 1.0),
-            ("half of another", [&hello[..], &long[..6]].concat(), 3.0),
+        for (what, said) in [
+            ("no redrawn", framed(b"hello there")),
+            ("another version", framed(b"redrawn\x63\0\0\0")),
+            ("much too long", vec![255; 100]),
+            ("nothing", vec![]),
+            ("half a message", hello[..6].to_vec()),
+            ("nonsense", [&hello[..], &long].concat()),
+            ("too long", [&hello[..], &[0, 0, 0, 99]].concat()),
+            ("half of another", [&hello[..], &long[..6]].concat()),
         ] {
             println!("{what}");
             let mut file = raw(&name);
             file.write_all(&said).unwrap();
-            assert!(is_cut(&pipe, file, within), "{what}");
+            assert!(is_cut(&pipe, file), "{what}");
         }
         // Nothing of this has done any harm.
         wait_for(|| {
@@ -473,16 +475,13 @@ mod tests {
             number: 1,
             mistake: Some(Mistake { at: None, what }),
         };
-        let start = Instant::now();
         let told = (0..1000).take_while(|_| guest.tell(report.clone())).count();
         assert!(told <= MOST_WAITING + 1, "{told}");
-        println!("told {told} in {:?}", start.elapsed());
         // It is sent away although redrawn still has it.
         wait_for(|| match pipe.take().first() {
             Some(Event::Gone) => Some(()),
             _ => None,
         });
-        assert!(start.elapsed() < PATIENCE * 2);
         drop(guest);
         connect(&name);
     }

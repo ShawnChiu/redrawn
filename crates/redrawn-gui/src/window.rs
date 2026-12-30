@@ -342,7 +342,7 @@ mod tests {
                 0,
                 0,
                 0,
-                None,
+                Some(HWND_MESSAGE), // Not on the desktop.
                 None,
                 Some(instance),
                 None,

@@ -186,8 +186,10 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10));
         }
         // It may still be closing its file.
-        std::thread::sleep(Duration::from_millis(200));
-        std::fs::remove_dir_all(&folder).unwrap();
+        while std::fs::remove_dir_all(&folder).is_err() {
+            assert!(Instant::now() < end, "it never ended");
+            std::thread::sleep(Duration::from_millis(10));
+        }
     }
 
     #[test]
