@@ -11,7 +11,7 @@ use redrawn_config::mixture::Mixture;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::SeqCst};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, LazyLock, Mutex, Weak};
 use std::time::{Duration, Instant, SystemTime};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Direct3D::Fxc::*;
@@ -34,6 +34,9 @@ cbuffer Window : register(b0) { float Time; float Scale; float2 Size; float4 Bla
 
 /// For windows that go through a shader only to be drawn at all.
 const PLAIN: &str = "float4 main(float4 at : SV_Position) : SV_Target { return Picture[at.xy]; }";
+
+/// When redrawn began. `Time` is the same for all files, or the two halves of a window on two monitors would not fit.
+pub static START: LazyLock<Instant> = LazyLock::new(Instant::now);
 
 /// Where `Time` and `Amount` are in there, in bytes, whatever a file calls them.
 const TIME: u32 = 0;
@@ -476,7 +479,6 @@ struct Program {
     /// Whether what it draws changes by itself, and whether it does the change to and from windows without a file.
     uses_time: bool,
     uses_amount: bool,
-    loaded: Instant,
 }
 
 /// An HLSL file, to be read again when it has changed.
@@ -694,7 +696,6 @@ impl Program {
             shader: compiled.shader(device)?,
             uses_time: compiled.uses_time,
             uses_amount: compiled.uses_amount,
-            loaded: Instant::now(),
         })
     }
 }
@@ -966,7 +967,7 @@ impl Gpu {
         much: f32,
     ) {
         let numbers = [
-            program.loaded.elapsed().as_secs_f32(),
+            START.elapsed().as_secs_f32(),
             values.scale,
             to.size.0 as f32,
             to.size.1 as f32,

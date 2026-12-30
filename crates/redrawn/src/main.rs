@@ -42,6 +42,7 @@ use panel::{Fronts, Panel};
 use pipe::Pipe;
 use screen::{Desk, Screen};
 use settings::Settings;
+use std::sync::LazyLock;
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 use tray::Tray;
@@ -82,6 +83,7 @@ fn main() {
 
 fn run(args: Args) -> Result<()> {
     let started = Instant::now();
+    LazyLock::force(&shader::START);
     if !args.cloak {
         // First of all: without it nobody could get rid of the stage.
         take_hotkey()?;
