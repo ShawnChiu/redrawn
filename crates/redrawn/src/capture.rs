@@ -38,6 +38,9 @@ pub struct Capture(Arc<Mutex<State>>);
 struct State {
     running: Option<Running>,
     newest: Option<Picture>,
+    /// The size of the last one with too little in it to tell anything, and when it came. The next one may come before
+    /// anybody has looked at it.
+    empty: Option<((i32, i32), Instant)>,
     /// The time between two pictures, at least.
     every: Duration,
     /// It could not begin.
@@ -139,6 +142,7 @@ impl Capture {
         let new = Self(Arc::new(Mutex::new(State {
             running: None,
             newest: None,
+            empty: None,
             every,
             failed: false,
             tell: Arc::new(tell),
@@ -186,6 +190,12 @@ impl Capture {
     /// There will never be a picture.
     pub fn has_failed(&self) -> bool {
         self.0.lock().unwrap().failed
+    }
+
+    /// Has there been one of this size since then with too little in it to tell anything?
+    pub fn was_empty(&self, size: (i32, i32), since: Instant) -> bool {
+        let empty = self.0.lock().unwrap().empty;
+        empty.is_some_and(|(of, at)| of == size && at >= since)
     }
 
     /// None as long as there is none yet.
@@ -426,6 +436,9 @@ fn start(
                 let mut now = state.lock().unwrap();
                 let is_like = |p: &Picture| alpha && p.solid == new.solid;
                 let is_news = !now.newest.as_ref().is_some_and(is_like);
+                if alpha && !new.seen().can_tell() {
+                    now.empty = Some((new.size, new.at));
+                }
                 now.newest = Some(new);
                 let tell = now.tell.clone();
                 drop(now);

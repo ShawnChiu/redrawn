@@ -251,8 +251,9 @@ struct Old {
     most: f32,
     /// When there were new contents for that.
     painted: Option<f64>,
-    /// The size that it has got.
+    /// The size that it has got, and since when.
     to: (i32, i32),
+    since: Instant,
     /// Has there been nothing in the window at that size?
     emptied: bool,
     /// Are they the same, because the window only pretends to change? Then there is no waiting for new ones.
@@ -1161,6 +1162,7 @@ impl Painter {
             most: 1.0,
             painted: None,
             to,
+            since: Instant::now(),
             emptied: false,
             same: false,
             nudged: is_nudge(seen.size, to),
@@ -1186,8 +1188,11 @@ impl Painter {
                 && let Some(new) = resized(hwnd)
             {
                 old.most = old.opacity(now, look);
+                // A window that becomes smaller has been covered before, when it did.
+                if old.to != new {
+                    (old.since, old.emptied) = (Instant::now(), false);
+                }
                 (old.resized, old.painted, old.to) = (now, None, new);
-                old.emptied = false;
                 old.nudged &= is_nudge(old.seen.size, new);
                 if old.own.as_mut().is_some_and(|own| own.go_to(new).is_err()) {
                     old.most = 0.0; // Nothing more is seen of it.
@@ -1608,7 +1613,10 @@ impl Painter {
             let newest = drawn.capture.as_ref().and_then(Capture::newest);
             let newest = newest.filter(|p| p.size == old.to);
             let seen = newest.as_ref().map(Picture::seen);
-            old.emptied |= old.seen.can_tell() && seen.is_some_and(|new| !new.can_tell());
+            let is_empty = seen.is_some_and(|new| !new.can_tell());
+            let was_empty = |c: &Capture| c.was_empty(old.to, old.since);
+            let was_empty = is_empty || drawn.capture.as_ref().is_some_and(was_empty);
+            old.emptied |= old.seen.can_tell() && was_empty;
             let is_new = seen.is_some_and(|new| new.is_painted_since(&old.seen, old.emptied));
             let is_new = is_new || old.same;
             old.wait(is_new, now, look);
