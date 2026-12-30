@@ -17,7 +17,7 @@ use windows::core::*;
 /// None when another scene has been picked, or the program is to end.
 type Scene = fn() -> Option<()>;
 
-const SCENES: [(&str, &str, Scene); 15] = [
+const SCENES: [(&str, &str, Scene); 16] = [
     (
         "Open and close",
         "The window comes and goes smoothly. Nothing of it stays behind, and it never flashes.",
@@ -32,6 +32,11 @@ const SCENES: [(&str, &str, Scene); 15] = [
         "Minimise and restore",
         "It goes away and comes back with all of its contents. No empty or old picture on the way.",
         minimise_and_restore,
+    ),
+    (
+        "Maximise and restore",
+        "It fills the screen above the taskbar, without a line or a gap at the edges, and comes back.",
+        maximise_and_restore,
     ),
     (
         "Move in one jump",
@@ -243,6 +248,20 @@ fn minimise_and_restore() -> Option<()> {
         rest(1200)?;
         window.show(SW_SHOWMINNOACTIVE);
         rest(1200)?;
+        window.show(SW_SHOWNOACTIVATE);
+    }
+}
+
+fn maximise_and_restore() -> Option<()> {
+    let window = Window::new(LIGHT, 80, 60, 520, 360);
+    loop {
+        rest(1500)?;
+        window.show(SW_SHOWMAXIMIZED);
+        // The list goes above it, or nobody could pick another scene. Placed below a list that is topmost, the window would
+        // become so, too, and redrawn leaves those alone.
+        let (list, flags) = (handle(&CONTROL), SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        let _ = unsafe { SetWindowPos(list, Some(HWND_TOP), 0, 0, 0, 0, flags) };
+        rest(2000)?;
         window.show(SW_SHOWNOACTIVATE);
     }
 }
