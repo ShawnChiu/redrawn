@@ -1,7 +1,7 @@
 //! Shows how a window opens, closes, moves or changes its size, for the panel. Nothing is done to the window itself: it is
 //! only taken to be gone, elsewhere or smaller for a while, and all the rest goes as if that were true. In the end it is
 //! taken for what it is.
-use crate::desktop::{Window, thread};
+use crate::desktop::Window;
 use crate::look::Act;
 use crate::overlay::size;
 use windows::Win32::Foundation::{HWND, RECT};
@@ -51,10 +51,17 @@ impl Plays {
         true
     }
 
-    /// Changes `windows` to what they are taken for. True as long as that is anything else than what they are.
-    pub fn step(&mut self, windows: &mut Vec<Window>, monitor: &RECT, now: f64) -> bool {
+    /// Changes `windows` to what they are taken for. `is_the_same` tells whether a handle still belongs to that thread. True as
+    /// long as that is anything else than what they are.
+    pub fn step(
+        &mut self,
+        windows: &mut Vec<Window>,
+        monitor: &RECT,
+        now: f64,
+        is_the_same: impl Fn(HWND, u32) -> bool,
+    ) -> bool {
         self.0
-            .retain(|play| now < play.end && thread(play.hwnd) == play.thread);
+            .retain(|play| now < play.end && is_the_same(play.hwnd, play.thread));
         windows.retain_mut(|window| {
             match self.of(window.hwnd) {
                 None => {}

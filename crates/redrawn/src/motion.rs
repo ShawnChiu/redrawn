@@ -425,6 +425,7 @@ mod tests {
             zooms: false,
             files: [false; 4],
             doing: None,
+            covered: None,
             pretends: false,
         }
     }

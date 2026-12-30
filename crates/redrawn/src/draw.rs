@@ -4,7 +4,7 @@ use crate::args::Args;
 use crate::capture::{Came, Capture, EVERY_FRAME, Picture, Seen};
 use crate::close::{self, Last, Lay};
 use crate::contents::{Contents, Lent};
-use crate::cover::{Cover, Jump, With};
+use crate::cover::{Covered, With};
 use crate::desktop::{self, Window, overlap};
 use crate::dress::{Dress, Dresser, Tint};
 use crate::events::CHANGED;
@@ -19,6 +19,7 @@ use crate::shader::{Output, Shaded, Shaders};
 use crate::shadow::{self, Kind, Shadows, WindowShadow};
 use crate::tree::{Outer, Tree};
 use crate::turn::{Id, Turns};
+use crate::view::{Known, Shown};
 use redrawn_config::mixture::Mixture;
 use std::cell::RefCell;
 use std::collections::HashSet;
@@ -93,8 +94,6 @@ pub struct Painter {
     opaque: bool,
     /// Whether any window may let something through. If not, there need be no wallpaper on the stage.
     see_through: bool,
-    /// Whether windows are seen closing, for which a picture of each has to be at hand.
-    closing: bool,
     /// Without ordinal 147, all windows go through one.
     pub shaders: Shaders,
     resizers: Files,
@@ -142,6 +141,8 @@ pub struct Drawn {
     below: Option<Below>,
     /// The size of what is shown of it since then.
     kept: Option<(i32, i32)>,
+    /// The contents that `known` has told of, until they are used. A moment later there may be others.
+    newest: Option<Contents>,
     /// What it looked like before it jumped to another size or lost its shader, over what it looks like now.
     old: Option<Old>,
     /// While a file draws it, that is seen instead of all this.
@@ -191,7 +192,8 @@ impl Drawn {
             return shown; // It is drawn for that size.
         }
         // DWM's picture of it grows a little later.
-        let most = old.map_or(real, |old| larger(real, old.cover.reach()));
+        let covered = old.and(self.window.covered);
+        let most = covered.map_or(real, |covered| larger(real, covered.reach()));
         (shown.0.min(most.0), shown.1.min(most.1))
     }
 }
@@ -224,8 +226,6 @@ struct Old {
     /// Makes that out of the old and the new contents, if the user has a file for it.
     own: Option<Resizing>,
     pieces: Vec<(Part, IDCompositionVisual3)>,
-    /// When they give way.
-    cover: Cover,
     /// Where nothing shines through.
     solid: Option<D2D_RECT_F>,
     /// How wide the edges are that may not be seen in the middle of the window, for they were below the border.
@@ -521,7 +521,6 @@ impl Painter {
                 glass,
                 opaque: args.no_glass,
                 see_through: settings.see_through() && !args.no_glass,
-                closing: !args.no_motion,
                 shaders: Shaders::new(settings.shaders(), settings.has_files()),
                 wallpaper: None,
                 no_wallpaper: false,
@@ -751,16 +750,70 @@ impl Painter {
         waiting
     }
 
-    /// Is a file to draw a window that is not on the stage yet while it opens, for which there has to be a picture first?
-    pub fn opens_with_file(&self, window: &Window) -> bool {
-        let is_drawn = || self.drawn.iter().any(|d| same(&d.window, window));
-        window.output == 0 && !is_drawn() && self.can_act(window, Act::Open)
+    /// All that is on the stage, top to bottom, and then the others of `windows`. `place` tells where a window is or was.
+    pub fn known(
+        &mut self,
+        windows: &[Window],
+        place: impl Fn(HWND) -> Option<(RECT, RECT)>,
+    ) -> Vec<Known> {
+        for drawn in &mut self.drawn {
+            drawn.newest = contents(drawn);
+        }
+        let drawn = self.drawn.iter().map(|drawn| {
+            let window = windows.iter().find(|w| same(w, &drawn.window));
+            (window.unwrap_or(&drawn.window), Some(drawn))
+        });
+        let is_new = |w: &&Window| !self.drawn.iter().any(|d| same(&d.window, w));
+        let new = windows.iter().filter(is_new).map(|window| (window, None));
+        let all = drawn.chain(new);
+        all.map(|(window, drawn)| self.known_of(window, drawn, place(window.hwnd)))
+            .collect()
     }
 
-    /// May there still be a first picture of a window that is not on the stage yet?
-    pub fn is_coming(&self, window: &Window) -> bool {
-        let capture = self.expected(window);
-        capture.is_none_or(|c| c.newest().is_none() && !c.has_failed())
+    fn known_of(
+        &self,
+        window: &Window,
+        drawn: Option<&Drawn>,
+        place: Option<(RECT, RECT)>,
+    ) -> Known {
+        let shown = drawn.map(|drawn| Shown {
+            window: drawn.window.clone(),
+            is_shaded: drawn.output.is_some(),
+            lent: match &drawn.newest {
+                Some(Contents::Shaded(lent)) => Some(lent.size),
+                _ => None,
+            },
+            below: drawn.below.as_ref().map(|below| below.came.seen),
+            is_covered: drawn.old.is_some(),
+        });
+        let capture = drawn.map_or(self.expected(window), |d| d.capture.as_ref());
+        let newest = match drawn.map(|d| &d.newest) {
+            Some(Some(Contents::Picture(picture))) => Some(picture.came()),
+            Some(_) => None,
+            None => capture.and_then(Capture::newest).map(|p| p.came()),
+        };
+        let output = self.shaders.output(window);
+        let lent = match drawn {
+            Some(drawn) => drawn.output.as_ref().and_then(|o| o.lent.as_ref()),
+            None => output.and_then(|o| o.lent.as_ref()),
+        };
+        let has_last = |d: &Drawn| d.below.as_ref().is_some_and(|b| b.sheet.is_some());
+        let lasts = drawn.is_some_and(|d| d.acting.is_some() || has_last(d));
+        let resize = &window.chosen().resize.style;
+        let resizes = matches!(resize, Style::Own(file) if self.resizers.tools(file).is_some());
+        let [open, close, shift] =
+            [Act::Open, Act::Close, Act::Move].map(|act| self.can_act(window, act));
+        Known {
+            id: window.id(),
+            shown,
+            newest,
+            blank: capture.map(Capture::blank).unwrap_or_default(),
+            has_failed: capture.is_some_and(Capture::has_failed),
+            can: [open, close, shift, resizes],
+            lasts: lasts || lent.is_some(),
+            output: output.map(|o| (o.size, self.shaders.rests(window))),
+            place,
+        }
     }
 
     fn expected(&self, window: &Window) -> Option<&Capture> {
@@ -794,27 +847,6 @@ impl Painter {
         };
         let can = change.time() > 0.0 && window.moves && self.way(window) != Way::Public;
         can && self.actors.tools(file).is_some() && !desktop::is_secret(window.hwnd)
-    }
-
-    /// Takes note of what there are files for that can draw each window now.
-    pub fn find_files(&self, windows: &mut [Window]) {
-        for window in windows.iter_mut().filter(|w| w.moves) {
-            let mut all = self.drawn.iter();
-            let drawn = all.find(|d| same(&d.window, window));
-            let acts = drawn.is_some_and(|d| d.acting.is_some());
-            let last = drawn.and_then(|d| d.below.as_ref()?.sheet.as_ref());
-            let shaded = match drawn {
-                Some(drawn) => drawn.output.as_ref().and_then(|o| o.lent.as_ref()),
-                None => self.shaders.output(window).and_then(|o| o.lent.as_ref()),
-            };
-            let capture = drawn.map_or(self.expected(window), |d| d.capture.as_ref());
-            let there = pictures::Contents {
-                is_drawn: drawn.is_some(),
-                lasts: acts || last.is_some() || shaded.is_some(),
-                has_picture: capture.is_some_and(|c| c.newest().is_some()),
-            };
-            window.files = pictures::files(window, there, |act| self.can_act(window, act));
-        }
     }
 
     /// Makes the stage show `windows`, given top to bottom. Touches only what differs. False when
@@ -934,7 +966,7 @@ impl Painter {
             let below = drawn.below.as_ref().map(|below| below.came);
             let came = newest.as_ref().map(Picture::came);
             let last = close::last(is_shaded, below, came);
-            let last = last.filter(|_| self.closing && drawn.window.closes());
+            let last = last.filter(|_| drawn.window.closes());
             let kept = last.is_some_and(|last| self.keep(drawn, last, newest).is_ok());
             if !kept && let Err(e) = self.tree.remove(&drawn.outer) {
                 done = Err(e);
@@ -950,54 +982,28 @@ impl Painter {
         done
     }
 
-    /// Covers the windows that have jumped to another size since then, if `can_cover` says that their pictures are good for
-    /// that.
-    pub fn cover_all(
-        &mut self,
-        windows: &[Window],
-        since: Instant,
-        can_cover: impl Fn(HWND) -> bool,
-    ) -> Result<()> {
+    /// Lays old contents over windows that have jumped to another size. The new ones may be late, and are not for the size that
+    /// is seen.
+    pub fn cover_all(&mut self, covers: Vec<(Id, With, Covered)>) -> Result<()> {
         let mut all = std::mem::take(&mut self.drawn);
-        let done = all.iter_mut().try_for_each(|drawn| {
-            let window = windows.iter().find(|w| same(w, &drawn.window));
-            let window = window.filter(|w| can_cover(w.hwnd));
-            window.map_or(Ok(()), |w| self.cover(drawn, (w.size, since), w.pretends))
+        let done = covers.into_iter().try_for_each(|(id, with, covered)| {
+            let drawn = all.iter_mut().find(|d| d.window.id() == id);
+            drawn.map_or(Ok(()), |drawn| self.cover(drawn, with, covered))
         });
+        // There are only so many buffers for them.
+        all.iter_mut().for_each(|drawn| drawn.newest = None);
         self.drawn = all;
         done
     }
 
-    /// Lays the last picture of a window over it when it has jumped to another size. The new contents may be late, and are
-    /// not for the size that is seen. If it only `pretends`, or did, just a file of the user's can make something of that.
-    fn cover(
-        &mut self,
-        drawn: &mut Drawn,
-        (new, since): ((i32, i32), Instant),
-        pretends: bool,
-    ) -> Result<()> {
-        let (size, same) = (drawn.window.size, pretends || drawn.window.pretends);
-        let jump = Jump {
-            from: size,
-            to: new,
-            same,
-            covered: drawn.old.as_ref().map(|old| old.cover.seen.size),
-        };
-        let (last, is_shaded) = (contents(drawn), drawn.output.is_some());
-        let (newest, has_below) = (last.as_ref().map(Contents::size), drawn.below.is_some());
-        let with = jump.cover(newest, is_shaded, has_below, drawn.window.chosen());
-        let Some(with) = with else {
-            return Ok(());
-        };
-        let last = last.filter(|_| with == With::Newest);
-        let own = last.as_ref().and_then(|last| self.own(drawn, last, new));
-        if own.is_none() && same {
+    fn cover(&mut self, drawn: &mut Drawn, with: With, covered: Covered) -> Result<()> {
+        let is_newest = matches!(with, With::Newest | With::Own);
+        let last = drawn.newest.take().filter(|_| is_newest);
+        let own = last.as_ref();
+        let own = own.and_then(|last| self.own(drawn, last, covered.to));
+        if own.is_none() && with == With::Own {
             return Ok(());
         }
-        let mut seen = match &last {
-            Some(Contents::Picture(picture)) => picture.seen(),
-            _ => Seen::of_size(size),
-        };
         // In a copy of a picture, what was below the border has been filled in.
         let (content, border) = match (&own, &drawn.output, last) {
             (Some(own), ..) => (own.surface.cast()?, 0.0),
@@ -1009,17 +1015,13 @@ impl Painter {
                 };
                 (copy.cast()?, 0.0)
             }
-            _ => {
-                let Some(below) = take_below(drawn)? else {
-                    return Ok(());
-                };
-                seen = below.came.seen;
-                (below.surface.cast()?, drawn.border())
-            }
+            _ => match take_below(drawn)? {
+                Some(below) => (below.surface.cast()?, drawn.border()),
+                None => return Ok(()),
+            },
         };
-        let mut cover = Cover::new(seen, new, self.next_frame(), since);
-        cover.same = same;
-        if self.lay(drawn, content, own, border, cover).is_ok() {
+        drawn.window.covered = Some(covered);
+        if self.lay(drawn, content, own, border).is_ok() {
             // At once, for copying a picture for the next one takes its time.
             unsafe { self.dcomp.Commit()? };
         }
@@ -1042,7 +1044,6 @@ impl Painter {
         content: IUnknown,
         own: Option<Resizing>,
         border: f32,
-        cover: Cover,
     ) -> Result<()> {
         uncover(drawn)?;
         let (Some(around), Some(live)) = (&drawn.content, &drawn.live) else {
@@ -1062,8 +1063,7 @@ impl Painter {
             content,
             own,
             pieces: vec![],
-            solid: hidden(cover.seen),
-            cover,
+            solid: drawn.window.covered.and_then(|old| hidden(old.seen)),
             border,
             _live: None,
         });
@@ -1073,26 +1073,9 @@ impl Painter {
     /// The sizes of the old contents that windows are covered by.
     #[cfg(all(test, feature = "visual"))]
     pub fn covering(&self) -> Vec<(i32, i32)> {
-        let old = self.drawn.iter().filter_map(|d| d.old.as_ref());
-        old.map(|o| o.cover.seen.size).collect()
-    }
-
-    /// Leaves what is still seen of the old contents of windows that have changed their size again since then.
-    pub fn hold(
-        &mut self,
-        (now, since): (f64, Instant),
-        resized: impl Fn(HWND) -> Option<(i32, i32)>,
-    ) {
-        for drawn in &mut self.drawn {
-            let (hwnd, look) = (drawn.window.hwnd, drawn.window.chosen());
-            if let Some(old) = &mut drawn.old
-                && let Some(new) = resized(hwnd)
-                && old.cover.hold(new, now, since, look)
-                && old.own.as_mut().is_some_and(|own| own.go_to(new).is_err())
-            {
-                old.cover.end();
-            }
-        }
+        let old = self.drawn.iter().filter(|d| d.old.is_some());
+        let old = old.filter_map(|d| d.window.covered);
+        old.map(|covered| covered.seen.size).collect()
     }
 
     /// Leaves the last picture of a window that was closing below DWM's until that is there, or what came out of a shader
@@ -1110,12 +1093,8 @@ impl Painter {
             };
         }
         if let Some(output) = &before.output {
-            let seen = Seen::of_size(before.window.size);
             let (content, border) = (output.chain.cast()?, new.border());
-            let (size, now) = (new.window.size, self.next_frame());
-            let mut cover = Cover::new(seen, size, now, Instant::now());
-            cover.fades = false;
-            self.lay(new, content, None, border, cover)?;
+            self.lay(new, content, None, border)?;
         }
         if let Some(old) = &mut new.old {
             // Whoever types would see nothing of it otherwise.
@@ -1152,6 +1131,7 @@ impl Painter {
             content.AddVisual(&below.visual, true, None)?;
         }
         drawn.old = None;
+        drawn.window.covered = None;
         drawn.window.kept = true;
         drawn.kept = Some(below.came.seen.size);
         drawn.below = Some(below);
@@ -1263,45 +1243,18 @@ impl Painter {
         }
     }
 
-    /// All that is on the stage, top to bottom, and whether only a picture is left of it.
-    pub fn stack(&self) -> Vec<(Id, bool)> {
-        let all = self.drawn.iter().map(|d| &d.window);
-        all.map(|window| (window.id(), window.kept)).collect()
-    }
-
-    /// Makes the pictures of windows smaller that have become so, and leaves all others as they are. One
-    /// that glides keeps its place, and what is left of its picture is stretched over it. Covers those that jump, too:
-    /// both have to go by the same place, or a window that changes in between would be left out.
-    pub fn shrink(
-        &mut self,
-        monitor: &RECT,
-        since: Instant,
-        glides: impl Fn(HWND) -> bool,
-        can_cover: impl Fn(HWND) -> bool,
-    ) -> Result<()> {
-        let mut all = std::mem::take(&mut self.drawn);
-        let mut changed = false;
-        let done = all
-            .iter_mut()
-            .filter(|d| !d.window.kept && !d.window.pretends && d.output.is_none())
-            .try_for_each(|drawn| {
-                let mut window = drawn.window.clone();
-                let Some(place) = desktop::rect_and_frame(window.hwnd) else {
-                    return Ok(());
-                };
-                if can_cover(window.hwnd) {
-                    self.cover(drawn, (size(&place.1), since), false)?;
-                }
-                if window.limit(place, glides(window.hwnd)) {
-                    changed = true;
-                    self.follow(drawn, &window, monitor)?;
-                }
-                Ok(())
-            });
-        self.drawn = all;
-        if changed {
-            unsafe { self.dcomp.Commit()? };
+    /// Shows these windows as they are to be seen, and leaves all others as they are.
+    pub fn show(&mut self, windows: &[Window], monitor: &RECT) -> Result<()> {
+        if windows.is_empty() {
+            return Ok(());
         }
+        let mut all = std::mem::take(&mut self.drawn);
+        let done = windows.iter().try_for_each(|window| {
+            let drawn = all.iter_mut().find(|d| same(&d.window, window));
+            drawn.map_or(Ok(()), |drawn| self.follow(drawn, window, monitor))
+        });
+        self.drawn = all;
+        unsafe { self.dcomp.Commit()? };
         done
     }
 
@@ -1454,6 +1407,7 @@ impl Painter {
                 capture: None,
                 below: None,
                 kept: None,
+                newest: None,
                 old: None,
                 acting: None,
                 output,
@@ -1475,7 +1429,7 @@ impl Painter {
     }
 
     fn has_captures(&self, drawn: &Drawn) -> bool {
-        self.closing && pictures::are_taken(&drawn.window) && drawn.way() == Way::Dwm
+        pictures::are_taken(&drawn.window) && drawn.way() == Way::Dwm
     }
 
     /// Has pictures taken of a window for as long as its last one may be needed.
@@ -1489,44 +1443,34 @@ impl Painter {
         }
     }
 
-    /// Brings the picture of a window, which has the size of the real one, into the frame that is shown, and lets go of its old
-    /// contents bit by bit. Its look depends on whether there still are any.
+    /// Has a file of the user's draw what is seen between the old contents and the new ones, if that is how it goes.
+    fn mix(&self, drawn: &mut Drawn, covered: &Covered) -> Result<()> {
+        let has_own = drawn.old.as_ref().is_some_and(|old| old.own.is_some());
+        let newest = has_own.then(|| contents(drawn)).flatten();
+        let Some(old) = &mut drawn.old else {
+            return Ok(());
+        };
+        let Some(own) = &mut old.own else {
+            return Ok(());
+        };
+        own.go_to(covered.to)?;
+        // Only what has the size that the window has now is taken.
+        if let (true, Some(new)) = (covered.is_painted, &newest) {
+            own.take(new);
+        }
+        let (shown, state) = (size(&drawn.window.frame), drawn.window.state.as_ref());
+        if own.draw(&self.dcomp, shown, 1.0 - covered.opacity, state)? {
+            old.content = own.surface.cast()?;
+            old.pieces.clear();
+        }
+        Ok(())
+    }
+
+    /// Brings the picture of a window, which has the size of the real one, into the frame that is shown. Its look depends on
+    /// whether there still are old contents.
     fn fit(&mut self, drawn: &mut Drawn) -> Result<()> {
-        let (now, look) = (self.next_frame(), drawn.window.chosen());
-        let shown = size(&drawn.window.frame);
-        let mut is_painted = true;
-        let shaded = drawn.output.as_ref().and_then(|_| contents(drawn));
-        if let Some(old) = &mut drawn.old {
-            let newest = drawn.capture.as_ref().and_then(Capture::newest);
-            let blank = drawn.capture.as_ref().map(Capture::blank);
-            let seen = newest.as_ref().map(Picture::seen);
-            is_painted = old.cover.look(seen, blank.unwrap_or_default(), now, look);
-            // Only what has the size that the window has now is taken.
-            let new = shaded.or(newest.map(Contents::Picture));
-            if let (true, Some(own), Some(new)) = (is_painted, &mut old.own, &new) {
-                own.take(new);
-            }
-        }
-        let opacity = drawn.old.as_ref().map(|old| old.cover.opacity(now, look));
-        let mut is_over = opacity.is_some_and(|opacity| opacity <= 0.0);
-        if let (false, Some(opacity), Some(old)) = (is_over, opacity, &mut drawn.old)
-            && let Some(own) = &mut old.own
-        {
-            match own.draw(
-                &self.dcomp,
-                shown,
-                1.0 - opacity,
-                drawn.window.state.as_ref(),
-            ) {
-                Ok(true) => {
-                    old.content = own.surface.cast()?;
-                    old.pieces.clear();
-                }
-                Ok(false) => {}
-                Err(_) => is_over = true,
-            }
-        }
-        if is_over {
+        let (covered, shown) = (drawn.window.covered, size(&drawn.window.frame));
+        if covered.is_none_or(|covered| self.mix(drawn, &covered).is_err()) {
             uncover(drawn)?;
         }
         // A window is better drawn without a part of its look than not at all.
@@ -1581,25 +1525,24 @@ impl Painter {
                 live.SetClip(None::<&IDCompositionClip>)?;
             }
         }
-        let (Some(old), Some(opacity)) = (&mut drawn.old, opacity) else {
+        let (Some(old), Some(covered)) = (&mut drawn.old, covered) else {
             return Ok(());
         };
+        let last = covered.seen.size;
         let parts = if is_own {
             vec![Part::WHOLE]
         } else if crops {
             let without = |(w, h): (i32, i32), border: f32| (w - border as i32, h - border as i32);
-            let last = old.cover.seen.size;
             let (before, now) = (without(last, old.border), without(real, border));
-            let far = larger(real, old.cover.reach());
+            let far = larger(real, covered.reach());
             let end = (END * scale) as i32;
-            let mut parts = cropped(before, now, far, old.solid, is_painted, end);
+            let mut parts = cropped(before, now, far, old.solid, covered.is_painted, end);
             let beyond = (shown.0 - real.0 - own, shown.1 - real.1 - own);
             let line = state.map_or(1.0, |s| s.line as f32);
             let cut = (ROUND * scale, line);
             parts.extend(corners(last, real, beyond, border as i32, cut));
             parts
         } else {
-            let last = old.cover.seen.size;
             let (across, down) = (part(real.0, last.0), part(real.1, last.1));
             let all = Part {
                 scale: (across, down),
@@ -1614,7 +1557,7 @@ impl Painter {
         begin_with_frame(&old.below, &drawn.window)?;
         self.put(old, &parts)?;
         for (_, piece) in old.pieces.iter().filter(|(part, _)| part.fades) {
-            unsafe { piece.SetOpacity2(opacity)? };
+            unsafe { piece.SetOpacity2(covered.opacity)? };
         }
         Ok(())
     }
@@ -2200,8 +2143,7 @@ fn unshade(drawn: &mut Drawn) -> Result<()> {
         unsafe { drawn.visual.RemoveVisual(&old.visual)? };
     }
     match &drawn.content {
-        // While it glides, what DWM has outside its frame would show.
-        Some(content) if drawn.window.moves && drawn.dress.is_none() => {
+        Some(content) if drawn.window.is_cut() && drawn.dress.is_none() => {
             cut_to_frame(content, drawn)
         }
         Some(content) => unsafe { content.SetClip(None::<&IDCompositionClip>) },
