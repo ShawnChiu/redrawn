@@ -114,6 +114,7 @@ impl View {
     pub fn step(
         &mut self,
         windows: &mut Vec<Window>,
+        monitor: &RECT,
         known: &[Known],
         waiting: Vec<HWND>,
         there: &[HWND],
@@ -122,7 +123,7 @@ impl View {
         let Moment { now, dragged, .. } = moment;
         let of = |id: Id| known.iter().find(|k| k.id == id);
         let mut step = Step {
-            waiting: self.wait(windows, known, moment.at),
+            waiting: self.wait(windows, monitor, known, moment.at),
             expected: self.coming.all().collect(),
             ..Default::default()
         };
@@ -226,11 +227,19 @@ impl View {
         (covers, changed)
     }
 
-    /// Leaves out new windows that a file is to draw while they open, as long as there is no picture of them for it.
-    fn wait(&mut self, windows: &mut Vec<Window>, known: &[Known], at: Instant) -> Vec<HWND> {
+    /// Leaves out new windows that a file is to draw while they open, as long as there is no picture of them for it. Those on
+    /// another monitor are left to whoever draws that.
+    fn wait(
+        &mut self,
+        windows: &mut Vec<Window>,
+        monitor: &RECT,
+        known: &[Known],
+        at: Instant,
+    ) -> Vec<HWND> {
         let of = |window: &Window| known.iter().find(|k| k.id == window.id());
         let needs = |window: &Window| {
             let is_new = window.output == 0 && !self.motion.was_there(window.hwnd);
+            let is_new = is_new && window.is_on(monitor);
             let known = of(window).filter(|k| is_new && k.shown.is_none());
             known.is_some_and(|known| known.can[Act::Open as usize])
         };
@@ -467,7 +476,7 @@ mod tests {
             let there: Vec<_> = there.map(|w| w.hwnd).collect();
             let step = self
                 .view
-                .step(&mut windows, &self.known, vec![], &there, moment);
+                .step(&mut windows, &SCREEN, &self.known, vec![], &there, moment);
             self.draw(&windows, &step.covers, moment.at);
             let seen: Vec<_> = windows.iter().map(text).collect();
             seen.join(", ")
@@ -692,6 +701,23 @@ mod tests {
                     .is_some(),
                 comes.is_some()
             );
+        }
+    }
+
+    #[test]
+    fn a_window_on_another_monitor_has_no_pictures_taken_and_is_not_waited_for() {
+        for (left, waits) in [(300, true), (1919, true), (1920, false), (-700, false)] {
+            let mut desktop = desktop(&[]);
+            desktop.open(1, [left, 200, 700, 600]);
+            desktop.known(1).can = [true; 4];
+            let mut windows = desktop.windows.clone();
+            let (known, moment) = (desktop.known.clone(), desktop.moment(1000));
+            let there = [windows[0].hwnd];
+            let step = desktop
+                .view
+                .step(&mut windows, &SCREEN, &known, vec![], &there, moment);
+            let is = (step.expected.len(), step.waiting.len(), windows.len());
+            assert_eq!(is, if waits { (1, 1, 0) } else { (0, 0, 1) }, "{left}");
         }
     }
 
