@@ -81,9 +81,9 @@ pub struct Picture {
 pub struct Seen {
     pub size: (i32, i32),
     pub solid: RECT,
-    edges: usize,
-    last: (i32, i32),
-    early: bool,
+    pub edges: usize,
+    pub last: (i32, i32),
+    pub early: bool,
 }
 
 impl Seen {
