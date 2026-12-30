@@ -438,6 +438,14 @@ mod tests {
             self.comes(ms, hwnd, 0);
         }
 
+        /// What comes out of it, the number `output`, is as large as the window is now.
+        fn goes_through_a_shader(&mut self, hwnd: isize, output: u32) {
+            let window = self.window(hwnd);
+            window.output = output;
+            let size = window.size;
+            self.known(hwnd).output = Some((size, (false, false)));
+        }
+
         fn moment(&mut self, ms: u64) -> Moment {
             let at = self.at(ms);
             Moment {
@@ -592,13 +600,20 @@ mod tests {
 
     #[test]
     fn a_window_that_never_rests_is_seen_after_half_a_second() {
-        for every in [16, 64] {
+        for (every, is_shaded) in [(16, false), (64, false), (16, true), (64, true)] {
             let mut desktop = desktop(&[(1, [100, 100, 600, 400])]);
             let (mut gone, mut w) = (None, 600);
+            if is_shaded {
+                desktop.goes_through_a_shader(1, 1);
+                desktop.frame(1000);
+            }
             for ms in (1016..1900).step_by(16) {
                 if (ms - 1016) % every == 0 {
                     w += 10;
                     desktop.place(1, [100, 100, w, 400]);
+                    if is_shaded {
+                        desktop.goes_through_a_shader(1, w as u32);
+                    }
                 }
                 let is_covered = desktop.frame(ms).contains("old");
                 let is_new = !is_covered && gone.is_none();
@@ -708,19 +723,15 @@ mod tests {
     #[test]
     fn what_came_out_of_a_shader_stays_until_there_is_something_else() {
         let mut desktop = desktop(&[(1, [100, 100, 600, 400])]);
-        let through = |desktop: &mut Desktop, output, size| {
-            desktop.window(1).output = output;
-            desktop.known(1).output = (output != 0).then_some((size, (false, false)));
-        };
-        through(&mut desktop, 1, (600, 400));
+        desktop.goes_through_a_shader(1, 1);
         goes(&mut desktop, &[(1000, "1: 600×400 at 100,100")]);
         desktop.dragged = 1;
         // It has the size of what is in it, and no other one.
         desktop.place(1, [100, 100, 800, 400]);
         goes(&mut desktop, &[(1016, "1: 600×400 at 100,100")]);
-        through(&mut desktop, 2, (800, 400));
+        desktop.goes_through_a_shader(1, 2);
         goes(&mut desktop, &[(1032, "1: 800×400 at 100,100")]);
-        through(&mut desktop, 0, (0, 0));
+        desktop.window(1).output = 0;
         goes(
             &mut desktop,
             &[
