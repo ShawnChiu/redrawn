@@ -520,10 +520,16 @@ mod tests {
         let rights = HSTRING::from("D:P(A;;GRGW;;;WD)");
         assert!(create(&HSTRING::from(path(&name)), &rights).is_err());
         let _guest = guest(&pipe);
-        // Whoever finds another one there, as this one of Windows itself, says nothing to it.
-        assert!(matches!(
-            Client::connect_to("srvsvc"),
-            Err(Failed::Stranger)
-        ));
+    }
+
+    /// Or a panel would say something to whoever has taken the name.
+    #[test]
+    fn a_pipe_belongs_to_nobody_but_the_user() {
+        let wire = open(&name("owner")).unwrap();
+        assert!(wire.is_ours().unwrap());
+        // Windows itself, and everybody.
+        for other in ["S-1-5-18", "S-1-1-0"] {
+            assert!(!wire.belongs_to(other).unwrap());
+        }
     }
 }
