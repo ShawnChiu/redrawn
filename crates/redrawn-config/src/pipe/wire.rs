@@ -83,6 +83,11 @@ impl Wire {
 
     /// Whether the pipe was made by a program of the same user. Nobody can say so of himself who is not.
     pub fn is_ours(&self) -> Result<bool> {
+        self.belongs_to(&user()?)
+    }
+
+    /// The same for the user with this SID.
+    pub fn belongs_to(&self, user: &str) -> Result<bool> {
         let (mut owner, mut all) = (PSID::default(), PSECURITY_DESCRIPTOR::default());
         let what = OWNER_SECURITY_INFORMATION;
         unsafe {
@@ -99,7 +104,7 @@ impl Wire {
             .ok()?;
             let owner = text(owner);
             LocalFree(Some(HLOCAL(all.0)));
-            Ok(owner? == user()?)
+            Ok(owner? == user)
         }
     }
 
