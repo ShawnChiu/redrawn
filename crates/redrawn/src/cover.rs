@@ -49,7 +49,7 @@ pub struct Cover {
     most: f32,
     /// When there were new contents for that.
     painted: Option<f64>,
-    /// The size that it has got, and since when.
+    /// The size that it has got, and when it still had another one. What came later may be of that size already.
     to: (i32, i32),
     since: Instant,
     /// Has there been nothing in the window at that size?
@@ -63,7 +63,7 @@ pub struct Cover {
 }
 
 impl Cover {
-    /// Of a window that has got the size `to`.
+    /// Of a window that has got the size `to`, and still had another one at the time `since`.
     pub fn new(seen: Seen, to: (i32, i32), now: f64, since: Instant) -> Self {
         Self {
             seen,
@@ -85,8 +85,8 @@ impl Cover {
         larger(self.seen.size, self.to)
     }
 
-    /// Leaves what is still seen of them as it is, for the window has got yet another size. False if they have been there for
-    /// too long.
+    /// Leaves what is still seen of them as it is, for the window has got yet another size since then. False if they have been
+    /// there for too long.
     pub fn hold(&mut self, to: (i32, i32), now: f64, since: Instant, look: &Look) -> bool {
         if now >= self.begin + LONGEST {
             return false;
@@ -170,6 +170,7 @@ mod tests {
 
     const SMALL: (i32, i32) = (600, 400);
     const LARGE: (i32, i32) = (1200, 400);
+    const LARGER: (i32, i32) = (1500, 400);
     /// So many edges are in the old contents, in new ones that anybody would take for new, and in new ones that are only known
     /// for that if there was nothing in between.
     const MANY: usize = 100;
@@ -325,6 +326,19 @@ mod tests {
         test.comes(0.008, SMALL, FEW);
         assert!(test.hold(0.01, 0.01, SMALL));
         is_about(test.goes(0.01), (0.03, 0.26));
+    }
+
+    /// The window can have got its size, been empty and been painted all since the stage looked at the desktop last.
+    #[test]
+    fn a_window_that_was_empty_before_anybody_knew_its_size_counts_as_such() {
+        for (is_empty_at, wanted) in [(0.104, (0.13, 0.36)), (0.09, (0.36, 0.46))] {
+            let mut test = Test::new(seen(SMALL, MANY), LARGE);
+            test.looks(0.1);
+            test.comes(is_empty_at, LARGER, 0);
+            test.comes(0.108, LARGER, FEW);
+            assert!(test.hold(0.11, 0.1, LARGER));
+            is_about(test.goes(0.11), wanted);
+        }
     }
 
     #[test]

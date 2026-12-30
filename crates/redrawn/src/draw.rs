@@ -965,17 +965,19 @@ impl Painter {
         done
     }
 
-    /// Covers the windows that jump to another size, if `can_cover` says that their pictures are good for that.
+    /// Covers the windows that have jumped to another size since then, if `can_cover` says that their pictures are good for
+    /// that.
     pub fn cover_all(
         &mut self,
         windows: &[Window],
+        since: Instant,
         can_cover: impl Fn(HWND) -> bool,
     ) -> Result<()> {
         let mut all = std::mem::take(&mut self.drawn);
         let done = all.iter_mut().try_for_each(|drawn| {
             let window = windows.iter().find(|w| same(w, &drawn.window));
             let window = window.filter(|w| can_cover(w.hwnd));
-            window.map_or(Ok(()), |w| self.cover(drawn, w.size, w.pretends))
+            window.map_or(Ok(()), |w| self.cover(drawn, (w.size, since), w.pretends))
         });
         self.drawn = all;
         done
@@ -983,7 +985,12 @@ impl Painter {
 
     /// Lays the last picture of a window over it when it has jumped to another size. The new contents may be late, and are
     /// not for the size that is seen. If it only `pretends`, or did, just a file of the user's can make something of that.
-    fn cover(&mut self, drawn: &mut Drawn, new: (i32, i32), pretends: bool) -> Result<()> {
+    fn cover(
+        &mut self,
+        drawn: &mut Drawn,
+        (new, since): ((i32, i32), Instant),
+        pretends: bool,
+    ) -> Result<()> {
         let (size, same) = (drawn.window.size, pretends || drawn.window.pretends);
         let is_covered = drawn
             .old
@@ -1032,10 +1039,9 @@ impl Painter {
                 return Ok(());
             }
         };
-        if self.lay(drawn, content, own, seen, border, new).is_ok() {
-            if let Some(old) = &mut drawn.old {
-                old.cover.same = same;
-            }
+        let mut cover = Cover::new(seen, new, self.next_frame(), since);
+        cover.same = same;
+        if self.lay(drawn, content, own, border, cover).is_ok() {
             // At once, for copying a picture for the next one takes its time.
             unsafe { self.dcomp.Commit()? };
         }
@@ -1057,9 +1063,8 @@ impl Painter {
         drawn: &mut Drawn,
         content: IUnknown,
         own: Option<Resizing>,
-        seen: Seen,
         border: f32,
-        to: (i32, i32),
+        cover: Cover,
     ) -> Result<()> {
         uncover(drawn)?;
         let (Some(around), Some(live)) = (&drawn.content, &drawn.live) else {
@@ -1073,15 +1078,14 @@ impl Painter {
         if let Some(capture) = &drawn.capture {
             capture.set_every(EVERY_FRAME);
         }
-        let now = self.next_frame();
         drawn.old = Some(Old {
             over,
             below,
             content,
             own,
             pieces: vec![],
-            cover: Cover::new(seen, to, now, Instant::now()),
-            solid: hidden(seen),
+            solid: hidden(cover.seen),
+            cover,
             border,
             _live: None,
         });
@@ -1095,13 +1099,17 @@ impl Painter {
         old.map(|o| o.cover.seen.size).collect()
     }
 
-    /// Leaves what is still seen of the old contents of windows that change their size again.
-    pub fn hold(&mut self, now: f64, resized: impl Fn(HWND) -> Option<(i32, i32)>) {
+    /// Leaves what is still seen of the old contents of windows that have changed their size again since then.
+    pub fn hold(
+        &mut self,
+        (now, since): (f64, Instant),
+        resized: impl Fn(HWND) -> Option<(i32, i32)>,
+    ) {
         for drawn in &mut self.drawn {
             let (hwnd, look) = (drawn.window.hwnd, drawn.window.chosen());
             if let Some(old) = &mut drawn.old
                 && let Some(new) = resized(hwnd)
-                && old.cover.hold(new, now, Instant::now(), look)
+                && old.cover.hold(new, now, since, look)
                 && old.own.as_mut().is_some_and(|own| own.go_to(new).is_err())
             {
                 old.cover.end();
@@ -1123,10 +1131,12 @@ impl Painter {
         if let Some(output) = &before.output {
             let seen = Seen::of_size(before.window.size);
             let (content, border) = (output.chain.cast()?, new.border());
-            self.lay(new, content, None, seen, border, new.window.size)?;
+            let (size, now) = (new.window.size, self.next_frame());
+            let mut cover = Cover::new(seen, size, now, Instant::now());
+            cover.fades = false;
+            self.lay(new, content, None, border, cover)?;
         }
         if let Some(old) = &mut new.old {
-            old.cover.fades = false;
             // Whoever types would see nothing of it otherwise.
             old._live = self.shaders.left(&new.window);
         }
@@ -1295,6 +1305,7 @@ impl Painter {
     pub fn shrink(
         &mut self,
         monitor: &RECT,
+        since: Instant,
         glides: impl Fn(HWND) -> bool,
         can_cover: impl Fn(HWND) -> bool,
     ) -> Result<()> {
@@ -1309,7 +1320,7 @@ impl Painter {
                     return Ok(());
                 };
                 if can_cover(window.hwnd) {
-                    self.cover(drawn, size(&place.1), false)?;
+                    self.cover(drawn, (size(&place.1), since), false)?;
                 }
                 if window.limit(place, glides(window.hwnd)) {
                     changed = true;

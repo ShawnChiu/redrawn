@@ -298,6 +298,7 @@ impl App {
         }
         // A minimized window has become tiny, too.
         let is_gone = |h| !desktop::is_there(h);
+        let since = self.last.unwrap_or_else(Instant::now);
         if self.wallpaper.as_ref().is_some_and(|w| is_gone(w.progman)) {
             self.update(); // Steps aside.
         } else if let (Some(painter), Ok(monitor)) = (&mut self.painter, desktop::monitor()) {
@@ -305,7 +306,7 @@ impl App {
             let glides = |h| self.motion.glides(h, now, dragged);
             let can_cover = |h| self.motion.can_cover(h, now, dragged);
             let done = painter.take_off(is_gone);
-            if let Err(e) = done.and_then(|_| painter.shrink(&monitor, glides, can_cover)) {
+            if let Err(e) = done.and_then(|_| painter.shrink(&monitor, since, glides, can_cover)) {
                 self.complain(e);
             }
         }
@@ -318,11 +319,11 @@ impl App {
         self.hear();
         self.hear_tray();
         let start = Instant::now();
-        self.last = Some(start);
+        let since = self.last.replace(start).unwrap_or(start);
         let waiting = self.retry.is_some_and(|t| t > start);
         let mut ready = false;
         if self.is_on() && !waiting {
-            match self.draw() {
+            match self.draw(since) {
                 Ok(complete) => ready = complete,
                 Err(e) => {
                     self.complain(e);
@@ -360,8 +361,9 @@ impl App {
         }
     }
 
-    /// Brings both windows up to date with the desktop. False when they may not be shown.
-    fn draw(&mut self) -> Result<bool> {
+    /// Brings both windows up to date with the desktop, at which it looked last at the time `since`. False when they may not
+    /// be shown.
+    fn draw(&mut self, since: Instant) -> Result<bool> {
         let before = events::places();
         let only_pid = self.args.only_pid;
         let Some(progman) = desktop::progman(only_pid) else {
@@ -455,7 +457,7 @@ impl App {
         if self.args.no_motion {
             self.motion = Motion::default();
         } else {
-            painter.cover_all(&windows, |h| self.motion.can_cover(h, now, dragged))?;
+            painter.cover_all(&windows, since, |h| self.motion.can_cover(h, now, dragged))?;
             painter.add_kept(&mut windows, |h| self.motion.kept(h, now));
             painter.find_files(&mut windows);
             // A new one that waits opens when it is seen.
@@ -466,7 +468,7 @@ impl App {
             if self.motion.step(&mut windows, there, now, dragged) {
                 CHANGED.set(); // Comes round with every frame.
             }
-            painter.hold(now, |h| self.motion.resized(h, now, dragged));
+            painter.hold((now, since), |h| self.motion.resized(h, now, dragged));
         }
         for window in windows.iter_mut().filter(|w| !w.kept) {
             let glides = self.motion.glides(window.hwnd, now, dragged);
