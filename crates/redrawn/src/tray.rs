@@ -374,6 +374,26 @@ extern "system" fn console_ends(_: u32) -> BOOL {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tooltip_keeps_nul_terminator_and_valid_utf16() {
+        let mut tip = [1u16; 128];
+        write_tip(&mut tip, &"a".repeat(200));
+        assert_eq!(tip[127], 0);
+        assert_eq!(String::from_utf16(&tip[..127]).unwrap(), "a".repeat(127));
+
+        let mut tip = [1u16; 128];
+        let with_emoji = format!("{}😀", "a".repeat(126));
+        write_tip(&mut tip, &with_emoji);
+        assert_eq!(tip[126], 0);
+        assert_eq!(String::from_utf16(&tip[..126]).unwrap(), "a".repeat(126));
+    }
+}
+
+/// Not even there without being asked for.
+#[cfg(all(test, feature = "visual"))]
+mod visual_tests {
+    use super::*;
     use std::time::{Duration, Instant};
     use windows::Win32::UI::Input::KeyboardAndMouse::{VK_DOWN, VK_RETURN};
 
@@ -479,19 +499,5 @@ mod tests {
 
         let chosen = shared.chosen.lock().unwrap().clone();
         assert_eq!(chosen, vec![Chosen::On(false)]);
-    }
-
-    #[test]
-    fn tooltip_keeps_nul_terminator_and_valid_utf16() {
-        let mut tip = [1u16; 128];
-        write_tip(&mut tip, &"a".repeat(200));
-        assert_eq!(tip[127], 0);
-        assert_eq!(String::from_utf16(&tip[..127]).unwrap(), "a".repeat(127));
-
-        let mut tip = [1u16; 128];
-        let with_emoji = format!("{}😀", "a".repeat(126));
-        write_tip(&mut tip, &with_emoji);
-        assert_eq!(tip[126], 0);
-        assert_eq!(String::from_utf16(&tip[..126]).unwrap(), "a".repeat(126));
     }
 }
