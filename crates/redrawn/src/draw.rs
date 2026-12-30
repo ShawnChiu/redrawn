@@ -12,6 +12,7 @@ use crate::files::{Files, Sheet, Tools, larger};
 use crate::glass::{Front, Glass, Pane};
 use crate::look::{Act, State, Style};
 use crate::overlay::size;
+use crate::pictures;
 use crate::resize::{self, Resizing};
 use crate::settings::Settings;
 use crate::shader::{Output, Shaded, Shaders};
@@ -806,18 +807,13 @@ impl Painter {
                 Some(drawn) => drawn.output.as_ref().and_then(|o| o.lent.as_ref()),
                 None => self.shaders.output(window).and_then(|o| o.lent.as_ref()),
             };
-            let has_last = acts || last.is_some() || shaded.is_some();
             let capture = drawn.map_or(self.expected(window), |d| d.capture.as_ref());
-            let has_picture = has_last || capture.is_some_and(|c| c.newest().is_some());
-            // Until it closes, there will be one. One that comes from beyond the screen can be drawn as soon as there is.
-            let will_have = has_last || !window.kept && window.output == 0;
-            for (act, has_contents) in [
-                (Act::Open, has_picture),
-                (Act::Close, will_have),
-                (Act::Move, has_picture || drawn.is_none()),
-            ] {
-                window.files[act as usize] = has_contents && self.can_act(window, act);
-            }
+            let there = pictures::Contents {
+                is_drawn: drawn.is_some(),
+                lasts: acts || last.is_some() || shaded.is_some(),
+                has_picture: capture.is_some_and(|c| c.newest().is_some()),
+            };
+            window.files = pictures::files(window, there, |act| self.can_act(window, act));
         }
     }
 
@@ -1479,9 +1475,7 @@ impl Painter {
     }
 
     fn has_captures(&self, drawn: &Drawn) -> bool {
-        let window = &drawn.window;
-        let needs = window.doing.is_some() || window.chosen().needs_pictures();
-        self.closing && window.moves && needs && drawn.way() == Way::Dwm
+        self.closing && pictures::are_taken(&drawn.window) && drawn.way() == Way::Dwm
     }
 
     /// Has pictures taken of a window for as long as its last one may be needed.

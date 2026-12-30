@@ -20,6 +20,7 @@ mod memory;
 mod motion;
 mod overlay;
 mod panel;
+mod pictures;
 mod pipe;
 mod play;
 mod resize;
