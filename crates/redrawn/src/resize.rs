@@ -45,8 +45,8 @@ pub struct Resizing {
     /// What is drawn, and where it is shown from. The window may be smaller.
     drawn: Sheet,
     pub surface: IDCompositionSurface,
-    /// See `Picture::copy`.
-    cut: (i32, i32),
+    /// See `Picture::copy`. That of new contents goes by the scale that the window has when they come.
+    pub cut: (i32, i32),
 }
 
 /// What such a file is told, in the order of `DECLARATIONS`. The sizes are that of the window, and of `Old` and `New`.
