@@ -166,7 +166,7 @@ fn take_hotkey() -> Result<()> {
 fn watchdog() {
     loop {
         std::thread::sleep(WATCHDOG_TICK);
-        if SILENT.fetch_add(1, Relaxed) >= WATCHDOG_TICKS {
+        if is_stuck(&SILENT) {
             // From another thread: the main one may be stuck while it writes there itself.
             let say = || eprintln!("redrawn stopped: its main thread was stuck for 3 s");
             let _ = std::thread::Builder::new().spawn(say);
@@ -176,6 +176,11 @@ fn watchdog() {
             }
         }
     }
+}
+
+/// Has nobody set `silent` back for too many ticks? This is one more.
+fn is_stuck(silent: &AtomicU32) -> bool {
+    silent.fetch_add(1, Relaxed) >= WATCHDOG_TICKS
 }
 
 struct App {
@@ -484,5 +489,23 @@ fn moment(painter: &Painter, since: Instant) -> Moment {
         at: Instant::now(),
         since,
         dragged: events::dragged(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_stuck_program_is_ended() {
+        let silent = AtomicU32::new(0);
+        // It comes round at least that often, also when there is nothing to do.
+        let idle = (IDLE.as_millis() / WATCHDOG_TICK.as_millis()) as u32 + 1;
+        for _ in 0..100 {
+            assert!((0..idle).all(|_| !is_stuck(&silent)));
+            silent.store(0, Relaxed);
+        }
+        let ticks = (1..).find(|_| is_stuck(&silent)).unwrap();
+        assert_eq!(ticks * WATCHDOG_TICK, Duration::from_millis(3500));
     }
 }
