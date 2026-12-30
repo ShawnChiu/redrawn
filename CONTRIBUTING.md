@@ -46,6 +46,9 @@ Their windows never show on the screen or take the focus. They need Windows 11 2
 primary screen of 1920×1080 or more. Leave the screen on and the computer idle meanwhile. All of them together take
 about 20 minutes.
 
+To look for yourself instead, start redrawn and then `cargo run -p redrawn-scenes`. It opens windows of its own, and
+you pick from a list what they do over and over, with a line on what you should see.
+
 ## Pull requests
 
 - For a small fix, just open a pull request. For anything else, open an issue first.

@@ -4,6 +4,7 @@ members = [
   "crates/redrawn",
   "crates/redrawn-config",
   "crates/redrawn-gui",
+  "crates/redrawn-scenes",
 ]
 # So that a plain `cargo build` or `cargo test` needs nothing of what the panel is built with.
 default-members = ["crates/redrawn"]
