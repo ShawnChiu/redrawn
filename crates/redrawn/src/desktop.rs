@@ -1,5 +1,6 @@
 //! What is on the desktop right now. Only reads, never changes anything.
 use crate::act::Doing;
+use crate::cover::Covered;
 use crate::look::{Act, Far, LOOK, Look, Numbers, State, Style, ZOOM};
 use crate::overlay::size;
 use crate::settings::Choice;
@@ -47,6 +48,8 @@ pub struct Window {
     pub files: [bool; 4],
     /// What such a file is to draw now, instead of all that but for the place.
     pub doing: Option<Doing>,
+    /// What is seen over it of its contents from before its size changed.
+    pub covered: Option<Covered>,
     /// Only pretends to have this size. Its program knows nothing of it, and paints nothing new for that.
     pub pretends: bool,
 }
@@ -287,6 +290,7 @@ fn visible(
         zooms: false,
         files: [false; 4],
         doing: None,
+        covered: None,
         pretends: false,
     })
 }
@@ -337,6 +341,13 @@ impl Window {
     /// Is it to be seen closing when it goes?
     pub fn closes(&self) -> bool {
         self.moves && self.chosen().close.time() > 0.0
+    }
+
+    /// Without a look of ours, is it cut to its frame? What DWM has outside that would show while it glides. This goes by the
+    /// settings alone, or a window would look different when nothing `moves` for another reason.
+    pub fn is_cut(&self) -> bool {
+        let state = self.state.as_ref();
+        state.is_some_and(|state| state.choice.look.moves())
     }
 
     /// Its handle can come again, but not with the same thread.
@@ -665,6 +676,18 @@ mod tests {
             bottom,
         };
         is_full_screen(&frame, style | WS_VISIBLE, false, &MONITOR)
+    }
+
+    /// With `--no-motion`, such as a maximized one.
+    #[test]
+    fn a_window_is_cut_to_its_frame_also_when_nothing_moves() {
+        let mut window = Window {
+            state: Some(crate::look::State::of(crate::look::LOOK.clone())),
+            ..Default::default()
+        };
+        assert!(!window.moves && window.is_cut());
+        window.state = None;
+        assert!(!window.is_cut());
     }
 
     #[test]

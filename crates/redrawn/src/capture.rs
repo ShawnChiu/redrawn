@@ -77,7 +77,7 @@ pub struct Picture {
 }
 
 /// What is to be remembered of a picture, to see whether a program has painted since.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Seen {
     pub size: (i32, i32),
     pub solid: RECT,
