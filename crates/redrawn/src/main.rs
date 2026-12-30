@@ -31,6 +31,7 @@ mod shadow;
 mod tests;
 mod tray;
 mod tree;
+mod trouble;
 mod turn;
 
 use args::Args;
@@ -47,6 +48,7 @@ use settings::Settings;
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 use tray::Tray;
+use trouble::Trouble;
 use turn::Turns;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::DirectComposition::DCompositionWaitForCompositorClock;
@@ -57,8 +59,6 @@ use windows::core::*;
 
 /// Catches what has no event, such as a changed opacity.
 const POLL: Duration = Duration::from_millis(250);
-/// How long to step aside after something failed.
-const RETRY: Duration = Duration::from_secs(1);
 /// The watchdog has to hear from the main loop, also when there is nothing to do.
 const IDLE: Duration = Duration::from_secs(1);
 const WATCHDOG_TICK: Duration = Duration::from_millis(500);
@@ -201,10 +201,9 @@ struct App {
     coming: Coming,
     /// The icon in the notification area. None for tests, or if there can be none.
     tray: Option<Tray>,
-    /// When it last looked at the desktop, and until when it stays away after a failure.
+    /// When it last looked at the desktop.
     last: Option<Instant>,
-    retry: Option<Instant>,
-    trouble: String,
+    trouble: Trouble,
     updates: u32,
     most: usize,
     spent: Duration,
@@ -234,8 +233,7 @@ impl App {
             coming: Coming::default(),
             tray: (!args.is_test()).then(|| Tray::new(&args)).flatten(),
             last: None,
-            retry: None,
-            trouble: String::new(),
+            trouble: Trouble::default(),
             updates: 0,
             most: 0,
             spent: Duration::ZERO,
@@ -327,9 +325,8 @@ impl App {
         self.hear_tray();
         let start = Instant::now();
         let since = self.last.replace(start).unwrap_or(start);
-        let waiting = self.retry.is_some_and(|t| t > start);
         let mut ready = false;
-        if self.is_on() && !waiting {
+        if self.is_on() && !self.trouble.is_waiting(start) {
             match self.draw(since) {
                 Ok(complete) => ready = complete,
                 Err(e) => {
@@ -337,7 +334,7 @@ impl App {
                     // Whatever it was, a lost graphics device or Explorer closing: start afresh.
                     self.wallpaper = None;
                     self.painter = None;
-                    self.retry = Some(start + RETRY);
+                    self.trouble.begin(start);
                 }
             }
             let spent = start.elapsed();
@@ -351,7 +348,7 @@ impl App {
             Err(e) => self.complain(e),
         }
         if ready {
-            self.trouble.clear();
+            self.trouble.end();
         } else {
             // Windows that come back with the stage are where they are, and as they are.
             (self.motion, self.turns, self.plays, self.coming) = Default::default();
@@ -359,12 +356,10 @@ impl App {
         self.report();
     }
 
-    /// The same trouble only once, until it is over.
     fn complain(&mut self, e: Error) {
         let text = format!("stepping aside: {e}");
-        if text != self.trouble {
+        if self.trouble.is_new(&text) {
             complain(&text);
-            self.trouble = text;
         }
     }
 

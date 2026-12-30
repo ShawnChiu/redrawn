@@ -363,12 +363,12 @@ fn steps_aside_and_starts_afresh_after_a_failure() {
     // Only one painter can have the stage, so a new one cannot be made.
     let other = app.painter.take();
     assert!(!is_shown(&mut app));
-    assert!(app.painter.is_none() && app.retry.is_some());
+    assert!(app.painter.is_none());
     drop(other);
     // However long the steps before took.
-    app.retry = Some(Instant::now() + Duration::from_secs(60));
+    app.trouble.begin(Instant::now());
     assert!(!is_shown(&mut app), "it waits a little");
-    app.retry = None;
+    app.trouble.end();
     assert!(is_shown(&mut app));
     assert_eq!(drawn(&app), 1);
 }
@@ -384,7 +384,7 @@ fn replaces_everything_after_a_failure() {
     wallpaper.source = RECT::default(); // So that it has to be set again.
     assert!(!is_shown(&mut app));
     assert!(app.wallpaper.is_none() && app.painter.is_none());
-    app.retry = None;
+    app.trouble.end();
     assert!(is_shown(&mut app));
     assert_eq!(drawn(&app), 1);
 }
@@ -414,7 +414,7 @@ fn shows_nothing_before_it_has_drawn() {
     // It is nowhere among the top-level windows, and moving it does not help.
     let stage = std::mem::replace(&mut app.overlay.stage, inside.unwrap());
     assert!(!is_shown(&mut app));
-    assert!(app.trouble.is_empty(), "{}", app.trouble);
+    assert_eq!(app.trouble, Trouble::default());
     app.overlay.stage = stage;
     assert!(is_shown(&mut app));
 }
