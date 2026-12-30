@@ -368,7 +368,7 @@ pub fn choice_of(look: Look) -> Arc<Choice> {
 mod tests {
     use super::*;
     use crate::look::{LOOK, Numbers};
-    use crate::tests::held;
+    use crate::memory::held;
     use crate::turn::Turns;
 
     /// That of a window for which no rule is built in.

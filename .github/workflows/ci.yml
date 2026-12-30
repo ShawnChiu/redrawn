@@ -41,20 +41,12 @@ jobs:
           # What the packages are built into is as good when a test fails.
           cache-on-failure: true
 
+      # With the visual tests, which nothing here runs, so that they go on building.
       - name: Run Clippy
-        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+        run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 
-      - name: Build everything
+      - name: Build the tests
         run: cargo test --workspace --locked --no-run
 
-      - name: Test the settings and the panel
-        # Not with -p: that would build much of it a second time.
-        run: cargo test --workspace --locked --lib --bin redrawn-gui
-
-      # Only the unit tests of redrawn's modules; the rest need a real desktop with a GPU,
-      # which these machines do not have.
-      - name: Test redrawn without a desktop
-        run: >-
-          cargo test --workspace --locked --bin redrawn --
-          ::tests::
-          --skip desktop::tests::a_restarted_compositor_is_noticed
+      - name: Test
+        run: cargo test --workspace --locked

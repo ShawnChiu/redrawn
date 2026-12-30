@@ -319,7 +319,7 @@ impl Shaders {
     }
 
     /// Windows of which pictures are taken for a file.
-    #[cfg(test)]
+    #[cfg(all(test, feature = "visual"))]
     pub fn count(&self) -> usize {
         self.windows.len()
     }
