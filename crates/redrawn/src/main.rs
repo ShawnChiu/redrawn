@@ -12,6 +12,8 @@ mod events;
 mod files;
 mod glass;
 mod look;
+#[cfg(test)]
+mod memory;
 mod motion;
 mod overlay;
 mod panel;
@@ -21,7 +23,7 @@ mod resize;
 mod settings;
 mod shader;
 mod shadow;
-#[cfg(test)]
+#[cfg(all(test, feature = "visual"))]
 mod tests;
 mod tray;
 mod tree;

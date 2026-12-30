@@ -283,7 +283,7 @@ impl Glass {
     }
 
     /// How often the wallpaper is blurred.
-    #[cfg(test)]
+    #[cfg(all(test, feature = "visual"))]
     pub fn count(&self) -> usize {
         self.shared.iter().filter(|s| s.strong_count() > 0).count()
     }

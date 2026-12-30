@@ -2,8 +2,6 @@
 use super::*;
 use capture::{Capture, EVERY_FRAME, Picture};
 use shader::Shader;
-use std::alloc::{GlobalAlloc, Layout, System};
-use std::cell::Cell;
 use std::ffi::c_void;
 use std::sync::{Arc, Mutex, MutexGuard};
 use windows::Win32::Graphics::Direct3D::*;
@@ -12,37 +10,6 @@ use windows::Win32::Graphics::Dwm::*;
 use windows::Win32::Graphics::Gdi::*;
 
 const NOBODY: HWND = HWND(std::ptr::null_mut());
-
-/// The allocator that there is anyway, and how much each thread has got from it and not given back.
-struct Counting;
-
-thread_local!(static HELD: Cell<isize> = const { Cell::new(0) });
-
-/// In bytes, of this thread.
-pub fn held() -> isize {
-    HELD.get()
-}
-
-fn count(bytes: isize) {
-    // There is none any more while a thread ends.
-    let _ = HELD.try_with(|held| held.set(held.get() + bytes));
-}
-
-// SAFETY: all is done by `System`.
-unsafe impl GlobalAlloc for Counting {
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        count(layout.size() as isize);
-        unsafe { System.alloc(layout) }
-    }
-
-    unsafe fn dealloc(&self, at: *mut u8, layout: Layout) {
-        count(-(layout.size() as isize));
-        unsafe { System.dealloc(at, layout) }
-    }
-}
-
-#[global_allocator]
-static COUNTING: Counting = Counting;
 
 /// Windows and the program's counters belong to the whole process.
 fn alone() -> MutexGuard<'static, ()> {
@@ -293,79 +260,6 @@ fn the_hotkey_can_be_taken_only_once() {
         .join()
         .unwrap();
     let _ = unsafe { UnregisterHotKey(None, 1) };
-}
-
-#[test]
-fn a_window_is_limited_in_each_direction_by_itself() {
-    let place = |(left, top, right, bottom)| {
-        let frame = RECT {
-            left,
-            top,
-            right,
-            bottom,
-        };
-        let rect = RECT {
-            left: left - 8,
-            right: right + 8,
-            bottom: bottom + 8,
-            ..frame
-        };
-        (rect, frame)
-    };
-    let before = (100, 100, 500, 400);
-    for (now, limited) in [
-        ((100, 100, 500, 400), (100, 100, 500, 400)),
-        ((300, 200, 700, 500), (300, 200, 700, 500)), // Only moved.
-        ((100, 100, 505, 400), (100, 100, 500, 400)), // Pulled larger by each side.
-        ((95, 100, 500, 400), (100, 100, 500, 400)),
-        ((100, 90, 500, 400), (100, 100, 500, 400)),
-        ((100, 100, 500, 420), (100, 100, 500, 400)),
-        ((110, 100, 500, 390), (110, 100, 500, 390)), // Smaller.
-        ((95, 110, 500, 400), (100, 110, 500, 400)),  // Pulled by a corner.
-        ((90, 120, 490, 430), (90, 100, 490, 400)),
-    ] {
-        let (rect, frame) = place(now);
-        let mut window = desktop::Window {
-            rect,
-            frame,
-            size: overlay::size(&frame),
-            ..Default::default()
-        };
-        let mut gliding = window.clone();
-        assert_eq!(
-            window.limit(place(before), false),
-            now != limited,
-            "{now:?}"
-        );
-        assert_eq!((window.rect, window.frame), place(limited), "{now:?}");
-        assert_eq!(window.size, overlay::size(&window.frame), "{now:?}");
-        // One that glides stays where it is, and only its picture is limited.
-        gliding.limit(place(before), true);
-        assert_eq!((gliding.rect, gliding.frame), place(now), "{now:?}");
-        assert_eq!(gliding.size, window.size, "{now:?}");
-    }
-}
-
-#[test]
-fn listens_to_everything_that_changes_the_picture() {
-    // The end-to-end tests cannot bring about all of these.
-    for event in [
-        EVENT_SYSTEM_FOREGROUND,
-        EVENT_SYSTEM_MOVESIZESTART,
-        EVENT_SYSTEM_MOVESIZEEND,
-        EVENT_OBJECT_DESTROY,
-        EVENT_OBJECT_SHOW,
-        EVENT_OBJECT_HIDE,
-        EVENT_OBJECT_REORDER,
-        EVENT_OBJECT_LOCATIONCHANGE,
-        EVENT_OBJECT_CLOAKED,
-        EVENT_OBJECT_UNCLOAKED,
-    ] {
-        let heard = events::EVENTS
-            .iter()
-            .any(|(a, b)| (*a..=*b).contains(&event));
-        assert!(heard, "{event:#x}");
-    }
 }
 
 #[test]

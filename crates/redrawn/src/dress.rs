@@ -447,7 +447,7 @@ impl Tint {
         Ok(())
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, feature = "visual"))]
     pub fn is_on(&self) -> bool {
         self.0.is_some()
     }

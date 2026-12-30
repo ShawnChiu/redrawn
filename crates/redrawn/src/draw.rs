@@ -642,19 +642,19 @@ impl Painter {
     }
 
     /// Windows with something blurred behind them.
-    #[cfg(test)]
+    #[cfg(all(test, feature = "visual"))]
     pub fn glazed(&self) -> usize {
         self.drawn.iter().filter(|d| d.pane.is_some()).count()
     }
 
     /// How often the wallpaper is blurred for those that show nothing else.
-    #[cfg(test)]
+    #[cfg(all(test, feature = "visual"))]
     pub fn blurred(&self) -> usize {
         self.glass.as_ref().map_or(0, Glass::count)
     }
 
     /// Windows of which pictures are taken for the moment when they go.
-    #[cfg(test)]
+    #[cfg(all(test, feature = "visual"))]
     pub fn captured(&self) -> usize {
         self.drawn.iter().filter(|d| d.capture.is_some()).count()
     }
@@ -1173,7 +1173,7 @@ impl Painter {
     }
 
     /// The sizes of the old contents that windows are covered by.
-    #[cfg(test)]
+    #[cfg(all(test, feature = "visual"))]
     pub fn covering(&self) -> Vec<(i32, i32)> {
         let old = self.drawn.iter().filter_map(|d| d.old.as_ref());
         old.map(|o| o.seen.size).collect()
