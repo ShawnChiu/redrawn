@@ -13,7 +13,7 @@ use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dwm::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::Threading::*;
-use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
+use windows::Win32::UI::HiDpi::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::*;
 
@@ -507,7 +507,7 @@ pub fn state(
         choice,
         dark,
         active,
-        dpi: dpi()?,
+        dpi: dpi(hwnd)?,
         line: dwm_attribute(hwnd, DWMWA_VISIBLE_FRAME_BORDER_THICKNESS).unwrap_or(0),
     })
 }
@@ -561,7 +561,7 @@ fn shadow(hwnd: HWND) -> Option<DwmShadow> {
         dark: !small && is_dark(hwnd),
         active: !small && looks_active(&info),
         small,
-        dpi: dpi()?,
+        dpi: dpi(hwnd)?,
     })
 }
 
@@ -622,14 +622,24 @@ fn shadows_wanted() -> bool {
     on.as_bool()
 }
 
-/// Of the primary monitor.
-fn dpi() -> Option<u32> {
+/// The one that a window is scaled by now.
+fn dpi(hwnd: HWND) -> Option<u32> {
     let (mut x, mut y) = (0, 0);
-    unsafe {
-        let primary = MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY);
-        GetDpiForMonitor(primary, MDT_EFFECTIVE_DPI, &mut x, &mut y).ok()?;
-    }
-    Some(x)
+    let (awareness, own) = unsafe {
+        let monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+        GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut x, &mut y).ok()?;
+        let context = GetWindowDpiAwarenessContext(hwnd);
+        let awareness = GetAwarenessFromDpiAwarenessContext(context);
+        (awareness, GetDpiForWindow(hwnd))
+    };
+    Some(dpi_of(awareness, own, x))
+}
+
+/// Windows stretches the picture of a window that does not follow the scale of its monitor, and what that window says
+/// then is not how large it is seen.
+fn dpi_of(awareness: DPI_AWARENESS, window: u32, monitor: u32) -> u32 {
+    let follows = awareness == DPI_AWARENESS_PER_MONITOR_AWARE && window != 0;
+    if follows { window } else { monitor }
 }
 
 pub fn overlap(a: &RECT, b: &RECT) -> bool {
@@ -702,6 +712,17 @@ mod tests {
             bottom,
         };
         is_full_screen(&frame, style | WS_VISIBLE, false, &MONITOR)
+    }
+
+    #[test]
+    fn a_window_that_windows_stretches_has_the_scale_of_its_monitor() {
+        let per_monitor = DPI_AWARENESS_PER_MONITOR_AWARE;
+        assert_eq!(dpi_of(per_monitor, 144, 96), 144);
+        assert_eq!(dpi_of(per_monitor, 0, 120), 120);
+        // An unaware one says 96, and a system aware one what the primary monitor had.
+        assert_eq!(dpi_of(DPI_AWARENESS_UNAWARE, 96, 192), 192);
+        assert_eq!(dpi_of(DPI_AWARENESS_SYSTEM_AWARE, 144, 96), 96);
+        assert_eq!(dpi_of(DPI_AWARENESS_INVALID, 144, 96), 96);
     }
 
     #[test]
