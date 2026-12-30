@@ -5,6 +5,7 @@ use crate::draw::{Painter, Wallpaper};
 use crate::events::{self, CHANGED};
 use crate::overlay::Overlay;
 use crate::panel::Panel;
+use crate::refresh::Refresh;
 use crate::settings::Settings;
 use crate::trouble::Trouble;
 use crate::view::{Moment, View};
@@ -40,6 +41,18 @@ pub fn follow<S>(
         }
     }
     Ok(())
+}
+
+/// See `Moment`.
+type Times = (f64, f64);
+
+/// Those of the next frame for each of `screens`.
+pub fn times<'a>(screens: impl IntoIterator<Item = &'a Screen>) -> Vec<Times> {
+    let painters = screens.into_iter().map(|screen| screen.painter.as_ref());
+    let seen = painters.map(|painter| painter.map_or(f64::INFINITY, Painter::next_frame));
+    let seen: Vec<_> = seen.collect();
+    let now = seen.iter().copied().fold(f64::INFINITY, f64::min);
+    seen.into_iter().map(|seen| (now, seen)).collect()
 }
 
 /// What is on the desktop at the beginning of a frame, on whatever monitor.
@@ -98,14 +111,14 @@ impl Screen {
     }
 
     /// See `App::catch_up`. Somebody looked at the desktop last at the time `since`.
-    pub fn catch_up(&mut self, since: Instant) {
+    pub fn catch_up(&mut self, times: Times, since: Instant) {
         let Some(painter) = &mut self.painter else {
             return;
         };
         // A minimized window has become tiny, too.
         let done = painter.take_off(|h| !desktop::is_there(h));
         let known = painter.known(&[], desktop::rect_and_frame);
-        let moment = moment(painter, since);
+        let moment = moment(times, since);
         let (covers, changed) = self.view.catch_up(&known, moment);
         let done = done.and_then(|_| painter.cover_all(covers));
         if let Err(e) = done.and_then(|_| painter.show(&changed, &self.monitor.place)) {
@@ -117,7 +130,10 @@ impl Screen {
     pub fn prepare(&mut self, args: &Args, settings: &Settings) -> Result<()> {
         let painter = match &mut self.painter {
             Some(painter) => painter,
-            none => none.insert(Painter::new(self.overlay.stage, args, settings)?),
+            none => {
+                let refresh = Refresh::of(self.monitor.name);
+                none.insert(Painter::new(self.overlay.stage, refresh, args, settings)?)
+            }
         };
         painter.check_device()
     }
@@ -141,20 +157,25 @@ impl Screen {
 
     /// Brings both windows up to date with the desktop. `there` was read before that, so that a window that came in between
     /// still counts as new the next time.
-    pub fn draw(&mut self, desk: &Desk, there: &[HWND], panel: Option<&mut Panel>) -> Result<()> {
+    pub fn draw(
+        &mut self,
+        desk: &Desk,
+        there: &[HWND],
+        times: Times,
+        panel: Option<&mut Panel>,
+    ) -> Result<()> {
         let Some(painter) = &mut self.painter else {
             return Ok(());
         };
         let monitor = &self.monitor.place;
         let progman = desk.progman;
         let mut windows = desk.windows.clone();
-        let now = painter.next_frame();
         if let Some(panel) = panel {
-            panel.play(&mut self.view.plays, &windows, now);
+            panel.play(&mut self.view.plays, &windows, times.0);
         }
         let is_the_same = |h, thread| desktop::thread(h) == thread;
         let on = |w: &Window| desktop::monitor_of(&w.frame).unwrap_or(*monitor);
-        if self.view.look(&mut windows, on, now, is_the_same) {
+        if self.view.look(&mut windows, on, times, is_the_same) {
             CHANGED.set(); // Comes round with every frame, or nobody tells when it is over.
         }
         let has_gone = |h| !desktop::is_there(h) || self.view.plays.has_closed(h);
@@ -167,7 +188,7 @@ impl Screen {
             known.map(|(_, place)| *place)
         };
         let known = painter.known(&windows, place);
-        let moment = moment(painter, desk.since);
+        let moment = moment(times, desk.since);
         let step = self
             .view
             .step(&mut windows, monitor, &known, waiting, there, moment);
@@ -233,9 +254,10 @@ impl Screen {
     }
 }
 
-fn moment(painter: &Painter, since: Instant) -> Moment {
+fn moment((now, seen): Times, since: Instant) -> Moment {
     Moment {
-        now: painter.next_frame(),
+        now,
+        seen,
         at: Instant::now(),
         since,
         dragged: events::dragged(),

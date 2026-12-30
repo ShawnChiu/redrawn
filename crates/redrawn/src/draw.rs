@@ -14,6 +14,7 @@ use crate::look::{Act, State, Style};
 use crate::ordinal::Ordinal;
 use crate::overlay::size;
 use crate::pictures;
+use crate::refresh::{self, Refresh};
 use crate::resize::{self, Resizing};
 use crate::settings::Settings;
 use crate::shader::{Output, Shaded, Shaders};
@@ -39,7 +40,6 @@ use windows::Win32::Graphics::Dwm::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::Win32::Graphics::Dxgi::{IDXGIDevice, IDXGISurface, IDXGISwapChain1};
 use windows::Win32::System::LibraryLoader::*;
-use windows::Win32::System::Performance::*;
 use windows::Win32::System::WinRT::*;
 use windows::Win32::UI::WindowsAndMessaging::IsWindowVisible;
 use windows::core::*;
@@ -78,6 +78,8 @@ const DWM_TNP_ENABLE3D: u32 = 0x4000000;
 
 pub struct Painter {
     pub stage: HWND,
+    /// Of the monitor that it covers.
+    refresh: Refresh,
     device: ID3D11Device,
     dcomp: IDCompositionDesktopDevice,
     ordinal: Ordinal,
@@ -457,7 +459,7 @@ impl Drop for Thumbnail {
 }
 
 impl Painter {
-    pub fn new(stage: HWND, args: &Args, settings: &Settings) -> Result<Self> {
+    pub fn new(stage: HWND, refresh: Refresh, args: &Args, settings: &Settings) -> Result<Self> {
         unsafe {
             let mut device = None;
             D3D11CreateDevice(
@@ -519,7 +521,8 @@ impl Painter {
                 glass,
                 opaque: args.no_glass,
                 see_through: settings.see_through() && !args.no_glass,
-                shaders: Shaders::new(settings.shaders(), settings.has_files()),
+                shaders: Shaders::new(settings.shaders(), settings.has_files(), &refresh),
+                refresh,
                 wallpaper: None,
                 no_wallpaper: false,
                 shadows,
@@ -562,18 +565,15 @@ impl Painter {
         unsafe { self.device.GetDeviceRemovedReason() }
     }
 
-    /// When DWM draws what is committed now, in seconds.
+    /// When the monitor shows what is committed now, in seconds.
     pub fn next_frame(&self) -> f64 {
-        let (mut now, mut a_second) = (0, 1);
-        unsafe {
-            // Neither ever fails.
-            let _ = QueryPerformanceCounter(&mut now);
-            let _ = QueryPerformanceFrequency(&mut a_second);
-        }
+        let now = refresh::now();
         // It stands still while the display is off.
         let frames = unsafe { self.dcomp.GetFrameStatistics() };
-        let next = frames.map_or(now, |f| f.nextEstimatedFrameTime.max(now));
-        next as f64 / a_second as f64
+        let next = frames.map_or(now, |f| refresh::seconds(f.nextEstimatedFrameTime as u64));
+        self.refresh
+            .shows(|_| next.max(now))
+            .unwrap_or(next.max(now))
     }
 
     /// Puts the wallpaper on the stage, if there is to be one. `desktop` is the place of its
