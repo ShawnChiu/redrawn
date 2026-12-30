@@ -190,7 +190,6 @@ mod tests {
 
     #[test]
     fn listens_to_everything_that_changes_the_picture() {
-        // The visual tests cannot bring about all of these.
         for event in [
             EVENT_SYSTEM_FOREGROUND,
             EVENT_SYSTEM_MOVESIZESTART,

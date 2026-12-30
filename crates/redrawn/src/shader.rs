@@ -318,12 +318,6 @@ impl Shaders {
         Some(self.wallpaper.insert(shown))
     }
 
-    /// Windows of which pictures are taken for a file.
-    #[cfg(all(test, feature = "visual"))]
-    pub fn count(&self) -> usize {
-        self.windows.len()
-    }
-
     /// The one that was chosen.
     pub fn output(&self, window: &Window) -> Option<&Output> {
         self.shown(window)?.output.as_ref()

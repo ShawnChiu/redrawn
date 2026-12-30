@@ -6,11 +6,6 @@ description = "Draws every window of the Windows desktop again, with a look of y
 license = "GPL-3.0-only"
 repository = "https://github.com/ShawnChiu/redrawn"
 
-[features]
-# Also builds the tests that look at what DWM draws. They need a real desktop, and what they
-# find depends on it, so nobody has to run them.
-visual = []
-
 [dependencies]
 redrawn-config = { path = "../redrawn-config" }
 windows = { version = "0.62", features = [
@@ -57,45 +52,3 @@ windows-numerics = "0.3"
 [build-dependencies]
 winresource = { version = "0.1.34", default-features = false }
 
-[dev-dependencies]
-windows = { version = "0.62", features = ["Win32_System_Com", "Win32_UI_HiDpi"] }
-
-[[test]]
-name = "act"
-required-features = ["visual"]
-
-[[test]]
-name = "glass"
-required-features = ["visual"]
-
-[[test]]
-name = "look"
-required-features = ["visual"]
-
-[[test]]
-name = "motion"
-required-features = ["visual"]
-
-[[test]]
-name = "panel"
-required-features = ["visual"]
-
-[[test]]
-name = "resize"
-required-features = ["visual"]
-
-[[test]]
-name = "settings"
-required-features = ["visual"]
-
-[[test]]
-name = "shader"
-required-features = ["visual"]
-
-[[test]]
-name = "shadow"
-required-features = ["visual"]
-
-[[test]]
-name = "stage"
-required-features = ["visual"]

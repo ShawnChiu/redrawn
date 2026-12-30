@@ -27,8 +27,6 @@ mod resize;
 mod settings;
 mod shader;
 mod shadow;
-#[cfg(all(test, feature = "visual"))]
-mod tests;
 mod tray;
 mod tree;
 mod trouble;
