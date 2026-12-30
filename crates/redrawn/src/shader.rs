@@ -406,6 +406,16 @@ impl Shared {
     }
 }
 
+/// Is it worth waiting for the first output of a window that has gone through its shader for so long?
+fn is_waited_for(is_hopeless: bool, time: Duration) -> bool {
+    !is_hopeless && time < PATIENCE
+}
+
+/// How much of a picture is drawn when it came so long ago. The rest is usually filled in the next one.
+fn in_use(size: (i32, i32), filled: (i32, i32), time: Duration) -> (i32, i32) {
+    if time < FILL { filled } else { size }
+}
+
 impl Drop for Shader {
     fn drop(&mut self) {
         self.0.over.store(true, SeqCst);
@@ -420,8 +430,8 @@ impl Shaded {
 
     /// Is it worth waiting for the first output?
     pub fn is_coming(&self) -> bool {
-        let hopeless = self.failed.load(SeqCst) || self.shader.broken.load(SeqCst);
-        !hopeless && self.since.elapsed() < PATIENCE
+        let is_hopeless = self.failed.load(SeqCst) || self.shader.broken.load(SeqCst);
+        is_waited_for(is_hopeless, self.since.elapsed())
     }
 
     pub fn see(&self, seen: bool) {
@@ -780,11 +790,7 @@ impl Job {
         if self.drawn.as_ref().is_none_or(|d| d.0 != picture) {
             self.since = Instant::now();
         }
-        let size = if self.since.elapsed() < FILL {
-            picture.filled
-        } else {
-            picture.size
-        };
+        let size = in_use(picture.size, picture.filled, self.since.elapsed());
         let now = (picture, self.values, size);
         let is_out = !window.seen.load(SeqCst) && self.drawn.is_some();
         if is_out || !again && self.drawn.as_ref() == Some(&now) {
@@ -1290,6 +1296,20 @@ mod tests {
         format!(
             "float4 main(float4 at : SV_Position, float2 uv : TEXCOORD) : SV_Target\n{{\n{text}\n}}\n"
         )
+    }
+
+    #[test]
+    fn waits_for_the_first_output_but_not_for_ever() {
+        let waits = |ms| is_waited_for(false, Duration::from_millis(ms));
+        assert!(waits(0) && waits(499) && !waits(500));
+        assert!(!is_waited_for(true, Duration::ZERO));
+    }
+
+    #[test]
+    fn draws_a_picture_that_is_not_filled_if_there_is_no_other_one() {
+        let (size, filled) = ((800, 600), (500, 600));
+        let part = |ms| in_use(size, filled, Duration::from_millis(ms));
+        assert_eq!([0, 39, 40, 500].map(part), [filled, filled, size, size]);
     }
 
     #[test]
