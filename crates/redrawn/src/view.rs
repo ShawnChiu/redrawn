@@ -697,17 +697,17 @@ mod tests {
 
     #[test]
     fn a_window_from_another_workspace_is_there_at_once() {
-        let mut desktop = desktop(&[(1, [100, 100, 600, 400])]);
-        desktop.put_away(1);
-        goes(&mut desktop, &[(1000, ""), (1016, "")]);
-        desktop.bring_back(1, [900, 300, 600, 400]);
-        goes(
-            &mut desktop,
-            &[
-                (2000, "1: 600×400 at 900,300"),
-                (2016, "1: 600×400 at 900,300"),
-            ],
-        );
+        // Also if a file draws how it opens, for it does not open.
+        for is_drawn in [false, true] {
+            let mut desktop = desktop(&[(1, [100, 100, 600, 400])]);
+            desktop.known(1).can[Act::Open as usize] = is_drawn;
+            desktop.put_away(1);
+            goes(&mut desktop, &[(1000, ""), (1016, "")]);
+            desktop.known(1).newest = None;
+            desktop.bring_back(1, [900, 300, 600, 400]);
+            let there = "1: 600×400 at 900,300";
+            goes(&mut desktop, &[(2000, there), (2016, there)]);
+        }
     }
 
     #[test]
