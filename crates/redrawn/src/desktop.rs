@@ -673,24 +673,34 @@ fn constant_alpha(hwnd: HWND) -> u8 {
     }
 }
 
-/// Does the window in front cover the whole monitor, as games and full-screen videos do?
+/// Does a window cover the whole monitor, as games and full-screen videos do? That may be the one with the focus, or the
+/// uppermost one there: a video plays on while the user works on another monitor.
 pub fn full_screen(list: &[HWND], progman: HWND, monitor: &RECT, only_pid: Option<u32>) -> bool {
-    let front = match only_pid {
-        // A test may not take the focus; its uppermost window stands for the one that has it.
-        Some(_) => list
-            .iter()
-            .copied()
-            .find(|&h| h != progman && is_showing(h, only_pid)),
-        // The desktop itself, the task view and the like cover everything as well.
-        None => Some(unsafe { GetForegroundWindow() }).filter(|&h| process(h) != process(progman)),
-    };
-    let Some(front) = front.filter(|h| !h.is_invalid()) else {
-        return false;
-    };
-    let Some(frame) = frame(front) else {
-        return false;
-    };
-    is_full_screen(&frame, style(front), is_topmost(front), monitor)
+    // A test may not take the focus.
+    let front = only_pid.is_none().then(|| unsafe { GetForegroundWindow() });
+    // What lies below the desktop is not to be seen.
+    let above = list.iter().copied().take_while(|&h| h != progman);
+    let seen = above.filter(|&h| is_showing(h, only_pid) && constant_alpha(h) != 0);
+    let upper = uppermost(seen, monitor, ex_style, frame);
+    let mut both = front.into_iter().chain(upper);
+    // The desktop itself, the task view and the like cover everything as well.
+    both.any(|h| {
+        (only_pid.is_some() || process(h) != process(progman))
+            && frame(h).is_some_and(|f| is_full_screen(&f, style(h), is_topmost(h), monitor))
+    })
+}
+
+/// The first one of `list` with a part on the monitor, but for what programs lay over the whole desktop for themselves: hints,
+/// frames around windows and the like.
+fn uppermost(
+    list: impl Iterator<Item = HWND>,
+    monitor: &RECT,
+    ex_style: impl Fn(HWND) -> WINDOW_EX_STYLE,
+    frame: impl Fn(HWND) -> Option<RECT>,
+) -> Option<HWND> {
+    let aside = WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT;
+    let mut windows = list.filter(|&h| ex_style(h) & aside == WINDOW_EX_STYLE(0));
+    windows.find(|&h| frame(h).is_some_and(|f| overlap(&f, monitor)))
 }
 
 /// A maximized window may cover everything too when the taskbar hides itself, but it still has a
@@ -792,6 +802,39 @@ mod tests {
         assert!(decide((0, 0, 1920, 1080), WS_POPUP | WS_MAXIMIZE));
         // Others keep the frame and push it off the screen.
         assert!(decide((-8, -31, 1928, 1088), WS_OVERLAPPEDWINDOW));
+    }
+
+    #[test]
+    fn every_monitor_has_an_uppermost_window() {
+        let place = |left, right| RECT {
+            left,
+            right,
+            ..MONITOR
+        };
+        let (left, right) = (place(-1920, 0), MONITOR);
+        let none = WINDOW_EX_STYLE(0);
+        let uppermost = |list: &[(WINDOW_EX_STYLE, RECT)], monitor| {
+            let all = (0..list.len()).map(|i| HWND(i as _));
+            let of = |h: HWND| list[h.0 as usize];
+            uppermost(all, monitor, |h| of(h).0, |h| Some(of(h).1)).map(|h| h.0 as usize)
+        };
+        let list = [(none, place(100, 900)), (none, left), (none, right)];
+        assert_eq!(uppermost(&list, &right), Some(0));
+        assert_eq!(uppermost(&list, &left), Some(1));
+        // One that is on both.
+        let list = [(none, place(-10, 900)), (none, left)];
+        assert_eq!(uppermost(&list, &left), Some(0));
+        assert_eq!(uppermost(&list[1..], &right), None);
+        // Something that is laid over all monitors.
+        for aside in [
+            WS_EX_TOPMOST,
+            WS_EX_NOACTIVATE | WS_EX_LAYERED,
+            WS_EX_TRANSPARENT | WS_EX_LAYERED,
+            WS_EX_TOOLWINDOW,
+        ] {
+            let list = [(aside, place(-1920, 1920)), (WS_EX_APPWINDOW, left)];
+            assert_eq!(uppermost(&list, &left), Some(1), "{aside:?}");
+        }
     }
 
     #[test]
