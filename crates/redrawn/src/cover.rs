@@ -37,6 +37,52 @@ impl Blank {
     }
 }
 
+/// What a window is covered with.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum With {
+    /// Its newest contents. Only of them can a file of the user's make something.
+    Newest,
+    /// What its shader has drawn last. It is still on the stage.
+    Shown,
+    /// The picture that lies below DWM's.
+    Below,
+}
+
+/// A window has another size than when it was drawn last.
+#[derive(Clone, Copy)]
+pub struct Jump {
+    pub from: (i32, i32),
+    pub to: (i32, i32),
+    /// Its contents stay the same, because it only pretends to change, or did.
+    pub same: bool,
+    /// The size of the old contents that it is covered with already.
+    pub covered: Option<(i32, i32)>,
+}
+
+impl Jump {
+    /// None if it is not to be covered. `newest` is the size of its newest contents, if there are any.
+    pub fn cover(
+        &self,
+        newest: Option<(i32, i32)>,
+        is_shaded: bool,
+        has_below: bool,
+        look: &Look,
+    ) -> Option<With> {
+        if self.to == self.from || self.covered == Some(self.from) || !look.snapshot {
+            None
+        // What came after the jump has the new size, even if there are still the old contents in it.
+        } else if newest.is_some_and(|newest| newest == self.from || self.same) {
+            Some(With::Newest)
+        } else if self.same {
+            None
+        } else if is_shaded {
+            Some(With::Shown)
+        } else {
+            has_below.then_some(With::Below)
+        }
+    }
+}
+
 /// Of one window. Frames are counted in seconds, and are those that are drawn next: a picture that comes before one of them may
 /// still be too late for it. So the time at which a picture came is of another sort, and never compared with them.
 pub struct Cover {
@@ -167,6 +213,57 @@ mod tests {
     use crate::look::LOOK;
     use std::time::Duration;
     use windows::Win32::Foundation::RECT;
+
+    #[test]
+    fn a_window_is_covered_with_contents_from_before_it_jumped() {
+        let jump = Jump {
+            from: SMALL,
+            to: LARGE,
+            same: false,
+            covered: None,
+        };
+        let cover = |jump: Jump, newest| {
+            [false, true].map(|is_shaded| jump.cover(newest, is_shaded, true, &LOOK))
+        };
+        let [newest, shown, below] = [With::Newest, With::Shown, With::Below].map(Some);
+        assert_eq!(cover(jump, Some(SMALL)), [newest, newest]);
+        // One of the new size came after the jump, so there may be nothing in it.
+        assert_eq!(cover(jump, Some(LARGE)), [below, shown]);
+        assert_eq!(cover(jump, None), [below, shown]);
+        assert_eq!(jump.cover(Some(LARGE), false, false, &LOOK), None);
+        // The next jump comes while it is still covered, or after another one was drawn.
+        for (covered, wanted) in [(SMALL, None), (LARGER, newest)] {
+            let covered = Some(covered);
+            let jump = Jump { covered, ..jump };
+            assert_eq!(jump.cover(Some(SMALL), false, true, &LOOK), wanted);
+        }
+        let stays = Jump { to: SMALL, ..jump };
+        assert_eq!(cover(stays, Some(SMALL)), [None, None]);
+        let look = Look {
+            snapshot: false,
+            ..LOOK.clone()
+        };
+        assert_eq!(jump.cover(Some(SMALL), false, true, &look), None);
+    }
+
+    #[test]
+    fn a_window_that_only_pretends_to_jump_is_covered_with_what_is_in_it_now() {
+        let jump = Jump {
+            from: SMALL,
+            to: LARGE,
+            same: true,
+            covered: None,
+        };
+        for size in [SMALL, LARGE] {
+            assert_eq!(
+                jump.cover(Some(size), false, true, &LOOK),
+                Some(With::Newest)
+            );
+        }
+        for is_shaded in [false, true] {
+            assert_eq!(jump.cover(None, is_shaded, true, &LOOK), None);
+        }
+    }
 
     const SMALL: (i32, i32) = (600, 400);
     const LARGE: (i32, i32) = (1200, 400);

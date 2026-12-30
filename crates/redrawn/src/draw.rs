@@ -4,7 +4,7 @@ use crate::args::Args;
 use crate::capture::{Came, Capture, EVERY_FRAME, Picture, Seen};
 use crate::close::{self, Last, Lay};
 use crate::contents::{Contents, Lent};
-use crate::cover::Cover;
+use crate::cover::{Cover, Jump, With};
 use crate::desktop::{self, Window, overlap};
 use crate::dress::{Dress, Dresser, Tint};
 use crate::events::CHANGED;
@@ -981,51 +981,44 @@ impl Painter {
         pretends: bool,
     ) -> Result<()> {
         let (size, same) = (drawn.window.size, pretends || drawn.window.pretends);
-        let is_covered = drawn
-            .old
-            .as_ref()
-            .is_some_and(|o| o.cover.seen.size == size);
-        if new == size || is_covered || !drawn.window.chosen().snapshot {
+        let jump = Jump {
+            from: size,
+            to: new,
+            same,
+            covered: drawn.old.as_ref().map(|old| old.cover.seen.size),
+        };
+        let (last, is_shaded) = (contents(drawn), drawn.output.is_some());
+        let (newest, has_below) = (last.as_ref().map(Contents::size), drawn.below.is_some());
+        let with = jump.cover(newest, is_shaded, has_below, drawn.window.chosen());
+        let Some(with) = with else {
+            return Ok(());
+        };
+        let last = last.filter(|_| with == With::Newest);
+        let own = last.as_ref().and_then(|last| self.own(drawn, last, new));
+        if own.is_none() && same {
             return Ok(());
         }
-        let (mut own, mut border) = (None, drawn.border());
-        let (content, seen) = if let Some(output) = &drawn.output {
+        let mut seen = match &last {
+            Some(Contents::Picture(picture)) => picture.seen(),
+            _ => Seen::of_size(size),
+        };
+        // In a copy of a picture, what was below the border has been filled in.
+        let (content, border) = match (&own, &drawn.output, last) {
+            (Some(own), ..) => (own.surface.cast()?, 0.0),
             // For the new size there will be another one. Nothing more is drawn into this one then.
-            let last = contents(drawn).filter(|last| last.size() == size || same);
-            own = last.and_then(|last| self.own(drawn, &last, new));
-            let content = match &own {
-                Some(own) => {
-                    border = 0.0;
-                    own.surface.cast()?
-                }
-                None if same => return Ok(()),
-                None => output.chain.cast()?,
-            };
-            (content, Seen::of_size(size))
-        } else {
-            // If the newest one came after the jump, it has the new size, even if there are still the old contents in it.
-            let newest = drawn.capture.as_ref().and_then(Capture::newest);
-            if let Some(picture) = newest.filter(|p| p.size == size || same) {
-                own = self.own(drawn, &Contents::Picture(picture.clone()), new);
-                let content = match &own {
-                    Some(own) => own.surface.cast(),
-                    None if same => return Ok(()),
-                    None => {
-                        let new = self.copy(&picture, cut_off(drawn));
-                        new.and_then(|new| new.cast())
-                    }
-                };
-                let Ok(content) = content else {
+            (_, Some(output), _) => (output.chain.cast()?, drawn.border()),
+            (_, _, Some(Contents::Picture(picture))) => {
+                let Ok(copy) = self.copy(&picture, cut_off(drawn)) else {
                     return Ok(());
                 };
-                border = 0.0; // It has been filled in.
-                (content, picture.seen())
-            } else if same {
-                return Ok(());
-            } else if let Some(below) = take_below(drawn)? {
-                (below.surface.cast()?, below.came.seen)
-            } else {
-                return Ok(());
+                (copy.cast()?, 0.0)
+            }
+            _ => {
+                let Some(below) = take_below(drawn)? else {
+                    return Ok(());
+                };
+                seen = below.came.seen;
+                (below.surface.cast()?, drawn.border())
             }
         };
         let mut cover = Cover::new(seen, new, self.next_frame(), since);
