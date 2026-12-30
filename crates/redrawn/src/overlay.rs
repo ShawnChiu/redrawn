@@ -38,22 +38,17 @@ impl Overlay {
     /// Goes one step towards showing or hiding both, one frame at a time instead of waiting for
     /// DWM. True when there is nothing left to do.
     pub fn step(&mut self, show: bool) -> Result<bool> {
-        // The stage comes first and goes last: the bare wallpaper would hide every window.
-        if show && !self.stage_on {
-            self.switch(self.stage, true)?;
-            self.stage_on = true;
-        } else if show && !self.wallpaper_on {
-            self.switch(self.wallpaper, true)?;
-            self.wallpaper_on = true;
-        } else if !show && self.wallpaper_on {
-            self.switch(self.wallpaper, false)?;
-            self.wallpaper_on = false;
-        } else if !show && self.stage_on {
-            self.switch(self.stage, false)?;
-            self.stage_on = false;
-            self.placed = false;
-        } else {
-            return Ok(true);
+        match next(show, self.stage_on, self.wallpaper_on) {
+            Some(Cover::Stage) => {
+                self.switch(self.stage, show)?;
+                self.stage_on = show;
+                self.placed &= show;
+            }
+            Some(Cover::Wallpaper) => {
+                self.switch(self.wallpaper, show)?;
+                self.wallpaper_on = show;
+            }
+            None => return Ok(true),
         }
         Ok(false)
     }
@@ -68,27 +63,11 @@ impl Overlay {
         unsafe { SetPropW(hwnd, w!("RedrawnShown"), Some(note)) }
     }
 
-    /// The windows below ours in `list`, or none when ours are not where they belong. Windows
-    /// that nobody sees may lie anywhere; the input method puts one of its own between our two.
+    /// The windows below ours in `list`, or none when ours are not where they belong.
     pub fn below<'a>(&self, list: &'a [HWND], only_pid: Option<u32>) -> Option<&'a [HWND]> {
-        let stage = list.iter().position(|&h| h == self.stage)?;
-        let wallpaper = list.iter().position(|&h| h == self.wallpaper)?;
-        let (above, below) = (&list[..stage], &list[wallpaper + 1..]);
-        let matters = |h: &&HWND| desktop::matters(**h, only_pid);
-        let placed = self.placed
-            && stage < wallpaper
-            && desktop::is_topmost(self.stage)
-            && desktop::is_topmost(self.wallpaper)
-            && !list[stage + 1..wallpaper].iter().any(|h| matters(&h))
-            && above
-                .iter()
-                .filter(matters)
-                .all(|&h| desktop::is_topmost(h))
-            && !below
-                .iter()
-                .filter(matters)
-                .any(|&h| desktop::is_topmost(h));
-        placed.then_some(below)
+        let ours = [self.stage, self.wallpaper];
+        let matters = |h| desktop::matters(h, only_pid);
+        below(list, ours, matters, desktop::is_topmost).filter(|_| self.placed)
     }
 
     /// Puts both directly below the lowest topmost window. Bars, menus and tooltips then lie
@@ -133,6 +112,45 @@ impl Overlay {
         }
         Ok(())
     }
+}
+
+#[derive(Debug, PartialEq)]
+enum Cover {
+    Stage,
+    Wallpaper,
+}
+
+/// Which of them to switch next, if they are to be shown, or else to be hidden, and these two are on now. The stage comes
+/// first and goes last: the bare wallpaper would hide every window.
+fn next(show: bool, stage: bool, wallpaper: bool) -> Option<Cover> {
+    match (show, stage, wallpaper) {
+        (true, false, _) | (false, true, false) => Some(Cover::Stage),
+        (true, true, false) | (false, _, true) => Some(Cover::Wallpaper),
+        _ => None,
+    }
+}
+
+/// See `Overlay::below`. Windows that nobody sees may lie anywhere; the input method puts one of its own between our two.
+fn below(
+    list: &[HWND],
+    [stage, wallpaper]: [HWND; 2],
+    matters: impl Fn(HWND) -> bool,
+    is_topmost: impl Fn(HWND) -> bool,
+) -> Option<&[HWND]> {
+    let at = |ours| list.iter().position(|&h| h == ours);
+    let (first, last) = (at(stage)?, at(wallpaper)?);
+    if first > last || !is_topmost(stage) || !is_topmost(wallpaper) {
+        return None;
+    }
+    let seen = |part: &[HWND]| -> Vec<HWND> {
+        let part = part.iter().copied();
+        part.filter(|&h| matters(h)).collect()
+    };
+    let (above, below) = (&list[..first], &list[last + 1..]);
+    let is_placed = seen(&list[first + 1..last]).is_empty()
+        && seen(above).into_iter().all(&is_topmost)
+        && !seen(below).into_iter().any(&is_topmost);
+    is_placed.then_some(below)
 }
 
 impl Drop for Overlay {
@@ -201,5 +219,65 @@ extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -
             LRESULT(0)
         }
         _ => unsafe { DefWindowProcW(hwnd, message, w, l) },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_wallpaper_is_never_seen_without_the_stage() {
+        for show in [true, false] {
+            let (mut stage, mut wallpaper) = (!show, !show);
+            let mut steps = 0;
+            while let Some(cover) = next(show, stage, wallpaper) {
+                match cover {
+                    Cover::Stage => stage = show,
+                    Cover::Wallpaper => wallpaper = show,
+                }
+                assert!(stage || !wallpaper);
+                steps += 1;
+            }
+            assert_eq!((stage, wallpaper, steps), (show, show, 2));
+        }
+        // It is wanted again, or no more, before it was done.
+        assert_eq!(next(false, true, false), Some(Cover::Stage));
+        assert_eq!(next(true, true, false), Some(Cover::Wallpaper));
+    }
+
+    #[test]
+    fn ours_lie_between_the_topmost_windows_and_the_others() {
+        // A bar, our two, two windows, and one that nobody sees.
+        let [bar, stage, wallpaper, a, b, hidden] = [1, 2, 3, 4, 5, 6].map(|h| HWND(h as _));
+        let topmost = [bar, stage, wallpaper, hidden];
+        let is_placed = |list: &[HWND], topmost: &[HWND]| {
+            let ours = [stage, wallpaper];
+            let below = below(list, ours, |h| h != hidden, |h| topmost.contains(&h));
+            below.map(<[_]>::to_vec)
+        };
+        let good = |list: &[HWND]| is_placed(list, &topmost);
+        assert_eq!(good(&[bar, stage, wallpaper, a, b]), Some(vec![a, b]));
+        assert_eq!(good(&[stage, wallpaper]), Some(vec![]));
+        for list in [
+            [hidden, bar, stage, wallpaper, a],
+            [bar, stage, hidden, wallpaper, a],
+        ] {
+            assert_eq!(good(&list), Some(vec![a]));
+        }
+        assert_eq!(good(&[stage, wallpaper, hidden]), Some(vec![hidden]));
+        for wrong in [
+            &[a, stage, wallpaper, b][..],
+            &[stage, a, wallpaper, b],
+            &[stage, wallpaper, bar, a],
+            &[wallpaper, stage, a],
+            &[stage, a],
+            &[a, b],
+        ] {
+            assert_eq!(good(wrong), None, "{wrong:?}");
+        }
+        // They have lost their place among the topmost ones.
+        assert_eq!(is_placed(&[stage, wallpaper, a], &[stage]), None);
+        assert_eq!(is_placed(&[stage, wallpaper, a], &[wallpaper]), None);
     }
 }
