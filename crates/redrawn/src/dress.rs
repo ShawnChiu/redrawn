@@ -446,11 +446,6 @@ impl Tint {
         self.0 = Some((effect, to));
         Ok(())
     }
-
-    #[cfg(all(test, feature = "visual"))]
-    pub fn is_on(&self) -> bool {
-        self.0.is_some()
-    }
 }
 
 /// A mixture for Direct2D, for colours that are already times their opacity.

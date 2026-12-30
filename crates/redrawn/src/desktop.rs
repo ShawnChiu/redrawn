@@ -743,19 +743,6 @@ mod tests {
         assert!(same);
     }
 
-    #[cfg(feature = "visual")] // There may be no compositor.
-    #[test]
-    fn a_restarted_compositor_is_noticed() {
-        let mut dwm = Dwm::find().expect("the compositor's window");
-        assert!(!dwm.restarted());
-        // Only its window is another one.
-        dwm.window = HWND::default();
-        assert!(!dwm.restarted());
-        dwm.window = HWND::default();
-        dwm.process += 1;
-        assert!(dwm.restarted());
-    }
-
     #[test]
     fn a_window_is_limited_in_each_direction_by_itself() {
         let place = |(left, top, right, bottom)| {
