@@ -33,23 +33,21 @@ mod tray;
 mod tree;
 mod trouble;
 mod turn;
+mod view;
 
 use args::Args;
-use coming::Coming;
-use desktop::{Dwm, Window};
+use desktop::Dwm;
 use draw::{Painter, Wallpaper};
 use events::{CHANGED, Ears, Signal, URGENT};
-use motion::Motion;
 use overlay::Overlay;
 use panel::{Fronts, Panel};
 use pipe::Pipe;
-use play::Plays;
 use settings::Settings;
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 use tray::Tray;
 use trouble::Trouble;
-use turn::Turns;
+use view::{Moment, View};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::DirectComposition::DCompositionWaitForCompositorClock;
 use windows::Win32::System::Threading::*;
@@ -191,14 +189,11 @@ struct App {
     wallpaper: Option<Wallpaper>,
     painter: Option<Painter>,
     overlay: Overlay,
-    turns: Turns,
-    motion: Motion,
+    view: View,
     fronts: Fronts,
     /// None for tests that have not asked for one.
     pipe: Option<Pipe>,
     panel: Option<Panel>,
-    plays: Plays,
-    coming: Coming,
     /// The icon in the notification area. None for tests, or if there can be none.
     tray: Option<Tray>,
     /// When it last looked at the desktop.
@@ -224,13 +219,10 @@ impl App {
             wallpaper: None,
             painter: Some(painter),
             overlay,
-            turns: Turns::default(),
-            motion: Motion::default(),
+            view: View::default(),
             fronts: Fronts::default(),
             pipe: args.pipe_name().map(|name| Pipe::new(name, reading)),
             panel: None,
-            plays: Plays::default(),
-            coming: Coming::default(),
             tray: (!args.is_test()).then(|| Tray::new(&args)).flatten(),
             last: None,
             trouble: Trouble::default(),
@@ -269,7 +261,6 @@ impl App {
     }
 
     fn rest(&mut self) {
-        self.coming = Coming::default();
         if let Some(painter) = &mut self.painter {
             painter.rest();
         }
@@ -307,11 +298,12 @@ impl App {
         if self.wallpaper.as_ref().is_some_and(|w| is_gone(w.progman)) {
             self.update(); // Steps aside.
         } else if let (Some(painter), Ok(monitor)) = (&mut self.painter, desktop::monitor()) {
-            let (now, dragged) = (painter.next_frame(), events::dragged());
-            let glides = |h| self.motion.glides(h, now, dragged);
-            let can_cover = |h| self.motion.can_cover(h, now, dragged);
             let done = painter.take_off(is_gone);
-            if let Err(e) = done.and_then(|_| painter.shrink(&monitor, since, glides, can_cover)) {
+            let known = painter.known(&[], desktop::rect_and_frame);
+            let moment = moment(painter, since);
+            let (covers, changed) = self.view.catch_up(&known, moment);
+            let done = done.and_then(|_| painter.cover_all(covers));
+            if let Err(e) = done.and_then(|_| painter.show(&changed, &monitor)) {
                 self.complain(e);
             }
         }
@@ -351,7 +343,7 @@ impl App {
             self.trouble.end();
         } else {
             // Windows that come back with the stage are where they are, and as they are.
-            (self.motion, self.turns, self.plays, self.coming) = Default::default();
+            self.view = View::default();
         }
         self.report();
     }
@@ -408,90 +400,48 @@ impl App {
         }
         // Before they are looked at: one that comes in between still counts as new the next time. So does one that nobody
         // has seen yet, because its program cloaks it until it has painted.
-        let is_there = |&h: &HWND| match self.motion.was_there(h) {
+        let is_there = |&h: &HWND| match self.view.motion.was_there(h) {
             true => desktop::is_there(h),
             false => desktop::is_showing(h, only_pid),
         };
         let there: Vec<HWND> = list.iter().copied().filter(is_there).collect();
         let look = |hwnd, dark, active| self.settings.look(hwnd, dark, active);
         let mut windows = desktop::to_draw(below, progman, only_pid, front, look);
-        let choices = windows.iter();
-        let choices = choices.filter_map(|w| {
-            let state = w.state.as_ref()?;
-            Some((w.id(), &state.choice, state.active))
-        });
-        if self.turns.step(choices, painter.next_frame()) {
-            CHANGED.set(); // Comes round with every frame.
-        }
-        for window in &mut windows {
-            if let Some(numbers) = self.turns.numbers(window.id()) {
-                window.wear(numbers.clone());
-            }
-        }
         let places = windows.iter().map(|w| (w.hwnd, (w.rect, w.frame)));
         events::set_drawn(places.chain([(progman, Default::default())]));
         // Nobody has heard of one that was new and went before that.
         windows.retain(|w| desktop::is_there(w.hwnd));
-        if let Some(panel) = &mut self.panel
-            && !self.args.no_motion
-        {
-            panel.play(&mut self.plays, &windows, painter.next_frame());
+        if self.args.no_motion {
+            windows.iter_mut().for_each(|w| w.moves = false);
         }
-        if self
-            .plays
-            .step(&mut windows, &monitor, painter.next_frame())
-        {
-            CHANGED.set(); // Nobody tells when it is over.
+        let now = painter.next_frame();
+        if let Some(panel) = &mut self.panel {
+            panel.play(&mut self.view.plays, &windows, now);
         }
-        let has_gone = |h| !desktop::is_there(h) || self.plays.has_closed(h);
+        let is_the_same = |h, thread| desktop::thread(h) == thread;
+        if self.view.look(&mut windows, &monitor, now, is_the_same) {
+            CHANGED.set(); // Comes round with every frame, or nobody tells when it is over.
+        }
+        let has_gone = |h| !desktop::is_there(h) || self.view.plays.has_closed(h);
         let is_gone = |h| !windows.iter().any(|w| w.hwnd == h) && has_gone(h);
         painter.take_off(is_gone)?;
-        let mut waiting = painter.choose(&mut windows, progman, &monitor, &mut self.turns);
-        let needs = |w: &Window| {
-            !self.args.no_motion && !self.motion.was_there(w.hwnd) && painter.opens_with_file(w)
+        let waiting = painter.choose(&mut windows, progman, &monitor, &mut self.view.turns);
+        let place = |h: HWND| {
+            let known = before.iter().find(|(id, _)| *id == h.0 as isize);
+            known.map(|(_, place)| *place)
         };
-        let is_coming = |w: &Window| painter.is_coming(w);
-        let coming = &mut self.coming;
-        waiting.extend(coming.step(&mut windows, Instant::now(), needs, is_coming));
-        painter.expect(self.coming.all());
-        if !waiting.is_empty() {
-            CHANGED.set(); // Nobody tells when they have waited long enough.
+        let known = painter.known(&windows, place);
+        let moment = moment(painter, since);
+        let step = self
+            .view
+            .step(&mut windows, &known, waiting, &there, moment);
+        painter.expect(step.expected.into_iter());
+        painter.cover_all(step.covers)?;
+        if step.goes_on {
+            CHANGED.set();
         }
-        if !waiting.is_empty() && self.overlay.is_off() {
+        if !step.waiting.is_empty() && self.overlay.is_off() {
             return Ok(false); // Rather a little later than without them.
-        }
-        let (now, dragged) = (painter.next_frame(), events::dragged());
-        if self.args.no_motion {
-            self.motion = Motion::default();
-        } else {
-            painter.cover_all(&windows, since, |h| self.motion.can_cover(h, now, dragged))?;
-            close::add_kept(&mut windows, &painter.stack(), |h| self.motion.kept(h, now));
-            painter.find_files(&mut windows);
-            // A new one that waits opens when it is seen.
-            let waits = |h| waiting.contains(&h) && !self.motion.was_there(h);
-            let there = there.into_iter();
-            let there = there.filter(|&h| !waits(h) && !self.plays.will_open(h));
-            let there = there.map(|h| h.0 as isize).collect();
-            if self.motion.step(&mut windows, there, now, dragged) {
-                CHANGED.set(); // Comes round with every frame.
-            }
-            painter.hold((now, since), |h| self.motion.resized(h, now, dragged));
-        }
-        for window in windows.iter_mut().filter(|w| !w.kept) {
-            let glides = self.motion.glides(window.hwnd, now, dragged);
-            if window.output != 0
-                && !window.pretends
-                && let Some(output) = painter.shaders.output(window)
-            {
-                window.fit(output.size, glides, painter.shaders.rests(window));
-                continue;
-            }
-            // DWM's picture has the size from before the frame began. If ours were larger than that,
-            // there would be nothing in the rest of it.
-            let known = before.iter().find(|(id, _)| *id == window.hwnd.0 as isize);
-            if known.is_some_and(|(_, place)| window.limit(*place, glides)) {
-                CHANGED.set(); // The rest in the next frame.
-            }
         }
         windows.retain(|w| w.is_on(&monitor));
 
@@ -525,5 +475,15 @@ impl App {
             ms(self.spent) / self.updates.max(1) as f64,
             ms(self.worst),
         );
+    }
+}
+
+/// `since` is when somebody looked at the desktop last.
+fn moment(painter: &Painter, since: Instant) -> Moment {
+    Moment {
+        now: painter.next_frame(),
+        at: Instant::now(),
+        since,
+        dragged: events::dragged(),
     }
 }

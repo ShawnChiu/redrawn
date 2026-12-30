@@ -42,6 +42,8 @@ impl Blank {
 pub enum With {
     /// Its newest contents. Only of them can a file of the user's make something.
     Newest,
+    /// The same, if there is such a file. Without it, there is nothing to see.
+    Own,
     /// What its shader has drawn last. It is still on the stage.
     Shown,
     /// The picture that lies below DWM's.
@@ -71,15 +73,33 @@ impl Jump {
         if self.to == self.from || self.covered == Some(self.from) || !look.snapshot {
             None
         // What came after the jump has the new size, even if there are still the old contents in it.
-        } else if newest.is_some_and(|newest| newest == self.from || self.same) {
-            Some(With::Newest)
         } else if self.same {
-            None
+            newest.map(|_| With::Own)
+        } else if newest == Some(self.from) {
+            Some(With::Newest)
         } else if is_shaded {
             Some(With::Shown)
         } else {
             has_below.then_some(With::Below)
         }
+    }
+}
+
+/// What is seen of the old contents of a window in one frame.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Covered {
+    pub seen: Seen,
+    /// The size that the window has got since.
+    pub to: (i32, i32),
+    pub opacity: f32,
+    /// The new ones are there, or nobody waits for them any longer.
+    pub is_painted: bool,
+}
+
+impl Covered {
+    /// How much of the frame there are contents for, with the new ones that there will be.
+    pub fn reach(&self) -> (i32, i32) {
+        larger(self.seen.size, self.to)
     }
 }
 
@@ -126,11 +146,6 @@ impl Cover {
         }
     }
 
-    /// How much of the frame there are contents for, with the new ones that there will be.
-    pub fn reach(&self) -> (i32, i32) {
-        larger(self.seen.size, self.to)
-    }
-
     /// Leaves what is still seen of them as it is, for the window has got yet another size since then. False if they have been
     /// there for too long.
     pub fn hold(&mut self, to: (i32, i32), now: f64, since: Instant, look: &Look) -> bool {
@@ -152,8 +167,29 @@ impl Cover {
         self.most = 0.0;
     }
 
+    /// What is seen of them now that the newest picture of the window is like that. None once that is nothing.
+    pub fn step(
+        &mut self,
+        newest: Option<Seen>,
+        blank: Blank,
+        now: f64,
+        look: &Look,
+    ) -> Option<Covered> {
+        let is_painted = self.look(newest, blank, now, look);
+        Some(self.covered(is_painted, now, look)).filter(|covered| covered.opacity > 0.0)
+    }
+
+    pub fn covered(&self, is_painted: bool, now: f64, look: &Look) -> Covered {
+        Covered {
+            seen: self.seen,
+            to: self.to,
+            opacity: self.opacity(now, look),
+            is_painted,
+        }
+    }
+
     /// Takes note of what the newest picture of the window is like. True once nobody waits for new contents any longer.
-    pub fn look(&mut self, newest: Option<Seen>, blank: Blank, now: f64, look: &Look) -> bool {
+    fn look(&mut self, newest: Option<Seen>, blank: Blank, now: f64, look: &Look) -> bool {
         let newest = newest.filter(|new| new.size == self.to);
         let is_blank = newest.is_some_and(|new| !new.can_tell());
         let was_blank = is_blank || blank.has_come(self.to, self.since);
@@ -164,7 +200,7 @@ impl Cover {
     }
 
     /// How much is seen of them.
-    pub fn opacity(&self, now: f64, look: &Look) -> f32 {
+    fn opacity(&self, now: f64, look: &Look) -> f32 {
         if !self.fades {
             let time = (now - self.begin) as f32;
             return if time < LATE { 1.0 } else { 0.0 };
@@ -255,10 +291,7 @@ mod tests {
             covered: None,
         };
         for size in [SMALL, LARGE] {
-            assert_eq!(
-                jump.cover(Some(size), false, true, &LOOK),
-                Some(With::Newest)
-            );
+            assert_eq!(jump.cover(Some(size), false, true, &LOOK), Some(With::Own));
         }
         for is_shaded in [false, true] {
             assert_eq!(jump.cover(None, is_shaded, true, &LOOK), None);

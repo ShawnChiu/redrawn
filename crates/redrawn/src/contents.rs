@@ -46,7 +46,7 @@ impl Contents {
 /// What came out of a shader last, for whoever draws with another graphics device.
 pub struct Lent {
     texture: ID3D11Texture2D,
-    size: (i32, i32),
+    pub size: (i32, i32),
     at: Mutex<Instant>,
     /// The same for the device that asked for it last.
     other: Mutex<Option<(ID3D11Device, ID3D11Texture2D)>>,
