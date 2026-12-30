@@ -334,6 +334,11 @@ impl Window {
             .map_or(&LOOK, |state| &state.choice.look)
     }
 
+    /// Is it to be seen closing when it goes?
+    pub fn closes(&self) -> bool {
+        self.moves && self.chosen().close.time() > 0.0
+    }
+
     /// Its handle can come again, but not with the same thread.
     pub fn id(&self) -> (isize, u32) {
         (self.hwnd.0 as isize, self.thread)
