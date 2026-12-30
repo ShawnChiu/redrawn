@@ -108,11 +108,10 @@ close = { style = "burn.hlsl", time = 1, curve = "linear" }
 ## Good to know
 
 - This is an early version. It has only been tested on one computer, with Windows 11 build 26300, a GeForce RTX 3070 Ti
-  and one screen.
-- Only the primary screen is drawn.
+  and two screens.
 - Whatever is always on top, such as the taskbar, menus and tooltips, is still drawn by Windows.
-- redrawn steps aside while a program is full-screen. It does not draw the lock screen or the prompts of User Account
-  Control.
+- redrawn steps aside on a screen while a program is full-screen there. It does not draw the lock screen or the prompts
+  of User Account Control.
 - For ten windows over a wallpaper that never stands still, the built-in look took about 1 % of a GeForce RTX 3070 Ti at
   2560×1440 and 120 Hz. Windows that go through an HLSL file all the time take more, and are seen one frame late.
 - The programs in the pictures are mock-ups. What redrawn makes of them is real.
