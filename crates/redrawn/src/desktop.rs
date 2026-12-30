@@ -780,6 +780,25 @@ mod tests {
     }
 
     #[test]
+    fn a_window_far_away_is_parked() {
+        let at = |left, top| {
+            is_parked(&RECT {
+                left,
+                top,
+                right: left + 800,
+                bottom: top + 600,
+            })
+        };
+        // Where window managers put them, and where Windows puts minimized ones.
+        assert!(at(-32768, -32768) && at(-32000, -32000));
+        assert!(at(-30_000, 0) && at(0, 30_000) && at(32_000, 100));
+        // Off the screen, on another one or beside the others in a long row.
+        for (left, top) in [(0, 0), (-808, 0), (1920, 0), (-7680, -4320), (15_360, 0)] {
+            assert!(!at(left, top), "{left},{top}");
+        }
+    }
+
+    #[test]
     fn touching_is_not_overlapping() {
         let at = |left, right| RECT {
             left,
