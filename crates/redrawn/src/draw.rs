@@ -1,7 +1,8 @@
 //! Draws windows into the stage with DWM's live pictures of them.
 use crate::act::{self, Acting, Doing, Scene, Suit, Worn};
 use crate::args::Args;
-use crate::capture::{Capture, EVERY_FRAME, Picture, Seen};
+use crate::capture::{Came, Capture, EVERY_FRAME, Picture, Seen};
+use crate::close::{self, Last, Lay};
 use crate::contents::{Contents, Lent};
 use crate::cover::Cover;
 use crate::desktop::{self, Window, overlap};
@@ -50,8 +51,6 @@ const MARK: D2D1_COLOR_F = D2D1_COLOR_F {
 const MARK_WIDTH: i32 = 3;
 /// How old the picture of a window that closes or jumps to another size may be.
 const PICTURES: Duration = Duration::from_millis(250);
-/// How long something may shine through a window that was opaque until it is believed. The window may be about to go.
-const SHINING: Duration = Duration::from_millis(100);
 /// How much of the old contents, from their right and their lower end, does not lie over the new ones of a window that
 /// grows, in DIPs. There often is a border or a scroll bar, which would be seen in the middle of it.
 const END: f32 = 20.0;
@@ -212,9 +211,7 @@ struct Below {
     surface: IDCompositionSurface,
     /// The same for a file that draws how the window closes.
     sheet: Option<Sheet>,
-    seen: Seen,
-    opaque: bool,
-    at: Instant,
+    came: Came,
 }
 
 struct Old {
@@ -933,17 +930,16 @@ impl Painter {
             if drawn.window.kept || !is_gone(drawn.window.hwnd) {
                 return true;
             }
-            let closes = drawn.window.chosen().close.time() > 0.0;
-            let closes = closes && self.closing && drawn.window.moves;
-            let kept = if drawn.output.is_some() {
-                let _ = uncover(drawn);
+            let is_shaded = drawn.output.is_some();
+            if is_shaded {
                 self.shaders.end(&drawn.window);
-                drawn.window.kept = true;
-                drawn.kept = Some(drawn.window.size);
-                closes
-            } else {
-                closes && self.keep(drawn).is_ok()
-            };
+            }
+            let newest = drawn.capture.as_ref().and_then(Capture::newest);
+            let below = drawn.below.as_ref().map(|below| below.came);
+            let came = newest.as_ref().map(Picture::came);
+            let last = close::last(is_shaded, below, came);
+            let last = last.filter(|_| self.closing && drawn.window.closes());
+            let kept = last.is_some_and(|last| self.keep(drawn, last, newest).is_ok());
             if !kept && let Err(e) = self.tree.remove(&drawn.outer) {
                 done = Err(e);
             }
@@ -1027,7 +1023,7 @@ impl Painter {
             } else if same {
                 return Ok(());
             } else if let Some(below) = take_below(drawn)? {
-                (below.surface.cast()?, below.seen)
+                (below.surface.cast()?, below.came.seen)
             } else {
                 return Ok(());
             }
@@ -1117,9 +1113,12 @@ impl Painter {
             return Ok(());
         }
         if let Some(last) = take_below(before)? {
-            let part = hidden(last.seen);
-            let part = part.filter(|_| last.seen.size == new.window.size);
-            return part.map_or(Ok(()), |part| self.put_below(new, last, part));
+            let fits = last.came.seen.size == new.window.size;
+            return if fits && hidden(last.came.seen).is_some() {
+                self.put_below(new, last)
+            } else {
+                Ok(())
+            };
         }
         if let Some(output) = &before.output {
             let seen = Seen::of_size(before.window.size);
@@ -1142,17 +1141,17 @@ impl Painter {
     }
 
     /// Puts the last picture of a window in the place of DWM's.
-    fn keep(&mut self, drawn: &mut Drawn) -> Result<()> {
-        let newest = drawn.capture.as_ref().and_then(Capture::newest);
-        // If something shines through a newer one, the contents were already gone.
-        let is_last = |below: &Below| {
-            let newer = newest.as_ref().filter(|p| p.at != below.at);
-            newer.is_none_or(|p| !p.is_opaque())
-        };
-        let below = take_below(drawn)?.filter(is_last);
-        let below = match (below, &newest) {
-            (Some(below), _) => below,
-            (None, Some(newest)) => self.below(newest, drawn)?,
+    fn keep(&mut self, drawn: &mut Drawn, last: Last, newest: Option<Picture>) -> Result<()> {
+        let below = take_below(drawn)?;
+        let below = match (last, below, newest) {
+            (Last::Shown, ..) => {
+                let _ = uncover(drawn);
+                drawn.window.kept = true;
+                drawn.kept = Some(drawn.window.size);
+                return Ok(());
+            }
+            (Last::Below, Some(below), _) => below,
+            (Last::Newest, _, Some(newest)) => self.below(&newest, drawn)?,
             _ => return Err(E_NOTIMPL.into()),
         };
         let Some(content) = &drawn.content else {
@@ -1165,7 +1164,7 @@ impl Painter {
         }
         drawn.old = None;
         drawn.window.kept = true;
-        drawn.kept = Some(below.seen.size);
+        drawn.kept = Some(below.came.seen.size);
         drawn.below = Some(below);
         self.fit(drawn)
     }
@@ -1180,24 +1179,23 @@ impl Painter {
             let Some(picture) = drawn.capture.as_ref().and_then(Capture::newest) else {
                 continue;
             };
+            // Without what the file needs that is to draw how it closes, it is as if it was not there.
             let closes = drawn.window.has_file(Act::Close);
-            let is_known = |b: &Below| b.at == picture.at && (b.sheet.is_some() || !closes);
-            if drawn.below.as_ref().is_some_and(is_known) {
-                continue;
-            }
-            let fits = picture.size == drawn.window.size;
-            let stays = fits && picture.is_opaque();
-            let was_opaque = drawn.below.as_ref().is_some_and(|b| b.opaque);
-            if was_opaque && !stays && picture.at.elapsed() <= SHINING {
-                continue;
-            }
-            let part = hidden(picture.seen());
-            changed |= match part.filter(|_| fits) {
-                Some(part) => {
+            let is_whole = |b: &&Below| b.sheet.is_some() || !closes;
+            let below = drawn.below.as_ref();
+            let is_known = below
+                .filter(is_whole)
+                .is_some_and(|b| b.came.at == picture.at);
+            let below = below.map(|below| below.came);
+            let lay = close::lay(below, picture.came(), drawn.window.size, Instant::now());
+            changed |= match lay {
+                _ if is_known => false,
+                Lay::Leave => false,
+                Lay::Put => {
                     let new = self.below(&picture, drawn);
-                    new.and_then(|new| self.put_below(drawn, new, part)).is_ok()
+                    new.and_then(|new| self.put_below(drawn, new)).is_ok()
                 }
-                None => drawn.below.is_some() && take_below(drawn).is_ok(),
+                Lay::Take => take_below(drawn).is_ok(),
             };
         }
         self.drawn = all;
@@ -1219,13 +1217,13 @@ impl Painter {
             visual: visual.cast()?,
             surface,
             sheet,
-            seen: picture.seen(),
-            opaque: picture.is_opaque(),
-            at: picture.at,
+            came: picture.came(),
         })
     }
 
-    fn put_below(&self, drawn: &mut Drawn, new: Below, part: D2D_RECT_F) -> Result<()> {
+    /// Only where that hides it.
+    fn put_below(&self, drawn: &mut Drawn, new: Below) -> Result<()> {
+        let part = hidden(new.came.seen).ok_or(Error::from(E_NOTIMPL))?;
         begin_with_frame(&new.visual, &drawn.window)?;
         self.cut_below(&new.visual, part, &drawn.window)?;
         if let Some(content) = &drawn.content {
@@ -1276,20 +1274,10 @@ impl Painter {
         }
     }
 
-    /// Adds the windows that are closing, each above the one that was below it. `kept` says what is to
-    /// be drawn of a window, if anything.
-    pub fn add_kept(&self, windows: &mut Vec<Window>, kept: impl Fn(HWND) -> Option<Window>) {
-        for (i, drawn) in self.drawn.iter().enumerate().rev() {
-            let is_back = || windows.iter().any(|w| same(w, &drawn.window));
-            if !drawn.window.kept || is_back() {
-                continue;
-            }
-            if let Some(window) = kept(drawn.window.hwnd) {
-                let place = |below: &Drawn| windows.iter().position(|w| same(w, &below.window));
-                let at = self.drawn[i + 1..].iter().find_map(place);
-                windows.insert(at.unwrap_or(windows.len()), window);
-            }
-        }
+    /// All that is on the stage, top to bottom, and whether only a picture is left of it.
+    pub fn stack(&self) -> Vec<(Id, bool)> {
+        let all = self.drawn.iter().map(|d| &d.window);
+        all.map(|window| (window.id(), window.kept)).collect()
     }
 
     /// Makes the pictures of windows smaller that have become so, and leaves all others as they are. One
@@ -1358,7 +1346,7 @@ impl Painter {
         if !window.kept
             && before.look.map(|s| s.form()) != window.look.as_ref().map(|s| s.form())
             && let Some(below) = &drawn.below
-            && let Some(part) = hidden(below.seen)
+            && let Some(part) = hidden(below.came.seen)
         {
             self.cut_below(&below.visual, part, window)?;
         }
@@ -1705,7 +1693,7 @@ impl Painter {
         let (x, y) = (rect.left - monitor.left, rect.top - monitor.top);
         let opacity = drawn.window.alpha as f32 / 255.0;
         drawn.outer.place(x as f32, y as f32, opacity)?;
-        let fits = |b: &Below| b.seen.size == drawn.window.size;
+        let fits = |b: &Below| b.came.seen.size == drawn.window.size;
         if !drawn.window.kept && !drawn.below.as_ref().is_none_or(fits) {
             take_below(drawn)?;
         }
@@ -2105,20 +2093,14 @@ fn cut_off(drawn: &Drawn) -> (i32, i32) {
     (corner, drawn.border() as i32)
 }
 
-/// The part of a picture that DWM's picture hides when it lies below that, if it is most of the window.
+/// See `Seen::hidden`.
 fn hidden(seen: Seen) -> Option<D2D_RECT_F> {
-    let ((w, h), solid) = (seen.size, seen.solid);
-    // What is only a part of the window, beside something else, may have round corners.
-    let from = |at: i32| if at > 4 { at + 8 } else { at };
-    let [left, top] = [solid.left, solid.top].map(from);
-    let [right, bottom] =
-        [(w, solid.right), (h, solid.bottom)].map(|(all, to)| all - from(all - to));
-    let is_most = 2 * (right - left) > w && 2 * (bottom - top) > h;
-    is_most.then_some(D2D_RECT_F {
-        left: left as f32,
-        top: top as f32,
-        right: right as f32,
-        bottom: bottom as f32,
+    let part = seen.hidden()?;
+    Some(D2D_RECT_F {
+        left: part.left as f32,
+        top: part.top as f32,
+        right: part.right as f32,
+        bottom: part.bottom as f32,
     })
 }
 

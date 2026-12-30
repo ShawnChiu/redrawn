@@ -3,6 +3,7 @@
 mod act;
 mod args;
 mod capture;
+mod close;
 mod coming;
 mod contents;
 mod corner;
@@ -468,7 +469,7 @@ impl App {
             self.motion = Motion::default();
         } else {
             painter.cover_all(&windows, since, |h| self.motion.can_cover(h, now, dragged))?;
-            painter.add_kept(&mut windows, |h| self.motion.kept(h, now));
+            close::add_kept(&mut windows, &painter.stack(), |h| self.motion.kept(h, now));
             painter.find_files(&mut windows);
             // A new one that waits opens when it is seen.
             let waits = |h| waiting.contains(&h) && !self.motion.was_there(h);
