@@ -5,6 +5,7 @@ mod args;
 mod capture;
 mod contents;
 mod corner;
+mod cover;
 mod desktop;
 mod draw;
 mod dress;

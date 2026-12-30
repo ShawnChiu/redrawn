@@ -1,4 +1,5 @@
 //! The newest picture of a window, from Windows.Graphics.Capture. It outlives the window, and only takes public functions.
+use crate::cover::Blank;
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 use windows::Foundation::TypedEventHandler;
@@ -38,9 +39,7 @@ pub struct Capture(Arc<Mutex<State>>);
 struct State {
     running: Option<Running>,
     newest: Option<Picture>,
-    /// The size of the last one with too little in it to tell anything, and when it came. The next one may come before
-    /// anybody has looked at it.
-    empty: Option<((i32, i32), Instant)>,
+    blank: Blank,
     /// The time between two pictures, at least.
     every: Duration,
     /// It could not begin.
@@ -142,7 +141,7 @@ impl Capture {
         let new = Self(Arc::new(Mutex::new(State {
             running: None,
             newest: None,
-            empty: None,
+            blank: Blank::default(),
             every,
             failed: false,
             tell: Arc::new(tell),
@@ -192,10 +191,8 @@ impl Capture {
         self.0.lock().unwrap().failed
     }
 
-    /// Has there been one of this size since then with too little in it to tell anything?
-    pub fn was_empty(&self, size: (i32, i32), since: Instant) -> bool {
-        let empty = self.0.lock().unwrap().empty;
-        empty.is_some_and(|(of, at)| of == size && at >= since)
+    pub fn blank(&self) -> Blank {
+        self.0.lock().unwrap().blank
     }
 
     /// None as long as there is none yet.
@@ -436,8 +433,8 @@ fn start(
                 let mut now = state.lock().unwrap();
                 let is_like = |p: &Picture| alpha && p.solid == new.solid;
                 let is_news = !now.newest.as_ref().is_some_and(is_like);
-                if alpha && !new.seen().can_tell() {
-                    now.empty = Some((new.size, new.at));
+                if alpha {
+                    now.blank.note(&new.seen(), new.at);
                 }
                 now.newest = Some(new);
                 let tell = now.tell.clone();
