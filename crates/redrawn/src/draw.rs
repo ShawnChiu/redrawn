@@ -11,6 +11,7 @@ use crate::events::CHANGED;
 use crate::files::{Files, Sheet, Tools, larger};
 use crate::glass::{Front, Glass, Pane};
 use crate::look::{Act, State, Style};
+use crate::ordinal::Ordinal;
 use crate::overlay::size;
 use crate::pictures;
 use crate::resize::{self, Resizing};
@@ -79,10 +80,8 @@ pub struct Painter {
     pub stage: HWND,
     device: ID3D11Device,
     dcomp: IDCompositionDesktopDevice,
-    pub create_visual: Option<CreateVisual>,
+    ordinal: Ordinal,
     tree: Tree,
-    /// The window that 147 could not draw, and 147 itself, for when that window is gone.
-    refused: Option<(Window, CreateVisual)>,
     mark: Option<IDCompositionSurface>,
     shadows: Shadows,
     /// Without the InteropCompositor, windows that have no look stay as DWM pictures them.
@@ -514,9 +513,8 @@ impl Painter {
                 coming: vec![],
                 device,
                 dcomp,
-                create_visual,
+                ordinal: Ordinal::new(create_visual),
                 tree,
-                refused: None,
                 mark,
                 glass,
                 opaque: args.no_glass,
@@ -600,7 +598,7 @@ impl Painter {
             bottom: desktop.bottom - monitor.top,
         };
         let mut output = None;
-        if self.create_visual.is_none() {
+        if !self.ordinal.works() {
             output = self.shaders.wallpaper(progman).and_then(Shaded::output);
         }
         let number = output.as_ref().map_or(0, |o| o.number);
@@ -610,7 +608,7 @@ impl Painter {
             return Ok(());
         }
         let output = output.filter(|o| o.size == size(&place));
-        if self.create_visual.is_none() && output.is_none() {
+        if !self.ordinal.works() && output.is_none() {
             return self.clear_wallpaper(); // Until there is one that fits.
         }
         match self.lay_wallpaper(progman, place, output) {
@@ -697,11 +695,8 @@ impl Painter {
         monitor: &RECT,
         turns: &mut Turns,
     ) -> Vec<HWND> {
-        let is_gone = |(refused, _): &mut (Window, _)| !windows.iter().any(|w| same(w, refused));
-        if let Some((_, create)) = self.refused.take_if(is_gone) {
-            self.create_visual = Some(create);
-        }
-        let without = self.create_visual.is_none();
+        self.ordinal.look(windows.iter().map(Window::id));
+        let without = !self.ordinal.works();
         // Those that are DWM's pictures already stay so until then.
         let there = self.drawn.iter();
         let there = there.filter(|d| d.way() != Way::Shader && !d.window.kept);
@@ -890,7 +885,7 @@ impl Painter {
                 removed.is_ok().then_some(acting)
             });
             let mut new = self.create(window, monitor, acting);
-            let public = new.is_err() && self.create_visual.is_some() && self.has_public(window);
+            let public = new.is_err() && self.ordinal.works() && self.has_public(window);
             if public {
                 // It may have been too new.
                 new = self.create(window, monitor, None);
@@ -907,10 +902,7 @@ impl Painter {
                 Err(e) if public => {
                     eprintln!("dwmapi ordinal 147 fails, using captured pictures: {e}");
                     CHANGED.set(); // Until there are some, public thumbnails.
-                    self.refused = self
-                        .create_visual
-                        .take()
-                        .map(|create| (window.clone(), create));
+                    self.ordinal.give_up(window.id());
                     for drawn in &now {
                         self.tree.remove(&drawn.outer)?;
                     }
@@ -1300,7 +1292,7 @@ impl Painter {
     fn way(&self, window: &Window) -> Way {
         if window.output != 0 {
             Way::Shader
-        } else if self.create_visual.is_some() {
+        } else if self.ordinal.works() {
             Way::Dwm
         } else {
             Way::Public
@@ -1577,7 +1569,7 @@ impl Painter {
 
     /// DWM's live picture of a window as a visual, from ordinal 147.
     fn picture(&self, of: HWND, area: RECT) -> Result<(Thumbnail, IDCompositionVisual)> {
-        let create = self.create_visual.ok_or(Error::from(E_NOTIMPL))?;
+        let create = self.ordinal.get().ok_or(Error::from(E_NOTIMPL))?;
         let (mut raw, mut id) = (std::ptr::null_mut(), 0);
         let properties = picture_properties(area);
         let device = self.dcomp.as_raw();

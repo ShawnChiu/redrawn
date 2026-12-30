@@ -18,6 +18,7 @@ mod look;
 #[cfg(test)]
 mod memory;
 mod motion;
+mod ordinal;
 mod overlay;
 mod panel;
 mod pictures;
