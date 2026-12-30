@@ -203,14 +203,19 @@ fn a_window_keeps_its_look_in_one_frame_after_the_other() {
                 let at = seen.place_of(RED).expect("no window");
                 if at != from {
                     println!("{way:?}, {time}: {at:?}");
-                    let ideal = Ideal::new(RED, (at.2, at.3), (false, true));
-                    let soft = if way == ALL[1] {
-                        (0.47, 4.2) // The old contents and the new ones are each cut by themselves.
-                    } else {
-                        // At some sizes the corners are a little further off than at those that others test.
-                        (soft.0 + 0.02, soft.1 * 1.1)
+                    let ideal = |layers| {
+                        let (size, state) = ((at.2, at.3), (false, true));
+                        Ideal::layered(&BUILT_IN, RED, size, state, layers)
                     };
-                    if let Err(e) = compare(seen, &[(&ideal, at)], soft) {
+                    // The fallback cuts the old contents, the new ones and what fills the corners each by themselves.
+                    let layered = (way == ALL[1]).then(|| ideal(3));
+                    let layered = layered.as_ref().map(|ideal| [(ideal, at)]);
+                    // At some sizes the corners are a little further off than at those that others test, and the layers add to
+                    // that: up to 0.3 at 100 to 200 %.
+                    let most = if way == ALL[1] { 0.35 } else { soft.0 + 0.02 };
+                    let soft = (most, soft.1 * 1.1);
+                    let (scene, other) = ([(&ideal(1), at)], layered.as_ref().map(|l| &l[..]));
+                    if let Err(e) = compare_between(seen, &scene, other, soft) {
                         save(seen);
                         panic!("{e}, {at:?}");
                     }
@@ -1497,11 +1502,14 @@ fn painted_late(
     draw_lines(window, RED);
     pump(LOOKED_AT);
     camera.look();
-    let (empty, mut step) = (GREEN, 0);
+    let (empty, mut step, mut next) = (GREEN, 0, Duration::ZERO);
+    // Longer than two frames, or DWM may never draw the empty window, and nobody could know of it.
+    let between = (2.5 / refresh_rate() as f32).max(0.03);
     camera.film_while(ON_THE_WAY * 2, |now| {
-        if now.as_millis() < step * 30 {
+        if now < next {
             return;
         }
+        next = now + Duration::from_secs_f32(between);
         match step {
             0 => {
                 stop_painting(window);
@@ -1565,7 +1573,7 @@ fn a_window_that_was_empty_has_its_new_contents_in_time() {
         let time = film[gone].0 - film[0].0;
         println!("gone after {time:.3} s");
         // Together with the animation, which takes 0.25 s, and not only after it.
-        assert!(time < 0.3);
+        assert!(time < TIME + 3.0 / refresh_rate() as f32);
     }
 }
 

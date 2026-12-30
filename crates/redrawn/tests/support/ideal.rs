@@ -217,11 +217,24 @@ impl Ideal {
     }
 
     pub fn with(look: &Numbers, color: Rgb, size: (i32, i32), state: State) -> Self {
+        Self::layered(look, color, size, state, 1)
+    }
+
+    /// The same if so many layers lie one on top of the other and each is cut by itself. Together they cover more of the
+    /// pixels on a smooth edge.
+    pub fn layered(
+        look: &Numbers,
+        color: Rgb,
+        size: (i32, i32),
+        state: State,
+        layers: i32,
+    ) -> Self {
         let (w, h) = size;
         let wide = width_of(look.border);
         let corners = look.corners.unwrap_or([(look.radius, look.corner); 4]);
         let corners = corners.map(|(radius, corner)| (radius * scale(), corner));
         let outline = Outline::new(size, corners);
+        let covered = |wide, at| 1.0 - (1.0 - outline.covered(wide, at)).powi(layers);
         let (line, from, to) = border(state);
         let [from, to] = match look.colors {
             _ if look.border == 0.0 => [[0.0; 4]; 2],
@@ -236,11 +249,11 @@ impl Ideal {
         let across = w + 2 * AROUND;
         let places =
             (0..across * (h + 2 * AROUND)).map(|i| (i % across - AROUND, i / across - AROUND));
-        let shapes: Vec<f32> = places.clone().map(|at| outline.covered(0.0, at)).collect();
+        let shapes: Vec<f32> = places.clone().map(|at| covered(0.0, at)).collect();
         let (sigma, down, dark) = look.shadow.unwrap_or(shadow(state));
         let shadow = blurred(&shapes, across as usize, sigma * scale(), down * scale());
         let pixel = |((x, y), (shape, shadow)): ((i32, i32), (f32, f32))| {
-            let picture = outline.covered(wide as f32, (x, y));
+            let picture = covered(wide as f32, (x, y));
             let part = (y as f32 + 0.5) / h as f32;
             let window = [b, g, r, 255.0];
             let [b, g, r, own] = std::array::from_fn(|i| {
@@ -324,14 +337,26 @@ pub fn expect_looks(camera: &mut Camera, scene: &[(&Ideal, Place)], soft: Soft) 
 pub fn compare(
     seen: &Picture,
     scene: &[(&Ideal, Place)],
+    soft: Soft,
+) -> std::result::Result<(), String> {
+    compare_between(seen, scene, None, soft)
+}
+
+/// Lets each pixel be anywhere between two scenes, if there is a second one.
+pub fn compare_between(
+    seen: &Picture,
+    scene: &[(&Ideal, Place)],
+    other: Option<&[(&Ideal, Place)]>,
     (soft, corner): Soft,
 ) -> std::result::Result<(), String> {
     // The corners of a tiny window's shadow are those of a larger one, and so a little too dark.
     // The ellipses of the fallback cut a little further into it.
-    let tiny = scene.iter().any(|(i, _)| i.size.0.min(i.size.1) < 80);
+    let tiny = scene
+        .iter()
+        .any(|(i, _)| (i.size.0.min(i.size.1) as f32) < 64.0 * scale());
     // Each one is rounded, and a corner of a border has only one shade when that is nearly right.
     let flat = if tiny { 24.0 } else { 2.0 * scene.len() as f32 };
-    let wanted = |x, y| {
+    let wanted_of = |scene: &[(&Ideal, Place)], x, y| {
         let mut all = ([0.0; 4], false);
         for (ideal, at) in scene {
             let (pixel, edge) = ideal.at(x - at.0, y - at.1);
@@ -341,6 +366,17 @@ pub fn compare(
         }
         all
     };
+    let wanted = |x, y| wanted_of(scene, x, y);
+    // How far off a pixel is, from 0 to 255.
+    let off = |seen: &[u8; 4], one: [f32; 4], x, y| {
+        let other = other.map_or(one, |other| wanted_of(other, x, y).0);
+        let each = seen.iter().zip(one.into_iter().zip(other));
+        let each = each.map(|(seen, (a, b))| {
+            let seen = *seen as f32;
+            (a.min(b) - seen).max(seen - a.max(b)).max(0.0)
+        });
+        each.fold(0.0, f32::max)
+    };
     for (i, seen_) in seen.pixels.iter().enumerate() {
         let (x, y) = ((i % seen.width) as i32, (i / seen.width) as i32);
         let (color, edge) = wanted(x, y);
@@ -349,9 +385,9 @@ pub fn compare(
             let mut near = [(-1, 0), (1, 0), (0, -1), (0, 1)].iter();
             soft > 0.4 && near.any(|(to_x, to_y)| wanted(x + to_x, y + to_y).1)
         };
-        if !close(seen_, color, if edge { soft * 255.0 } else { flat })
-            && !(is_beside() && close(seen_, color, 24.0))
-        {
+        let off = off(seen_, color, x, y);
+        let most = if edge { flat.max(soft * 255.0) } else { flat };
+        if off > most && !(is_beside() && off <= 24.0) {
             return Err(format!("{seen_:?} instead of {color:?} at {x},{y}"));
         }
     }
@@ -361,8 +397,7 @@ pub fn compare(
             let all = (0..r * r).map(|i| (left + x + i % r, top + y + i / r));
             let off = all.map(|(x, y)| {
                 let seen = seen.pixels[y as usize * seen.width + x as usize];
-                let both = seen.iter().zip(wanted(x, y).0);
-                both.map(|(a, b)| (*a as f32 - b).abs()).fold(0.0, f32::max) / 255.0
+                off(&seen, wanted(x, y).0, x, y) / 255.0
             });
             // A larger corner has more pixels on its edge. The limits are those for 125 %.
             let off = off.sum::<f32>() * 1.25 / scale();

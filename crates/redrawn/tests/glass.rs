@@ -4,11 +4,10 @@ mod support;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::time::{Duration, Instant};
-use support::ideal::{CORNER, Outline, RADIUS, dwms_line};
+use support::ideal::{CORNER, Outline, RADIUS, dwms_line, scale};
 use support::*;
 use windows::Win32::Foundation::COLORREF;
 use windows::Win32::Graphics::Dwm::DWMWCP_ROUND;
-use windows::Win32::UI::HiDpi::GetDpiForSystem;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 /// It lies on the stage as well, where windows can blur it.
@@ -47,10 +46,6 @@ const NO_STYLE: WINDOW_EX_STYLE = WINDOW_EX_STYLE(0);
 const INACTIVE_COLOUR: f32 = 0.5;
 
 const AT: Place = (300, 200, 400, 300);
-
-fn scale() -> f32 {
-    unsafe { GetDpiForSystem() as f32 / 96.0 }
-}
 
 /// How far DWM's blur may be from the calculated one. It is further off next to an edge of the
 /// glass when a hard change of colour lies about 15 pixels from it.
