@@ -3,12 +3,13 @@ use crate::act::{self, Acting, Doing, Scene, Suit, Worn};
 use crate::args::Args;
 use crate::capture::{Capture, EVERY_FRAME, Picture, Seen};
 use crate::contents::{Contents, Lent};
+use crate::cover::Cover;
 use crate::desktop::{self, Window, overlap};
 use crate::dress::{Dress, Dresser, Tint};
 use crate::events::CHANGED;
 use crate::files::{Files, Sheet, Tools, larger};
 use crate::glass::{Front, Glass, Pane};
-use crate::look::{Act, Look, State, Style};
+use crate::look::{Act, State, Style};
 use crate::overlay::size;
 use crate::resize::{self, Resizing};
 use crate::settings::Settings;
@@ -51,15 +52,6 @@ const MARK_WIDTH: i32 = 3;
 const PICTURES: Duration = Duration::from_millis(250);
 /// How long something may shine through a window that was opaque until it is believed. The window may be about to go.
 const SHINING: Duration = Duration::from_millis(100);
-/// How long the old contents of a window stay as they are after its size has changed, in seconds. Somebody who animates that
-/// has changed it again by then, and most programs have begun to paint.
-const HOLD: f64 = 0.024;
-/// How long they fade at least, as a part of the animation. Usually they are gone together with that.
-const FADE: f64 = 0.4;
-/// For which part of it they wait for the program to paint new ones if one cannot tell when it has.
-const PATIENCE: f64 = 0.4;
-/// How long they stay at most, in seconds, or a window that changes its size all the time would never be seen.
-const LONGEST: f64 = 0.5;
 /// How long a new window is held back at most until there is a picture of it for the file that draws it.
 const COMING: Duration = Duration::from_millis(500);
 /// How much of the old contents, from their right and their lower end, does not lie over the new ones of a window that
@@ -70,9 +62,6 @@ const ROUND: f32 = 8.0;
 /// How long one of DWM's pictures lasts after it was taken off the stage. It is still seen until that is committed and
 /// the next frame begins, and would be empty.
 const LEAVING: Duration = Duration::from_millis(500);
-/// How long after a new one of them was put there it can be relied on, in seconds. When the computer is busy, there is
-/// nothing to see of it for a quarter of a second at worst.
-const LATE: f32 = 0.3;
 
 /// dwmapi ordinal 147, `DwmpCreateSharedThumbnailVisual`.
 pub type CreateVisual = unsafe extern "system" fn(
@@ -204,7 +193,7 @@ impl Drawn {
             return shown; // It is drawn for that size.
         }
         // DWM's picture of it grows a little later.
-        let most = old.map_or(real, |old| larger(real, old.reach()));
+        let most = old.map_or(real, |old| larger(real, old.cover.reach()));
         (shown.0.min(most.0), shown.1.min(most.1))
     }
 }
@@ -239,74 +228,14 @@ struct Old {
     /// Makes that out of the old and the new contents, if the user has a file for it.
     own: Option<Resizing>,
     pieces: Vec<(Part, IDCompositionVisual3)>,
-    seen: Seen,
+    /// When they give way.
+    cover: Cover,
     /// Where nothing shines through.
     solid: Option<D2D_RECT_F>,
     /// How wide the edges are that may not be seen in the middle of the window, for they were below the border.
     border: f32,
-    begin: f64,
-    /// When the window got another size since then.
-    resized: f64,
-    /// How much of them was seen when they were last held.
-    most: f32,
-    /// When there were new contents for that.
-    painted: Option<f64>,
-    /// The size that it has got, and since when.
-    to: (i32, i32),
-    since: Instant,
-    /// Has there been nothing in the window at that size?
-    emptied: bool,
-    /// Are they the same, because the window only pretends to change? Then there is no waiting for new ones.
-    same: bool,
-    /// Was that never more than a nudge? Then it takes less time.
-    nudged: bool,
-    /// If not, it goes all at once after `LATE`.
-    fades: bool,
-    /// Draws into them until then, if they are not old at all.
+    /// Draws into them until they are gone, if they are not old at all.
     _live: Option<Arc<Shaded>>,
-}
-
-impl Old {
-    /// How much of the frame there are contents for, with the new ones that there will be.
-    fn reach(&self) -> (i32, i32) {
-        larger(self.seen.size, self.to)
-    }
-
-    fn opacity(&self, now: f64, look: &Look) -> f32 {
-        if !self.fades {
-            let time = (now - self.begin) as f32;
-            return if time < LATE { 1.0 } else { 0.0 };
-        }
-        let (begin, time) = (self.end(look), self.time(look));
-        let end = (self.resized + time).max(begin + FADE * time);
-        let part = (now - begin) / (end - begin);
-        self.most * (1.0 - look.resize.curve.faded(part as f32))
-    }
-
-    /// When they begin to fade.
-    fn end(&self, look: &Look) -> f64 {
-        self.painted.unwrap_or(self.latest(look))
-    }
-
-    /// When nobody waits for new ones any longer: the window has got there.
-    fn latest(&self, look: &Look) -> f64 {
-        let part = if self.seen.can_tell() { 1.0 } else { PATIENCE };
-        (self.resized + part * self.time(look)).min(self.begin + LONGEST)
-    }
-
-    /// Takes note of whether there are new ones. If the window is empty again after that, what is left of these waits.
-    fn wait(&mut self, is_painted: bool, now: f64, look: &Look) {
-        let waits = now >= self.resized + HOLD && now < self.latest(look);
-        if waits && is_painted != self.painted.is_some() {
-            self.most = self.opacity(now, look);
-            self.painted = is_painted.then_some(now);
-        }
-    }
-
-    /// How long all of that takes.
-    fn time(&self, look: &Look) -> f64 {
-        look.resize.time() as f64 * if self.nudged { 0.4 } else { 1.0 }
-    }
 }
 
 /// A part of the old contents, and how it lies in the frame.
@@ -485,12 +414,6 @@ impl Part {
             ..self
         })
     }
-}
-
-/// Some window managers make a window a pixel smaller and larger again to have it painted. That may leave it empty for a
-/// moment, but it should not be seen to stand still.
-fn is_nudge((w, h): (i32, i32), (new_w, new_h): (i32, i32)) -> bool {
-    (new_w - w).abs().max((new_h - h).abs()) <= 2
 }
 
 /// The wallpaper, below all windows, for what is blurred behind them.
@@ -1062,7 +985,10 @@ impl Painter {
     /// not for the size that is seen. If it only `pretends`, or did, just a file of the user's can make something of that.
     fn cover(&mut self, drawn: &mut Drawn, new: (i32, i32), pretends: bool) -> Result<()> {
         let (size, same) = (drawn.window.size, pretends || drawn.window.pretends);
-        let is_covered = drawn.old.as_ref().is_some_and(|o| o.seen.size == size);
+        let is_covered = drawn
+            .old
+            .as_ref()
+            .is_some_and(|o| o.cover.seen.size == size);
         if new == size || is_covered || !drawn.window.chosen().snapshot {
             return Ok(());
         }
@@ -1108,7 +1034,7 @@ impl Painter {
         };
         if self.lay(drawn, content, own, seen, border, new).is_ok() {
             if let Some(old) = &mut drawn.old {
-                old.same = same;
+                old.cover.same = same;
             }
             // At once, for copying a picture for the next one takes its time.
             unsafe { self.dcomp.Commit()? };
@@ -1154,19 +1080,9 @@ impl Painter {
             content,
             own,
             pieces: vec![],
-            seen,
+            cover: Cover::new(seen, to, now, Instant::now()),
             solid: hidden(seen),
             border,
-            begin: now,
-            resized: now,
-            most: 1.0,
-            painted: None,
-            to,
-            since: Instant::now(),
-            emptied: false,
-            same: false,
-            nudged: is_nudge(seen.size, to),
-            fades: true,
             _live: None,
         });
         self.fit(drawn)
@@ -1176,7 +1092,7 @@ impl Painter {
     #[cfg(all(test, feature = "visual"))]
     pub fn covering(&self) -> Vec<(i32, i32)> {
         let old = self.drawn.iter().filter_map(|d| d.old.as_ref());
-        old.map(|o| o.seen.size).collect()
+        old.map(|o| o.cover.seen.size).collect()
     }
 
     /// Leaves what is still seen of the old contents of windows that change their size again.
@@ -1184,19 +1100,11 @@ impl Painter {
         for drawn in &mut self.drawn {
             let (hwnd, look) = (drawn.window.hwnd, drawn.window.chosen());
             if let Some(old) = &mut drawn.old
-                && now < old.begin + LONGEST
                 && let Some(new) = resized(hwnd)
+                && old.cover.hold(new, now, Instant::now(), look)
+                && old.own.as_mut().is_some_and(|own| own.go_to(new).is_err())
             {
-                old.most = old.opacity(now, look);
-                // A window that becomes smaller has been covered before, when it did.
-                if old.to != new {
-                    (old.since, old.emptied) = (Instant::now(), false);
-                }
-                (old.resized, old.painted, old.to) = (now, None, new);
-                old.nudged &= is_nudge(old.seen.size, new);
-                if old.own.as_mut().is_some_and(|own| own.go_to(new).is_err()) {
-                    old.most = 0.0; // Nothing more is seen of it.
-                }
+                old.cover.end();
             }
         }
     }
@@ -1218,7 +1126,7 @@ impl Painter {
             self.lay(new, content, None, seen, border, new.window.size)?;
         }
         if let Some(old) = &mut new.old {
-            old.fades = false;
+            old.cover.fades = false;
             // Whoever types would see nothing of it otherwise.
             old._live = self.shaders.left(&new.window);
         }
@@ -1611,22 +1519,16 @@ impl Painter {
         let shaded = drawn.output.as_ref().and_then(|_| contents(drawn));
         if let Some(old) = &mut drawn.old {
             let newest = drawn.capture.as_ref().and_then(Capture::newest);
-            let newest = newest.filter(|p| p.size == old.to);
+            let blank = drawn.capture.as_ref().map(Capture::blank);
             let seen = newest.as_ref().map(Picture::seen);
-            let is_empty = seen.is_some_and(|new| !new.can_tell());
-            let was_empty = |c: &Capture| c.was_empty(old.to, old.since);
-            let was_empty = is_empty || drawn.capture.as_ref().is_some_and(was_empty);
-            old.emptied |= old.seen.can_tell() && was_empty;
-            let is_new = seen.is_some_and(|new| new.is_painted_since(&old.seen, old.emptied));
-            let is_new = is_new || old.same;
-            old.wait(is_new, now, look);
-            is_painted = now >= old.end(look);
+            is_painted = old.cover.look(seen, blank.unwrap_or_default(), now, look);
+            // Only what has the size that the window has now is taken.
             let new = shaded.or(newest.map(Contents::Picture));
             if let (true, Some(own), Some(new)) = (is_painted, &mut old.own, &new) {
                 own.take(new);
             }
         }
-        let opacity = drawn.old.as_ref().map(|old| old.opacity(now, look));
+        let opacity = drawn.old.as_ref().map(|old| old.cover.opacity(now, look));
         let mut is_over = opacity.is_some_and(|opacity| opacity <= 0.0);
         if let (false, Some(opacity), Some(old)) = (is_over, opacity, &mut drawn.old)
             && let Some(own) = &mut old.own
@@ -1707,17 +1609,18 @@ impl Painter {
             vec![Part::WHOLE]
         } else if crops {
             let without = |(w, h): (i32, i32), border: f32| (w - border as i32, h - border as i32);
-            let (before, now) = (without(old.seen.size, old.border), without(real, border));
-            let far = larger(real, old.reach());
+            let last = old.cover.seen.size;
+            let (before, now) = (without(last, old.border), without(real, border));
+            let far = larger(real, old.cover.reach());
             let end = (END * scale) as i32;
             let mut parts = cropped(before, now, far, old.solid, is_painted, end);
             let beyond = (shown.0 - real.0 - own, shown.1 - real.1 - own);
             let line = state.map_or(1.0, |s| s.line as f32);
             let cut = (ROUND * scale, line);
-            parts.extend(corners(old.seen.size, real, beyond, border as i32, cut));
+            parts.extend(corners(last, real, beyond, border as i32, cut));
             parts
         } else {
-            let last = old.seen.size;
+            let last = old.cover.seen.size;
             let (across, down) = (part(real.0, last.0), part(real.1, last.1));
             let all = Part {
                 scale: (across, down),
