@@ -559,24 +559,6 @@ impl Painter {
         self.drawn.len()
     }
 
-    /// Windows with something blurred behind them.
-    #[cfg(all(test, feature = "visual"))]
-    pub fn glazed(&self) -> usize {
-        self.drawn.iter().filter(|d| d.pane.is_some()).count()
-    }
-
-    /// How often the wallpaper is blurred for those that show nothing else.
-    #[cfg(all(test, feature = "visual"))]
-    pub fn blurred(&self) -> usize {
-        self.glass.as_ref().map_or(0, Glass::count)
-    }
-
-    /// Windows of which pictures are taken for the moment when they go.
-    #[cfg(all(test, feature = "visual"))]
-    pub fn captured(&self) -> usize {
-        self.drawn.iter().filter(|d| d.capture.is_some()).count()
-    }
-
     /// Fails when the graphics device is gone.
     pub fn check_device(&self) -> Result<()> {
         unsafe { self.device.GetDeviceRemovedReason() }
@@ -1068,14 +1050,6 @@ impl Painter {
             _live: None,
         });
         self.fit(drawn)
-    }
-
-    /// The sizes of the old contents that windows are covered by.
-    #[cfg(all(test, feature = "visual"))]
-    pub fn covering(&self) -> Vec<(i32, i32)> {
-        let old = self.drawn.iter().filter(|d| d.old.is_some());
-        let old = old.filter_map(|d| d.window.covered);
-        old.map(|covered| covered.seen.size).collect()
     }
 
     /// Leaves the last picture of a window that was closing below DWM's until that is there, or what came out of a shader

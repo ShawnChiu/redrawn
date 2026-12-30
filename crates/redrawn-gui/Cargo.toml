@@ -7,10 +7,6 @@ rust-version = "1.100" # What GPUI needs.
 license = "GPL-3.0-only"
 publish = false
 
-[features]
-# Also builds the test that needs a real desktop.
-visual = []
-
 [dependencies]
 anyhow = "=1.0.105"
 futures = "=0.3.34"

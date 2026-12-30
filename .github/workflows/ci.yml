@@ -41,9 +41,8 @@ jobs:
           # What the packages are built into is as good when a test fails.
           cache-on-failure: true
 
-      # With the visual tests, which nothing here runs, so that they go on building.
       - name: Run Clippy
-        run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
       - name: Build the tests
         run: cargo test --workspace --locked --no-run

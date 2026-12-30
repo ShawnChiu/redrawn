@@ -282,12 +282,6 @@ impl Glass {
         Ok(())
     }
 
-    /// How often the wallpaper is blurred.
-    #[cfg(all(test, feature = "visual"))]
-    pub fn count(&self) -> usize {
-        self.shared.iter().filter(|s| s.strong_count() > 0).count()
-    }
-
     /// `frame` is where the window's frame is and `seen` the part of it on the screen, both in the
     /// coordinates of the box.
     pub fn fit(
