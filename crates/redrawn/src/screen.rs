@@ -1,6 +1,6 @@
 //! One monitor: the two windows that cover it, what draws on them, and all that has to be remembered of what is seen there.
 use crate::args::Args;
-use crate::desktop::{self, Window};
+use crate::desktop::{self, Monitor, Window};
 use crate::draw::{Painter, Wallpaper};
 use crate::events::{self, CHANGED};
 use crate::overlay::Overlay;
@@ -13,15 +13,36 @@ use std::time::Instant;
 use windows::Win32::Foundation::{HWND, RECT};
 
 pub struct Screen {
+    pub monitor: Monitor,
     // Dropped in this order.
     wallpaper: Option<Wallpaper>,
     painter: Option<Painter>,
     pub overlay: Overlay,
     pub view: View,
     trouble: Trouble,
+    /// All that is there to see has been drawn since the last `show`.
+    is_ready: bool,
 }
 
-/// What is on the desktop at the beginning of a frame.
+/// Makes sure that each of `monitors` has one of `screens`, and no other. `of` tells which one it has.
+pub fn follow<S>(
+    screens: &mut Vec<S>,
+    monitors: Vec<Monitor>,
+    of: impl Fn(&mut S) -> &mut Monitor,
+    mut make: impl FnMut(Monitor) -> Result<S>,
+) -> Result<()> {
+    screens.retain_mut(|screen| monitors.iter().any(|m| m.name == of(screen).name));
+    for monitor in monitors {
+        let mut all = screens.iter_mut().map(&of);
+        match all.find(|known| known.name == monitor.name) {
+            Some(known) => *known = monitor,
+            None => screens.push(make(monitor)?),
+        }
+    }
+    Ok(())
+}
+
+/// What is on the desktop at the beginning of a frame, on whatever monitor.
 pub struct Desk {
     pub progman: HWND,
     /// Top to bottom.
@@ -33,14 +54,15 @@ pub struct Desk {
 }
 
 impl Screen {
-    pub fn new(monitor: RECT, args: &Args, settings: &Settings) -> Result<Self> {
-        let overlay = Overlay::new(monitor, args.cloak)?;
+    pub fn new(monitor: Monitor, args: &Args) -> Result<Self> {
         Ok(Self {
             wallpaper: None,
-            painter: Some(Painter::new(overlay.stage, args, settings)?),
-            overlay,
+            painter: None,
+            overlay: Overlay::new(monitor.place, args.cloak)?,
             view: View::default(),
             trouble: Trouble::default(),
+            is_ready: false,
+            monitor,
         })
     }
 
@@ -76,7 +98,7 @@ impl Screen {
     }
 
     /// See `App::catch_up`. Somebody looked at the desktop last at the time `since`.
-    pub fn catch_up(&mut self, monitor: &RECT, since: Instant) {
+    pub fn catch_up(&mut self, since: Instant) {
         let Some(painter) = &mut self.painter else {
             return;
         };
@@ -86,7 +108,7 @@ impl Screen {
         let moment = moment(painter, since);
         let (covers, changed) = self.view.catch_up(&known, moment);
         let done = done.and_then(|_| painter.cover_all(covers));
-        if let Err(e) = done.and_then(|_| painter.show(&changed, monitor)) {
+        if let Err(e) = done.and_then(|_| painter.show(&changed, &self.monitor.place)) {
             self.complain(&e);
         }
     }
@@ -118,17 +140,12 @@ impl Screen {
     }
 
     /// Brings both windows up to date with the desktop. `there` was read before that, so that a window that came in between
-    /// still counts as new the next time. False when they may not be shown.
-    pub fn draw(
-        &mut self,
-        desk: &Desk,
-        there: &[HWND],
-        monitor: &RECT,
-        panel: Option<&mut Panel>,
-    ) -> Result<bool> {
+    /// still counts as new the next time.
+    pub fn draw(&mut self, desk: &Desk, there: &[HWND], panel: Option<&mut Panel>) -> Result<()> {
         let Some(painter) = &mut self.painter else {
-            return Ok(false);
+            return Ok(());
         };
+        let monitor = &self.monitor.place;
         let progman = desk.progman;
         let mut windows = desk.windows.clone();
         let now = painter.next_frame();
@@ -150,14 +167,16 @@ impl Screen {
         };
         let known = painter.known(&windows, place);
         let moment = moment(painter, desk.since);
-        let step = self.view.step(&mut windows, &known, waiting, there, moment);
+        let step = self
+            .view
+            .step(&mut windows, monitor, &known, waiting, there, moment);
         painter.expect(step.expected.into_iter());
         painter.cover_all(step.covers)?;
         if step.goes_on {
             CHANGED.set();
         }
         if !step.waiting.is_empty() && self.overlay.is_off() {
-            return Ok(false); // Rather a little later than without them.
+            return Ok(()); // Rather a little later than without them.
         }
         windows.retain(|w| w.is_on(monitor));
 
@@ -165,7 +184,7 @@ impl Screen {
         if let Some(place) = desktop {
             painter.draw_wallpaper(progman, &place, monitor)?;
         }
-        let complete = painter.draw(&windows, monitor)?;
+        let is_complete = painter.draw(&windows, monitor)?;
         if painter.covers() {
             CHANGED.set();
         }
@@ -176,25 +195,28 @@ impl Screen {
         if let (Some(wallpaper), Some(place)) = (&mut self.wallpaper, desktop) {
             wallpaper.draw(&place, monitor)?;
         }
-        Ok(complete)
+        self.is_ready = is_complete;
+        Ok(())
     }
 
     /// Whatever it was, a lost graphics device or Explorer closing: it starts afresh a little later.
     pub fn fail(&mut self, e: &Error, now: Instant) {
         self.complain(e);
+        self.is_ready = false;
         self.wallpaper = None;
         self.painter = None;
         self.trouble.begin(now);
     }
 
-    /// Goes on showing or hiding both windows, once in every frame.
-    pub fn show(&mut self, ready: bool) {
-        match self.overlay.step(ready) {
+    /// Goes on showing or hiding both windows, once in every frame. They may be seen only if they have been drawn for it.
+    pub fn show(&mut self) {
+        let is_ready = std::mem::take(&mut self.is_ready);
+        match self.overlay.step(is_ready) {
             Ok(true) => {}
             Ok(false) => CHANGED.set(), // The rest in the next frame.
             Err(e) => self.complain(&e),
         }
-        if ready {
+        if is_ready {
             self.trouble.end();
         } else {
             // Windows that come back with the stage are where they are, and as they are.
@@ -216,5 +238,46 @@ fn moment(painter: &Painter, since: Instant) -> Moment {
         at: Instant::now(),
         since,
         dragged: events::dragged(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_monitor_has_a_screen_of_its_own() {
+        let monitor = |name, left| {
+            let (top, right, bottom) = (0, left + 1920, 1080);
+            Monitor {
+                name: [name; 32],
+                place: RECT {
+                    left,
+                    top,
+                    right,
+                    bottom,
+                },
+            }
+        };
+        // Each with the number that it got when it was made.
+        let (mut screens, mut made) = (vec![], 0);
+        let mut now = |monitors: &[(u16, i32)]| {
+            let monitors = monitors.iter().map(|&(name, left)| monitor(name, left));
+            let make = |monitor| {
+                made += 1;
+                Ok((monitor, made))
+            };
+            follow(&mut screens, monitors.collect(), |(m, _)| m, make).unwrap();
+            let all = screens.iter().map(|(m, n)| (m.name[0], m.place.left, *n));
+            all.collect::<Vec<_>>()
+        };
+        assert_eq!(now(&[(1, 0)]), [(1, 0, 1)]);
+        assert_eq!(now(&[(2, -1920), (1, 0)]), [(1, 0, 1), (2, -1920, 2)]);
+        // The other one becomes the primary one, and all places count from there.
+        assert_eq!(now(&[(2, 0), (1, 1920)]), [(1, 1920, 1), (2, 0, 2)]);
+        assert_eq!(now(&[(2, 0)]), [(2, 0, 2)]);
+        assert_eq!(now(&[(3, 0)]), [(3, 0, 3)]);
+        // It is connected again.
+        assert_eq!(now(&[(3, 0), (2, 1920)]), [(3, 0, 3), (2, 1920, 4)]);
     }
 }

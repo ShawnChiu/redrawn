@@ -34,10 +34,10 @@ impl Panel {
         }
     }
 
-    /// Begins what it wants to see played. `windows` are those that are there.
+    /// Begins what it wants to see played, on one monitor after the other. `windows` are those that are there.
     pub fn play(&mut self, plays: &mut Plays, windows: &[Window], now: f64) {
         for (hwnd, act, begins) in &mut self.plays {
-            *begins = plays.begin(windows, *hwnd, *act, now);
+            *begins |= plays.begin(windows, *hwnd, *act, now);
         }
     }
 }
@@ -153,7 +153,8 @@ impl App {
     fn let_go(&mut self) {
         self.switch(|app| app.panel = None);
         self.settings.end_preview();
-        self.screen.view.plays = Default::default();
+        let screens = self.screens.iter_mut();
+        screens.for_each(|screen| screen.view.plays = Default::default());
     }
 
     fn tell(&mut self, report: Report) {
@@ -218,7 +219,8 @@ impl App {
     /// The windows of programs that are drawn, also those that are to be as Windows draws them. The same during a pause.
     fn list(&mut self) -> Vec<Listed> {
         let only_pid = self.args.only_pid;
-        let (Some(progman), Ok(monitor)) = (desktop::progman(only_pid), desktop::monitor()) else {
+        let (Some(progman), Ok(monitors)) = (desktop::progman(only_pid), desktop::monitors())
+        else {
             return vec![];
         };
         let mut below = desktop::top_level(&[]);
@@ -230,7 +232,8 @@ impl App {
             Some(settings.choice(&facts))
         };
         let windows = desktop::to_draw(&below, progman, only_pid, front, any);
-        let windows = windows.into_iter().filter(|w| w.is_on(&monitor));
+        let is_on = |w: &Window| monitors.iter().any(|m| w.is_on(&m.place));
+        let windows = windows.into_iter().filter(is_on);
         let listed = windows.filter_map(|window| {
             let state = window.state?;
             let facts = settings.facts(window.hwnd, state.dark, state.active);

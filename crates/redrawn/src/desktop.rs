@@ -54,17 +54,36 @@ pub struct Window {
     pub pretends: bool,
 }
 
-/// The primary monitor.
-pub fn monitor() -> Result<RECT> {
-    let mut info = MONITORINFO {
-        cbSize: size_of::<MONITORINFO>() as u32,
-        ..Default::default()
-    };
-    unsafe {
-        let primary = MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY);
-        GetMonitorInfoW(primary, &mut info).ok()?;
+/// One that shows a part of the desktop.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Monitor {
+    /// Stays the same when its place or size changes.
+    pub name: [u16; 32],
+    pub place: RECT,
+}
+
+/// Fails when there is none, as can be for a moment while they change.
+pub fn monitors() -> Result<Vec<Monitor>> {
+    unsafe extern "system" fn each(monitor: HMONITOR, _: HDC, _: *mut RECT, list: LPARAM) -> BOOL {
+        let mut info = MONITORINFOEXW::default();
+        info.monitorInfo.cbSize = size_of::<MONITORINFOEXW>() as u32;
+        // One that has just gone is left out.
+        if unsafe { GetMonitorInfoW(monitor, (&raw mut info).cast()) }.as_bool() {
+            let list = unsafe { &mut *(list.0 as *mut Vec<Monitor>) };
+            list.push(Monitor {
+                name: info.szDevice,
+                place: info.monitorInfo.rcMonitor,
+            });
+        }
+        TRUE
     }
-    Ok(info.rcMonitor)
+    let mut list: Vec<Monitor> = vec![];
+    let to = LPARAM(&raw mut list as isize);
+    unsafe { EnumDisplayMonitors(None, None, Some(each), to) }.ok()?;
+    if list.is_empty() {
+        return Err(Error::new(E_FAIL, "there is no monitor"));
+    }
+    Ok(list)
 }
 
 /// The desktop's own window, which shows the wallpaper. Gone while Explorer restarts.

@@ -187,7 +187,8 @@ struct App {
     on: bool,
     ears: Option<Ears>,
     dwm: Option<Dwm>,
-    screen: Screen,
+    /// One for each monitor.
+    screens: Vec<Screen>,
     fronts: Fronts,
     /// None for tests that have not asked for one.
     pipe: Option<Pipe>,
@@ -204,16 +205,20 @@ struct App {
 
 impl App {
     fn new(args: Args) -> Result<Self> {
-        let monitor = desktop::monitor()?;
         let settings = Settings::new(&args);
-        let screen = Screen::new(monitor, &args, &settings)?;
+        let mut screens = vec![];
+        for monitor in desktop::monitors()? {
+            let mut screen = Screen::new(monitor, &args)?;
+            screen.prepare(&args, &settings)?;
+            screens.push(screen);
+        }
         let reading = panel::reading(&args, &settings);
         Ok(Self {
             settings,
             on: true,
             ears: Some(Ears::new(args.only_pid)),
             dwm: Dwm::find(),
-            screen,
+            screens,
             fronts: Fronts::default(),
             pipe: args.pipe_name().map(|name| Pipe::new(name, reading)),
             panel: None,
@@ -250,12 +255,13 @@ impl App {
     /// After a change of `is_on`.
     fn go_or_rest(&mut self) {
         self.ears = self.is_on().then(|| Ears::new(self.args.only_pid));
-        self.screen.rest();
+        self.screens.iter_mut().for_each(Screen::rest);
     }
 
     fn is_due(&self) -> bool {
         let poll = self.last.is_none_or(|t| t.elapsed() >= POLL);
-        CHANGED.is_set() || (poll && (self.looks_again() || !self.screen.overlay.is_off()))
+        let is_seen = self.screens.iter().any(|screen| !screen.overlay.is_off());
+        CHANGED.is_set() || (poll && (self.looks_again() || is_seen))
     }
 
     /// Whether anything can change without anybody telling. The panel wants to know of the file also during a pause.
@@ -280,10 +286,11 @@ impl App {
             return;
         }
         let since = self.last.unwrap_or_else(Instant::now);
-        if self.screen.has_lost_wallpaper() {
+        if self.screens.iter().any(Screen::has_lost_wallpaper) {
             self.update(); // Steps aside.
-        } else if let Ok(monitor) = desktop::monitor() {
-            self.screen.catch_up(&monitor, since);
+        } else {
+            let screens = self.screens.iter_mut();
+            screens.for_each(|screen| screen.catch_up(since));
         }
     }
 
@@ -295,55 +302,72 @@ impl App {
         self.hear_tray();
         let start = Instant::now();
         let since = self.last.replace(start).unwrap_or(start);
-        let mut ready = false;
-        if self.is_on() && !self.screen.is_waiting(start) {
-            match self.draw(since) {
-                Ok(complete) => ready = complete,
-                Err(e) => self.screen.fail(&e, start),
+        let mut screens = std::mem::take(&mut self.screens);
+        if self.is_on() {
+            if let Err(e) = self.draw(&mut screens, start, since) {
+                screens.iter_mut().for_each(|screen| screen.fail(&e, start));
             }
             let spent = start.elapsed();
             self.updates += 1;
             self.spent += spent;
             self.worst = self.worst.max(spent);
         }
-        self.screen.show(ready);
+        screens.iter_mut().for_each(Screen::show);
+        self.screens = screens;
         self.report();
     }
 
-    /// Brings the screen up to date with the desktop, at which it looked last at the time `since`. False when it may not be
-    /// shown.
-    fn draw(&mut self, since: Instant) -> Result<bool> {
+    /// Brings all of `screens` that may be shown up to date with the desktop, at which somebody looked last at the time `since`.
+    /// What fails on one of them does not touch the others.
+    fn draw(&mut self, screens: &mut Vec<Screen>, start: Instant, since: Instant) -> Result<()> {
         let before = events::places();
         let only_pid = self.args.only_pid;
+        let monitors = desktop::monitors()?;
+        let make = |monitor| Screen::new(monitor, &self.args);
+        screen::follow(screens, monitors, |screen| &mut screen.monitor, make)?;
         let Some(progman) = desktop::progman(only_pid) else {
-            self.screen.forget_wallpaper()?;
-            return Ok(false);
+            return screens.iter_mut().try_for_each(Screen::forget_wallpaper);
         };
-        let monitor = desktop::monitor()?;
-        let overlay = &mut self.screen.overlay;
-        let ours = [overlay.stage, overlay.wallpaper];
+        self.settings.refresh(&self.args);
+        if self.settings.have_changed() {
+            // Also those that step aside, for nobody tells them later.
+            let screens = screens.iter_mut();
+            screens.for_each(|screen| screen.renew_looks(&self.settings));
+        }
+        let ours = screens.iter().flat_map(|screen| screen.overlay.windows());
+        let ours: Vec<HWND> = ours.collect();
         let mut list = desktop::top_level(&ours);
-        if desktop::full_screen(&list, progman, &monitor, only_pid) {
-            self.screen.rest();
-            return Ok(false);
+        let mut shown = vec![];
+        for screen in screens.iter_mut().filter(|s| !s.is_waiting(start)) {
+            let monitor = &screen.monitor.place;
+            if desktop::full_screen(&list, progman, monitor, only_pid) {
+                screen.rest();
+            } else if let Err(e) = screen.overlay.fit(monitor) {
+                screen.fail(&e, start);
+            } else {
+                shown.push(screen);
+            }
+        }
+        if shown.is_empty() {
+            return Ok(());
         }
 
-        overlay.fit(monitor)?;
-        if overlay.below(&list, only_pid).is_none() {
-            overlay.place(&list, only_pid)?;
+        if below(&shown, &list, only_pid).is_none() {
+            let overlays = shown.iter_mut().map(|screen| &mut screen.overlay);
+            overlay::place(overlays, &list, only_pid)?;
             list = desktop::top_level(&ours);
         }
         // Still out of place when others were faster; then the next look has to do it.
-        let Some(below) = overlay.below(&list, only_pid) else {
-            return Ok(false);
+        let Some(below) = below(&shown, &list, only_pid) else {
+            return Ok(());
         };
         let front = self.front(below, progman);
-        self.screen.prepare(&self.args, &self.settings)?;
-        self.settings.refresh(&self.args);
-        if self.settings.have_changed() {
-            self.screen.renew_looks(&self.settings);
-        }
-        let there = self.screen.there(&list, only_pid);
+        shown.retain_mut(|screen| {
+            let done = screen.prepare(&self.args, &self.settings);
+            done.inspect_err(|e| screen.fail(e, start)).is_ok()
+        });
+        let there = shown.iter().map(|screen| screen.there(&list, only_pid));
+        let there: Vec<_> = there.collect();
         let look = |hwnd, dark, active| self.settings.look(hwnd, dark, active);
         let mut windows = desktop::to_draw(below, progman, only_pid, front, look);
         let places = windows.iter().map(|w| (w.hwnd, (w.rect, w.frame)));
@@ -359,18 +383,20 @@ impl App {
             before,
             since,
         };
-        let complete = self
-            .screen
-            .draw(&desk, &there, &monitor, self.panel.as_mut())?;
-        self.most = self.most.max(self.screen.count());
-        Ok(complete)
+        for (screen, there) in shown.into_iter().zip(there) {
+            if let Err(e) = screen.draw(&desk, &there, self.panel.as_mut()) {
+                screen.fail(&e, start);
+            }
+        }
+        self.most = self.most.max(screens.iter().map(Screen::count).sum());
+        Ok(())
     }
 
     fn print_summary(&self) {
         let ms = |d: Duration| d.as_secs_f64() * 1e3;
         println!(
             "windows drawn {} (most {}), failed {}, updates {}, mean {:.2} ms, worst {:.2} ms",
-            self.screen.count(),
+            self.screens.iter().map(Screen::count).sum::<usize>(),
             self.most,
             FAILURES.load(Relaxed),
             self.updates,
@@ -378,6 +404,12 @@ impl App {
             ms(self.worst),
         );
     }
+}
+
+/// See `overlay::below`.
+fn below<'a>(shown: &[&mut Screen], list: &'a [HWND], only_pid: Option<u32>) -> Option<&'a [HWND]> {
+    let overlays: Vec<_> = shown.iter().map(|screen| &screen.overlay).collect();
+    overlay::below(&overlays, list, only_pid)
 }
 
 #[cfg(test)]
