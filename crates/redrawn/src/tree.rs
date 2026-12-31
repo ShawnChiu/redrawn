@@ -91,13 +91,6 @@ impl Tree {
 }
 
 impl Outer {
-    pub fn lay_on_top(&self, visual: &IDCompositionVisual) -> Result<()> {
-        match self {
-            Self::Box(outer) => outer.Children()?.InsertAtTop(&visual.cast::<Visual>()?),
-            Self::Plain(all) => unsafe { all.AddVisual(visual, false, None) },
-        }
-    }
-
     pub fn place(&self, x: f32, y: f32, opacity: f32) -> Result<()> {
         match self {
             Self::Box(outer) => {

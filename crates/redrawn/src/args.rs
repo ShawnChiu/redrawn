@@ -6,12 +6,9 @@ use std::time::Duration;
 pub struct Args {
     /// Exit after this time.
     pub seconds: Option<Duration>,
-    /// Outline every drawn window, to tell the stage from the real thing.
-    pub mark: bool,
-    /// For tests: never show the two windows, only note when it would be done. Take no hotkey.
+    /// For tests: never show the two windows, only note when it would be done. Nor stand in the way of the user's
+    /// redrawn: take no hot key, no icon in the notification area and not the usual pipe.
     pub cloak: bool,
-    /// Draw only this process's windows, also those it cloaked itself.
-    pub only_pid: Option<u32>,
     /// The settings, if not the user's own.
     pub config: Option<PathBuf>,
     pub no_147: bool,
@@ -38,8 +35,6 @@ impl Args {
                     args.pipe = Some(name);
                 }
                 "--seconds" => args.seconds = Some(Duration::from_secs(number()?.into())),
-                "--only-pid" => args.only_pid = Some(number()?),
-                "--mark" => args.mark = true,
                 "--cloak" => args.cloak = true,
                 "--no-147" => args.no_147 = true,
                 "--no-interop" => args.no_interop = true,
@@ -49,14 +44,9 @@ impl Args {
         Ok(args)
     }
 
-    /// Is this one for tests? It must not stand in the way of the user's, nor show anything of its own.
-    pub fn is_test(&self) -> bool {
-        self.cloak || self.only_pid.is_some()
-    }
-
     /// What `pipe` says. One for tests has none otherwise.
     pub fn pipe_name(&self) -> Option<String> {
-        let usual = || (!self.is_test()).then(pipe::name);
+        let usual = || (!self.cloak).then(pipe::name);
         self.pipe.clone().or_else(usual)
     }
 }
@@ -71,14 +61,10 @@ mod tests {
 
     #[test]
     fn reads_every_argument() {
-        let all = parse(
-            "--seconds 5 --mark --cloak --only-pid 42 --config e.toml --no-147 --no-interop --pipe p",
-        );
+        let all = parse("--seconds 5 --cloak --config e.toml --no-147 --no-interop --pipe p");
         let expected = Args {
             seconds: Some(Duration::from_secs(5)),
-            mark: true,
             cloak: true,
-            only_pid: Some(42),
             config: Some("e.toml".into()),
             no_147: true,
             no_interop: true,
@@ -96,7 +82,6 @@ mod tests {
             "--pipe",
             "--seconds",
             "--seconds soon",
-            "--only-pid -1",
         ] {
             assert!(parse(line).is_err(), "{line}");
         }
@@ -107,9 +92,7 @@ mod tests {
         let name = |line: &str| parse(line).unwrap().pipe_name();
         assert_eq!(name(""), Some(pipe::name()));
         assert_eq!(name("--config a.toml"), Some(pipe::name()));
-        for line in ["--cloak", "--only-pid 1", "--cloak --only-pid 1"] {
-            assert_eq!(name(line), None);
-            assert_eq!(name(&format!("{line} --pipe own")), Some("own".into()));
-        }
+        assert_eq!(name("--cloak"), None);
+        assert_eq!(name("--cloak --pipe own"), Some("own".into()));
     }
 }

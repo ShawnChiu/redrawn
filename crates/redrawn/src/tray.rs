@@ -72,7 +72,7 @@ impl Tray {
             notice: Mutex::default(),
             chosen: Mutex::default(),
         });
-        let config = args.config.clone().or_else(|| settings::own_file(args));
+        let config = args.config.clone().or_else(settings::own_file);
         let icon = Icon {
             shared: shared.clone(),
             panel: std::env::current_exe()
