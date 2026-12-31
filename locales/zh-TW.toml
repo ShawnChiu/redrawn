@@ -9,10 +9,10 @@ resume = "繼續"
 quit = "結束"
 running = "redrawn"
 paused = "redrawn（已暫停）"
-blocked = "redrawn（已自動暫停，請以系統管理員身分執行）"
+blocked = "redrawn（視窗效果受限，請以系統管理員身分執行）"
 # 其他程式的視窗擋住重繪時，用在 Windows 通知和面板。
-steps_aside = "視窗效果已因 {program} 暫停"
-steps_aside_unknown = "視窗效果已因其他程式暫停"
+steps_aside = "視窗效果已在 {program} 所在的螢幕暫停"
+steps_aside_unknown = "視窗效果已在某個程式所在的螢幕暫停"
 steps_aside_more = "Windows 不允許 redrawn 排到這個程式的視窗下面，因為它的權限較高。改以系統管理員身分執行 redrawn 即可避免"
 
 [panel]
