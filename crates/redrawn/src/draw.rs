@@ -1008,7 +1008,8 @@ impl Painter {
             return None;
         };
         let tools = self.resizers.tools(file)?;
-        Resizing::new(tools, &self.dcomp, last, to, cut_off(drawn)).ok()
+        let (id, cut) = (drawn.window.id(), cut_off(drawn));
+        Resizing::new(id, tools, &self.dcomp, last, to, cut).ok()
     }
 
     /// Lays old contents over a window.
@@ -1664,7 +1665,7 @@ impl Painter {
         let is_new = known.is_none();
         let mut acting = match known {
             Some(acting) => acting,
-            None => Acting::new(tools.clone(), &self.dcomp, screen)?,
+            None => Acting::new(drawn.window.id(), tools.clone(), &self.dcomp, screen)?,
         };
         let done = acting.go_on(tools, &self.dcomp, screen);
         let done = done.and_then(|_| self.play(drawn, &mut acting, doing, monitor));
