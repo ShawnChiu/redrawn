@@ -7,13 +7,12 @@ use crate::model::{Page, Scope};
 use crate::names;
 use crate::picture::Icon;
 use crate::state::State;
-use crate::theme::{SMALL, dip, ring, theme};
+use crate::theme::{TypeRamp as _, dip, ring, theme};
 use crate::words::{W, say, t};
 use gpui::{App, AppContext as _, Context, Entity, FocusHandle, FontWeight, Role, SharedString};
 use gpui::{InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Render};
 use gpui::{StatefulInteractiveElement as _, Styled as _, Window, div};
 use gpui::{prelude::FluentBuilder as _, px};
-use gpui_base::StyledExt as _;
 use std::rc::Rc;
 
 type ConditionAction = Rc<dyn Fn(bool, &mut Window, &mut App)>;
@@ -84,11 +83,9 @@ impl Head {
         let title = div()
             .line_clamp(3)
             .text_ellipsis()
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_size(dip(16.))
-            .line_height(dip(22.))
-            .when(is_text, |title| {
-                code(title).font_normal().text_size(dip(13.))
+            .map(|title| match is_text {
+                true => code(title),
+                false => title.subtitle(),
             })
             .child(name);
         div()
@@ -99,8 +96,7 @@ impl Head {
             .when(!self.is_narrow, |head| head.min_h(px(46.)).child(title))
             .children(windows.map(|windows| {
                 div()
-                    .text_size(dip(SMALL))
-                    .line_height(dip(17.))
+                    .caption()
                     .text_color(theme.dim)
                     .line_clamp(2)
                     .text_ellipsis()
@@ -299,7 +295,7 @@ impl Render for Head {
                 .px(px(2.))
                 .flex()
                 .items_center()
-                .text_size(dip(SMALL))
+                .caption()
                 .text_color(theme.dim)
                 .focus_visible(move |style| style.shadow(ring(theme.ground, theme)))
                 .on_click(move |_, window, cx| {

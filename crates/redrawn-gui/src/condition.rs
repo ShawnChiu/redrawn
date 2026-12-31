@@ -6,10 +6,10 @@ use crate::controls::{Reveal, button, card, icon_button, link, segments, wrong};
 use crate::model::{Form, Gesture, Match, Mistake, Refused, Scope, TitleOp};
 use crate::picture::Icon;
 use crate::state::{State, View};
-use crate::theme::{SMALL, dip, ring, theme};
+use crate::theme::{TypeRamp as _, dip, ring, theme};
 use crate::words::{W, say, t};
 use gpui::{AnyElement, AnyView, App, AppContext as _, Axis, Context, Entity, FocusHandle};
-use gpui::{FontWeight, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _};
+use gpui::{InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _};
 use gpui::{
     Render, Role, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _,
 };
@@ -234,9 +234,7 @@ impl Condition {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_size(dip(16.))
-                    .line_height(dip(22.))
+                    .subtitle()
                     .child(t(W::CondTitle, cx)),
             )
     }
@@ -589,8 +587,7 @@ impl Condition {
             div()
                 .debug_selector(|| "cond odd".into())
                 .max_w_full()
-                .text_size(dip(SMALL))
-                .line_height(dip(17.))
+                .caption()
                 .text_color(theme.dim)
                 .child(t(W::CondOdd, cx))
         });
@@ -649,8 +646,7 @@ impl Condition {
         let body: AnyElement = if all.is_empty() {
             div()
                 .max_w_full()
-                .text_size(dip(SMALL))
-                .line_height(dip(17.))
+                .caption()
                 .text_color(theme.dim)
                 .child(t(W::CondNone, cx))
                 .into_any_element()
@@ -682,8 +678,7 @@ impl Condition {
                         .child(
                             div()
                                 .debug_selector(|| "cond count".into())
-                                .text_size(dip(SMALL))
-                                .line_height(dip(17.))
+                                .caption()
                                 .text_color(theme.dim)
                                 .child(count_text),
                         ),

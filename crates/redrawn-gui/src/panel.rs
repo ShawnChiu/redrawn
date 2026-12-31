@@ -12,10 +12,10 @@ use crate::pages::Sheet;
 use crate::picture::{Icon, icon};
 use crate::settings::Settings;
 use crate::state::{Redrawn, State, View};
-use crate::theme::{Theme, dip, theme, ui_font};
+use crate::theme::{Theme, TypeRamp as _, dip, theme, ui_font};
 use crate::words::{ActiveLocale, W, say, t};
 use crate::{names, window};
-use gpui::{AnyView, App, AppContext as _, Context, Entity, FocusHandle, FontWeight, IntoElement};
+use gpui::{AnyView, App, AppContext as _, Context, Entity, FocusHandle, IntoElement};
 use gpui::{InteractiveElement as _, KeyBinding, KeyDownEvent, MouseButton, ParentElement as _};
 use gpui::{Render, Role, StatefulInteractiveElement as _, Styled as _, Window, WindowControlArea};
 use gpui::{div, prelude::FluentBuilder as _, px, relative};
@@ -261,7 +261,7 @@ impl Panel {
                     .h_full()
                     .items_center()
                     .pl(px(16.))
-                    .font_weight(FontWeight::SEMIBOLD)
+                    .caption()
                     .child(div().min_w_0().truncate().child(t(W::Redrawn, cx))),
             )
             .child(gear)
