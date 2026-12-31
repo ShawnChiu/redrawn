@@ -107,6 +107,8 @@ pub struct Painter {
     no_wallpaper: bool,
     /// Top to bottom.
     pub drawn: Vec<Drawn>,
+    /// Where the monitor was when they were drawn last.
+    place: RECT,
     /// Those that cannot be drawn, to say so only once.
     failed: HashSet<isize>,
 }
@@ -529,6 +531,7 @@ impl Painter {
                 interop,
                 dresser,
                 drawn: vec![],
+                place: RECT::default(),
                 failed: HashSet::new(),
             })
         }
@@ -830,7 +833,9 @@ impl Painter {
     /// one that is there to see cannot be drawn.
     pub fn draw(&mut self, windows: &[Window], monitor: &RECT) -> Result<bool> {
         let changed = self.lay_below();
-        if self.drawn.iter().map(|d| &d.window).eq(windows) && !self.covers() {
+        // All places on the stage count from the corner of the monitor.
+        let is_there = self.place == *monitor;
+        if is_there && self.drawn.iter().map(|d| &d.window).eq(windows) && !self.covers() {
             if changed {
                 unsafe { self.dcomp.Commit()? };
             }
@@ -863,7 +868,7 @@ impl Painter {
                 }
                 let is_back = now[at].kept.is_some() && !window.kept;
                 let is_other = is_back || !window.kept && now[at].way() != self.way(window);
-                let done = now[at].window == *window && now[at].old.is_none()
+                let done = is_there && now[at].window == *window && now[at].old.is_none()
                     || (!is_other && self.follow(&mut now[at], window, monitor).is_ok());
                 if done {
                     at += 1;
@@ -915,7 +920,7 @@ impl Painter {
             }
         }
         complete &= self.restack(&mut now, &before, monitor);
-        self.drawn = now;
+        (self.drawn, self.place) = (now, *monitor);
         unsafe { self.dcomp.Commit()? };
         if old.iter().any(|d| d.content.is_none()) {
             unsafe { self.dcomp.WaitForCommitCompletion()? };
