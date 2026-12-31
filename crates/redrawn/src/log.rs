@@ -29,7 +29,7 @@ pub fn start(args: &Args) {
     note(&about::start(args));
 }
 
-/// That redrawn does not even start, because of its arguments. Into the file only, and without `start`.
+/// That redrawn does not even start. Into the file only, and without `start`.
 pub fn refuse(why: &str) {
     if let Some(file) = redrawn_config::log::file() {
         refused(&file, why);
