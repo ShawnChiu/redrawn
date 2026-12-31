@@ -36,9 +36,9 @@ pub fn segment(
         .rounded(px(3.))
         // On the grey of this, the text of the chosen one could not be read.
         .when(!is_chosen || pale, |it| {
-            it.hover(move |style| style.bg(theme.hover))
+            it.hover(move |style| style.bg(theme.card.blend(theme.hover)))
         })
-        .focus_visible(move |style| style.shadow(ring(theme.ground, theme)))
+        .focus_visible(move |style| style.shadow(ring(theme.card, theme)))
         .map(|it| match (is_chosen, pale) {
             (true, false) => it
                 .bg(theme.accent)
@@ -63,8 +63,8 @@ pub fn track(id: &'static str, theme: Theme) -> RadioGroup {
         .p(px(2.))
         .rounded(px(5.))
         .border_1()
-        .border_color(theme.outline)
-        .bg(theme.ground)
+        .border_color(theme.card.blend(theme.rim))
+        .bg(theme.card.blend(theme.well))
 }
 
 /// The row of a setting with few values.

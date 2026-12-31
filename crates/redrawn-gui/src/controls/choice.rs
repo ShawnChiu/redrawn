@@ -1,6 +1,6 @@
 //! A choice out of a list that drops down.
 use super::row::{Parts, Row};
-use super::{Read, Reveal, beside, has_ring, marked, ringed, sheet, tip};
+use super::{Read, Reveal, beside, has_ring, marked, raised, ringed, sheet, tip};
 use crate::model::{Gesture, Shown, Value};
 use crate::names;
 use crate::picture::{Icon, icon};
@@ -362,7 +362,7 @@ impl Menu {
                 .rounded(px(4.))
                 .when(is_here, |row| {
                     let row = row
-                        .when(!disabled, |row| row.bg(theme.hover))
+                        .when(!disabled, |row| row.bg(theme.card.blend(theme.hover)))
                         .child(self.reveal.draw(&self.list));
                     let by_key = window.last_input_was_keyboard();
                     let row = if disabled { row } else { marked(row, theme) };
@@ -434,13 +434,15 @@ impl Render for Menu {
             .flex()
             .items_center()
             .rounded(px(4.))
-            .hover(move |style| marked(style.bg(theme.hover), theme))
             .map(|button| {
                 let is_seen = has_ring(&self.focus, window);
-                let on = if self.icon.is_some() {
-                    theme.ground
-                } else {
-                    theme.card
+                let (button, on) = match self.icon {
+                    Some(_) => {
+                        let hover = theme.ground.blend(theme.hover);
+                        let button = button.hover(move |style| marked(style.bg(hover), theme));
+                        (button, theme.ground)
+                    }
+                    None => (raised(button, theme.card, theme), theme.card),
                 };
                 ringed(button, is_seen, on, theme)
             })
@@ -458,11 +460,8 @@ impl Render for Menu {
                 None => button
                     .gap(px(8.))
                     .min_h(dip(28.))
-                    .px(px(7.))
-                    .py(px(3.))
-                    .border_1()
-                    .border_color(theme.outline)
-                    .bg(theme.ground)
+                    .px(px(8.))
+                    .py(px(4.))
                     .text_color(color)
                     .children(now.picture.map(|picture| picture(color)))
                     .child(div().flex_1().min_w_0().truncate().child(now.name.clone()))

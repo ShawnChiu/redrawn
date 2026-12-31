@@ -244,8 +244,8 @@ impl Bar {
                 }
                 dot.bg(if is_painted { theme.text } else { theme.accent })
                     .border_3()
-                    .border_color(theme.card)
-                    .shadow(vec![halo(theme.outline, 1.)])
+                    .border_color(theme.knob)
+                    .shadow(vec![halo(theme.card.blend(theme.rim), 1.)])
             }))
     }
 }

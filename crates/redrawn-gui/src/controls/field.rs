@@ -1,6 +1,6 @@
 //! A field to type in. What is typed counts after a short rest, with Enter, or when the field is left. What is wrong with
 //! it is said, and until it is right the old value stays.
-use super::Read;
+use super::{Read, frame};
 use crate::caret::Caret;
 use crate::model::{Gesture, Scope};
 use crate::state::State;
@@ -10,7 +10,7 @@ use gpui::{
 };
 use gpui::{Bounds, Hsla, Pixels, Styled as _, Subscription, Task, TextAlign, Window};
 use gpui::{InteractiveElement as _, IntoElement, ParentElement as _, Render, Role, SharedString};
-use gpui::{WeakEntity, canvas, div, fill, point, prelude::FluentBuilder as _, px, size};
+use gpui::{WeakEntity, canvas, div, point, prelude::FluentBuilder as _, px, size};
 use gpui_base::input::{
     Escape, IndentInline, InputAccessibility, InputBaseState, InputEditorStyle,
 };
@@ -291,36 +291,50 @@ impl<M: Lines> Render for Field<M> {
             (input.focus_handle(cx).is_focused(window), composes)
         });
         self.hint = now.hint;
-        let border = match () {
-            _ if self.wrong.is_some() => theme.bad,
-            _ if focused => theme.accent,
-            _ => theme.outline,
+        let is_wrong = self.wrong.is_some();
+        let (line, width) = match () {
+            _ if is_wrong => (theme.bad, 2.),
+            _ if focused => (theme.accent, 2.),
+            _ => (theme.outline, 1.),
         };
-        let is_strong = focused || self.wrong.is_some();
+        // Otherwise it is only seen on the lower side, as everywhere in Windows.
+        let border = if is_wrong || theme.contrast {
+            width
+        } else {
+            0.
+        };
+        let is_strong = focused || is_wrong;
+        let fill = if focused {
+            theme.fill_typed
+        } else {
+            theme.fill
+        };
+        let rim = theme.card.blend(theme.rim);
         let is_code = self.entry.kind == Kind::Code;
         let input = self.input.clone();
         let caret = canvas(
             |_, _, _| (),
             move |_, _, window, cx| {
                 if let Some(caret) = composed_caret(&input, window, cx) {
-                    window.paint_quad(fill(caret, theme.text));
+                    window.paint_quad(gpui::fill(caret, theme.text));
                 }
             },
         );
         div()
+            .relative()
             .w_full()
             .flex()
             .items_center()
             .min_h(dip(28.))
-            .px(px(if is_strong { 6. } else { 7. }))
-            .py(px(if is_strong { 2. } else { 3. }))
+            .px(px(8. - border))
+            .py(px(4. - border))
             .rounded(px(4.))
-            .bg(theme.ground)
-            .map(|field| match is_strong {
-                true => field.border_2(),
-                false => field.border_1(),
+            .bg(theme.card.blend(fill))
+            .border(px(border))
+            .border_color(line)
+            .when(border == 0., |field| {
+                field.child(frame(rim, rim, (line, width)))
             })
-            .border_color(border)
             .when(now.disabled, |field| field.opacity(0.45))
             .when(now.pale && !is_strong, |field| field.text_color(theme.dim))
             .when(is_code, super::code)

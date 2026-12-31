@@ -265,6 +265,7 @@ impl Condition {
         let has_open_exes = !open_programs(self.state.read(cx)).is_empty();
 
         // 1. Program chips + input + open programs menu.
+        let (chip, rim) = (theme.card.blend(theme.fill), theme.card.blend(theme.rim));
         let chips: AnyElement = if form.exe.is_empty() {
             div()
                 .text_color(theme.dim)
@@ -274,26 +275,20 @@ impl Condition {
             let tokens = form.exe.iter().enumerate().map(|(idx, exe)| {
                 let name = exe.clone();
                 let remove_label = say(W::CondRemoveProgram, &[("program", exe)], cx);
-                let remove = icon_button(
-                    ("remove-exe", idx),
-                    Icon::Close,
-                    remove_label,
-                    theme.ground,
-                    cx,
-                )
-                .debug_selector(move || format!("remove exe {idx}"))
-                .disabled(is_locked)
-                .when(is_locked, |b| b.opacity(0.45))
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    finish_typing(cx);
-                    if let Some(mut f) = this.current_form(cx)
-                        && idx < f.exe.len()
-                    {
-                        f.exe.remove(idx);
-                        this.set_form(f, cx);
-                        this.exe_field.read(cx).focus(cx).focus(window, cx);
-                    }
-                }));
+                let remove = icon_button(("remove-exe", idx), Icon::Close, remove_label, chip, cx)
+                    .debug_selector(move || format!("remove exe {idx}"))
+                    .disabled(is_locked)
+                    .when(is_locked, |b| b.opacity(0.45))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        finish_typing(cx);
+                        if let Some(mut f) = this.current_form(cx)
+                            && idx < f.exe.len()
+                        {
+                            f.exe.remove(idx);
+                            this.set_form(f, cx);
+                            this.exe_field.read(cx).focus(cx).focus(window, cx);
+                        }
+                    }));
                 div()
                     .flex()
                     .items_center()
@@ -302,8 +297,8 @@ impl Condition {
                     .pl(px(8.))
                     .rounded(px(4.))
                     .border_1()
-                    .border_color(theme.outline)
-                    .bg(theme.ground)
+                    .border_color(rim)
+                    .bg(chip)
                     .child(div().min_w_0().child(name))
                     .child(remove)
             });
@@ -345,8 +340,8 @@ impl Condition {
                                 .flex_none()
                                 .rounded(px(4.))
                                 .border_1()
-                                .border_color(theme.outline)
-                                .bg(theme.ground)
+                                .border_color(rim)
+                                .bg(chip)
                                 .child(self.exe_menu.clone()),
                         )
                     }),
