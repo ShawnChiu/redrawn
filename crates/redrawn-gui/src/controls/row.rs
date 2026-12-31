@@ -56,7 +56,7 @@ pub fn line(name: impl IntoElement, side: Side, selector: String) -> Div {
         Side::Own(it) => (100., div().flex_none().max_w_full().child(it)),
         Side::Menu(it) => {
             let menu = div().flex_1().flex_basis(dip(160.)).max_w(dip(220.));
-            (100., menu.child(it))
+            (100., menu.min_w_0().child(it))
         }
         Side::Wide(it) => {
             let wide = div().flex_1().flex_basis(dip(256.)).min_w_0();
