@@ -1178,7 +1178,13 @@ fn redrawn_is_started(cx: &mut TestAppContext) {
     bench.click_on("start");
     let unstarted = |bench: &mut Bench| bench.with(|state| state.unstarted().cloned());
     assert_eq!(unstarted(&mut bench), Some(Unstarted::Missing));
-    bench.change(|state, _| state.reach.start = || Start::Started);
+    bench.change(|state, _| {
+        state.reach.config = Some("other.toml".into());
+        state.reach.start = |config| {
+            assert_eq!(config, Some("other.toml".as_ref()));
+            Start::Started
+        };
+    });
     // The switch does the same.
     bench.click_on("power");
     assert!(bench.with(|state| state.is_starting()));

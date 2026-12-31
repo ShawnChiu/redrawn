@@ -532,7 +532,7 @@ fn several_windows_of_one_program_and_untitled_windows_are_told_apart(cx: &mut T
 fn without_redrawn_there_are_no_windows_to_add_from(cx: &mut TestAppContext) {
     let mut bench = Bench::new("add-no-redrawn", "[look]\nradius = 12\n", cx);
     bench.change(|state, cx| {
-        state.reach.start = || Start::Started;
+        state.reach.start = |_| Start::Started;
         state.hear(News::Gone(Why::NotRunning), cx);
     });
 
