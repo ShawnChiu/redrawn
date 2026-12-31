@@ -17,12 +17,17 @@ set all this in a small panel, and your real windows change while you move a sli
 one button you see the windows as Windows draws them. Whoever would rather write settings can do so, too, and windows
 change as soon as the file is saved.
 
-![Settings are typed, and with every line the windows look different](docs/look.webp)
+![Sliders in the panel change the borders, corners and opacity of all windows, until all is undone](docs/look.webp)
 
 ### Choose how they move
 
 Windows open, close, move and change their size the way you like. Take one of the built-in animations and set its time
 and its curve, or use a spring that swings as much as you want.
+
+redrawn does not arrange windows, but it works together with tiling window managers. It has been tested with
+[GlazeWM](https://github.com/glzr-io/glazewm), [komorebi](https://github.com/LGUG2Z/komorebi) and
+[LeopardWM](https://github.com/jcardama/LeopardWM), and others should work, too. In this film, GlazeWM puts the windows
+in their places.
 
 ![New windows come from below, and all of them swing to their places](docs/motion.webp)
 
@@ -32,7 +37,7 @@ Any setting can be for some windows only. Choose them by program or title, by wh
 whether they have the focus. A rule can also be for a time of day. For a new rule, say in the panel which windows it is
 for, or just click one of them. Going from one look to the next can take as long as you like.
 
-![Windows without the focus turn pale, but the music keeps its colours](docs/rules.webp)
+![A slider in the panel turns windows without the focus pale, but the favourites keep their colours](docs/rules.webp)
 
 ### Draw the rest yourself
 
@@ -116,7 +121,6 @@ close = { style = "burn.hlsl", time = 1, curve = "linear" }
 - For ten windows over a wallpaper that never stands still, the built-in look took about 1 % of a GeForce RTX 3070 Ti at
   2560×1440 and 120 Hz, with one screen. Windows that go through an HLSL file all the time take more, and are seen one
   frame late.
-- The programs in the pictures are mock-ups. What redrawn makes of them is real.
 
 ## Thanks
 
