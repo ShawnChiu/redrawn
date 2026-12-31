@@ -89,12 +89,17 @@ impl Notices {
     fn stopped(&self, cx: &App) -> AnyElement {
         let state = self.state.clone();
         let unstarted = state.read(cx).unstarted();
+        let kind = match unstarted {
+            Some(_) => Kind::Bad,
+            None => Kind::Info,
+        };
+        let fill = kind.fill(theme(cx));
         // Without having run, it has written nothing.
         let has_run = matches!(unstarted, Some(Unstarted::Silent | Unstarted::Ended));
         let has_log = has_run && state.read(cx).reach.written_log().is_some();
         let its = state.clone();
         let see_log = has_log.then(|| {
-            link("see log", t(W::SeeLog, cx), cx)
+            link("see log", t(W::SeeLog, cx), fill, cx)
                 .debug_selector(|| "see log".into())
                 // That of the text beside it.
                 .line_height(dip(20.))
@@ -106,7 +111,6 @@ impl Notices {
             Unstarted::Silent => t(W::StartSilent, cx),
             Unstarted::Ended => t(W::StartEnded, cx),
         });
-        let kind = if why.is_some() { Kind::Bad } else { Kind::Info };
         let why = why.map(|why| {
             div()
                 .flex()
@@ -116,7 +120,7 @@ impl Notices {
                 .child(div().max_w_full().child(why))
                 .children(see_log)
         });
-        let start = button("start", t(W::Start, cx), kind.fill(theme(cx)), cx)
+        let start = button("start", t(W::Start, cx), fill, cx)
             .debug_selector(|| "start".into())
             .max_w_full()
             .on_click(move |_, _, cx| state.update(cx, |state, cx| state.start(cx)));

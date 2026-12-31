@@ -240,7 +240,7 @@ impl Row {
         if let Some(Note { text, act }) = note {
             let act = act.map(|(name, leaf)| {
                 let state = self.state.clone();
-                link("act", t(name, cx), cx)
+                link("act", t(name, cx), theme(cx).card, cx)
                     .debug_selector(move || format!("{name:?}"))
                     .disabled(self.is_locked(cx))
                     .on_click(move |_, _, cx| {

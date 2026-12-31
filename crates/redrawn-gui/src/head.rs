@@ -276,7 +276,7 @@ impl Render for Head {
         };
         let on_condition = self.on_condition.clone();
         let edit_condition = is_rule.then(|| {
-            link("edit-condition", t(W::EditCondition, cx), cx)
+            link("edit-condition", t(W::EditCondition, cx), theme.ground, cx)
                 .debug_selector(|| "edit condition".into())
                 .track_focus(&self.edit_condition)
                 .disabled(is_locked)
@@ -287,7 +287,6 @@ impl Render for Head {
                 .items_center()
                 .caption()
                 .text_color(theme.dim)
-                .focus_visible(move |style| style.shadow(ring(theme.ground, theme)))
                 .on_click(move |_, window, cx| {
                     finish_typing(cx);
                     on_condition(false, window, cx);
