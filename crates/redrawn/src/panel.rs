@@ -8,7 +8,7 @@ use crate::play::Plays;
 use crate::{App, Settings};
 use redrawn_config::pipe::{Ask, Listed, MOST_WINDOWS, Report, Status};
 use windows::Win32::Foundation::{HWND, RECT};
-use windows::Win32::UI::WindowsAndMessaging::PostQuitMessage;
+use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, PostQuitMessage};
 
 /// A panel that is connected, and what it wants for as long as it is.
 pub struct Panel {
@@ -202,11 +202,11 @@ impl App {
 
     /// The window that is to look as if it had the focus, of those in `below` or any other.
     pub fn front(&mut self, below: &[HWND], progman: HWND) -> HWND {
-        let front = Front::of(desktop::front(progman, self.args.only_pid));
+        let front = Front::of(unsafe { GetForegroundWindow() });
         if front.hwnd != progman
             && front.process != std::process::id()
             && below.contains(&front.hwnd)
-            && desktop::is_showing(front.hwnd, self.args.only_pid)
+            && desktop::is_showing(front.hwnd)
         {
             self.fronts.note(front);
         }
@@ -218,9 +218,7 @@ impl App {
 
     /// The windows of programs that are drawn, also those that are to be as Windows draws them. The same during a pause.
     fn list(&mut self) -> Vec<Listed> {
-        let only_pid = self.args.only_pid;
-        let (Some(progman), Ok(monitors)) = (desktop::progman(only_pid), desktop::monitors())
-        else {
+        let (Some(progman), Ok(monitors)) = (desktop::progman(), desktop::monitors()) else {
             return vec![];
         };
         let mut below = desktop::top_level(&[]);
@@ -231,7 +229,7 @@ impl App {
             let facts = settings.facts(hwnd, dark, focused);
             Some(settings.choice(&facts))
         };
-        let windows = desktop::to_draw(&below, progman, only_pid, front, any);
+        let windows = desktop::to_draw(&below, progman, front, any);
         let is_on = |w: &Window| monitors.iter().any(|m| w.is_on(&m.place));
         let windows = windows.into_iter().filter(is_on);
         let listed = windows.filter_map(|window| {

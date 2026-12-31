@@ -84,14 +84,14 @@ pub struct Ears {
 }
 
 impl Ears {
-    pub fn new(only_pid: Option<u32>) -> Self {
+    pub fn new() -> Self {
         let (ready, id) = channel();
         let thread = std::thread::spawn(move || {
             let mut message = MSG::default();
             unsafe {
                 // Nothing can be posted to a thread before it has asked for messages.
                 let _ = PeekMessageW(&mut message, None, 0, 0, PM_NOREMOVE);
-                hook(&EVENTS, only_pid);
+                hook(&EVENTS);
                 let _ = ready.send(GetCurrentThreadId());
                 while GetMessageW(&mut message, None, 0, 0).as_bool() {
                     DispatchMessageW(&message);
@@ -125,11 +125,10 @@ pub const EVENTS: [(u32, u32); 5] = [
 ];
 
 /// Returns how many of them can be heard.
-pub fn hook(ranges: &[(u32, u32)], only_pid: Option<u32>) -> usize {
+pub fn hook(ranges: &[(u32, u32)]) -> usize {
     let flags = WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS;
-    let pid = only_pid.unwrap_or(0);
     let hook = |&&(from, to): &&(u32, u32)| {
-        let hook = unsafe { SetWinEventHook(from, to, None, Some(on_event), pid, 0, flags) };
+        let hook = unsafe { SetWinEventHook(from, to, None, Some(on_event), 0, 0, flags) };
         !hook.is_invalid()
     };
     let heard = ranges.iter().filter(hook).count();

@@ -45,13 +45,6 @@ use windows::Win32::UI::WindowsAndMessaging::IsWindowVisible;
 use windows::core::*;
 use windows_numerics::Matrix3x2;
 
-const MARK: D2D1_COLOR_F = D2D1_COLOR_F {
-    r: 1.0,
-    g: 0.0,
-    b: 1.0,
-    a: 1.0,
-};
-const MARK_WIDTH: i32 = 3;
 /// How old the picture of a window that closes or jumps to another size may be.
 const PICTURES: Duration = Duration::from_millis(250);
 /// How much of the old contents, from their right and their lower end, does not lie over the new ones of a window that
@@ -84,7 +77,6 @@ pub struct Painter {
     dcomp: IDCompositionDesktopDevice,
     ordinal: Ordinal,
     tree: Tree,
-    mark: Option<IDCompositionSurface>,
     shadows: Shadows,
     /// Without the InteropCompositor, windows that have no look stay as DWM pictures them.
     interop: bool,
@@ -134,7 +126,6 @@ pub struct Drawn {
     front: Option<Front>,
     pane: Option<Pane>,
     shadow: Option<WindowShadow>,
-    edges: Vec<IDCompositionVisual2>,
     /// For the moment when the window goes or jumps to another size.
     capture: Option<Capture>,
     /// Its newest picture, below DWM's. That is cut a frame before we hear of it when the window becomes smaller, and some
@@ -505,7 +496,6 @@ impl Painter {
 
             let target = dcomp.CreateTargetForHwnd(stage, true)?;
             let tree = Tree::new(&dcomp, target)?;
-            let mark = args.mark.then(|| mark_surface(&dcomp)).transpose()?;
             dcomp.Commit()?;
             Ok(Self {
                 stage,
@@ -516,7 +506,6 @@ impl Painter {
                 dcomp,
                 ordinal: Ordinal::new(create_visual),
                 tree,
-                mark,
                 glass,
                 see_through: settings.see_through(),
                 shaders: Shaders::new(settings.shaders(), settings.has_files(), &refresh),
@@ -1344,20 +1333,6 @@ impl Painter {
                 (content, live) = (Some(around), Some(holds));
             }
             let outer = self.tree.outer(&around)?;
-            let mut edges = vec![];
-            if let Some(mark) = &self.mark {
-                let marks = self.dcomp.CreateVisual()?.cast()?;
-                outer.lay_on_top(&marks)?;
-                for _ in 0..4 {
-                    let edge = self.dcomp.CreateVisual()?;
-                    edge.SetContent(mark)?;
-                    edge.SetBitmapInterpolationMode(
-                        DCOMPOSITION_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR,
-                    )?;
-                    marks.AddVisual(&edge, false, None)?;
-                    edges.push(edge);
-                }
-            }
             let mut drawn = Drawn {
                 window: window.clone(),
                 picture,
@@ -1371,7 +1346,6 @@ impl Painter {
                 front: None,
                 pane: None,
                 shadow: None,
-                edges,
                 capture: None,
                 below: None,
                 kept: None,
@@ -1588,9 +1562,7 @@ impl Painter {
 
     /// Puts a drawn window where its real one is.
     fn arrange(&mut self, drawn: &mut Drawn, monitor: &RECT) -> Result<()> {
-        let Window { rect, frame, .. } = &drawn.window;
-        let (left, top) = (frame.left - rect.left, frame.top - rect.top);
-        let (w, h) = size(frame);
+        let Window { rect, .. } = &drawn.window;
         let (x, y) = (rect.left - monitor.left, rect.top - monitor.top);
         let opacity = drawn.window.alpha as f32 / 255.0;
         drawn.outer.place(x as f32, y as f32, opacity)?;
@@ -1598,25 +1570,10 @@ impl Painter {
         if !drawn.window.kept && !drawn.below.as_ref().is_none_or(fits) {
             take_below(drawn)?;
         }
-        unsafe {
-            let m = MARK_WIDTH;
-            let strips = [
-                (0, 0, w, m),
-                (0, h - m, w, m),
-                (0, 0, m, h),
-                (w - m, 0, m, h),
-            ];
-            for (edge, (x, y, w, h)) in drawn.edges.iter().zip(strips) {
-                let stretch = Matrix3x2::scale(w as f32, h as f32);
-                edge.SetTransform2(
-                    &(stretch * Matrix3x2::translation((left + x) as f32, (top + y) as f32)),
-                )?;
-            }
-        }
         if drawn.content.is_none()
             && let Some(picture) = &drawn.picture
         {
-            self.arrange_public(picture, &drawn.window, monitor)?;
+            arrange_public(picture, &drawn.window, monitor)?;
         }
         if let Some(output) = &drawn.output {
             begin_with_frame(&output.visual, &drawn.window)?;
@@ -1905,7 +1862,7 @@ impl Painter {
             let window = now[at].window.clone();
             let new = unsafe { DwmRegisterThumbnail(self.stage, window.hwnd) };
             let new = new.map(Thumbnail::public);
-            let new = new.and_then(|t| self.arrange_public(&t, &window, monitor).map(|_| t));
+            let new = new.and_then(|t| arrange_public(&t, &window, monitor).map(|_| t));
             match new {
                 Ok(new) => old.push(now[at].picture.replace(new)),
                 Err(e) => {
@@ -1917,29 +1874,18 @@ impl Painter {
         }
         complete
     }
+}
 
-    fn arrange_public(&self, picture: &Thumbnail, window: &Window, monitor: &RECT) -> Result<()> {
-        let Window { rect, frame, .. } = window;
-        let moved = |r: RECT, x: i32, y: i32| RECT {
-            left: r.left + x,
-            top: r.top + y,
-            right: r.right + x,
-            bottom: r.bottom + y,
-        };
-        let mut source = reach(window);
-        if self.mark.is_some() {
-            // Public thumbnails cover our own visuals, so they have to leave the outline free.
-            let inside = RECT {
-                left: frame.left + MARK_WIDTH,
-                top: frame.top + MARK_WIDTH,
-                right: frame.right - MARK_WIDTH,
-                bottom: frame.bottom - MARK_WIDTH,
-            };
-            source = moved(inside, -rect.left, -rect.top);
-        }
-        let destination = moved(source, rect.left - monitor.left, rect.top - monitor.top);
-        set_public(picture, source, destination, window.alpha)
-    }
+fn arrange_public(picture: &Thumbnail, window: &Window, monitor: &RECT) -> Result<()> {
+    let Window { rect, .. } = window;
+    let source = reach(window);
+    let destination = RECT {
+        left: source.left + rect.left - monitor.left,
+        top: source.top + rect.top - monitor.top,
+        right: source.right + rect.left - monitor.left,
+        bottom: source.bottom + rect.top - monitor.top,
+    };
+    set_public(picture, source, destination, window.alpha)
 }
 
 /// What DWM has to make of the colours of a window.
@@ -2266,19 +2212,6 @@ fn interop_compositor(d2d: &ID2D1Device) -> Result<IDCompositionDesktopDevice> {
         let none = std::ptr::null_mut();
         create(partner.as_raw(), d2d.as_raw(), none, &DEVICE, &mut raw).ok()?;
         IUnknown::from_raw(raw).cast()
-    }
-}
-
-/// One loud pixel, to be stretched.
-fn mark_surface(dcomp: &IDCompositionDesktopDevice) -> Result<IDCompositionSurface> {
-    unsafe {
-        let format = DXGI_FORMAT_B8G8R8A8_UNORM;
-        let surface = dcomp.CreateSurface(1, 1, format, DXGI_ALPHA_MODE_PREMULTIPLIED)?;
-        let mut offset = POINT::default();
-        let context: ID2D1DeviceContext = surface.BeginDraw(None, &mut offset)?;
-        context.Clear(Some(&MARK));
-        surface.EndDraw()?;
-        Ok(surface)
     }
 }
 

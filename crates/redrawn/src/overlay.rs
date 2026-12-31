@@ -86,12 +86,12 @@ impl Overlay {
     /// Puts both directly below the lowest topmost window that Windows lets them, unless they are where they belong already.
     /// Bars, menus and tooltips then lie above us, and new windows open below us. `list` has all windows from top to bottom.
     /// True if it has to be read again.
-    pub fn place(&mut self, list: &[HWND], monitor: &RECT, only_pid: Option<u32>) -> Result<bool> {
+    pub fn place(&mut self, list: &[HWND], monitor: &RECT) -> Result<bool> {
         self.forbidden_by = None;
-        if self.is_in_place(list, monitor, only_pid) {
+        if self.is_in_place(list, monitor) {
             return Ok(false);
         }
-        let matters = |h| desktop::matters(h, monitor, only_pid);
+        let matters = |h| desktop::matters(h, monitor);
         let list = list.iter().copied();
         let list = list.filter(|&h| h == self.stage || is_other(h));
         let topmost = to_pass(list, self.stage, matters, desktop::is_topmost);
@@ -107,9 +107,9 @@ impl Overlay {
     }
 
     /// Do both lie where they belong on their monitor?
-    pub fn is_in_place(&self, list: &[HWND], monitor: &RECT, only_pid: Option<u32>) -> bool {
+    pub fn is_in_place(&self, list: &[HWND], monitor: &RECT) -> bool {
         // Those of a monitor where the stage steps aside may lie anywhere.
-        let matters = |h| is_other(h) && desktop::matters(h, monitor, only_pid);
+        let matters = |h| is_other(h) && desktop::matters(h, monitor);
         self.placed && lie_between(list, self.windows(), matters, desktop::is_topmost)
     }
 }

@@ -225,7 +225,7 @@ impl App {
         Ok(Self {
             settings,
             on: true,
-            ears: Some(Ears::new(args.only_pid)),
+            ears: Some(Ears::new()),
             dwm: Dwm::find(),
             screens,
             fronts: Fronts::default(),
@@ -233,7 +233,7 @@ impl App {
             notices: blocked::Notices::default(),
             pipe: args.pipe_name().map(|name| Pipe::new(name, reading)),
             panel: None,
-            tray: (!args.is_test()).then(|| Tray::new(&args)).flatten(),
+            tray: (!args.cloak).then(|| Tray::new(&args)).flatten(),
             last: None,
             updates: 0,
             most: 0,
@@ -265,7 +265,7 @@ impl App {
 
     /// After a change of `is_on`.
     fn go_or_rest(&mut self) {
-        self.ears = self.is_on().then(|| Ears::new(self.args.only_pid));
+        self.ears = self.is_on().then(Ears::new);
         self.screens.iter_mut().for_each(Screen::rest);
     }
 
@@ -349,14 +349,13 @@ impl App {
     /// What fails on one of them does not touch the others.
     fn draw(&mut self, screens: &mut Vec<Screen>, start: Instant, since: Instant) -> Result<()> {
         let before = events::places();
-        let only_pid = self.args.only_pid;
         let monitors = desktop::monitors()?;
         let make = |monitor| Screen::new(monitor, &self.args);
         if screen::follow(screens, monitors, |screen| &mut screen.monitor, make)? {
             // Places may count from another point now, and windows go along with their monitor. None of them glides for that.
             screens.iter_mut().for_each(|s| s.view = View::default());
         }
-        let Some(progman) = desktop::progman(only_pid) else {
+        let Some(progman) = desktop::progman() else {
             return screens.iter_mut().try_for_each(Screen::forget_wallpaper);
         };
         self.settings.refresh();
@@ -371,7 +370,7 @@ impl App {
         let mut shown = vec![];
         for screen in screens.iter_mut().filter(|s| !s.is_waiting(start)) {
             let monitor = &screen.monitor.place;
-            if desktop::full_screen(&list, progman, monitor, only_pid) {
+            if desktop::full_screen(&list, progman, monitor) {
                 screen.rest();
             } else if let Err(e) = screen.overlay.fit(monitor) {
                 screen.fail(&e, start);
@@ -386,7 +385,7 @@ impl App {
         let mut has_changed = false;
         shown.retain_mut(|screen| {
             let monitor = &screen.monitor.place;
-            let done = screen.overlay.place(&list, monitor, only_pid);
+            let done = screen.overlay.place(&list, monitor);
             has_changed |= matches!(done, Ok(true));
             done.inspect_err(|e| screen.fail(e, start)).is_ok()
         });
@@ -397,7 +396,7 @@ impl App {
         let mut forbidden_by = None;
         shown.retain_mut(|screen| {
             let (overlay, monitor) = (&screen.overlay, &screen.monitor.place);
-            let is_in_place = overlay.is_in_place(&list, monitor, only_pid);
+            let is_in_place = overlay.is_in_place(&list, monitor);
             if !is_in_place && overlay.forbidden_by.is_some() {
                 forbidden_by = forbidden_by.or(overlay.forbidden_by);
                 // That can last.
@@ -417,10 +416,10 @@ impl App {
             let done = screen.prepare(&self.args, &self.settings);
             done.inspect_err(|e| screen.fail(e, start)).is_ok()
         });
-        let there = shown.iter().map(|screen| screen.there(&list, only_pid));
+        let there = shown.iter().map(|screen| screen.there(&list));
         let there: Vec<_> = there.collect();
         let look = |hwnd, dark, active| self.settings.look(hwnd, dark, active);
-        let mut windows = desktop::to_draw(&below, progman, only_pid, front, look);
+        let mut windows = desktop::to_draw(&below, progman, front, look);
         let places = windows.iter().map(|w| (w.hwnd, (w.rect, w.frame)));
         events::set_drawn(places.chain([(progman, Default::default())]));
         // Nobody has heard of one that was new and went before that.
