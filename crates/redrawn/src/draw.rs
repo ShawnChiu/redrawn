@@ -738,8 +738,13 @@ impl Painter {
         };
         self.cuts
             .forget(|(hwnd, thread)| desktop::thread(HWND(hwnd as _)) != thread);
+        // It may have been maximized since `windows` were read.
+        let shows = |hwnd, capture: &Capture| {
+            let is_cut = capture.is_cut();
+            is_cut.filter(|_| !desktop::is_fixed(hwnd))
+        };
         self.cuts
-            .correct(windows, has_gaps, Frame::of, begin, Capture::is_cut);
+            .correct(windows, has_gaps, Frame::of, begin, shows);
     }
 
     /// All that is on the stage, top to bottom, and then the others of `windows`. `place` tells where a window is or was.
