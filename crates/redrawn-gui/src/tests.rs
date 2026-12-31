@@ -1019,6 +1019,31 @@ fn an_animation_plays_on_the_front_window_that_has_it(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn an_open_panel_takes_a_new_accent(cx: &mut TestAppContext) {
+    let mut bench = Bench::new("new-accent", SAMPLE, cx);
+    let [old, new] = [0x60cdff, 0xff99a4].map(|color| gpui::Hsla::from(gpui::rgb(color)));
+    let painted = |bench: &mut Bench, color: gpui::Hsla| {
+        let quads = bench.cx.update(|window, _| window.painted_quads());
+        let has_it = |quad: &&gpui::Quad| quad.background == color.into();
+        quads.iter().filter(has_it).count()
+    };
+    let before = painted(&mut bench, old);
+    assert!(before > 0 && painted(&mut bench, new) == 0);
+    bench.cx.update(|_, cx| {
+        let system = System {
+            dark: true,
+            accents: [new; 3],
+            text_scale: 1.,
+            contrast: None,
+        };
+        theme::set(Theme::new(system), cx);
+    });
+    // Without anything else that would have it painted again.
+    bench.cx.run_until_parked();
+    assert_eq!([old, new].map(|c| painted(&mut bench, c)), [0, before]);
+}
+
+#[gpui::test]
 fn windows_can_be_left_as_they_are(cx: &mut TestAppContext) {
     let mut bench = Bench::new("plain", SAMPLE, cx);
     bench.connected(vec![listed("a.exe", "A", true)]);

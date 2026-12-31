@@ -61,8 +61,9 @@ impl Theme {
         let dim = card.blend(pick(0xffffffc5, 0x0000009e));
         // ControlStrongStrokeColorDefault.
         let outline = card.blend(pick(0xffffff8b, 0x00000072));
-        // The user may have chosen one that cannot be seen on a card.
-        let seen = system.accents.into_iter().find(|a| ratio(*a, card) >= 3.);
+        // Windows may have taken it from the wallpaper, and it cannot always be seen on what it lies on here.
+        let is_seen = |accent: &Hsla| [ground, card].iter().all(|on| ratio(*accent, *on) >= 3.);
+        let seen = system.accents.into_iter().find(is_seen);
         let accent = seen.unwrap_or(text);
         let on_accent = match ratio(white(), accent) > ratio(black(), accent) {
             true => white(),
@@ -282,6 +283,29 @@ mod tests {
         assert_eq!(theme.accent, rgb(0x60cdff).into());
         assert_eq!(theme.on_accent, black());
         assert!(ratio(theme.outline, theme.card) >= 3.);
+    }
+
+    #[test]
+    fn any_accent_is_seen_and_can_be_written_on() {
+        let steps = |count: u32| (0..=count).map(move |i| i as f32 / count as f32);
+        for dark in [true, false] {
+            for (h, s, l) in steps(24)
+                .flat_map(|h| steps(4).map(move |s| (h, s)))
+                .flat_map(|(h, s)| steps(20).map(move |l| (h, s, l)))
+            {
+                let one = |l| gpui::hsla(h, s, l, 1.);
+                let further = if dark { 1. } else { 0. };
+                let theme = Theme::new(System {
+                    dark,
+                    accents: [one(l), one((l + further) / 2.), one(further)],
+                    text_scale: 1.,
+                    contrast: None,
+                });
+                assert!(ratio(theme.accent, theme.ground) >= 3.);
+                assert!(ratio(theme.accent, theme.card) >= 3.);
+                assert!(ratio(theme.on_accent, theme.accent) >= 4.5);
+            }
+        }
     }
 
     /// Measured in the settings of Windows 11, build 26300.
