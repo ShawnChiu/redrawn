@@ -298,7 +298,11 @@ impl Settings {
             .child(redrawn_config::log::PLACE);
         let why = (!is_there).then(|| {
             let why = div().debug_selector(|| "no log".into());
-            why.caption().text_color(theme.dim).child(t(W::NoLog, cx))
+            // A little away from the place, as notes below a setting are.
+            why.pt(px(4.))
+                .caption()
+                .text_color(theme.dim)
+                .child(t(W::NoLog, cx))
         });
         // As in Windows' settings, all that is said stands below the name, also if the button has to go below that.
         let about = div().child(name.clone()).child(place).children(why);
