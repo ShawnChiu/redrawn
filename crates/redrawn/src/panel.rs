@@ -181,6 +181,7 @@ impl App {
             file: file.map(|file| file.to_string_lossy().into()),
             mistake: self.settings.mistake().cloned(),
             said: Said::of(&self.args.given()),
+            blocked: self.blocked.clone(),
         };
         let is_new = panel.status.as_ref() != Some(&status);
         panel.status = Some(status.clone());
