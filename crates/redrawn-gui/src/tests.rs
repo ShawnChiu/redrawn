@@ -240,6 +240,10 @@ impl<'a> Bench<'a> {
         self.cx.simulate_event(KeyUpEvent { keystroke });
     }
 
+    fn height(&mut self) -> Pixels {
+        self.cx.update(|window, _| window.viewport_size().height)
+    }
+
     /// Tests have no next frame of their own.
     fn frames(&mut self) {
         for _ in 0..4 {
@@ -1471,6 +1475,31 @@ fn a_list_stays_in_the_panel(cx: &mut TestAppContext) {
         assert!(
             first.left() >= px(0.) && first.right() <= px(width),
             "{width}: {first:?}"
+        );
+        bench.keys("escape");
+        bench.frames();
+    }
+}
+
+#[gpui::test]
+fn a_list_opens_with_what_is_chosen_where_it_was(cx: &mut TestAppContext) {
+    let mut bench = Bench::new("list-over", SAMPLE, cx);
+    bench.cx.simulate_resize(size(px(702.), px(900.)));
+    bench.frames();
+    for (keys, chosen) in [
+        ("home enter", "choice 0"),
+        ("home down down enter", "choice 2"),
+    ] {
+        bench.click_menu("Corner");
+        bench.keys(keys);
+        bench.frames();
+        let button = bench.control("Corner");
+        bench.click_menu("Corner");
+        bench.frames();
+        let chosen = bench.place(chosen);
+        assert!(
+            (chosen.center().y - button.center().y).abs() < px(1.),
+            "{chosen:?} {button:?}"
         );
         bench.keys("escape");
         bench.frames();

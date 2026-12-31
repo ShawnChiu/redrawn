@@ -7,10 +7,12 @@ use crate::picture::{Icon, icon};
 use crate::state::State;
 use crate::theme::{dip, ring, theme};
 use crate::words::{W, t};
-use gpui::{AnyElement, App, Bounds, Context, Entity, FocusHandle, Hsla, IntoElement, Pixels};
+use gpui::{
+    Anchor, AnyElement, App, Bounds, Context, Entity, FocusHandle, Hsla, IntoElement, Pixels,
+};
 use gpui::{AppContext as _, KeyDownEvent, ParentElement as _, Render, Role, ScrollHandle};
 use gpui::{InteractiveElement as _, SharedString, StatefulInteractiveElement as _, Styled as _};
-use gpui::{Subscription, Window, canvas, div, prelude::FluentBuilder as _, px};
+use gpui::{Subscription, Window, canvas, div, point, prelude::FluentBuilder as _, px};
 use gpui_base::actions::{SelectDown, SelectUp};
 use gpui_base::{Popup, Select};
 use std::cell::Cell;
@@ -206,6 +208,62 @@ fn only(shown: &Shown) -> Option<&Value> {
     }
 }
 
+/// Of an entry in a list, with what is around it.
+fn entry(window: &Window) -> Pixels {
+    window.rem_size() * (HEIGHT / 16.) + px(4.)
+}
+
+/// Of these entries, with the lines between them.
+fn height(items: &[Item], window: &Window) -> Pixels {
+    let lines = items.iter().filter(|item| item.has_line).count();
+    entry(window) * items.len() as f32 + px(3.) * lines as f32
+}
+
+/// Where the list of a button opens.
+struct Place {
+    /// How far below the button it begins.
+    away: Pixels,
+    height: Pixels,
+    /// How far it is scrolled.
+    scrolled: Pixels,
+}
+
+impl Place {
+    /// Over the button, so that what is chosen stays where it is, as in Windows, and all of it in the window.
+    fn over(button: Bounds<Pixels>, items: &[Item], window: &Window) -> Self {
+        /// What is kept free at the edges of the window.
+        const AWAY: Pixels = px(8.);
+        /// Above the first entry and below the last one, with the line around the list.
+        const AROUND: Pixels = px(5.);
+        /// A longer list is to be scrolled.
+        const MOST: usize = 15;
+        let none = px(0.);
+        let room = window.viewport_size().height - AWAY * 2.;
+        let most = height(&items[..items.len().min(MOST)], window) + AROUND * 2.;
+        let shown = most.min(room);
+        let hidden = height(items, window) + AROUND * 2. - shown;
+        // From the top of all entries to the middle of the chosen one.
+        let chosen = items.iter().position(|item| item.is_chosen).unwrap_or(0);
+        let before = height(&items[..items.len().min(chosen + 1)], window) + AROUND;
+        let middle = before - entry(window) / 2.;
+        let at = button.center().y;
+        // There are entries on both sides of it, if there are more than are shown.
+        let scrolled = (middle - shown / 2.).min(hidden).max(none);
+        let wanted = at + scrolled - middle;
+        // One that is scrolled anyway may as well be shorter, if that keeps the chosen one where it is.
+        let (top, bottom) = (wanted.max(AWAY), (wanted + shown).min(room + AWAY));
+        let (top, shown) = match hidden > none && bottom - top > shown / 2. {
+            true => (top, bottom - top),
+            false => (wanted.min(room + AWAY - shown).max(AWAY), shown),
+        };
+        Self {
+            away: top - button.bottom(),
+            height: shown,
+            scrolled: scrolled + top - wanted,
+        }
+    }
+}
+
 pub struct Menu {
     choices: Choices,
     /// What its button shows instead of what is chosen.
@@ -254,8 +312,13 @@ impl Menu {
     fn open(&mut self, is_open: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.is_open = is_open;
         if is_open {
-            let chosen = (self.choices.items)(cx).iter().position(|i| i.is_chosen);
-            self.at = chosen.unwrap_or(0);
+            let items = (self.choices.items)(cx);
+            self.at = items.iter().position(|i| i.is_chosen).unwrap_or(0);
+            let scrolled = match self.icon {
+                Some(_) => px(0.),
+                None => Place::over(self.place.get(), &items, window).scrolled,
+            };
+            self.list.set_offset(point(px(0.), -scrolled));
             self.reveal.ask();
             self.inside.focus(window, cx);
         } else {
@@ -331,9 +394,25 @@ impl Menu {
         let count = items.len();
         let at = self.at.min(count.saturating_sub(1));
         let has_pictures = items.iter().any(|item| item.picture.is_some());
+        // A list says what is chosen by a mark at its side, and a menu by a tick, as in Windows.
+        let is_list = self.icon.is_none();
         let all = items.into_iter().enumerate().map(|(i, item)| {
             let is_here = i == at;
             let tick = item.is_chosen.then(|| icon(Icon::Check, theme.text));
+            let mark = div()
+                .absolute()
+                .left_0()
+                .top_0()
+                .bottom_0()
+                .flex()
+                .items_center()
+                .child(
+                    div()
+                        .w(px(3.))
+                        .h(dip(16.))
+                        .rounded(px(1.5))
+                        .bg(theme.accent),
+                );
             let picture = item.picture.map(|picture| picture(theme.text));
             let disabled = item.disabled;
             let row = div()
@@ -355,22 +434,25 @@ impl Menu {
                 .flex_none()
                 .items_center()
                 .gap(px(8.))
-                .min_h(dip(32.))
+                .min_h(dip(HEIGHT))
                 .py(px(4.))
-                .pl(px(6.))
-                .pr(px(10.))
-                .rounded(px(4.))
+                .px(px(11.))
+                .rounded(px(3.))
+                .when(is_here || is_list && item.is_chosen, |row| {
+                    row.when(!disabled, |row| row.bg(theme.flyout.blend(theme.hover)))
+                })
+                .when(is_list && item.is_chosen, |row| row.child(mark))
                 .when(is_here, |row| {
-                    let row = row
-                        .when(!disabled, |row| row.bg(theme.card.blend(theme.hover)))
-                        .child(self.reveal.draw(&self.list));
+                    let row = row.child(self.reveal.draw(&self.list));
                     let by_key = window.last_input_was_keyboard();
                     let row = if disabled { row } else { marked(row, theme) };
                     row.when(by_key, |row| {
-                        row.shadow(ring(theme.card, theme)[..1].to_vec())
+                        row.shadow(ring(theme.flyout, theme)[..1].to_vec())
                     })
                 })
-                .child(div().size(dip(16.)).flex_none().children(tick))
+                .when(!is_list, |row| {
+                    row.child(div().size(dip(16.)).flex_none().children(tick))
+                })
                 .when(has_pictures, |row| {
                     row.child(div().size(dip(20.)).flex_none().children(picture))
                 })
@@ -384,16 +466,17 @@ impl Menu {
                 .when(!disabled, |row| {
                     row.on_click(cx.listener(move |this, _, window, cx| this.choose(i, window, cx)))
                 });
-            let line = div().h(px(1.)).my(px(4.)).flex_none().bg(theme.line);
+            let line = div().h(px(1.)).my(px(1.)).flex_none().bg(theme.line);
             let line = item.has_line.then_some(line);
             div()
                 .flex()
                 .flex_col()
                 .flex_none()
                 .children(line)
-                .child(row)
+                .child(div().px(px(5.)).py(px(2.)).child(row))
         });
         sheet("list", cx)
+            .debug_selector(|| "list".into())
             .role(Role::ListBox)
             .aria_label((self.choices.name)(cx))
             .track_focus(&self.inside)
@@ -401,7 +484,7 @@ impl Menu {
             .occlude()
             .flex()
             .flex_col()
-            .p(px(4.))
+            .py(px(4.))
             .min_w(place.size.width)
             .max_w(window.viewport_size().width - px(16.))
             .max_h(height)
@@ -461,26 +544,34 @@ impl Render for Menu {
                     .gap(px(8.))
                     .min_h(dip(HEIGHT))
                     .pl(px(12.))
-                    .pr(px(10.))
+                    .pr(px(12.))
                     .py(px(4.))
                     .text_color(color)
                     .children(now.picture.map(|picture| picture(color)))
                     .child(div().flex_1().min_w_0().truncate().child(now.name.clone()))
-                    .child(icon(Icon::Down, color).size(dip(14.))),
+                    .child(icon(Icon::Down, theme.dim).size(dip(12.))),
             })
             .when(!now.disabled, |button| {
                 button.on_click(cx.listener(|this, _, window, cx| {
                     this.open(!this.is_open, window, cx);
                 }))
             });
-        let mut popup = Popup::new("popup", button).offset(px(4.));
+        let mut popup = Popup::new("popup", button);
         if self.is_open && !now.disabled {
-            let items = (self.choices.items)(cx);
-            let lines = items.iter().filter(|item| item.has_line).count();
-            let wanted = 32. * items.len() as f32 + 9. * lines as f32 + 24.;
-            let (anchor, height) = beside(self.place.get(), wanted, window);
+            let (items, button) = ((self.choices.items)(cx), self.place.get());
+            let (anchor, away, height) = match self.icon {
+                Some(_) => {
+                    let wanted = height(&items, window) * (16. / f32::from(window.rem_size()));
+                    let (anchor, height) = beside(button, wanted.into(), window);
+                    (anchor, px(4.), height)
+                }
+                None => {
+                    let place = Place::over(button, &items, window);
+                    (Anchor::TopLeft, place.away, place.height)
+                }
+            };
             let list = self.drop_down(height, window, cx);
-            popup = popup.anchor(anchor).content(list);
+            popup = popup.anchor(anchor).offset(away).content(list);
         }
         let confirmed = this.clone();
         Select::new("menu")

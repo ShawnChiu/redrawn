@@ -313,12 +313,10 @@ impl Render for Bar {
             .rounded(px(4.))
             .when(now.disabled, |all| all.opacity(0.45))
             .capture_key_down(cx.listener(Self::key))
-            .child(ringed(
-                slider.bg(theme.card),
-                has_ring(&self.focus, window),
-                theme.card,
-                theme,
-            ))
+            .child(match has_ring(&self.focus, window) {
+                true => ringed(slider.bg(theme.card), true, theme.card, theme),
+                false => slider,
+            })
     }
 }
 

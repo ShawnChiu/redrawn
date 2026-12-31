@@ -521,7 +521,7 @@ impl List {
         });
         let id = rule_index.map_or(0, |i| i + 1);
         let on = if self.is_narrow {
-            theme.card
+            theme.flyout
         } else {
             theme.ground
         };
@@ -819,7 +819,7 @@ impl Render for List {
                         .pb(px(4.))
                         .border_t_1()
                         .border_color(theme.line)
-                        .child(self.add_buttons(theme.card, cx)),
+                        .child(self.add_buttons(theme.flyout, cx)),
                 );
             gpui::deferred(place).with_priority(1)
         });
