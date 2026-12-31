@@ -1,6 +1,12 @@
+<div align="center">
+
+<img src="assets/redrawn.svg" width="112" alt="The icon of redrawn">
+
 # redrawn
 
 Your windows, redrawn.
+
+</div>
 
 ![The same three windows, on the left as Windows draws them and on the right with redrawn](docs/comparison.png)
 
