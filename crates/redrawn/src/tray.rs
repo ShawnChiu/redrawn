@@ -24,6 +24,8 @@ use windows::core::*;
 const WM_ICON: u32 = WM_APP;
 /// redrawn was paused or goes on, or has to step aside or no longer.
 const WM_STATE: u32 = WM_APP + 1;
+/// There is something to notify the user of.
+const WM_NOTICE: u32 = WM_APP + 2;
 /// The icon was selected with the keyboard. The `windows` crate has no name for it.
 const NIN_KEYSELECT: u32 = NIN_SELECT | NINF_KEY;
 /// Of the icon, among those of this window.
@@ -43,6 +45,8 @@ pub struct Tray {
 struct Shared {
     on: AtomicBool,
     blocked: AtomicBool,
+    /// The program that the last notification is about.
+    notice: Mutex<String>,
     chosen: Mutex<Vec<Chosen>>,
 }
 
@@ -65,6 +69,7 @@ impl Tray {
         let shared = Arc::new(Shared {
             on: AtomicBool::new(true),
             blocked: AtomicBool::new(false),
+            notice: Mutex::default(),
             chosen: Mutex::default(),
         });
         let config = args.config.clone().or_else(|| settings::own_file(args));
@@ -102,6 +107,12 @@ impl Tray {
         if (was_on, was_blocked) != (on, blocked) {
             self.post(WM_STATE);
         }
+    }
+
+    /// Notifies the user that redrawn steps aside for this program.
+    pub fn notify(&self, program: &str) {
+        *self.shared.notice.lock().unwrap() = program.into();
+        self.post(WM_NOTICE);
     }
 
     fn take(&self) -> Vec<Chosen> {
@@ -173,7 +184,7 @@ impl Icon {
             ..Default::default()
         };
         let blocked = self.shared.blocked.load(SeqCst);
-        write_tip(&mut data.szTip, self.words().tooltip(self.on(), blocked));
+        write(&mut data.szTip, self.words().tooltip(self.on(), blocked));
         data
     }
 
@@ -202,10 +213,24 @@ impl Icon {
         let _ = unsafe { Shell_NotifyIconW(NIM_MODIFY, &self.data(window)) };
     }
 
+    /// Windows shows it as it does those of other programs, or not at all if the user wants none.
+    fn notify(&self, window: HWND) {
+        let words = self.words();
+        let title = words.steps_aside_for(&self.shared.notice.lock().unwrap());
+        let mut data = self.data(window);
+        data.uFlags |= NIF_INFO;
+        data.dwInfoFlags = NIIF_WARNING | NIIF_NOSOUND;
+        write(&mut data.szInfoTitle, &title);
+        write(&mut data.szInfo, words.steps_aside_more);
+        let _ = unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) };
+    }
+
     /// What the shell says: `at` is where the menu belongs.
     fn heard(&self, window: HWND, at: WPARAM, event: LPARAM) {
         match event.0 as u32 & 0xFFFF {
-            NIN_SELECT | NIN_KEYSELECT => self.choose(window, Item::Settings, self.on()),
+            NIN_SELECT | NIN_KEYSELECT | NIN_BALLOONUSERCLICK => {
+                self.choose(window, Item::Settings, self.on())
+            }
             WM_CONTEXTMENU => {
                 // Two numbers with a sign, for screens left of the first one or above it.
                 let (x, y) = (at.0 as i16, (at.0 >> 16) as i16);
@@ -307,6 +332,7 @@ unsafe extern "system" fn on_message(
     match message {
         WM_ICON => icon.heard(window, wparam, lparam),
         WM_STATE => icon.retitle(window),
+        WM_NOTICE => icon.notify(window),
         // Explorer was started again, or the scale of the screen changed.
         new if new == icon.taskbar_created => icon.add(window),
         WM_CLOSE => unsafe {
@@ -354,7 +380,8 @@ fn remove(window: HWND) {
     let _ = unsafe { Shell_NotifyIconW(NIM_DELETE, &data) };
 }
 
-fn write_tip(to: &mut [u16; 128], text: &str) {
+/// As much of it as there is room for.
+fn write(to: &mut [u16], text: &str) {
     let limit = to.len() - 1;
     let mut len = 0;
     for ch in text.chars() {
@@ -383,13 +410,13 @@ mod tests {
     #[test]
     fn tooltip_keeps_nul_terminator_and_valid_utf16() {
         let mut tip = [1u16; 128];
-        write_tip(&mut tip, &"a".repeat(200));
+        write(&mut tip, &"a".repeat(200));
         assert_eq!(tip[127], 0);
         assert_eq!(String::from_utf16(&tip[..127]).unwrap(), "a".repeat(127));
 
         let mut tip = [1u16; 128];
         let with_emoji = format!("{}😀", "a".repeat(126));
-        write_tip(&mut tip, &with_emoji);
+        write(&mut tip, &with_emoji);
         assert_eq!(tip[126], 0);
         assert_eq!(String::from_utf16(&tip[..126]).unwrap(), "a".repeat(126));
     }
