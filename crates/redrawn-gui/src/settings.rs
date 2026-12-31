@@ -170,7 +170,7 @@ fn languages(settings: WeakEntity<Settings>) -> Choices {
         read: Rc::new(move |cx| Reading {
             name: language_label(read(cx), cx),
             picture: None,
-            pale: false,
+            is_mixed: false,
             disabled: false,
         }),
         items: Rc::new(move |cx| {

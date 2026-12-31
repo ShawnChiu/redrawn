@@ -70,6 +70,11 @@ impl Shown {
             None => self.inherited.iter().map(|(v, _)| v).collect(),
         }
     }
+
+    /// Whether it depends on the window, so that no single value can be shown.
+    pub fn is_mixed(&self) -> bool {
+        self.values().len() > 1
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]

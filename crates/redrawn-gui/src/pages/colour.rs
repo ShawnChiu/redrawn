@@ -200,7 +200,7 @@ impl AmountPart {
                 Reading {
                     disabled: its.is_locked(cx) || values.is_empty(),
                     values,
-                    pale: shown.own.is_none(),
+                    is_mixed: false,
                 }
             }),
             write: Rc::new(move |value, gesture, cx| {
@@ -299,7 +299,7 @@ impl TintEditor {
                 Reading {
                     disabled: its.is_locked(cx) || values.is_empty(),
                     values,
-                    pale: shown.own.is_none(),
+                    is_mixed: false,
                 }
             }),
             write: Rc::new(move |value, gesture, cx| {
@@ -378,7 +378,6 @@ impl TintEditor {
     fn mode_bar(
         &self,
         chosen: Option<usize>,
-        pale: bool,
         is_locked: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
@@ -388,7 +387,7 @@ impl TintEditor {
         let items = names.into_iter().enumerate().map(|(i, name)| {
             let its = this.clone();
             let is_chosen = chosen == Some(i);
-            segment(i, t(name, cx), is_chosen, pale, &self.modes[i], cx)
+            segment(i, t(name, cx), is_chosen, &self.modes[i], cx)
                 .debug_selector(move || format!("tint mode {i}"))
                 .disabled(is_locked)
                 .set_position(i + 1, 2)
@@ -524,7 +523,6 @@ impl Render for TintEditor {
         }
         let theme = theme(cx);
         let is_locked = self.row.is_locked(cx);
-        let pale = self.seen.1.own.is_none();
         let kind = classify(&self.seen.1);
         let chosen = match kind {
             TintKind::Amounts(_) => Some(0),
@@ -557,7 +555,7 @@ impl Render for TintEditor {
             .flex()
             .flex_col()
             .gap(px(10.))
-            .child(self.mode_bar(chosen, pale, is_locked, cx))
+            .child(self.mode_bar(chosen, is_locked, cx))
             .children(preview)
             .children(body);
         let parts = Parts {

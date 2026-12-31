@@ -13,12 +13,11 @@ use gpui::{
 };
 use gpui_base::{Radio, RadioGroup};
 
-/// One choice. With `pale`, the value is from somewhere else.
+/// One choice.
 pub fn segment(
     i: usize,
     name: SharedString,
     is_chosen: bool,
-    pale: bool,
     focus: &FocusHandle,
     cx: &App,
 ) -> Radio {
@@ -35,20 +34,14 @@ pub fn segment(
         .px(px(8.))
         .rounded(px(3.))
         // On the grey of this, the text of the chosen one could not be read.
-        .when(!is_chosen || pale, |it| {
+        .when(!is_chosen, |it| {
             it.hover(move |style| style.bg(theme.card.blend(theme.hover)))
         })
         .focus_visible(move |style| style.shadow(ring(theme.card, theme)))
-        .map(|it| match (is_chosen, pale) {
-            (true, false) => it
-                .bg(theme.accent)
+        .when(is_chosen, |it| {
+            it.bg(theme.accent)
                 .text_color(theme.on_accent)
-                .font_weight(FontWeight::SEMIBOLD),
-            (true, true) => it
-                .border_2()
-                .border_color(theme.outline)
-                .text_color(theme.text),
-            (false, _) => it.when(pale, |it| it.text_color(theme.dim)),
+                .font_weight(FontWeight::SEMIBOLD)
         })
         .child(name)
 }
@@ -88,7 +81,6 @@ impl Segments {
 impl Render for Segments {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (theme, shown) = (theme(cx), self.row.shown(cx));
-        let pale = shown.own.is_none();
         let chosen = match shown.values()[..] {
             [one] => self.choices.iter().position(|(value, _)| value == one),
             _ => None,
@@ -98,7 +90,7 @@ impl Render for Segments {
             let is_chosen = chosen == Some(i);
             let (state, leaf) = (self.row.state.clone(), self.row.leaf);
             let value = value.clone();
-            segment(i, t(*name, cx), is_chosen, pale, &self.focus[i], cx)
+            segment(i, t(*name, cx), is_chosen, &self.focus[i], cx)
                 .disabled(is_locked)
                 .set_position(i + 1, self.choices.len())
                 .on_change(move |_, _, _, cx| {

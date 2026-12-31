@@ -366,7 +366,6 @@ impl Condition {
             (Some(true), W::CondWith, "focus with"),
             (Some(false), W::CondWithout, "focus without"),
         ];
-        let focus_pale = form.focused.is_none();
         let focus_items = focus_choices
             .into_iter()
             .enumerate()
@@ -376,7 +375,6 @@ impl Condition {
                     i,
                     t(word, cx),
                     form.focused == val,
-                    focus_pale,
                     &self.focus_handles[i],
                     cx,
                 )
@@ -410,35 +408,27 @@ impl Condition {
             (Some(true), W::Dark, "shade dark"),
             (Some(false), W::Light, "shade light"),
         ];
-        let shade_pale = form.dark.is_none();
         let shade_items = shade_choices
             .into_iter()
             .enumerate()
             .map(|(i, (val, word, sel))| {
                 let weak = cx.weak_entity();
-                segments::segment(
-                    i,
-                    t(word, cx),
-                    form.dark == val,
-                    shade_pale,
-                    &self.shade_handles[i],
-                    cx,
-                )
-                .debug_selector(move || sel.into())
-                .disabled(is_locked)
-                .set_position(i + 1, 3)
-                .on_change(move |_, _, _, cx| {
-                    let _ = weak.update(cx, |this, cx| {
-                        this.update_form(cx, |f| {
-                            if f.dark != val {
-                                f.dark = val;
-                                true
-                            } else {
-                                false
-                            }
+                segments::segment(i, t(word, cx), form.dark == val, &self.shade_handles[i], cx)
+                    .debug_selector(move || sel.into())
+                    .disabled(is_locked)
+                    .set_position(i + 1, 3)
+                    .on_change(move |_, _, _, cx| {
+                        let _ = weak.update(cx, |this, cx| {
+                            this.update_form(cx, |f| {
+                                if f.dark != val {
+                                    f.dark = val;
+                                    true
+                                } else {
+                                    false
+                                }
+                            });
                         });
-                    });
-                })
+                    })
             });
         let shade_track = segments::track("cond-shade", theme)
             .axis(Axis::Horizontal)
@@ -459,30 +449,23 @@ impl Condition {
             .enumerate()
             .map(|(i, (on, word, sel))| {
                 let weak = cx.weak_entity();
-                segments::segment(
-                    i,
-                    t(word, cx),
-                    has_hours == on,
-                    !has_hours,
-                    &self.time_handles[i],
-                    cx,
-                )
-                .debug_selector(move || sel.into())
-                .disabled(is_locked)
-                .set_position(i + 1, 2)
-                .on_change(move |_, _, _, cx| {
-                    let _ = weak.update(cx, |this, cx| {
-                        this.hour_wrong = None;
-                        this.update_form(cx, |f| {
-                            if f.hours.is_some() != on {
-                                f.hours = on.then_some((21, 6));
-                                true
-                            } else {
-                                false
-                            }
+                segments::segment(i, t(word, cx), has_hours == on, &self.time_handles[i], cx)
+                    .debug_selector(move || sel.into())
+                    .disabled(is_locked)
+                    .set_position(i + 1, 2)
+                    .on_change(move |_, _, _, cx| {
+                        let _ = weak.update(cx, |this, cx| {
+                            this.hour_wrong = None;
+                            this.update_form(cx, |f| {
+                                if f.hours.is_some() != on {
+                                    f.hours = on.then_some((21, 6));
+                                    true
+                                } else {
+                                    false
+                                }
+                            });
                         });
-                    });
-                })
+                    })
             });
         let hours_row = has_hours.then(|| {
             div()
@@ -822,7 +805,6 @@ fn exe_entry(state: &Entity<State>) -> Entry {
         read: Rc::new(move |cx| FieldReading {
             text: String::new(),
             hint: t(W::CondAddProgram, cx),
-            pale: false,
             disabled: read.read(cx).is_locked(),
         }),
         write: Rc::new(move |text, _, cx| {
@@ -859,7 +841,7 @@ fn open_program_choices(state: &Entity<State>) -> Choices {
         read: Rc::new(move |cx| ChoiceReading {
             name: SharedString::default(),
             picture: None,
-            pale: false,
+            is_mixed: false,
             disabled: read.read(cx).is_locked(),
         }),
         items: Rc::new(move |cx| {
@@ -905,7 +887,7 @@ fn title_op_choices(state: &Entity<State>) -> Choices {
             ChoiceReading {
                 name: t(word, cx),
                 picture: None,
-                pale: op.is_none(),
+                is_mixed: false,
                 disabled: state.is_locked(),
             }
         }),
@@ -952,7 +934,6 @@ fn title_entry(state: &Entity<State>) -> Entry {
             FieldReading {
                 text,
                 hint: t(W::CondTitleText, cx),
-                pale: false,
                 disabled: state.is_locked(),
             }
         }),
@@ -990,7 +971,7 @@ fn hour_choices(state: &Entity<State>, condition: WeakEntity<Condition>, is_end:
             ChoiceReading {
                 name: say(W::CondHour, &[("hour", &hour.to_string())], cx),
                 picture: None,
-                pale: false,
+                is_mixed: false,
                 disabled: state.is_locked(),
             }
         }),
@@ -1056,7 +1037,6 @@ fn expr_entry(state: &Entity<State>) -> Entry {
             FieldReading {
                 text,
                 hint: SharedString::default(),
-                pale: false,
                 disabled: state.is_locked(),
             }
         }),

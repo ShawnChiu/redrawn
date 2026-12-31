@@ -2,7 +2,7 @@
 use crate::caret::Caret;
 use crate::controls::field::{carets, compose, put_caret};
 use crate::link::{News, Why};
-use crate::model::{Language, Leaf, LocaleId, Model, Page, Scope, Value};
+use crate::model::{Gesture, Language, Leaf, LocaleId, Model, Page, Scope, Value};
 use crate::panel::{Panel, bind_keys};
 use crate::start::{Start, Startup};
 use crate::state::{Reach, Redrawn, State, Trouble, Unstarted, View};
@@ -1106,6 +1106,48 @@ fn what_is_chosen_keeps_the_accent_under_the_mouse(cx: &mut TestAppContext) {
     bench.click_on("by title");
     assert_eq!(bench.under_mouse("by title"), accent);
     assert_ne!(bench.under_mouse("by exe"), accent);
+}
+
+/// Whether something in there is painted with the accent of Windows.
+fn has_accent(bench: &mut Bench, what: &'static str) -> bool {
+    let all = bench.place(what);
+    bench.cx.update(|window, cx| {
+        let accent = theme::theme(cx).accent.into();
+        let all = all.scale(window.scale_factor());
+        let quads = window.painted_quads();
+        quads
+            .iter()
+            .any(|quad| quad.background == accent && all.contains(&quad.bounds.center()))
+    })
+}
+
+#[gpui::test]
+fn a_default_looks_like_any_other_value(cx: &mut TestAppContext) {
+    let mut bench = Bench::new("default-look", "", cx);
+    for (page, rows) in [
+        (Page::Shape, ["Radius", "Shadow"]),
+        (Page::Glass, ["Blur", "ShowsThrough"]),
+    ] {
+        bench.change(|state, cx| state.turn_to(page, cx));
+        bench.frames();
+        for row in rows {
+            assert!(has_accent(&mut bench, row), "{row}");
+        }
+    }
+}
+
+#[gpui::test]
+fn what_depends_on_the_window_has_no_accent(cx: &mut TestAppContext) {
+    // The rule for programs takes the border of the one before it, but only without the focus.
+    let mut bench = Bench::new("mixed-look", SAMPLE, cx);
+    bench.click_on("scope 2");
+    bench.frames();
+    assert!(!has_accent(&mut bench, "Border"));
+    bench.change(|state, cx| {
+        let _ = state.set(Leaf::of("border"), Value::Number(3.), Gesture::Once, cx);
+    });
+    bench.frames();
+    assert!(has_accent(&mut bench, "Border"));
 }
 
 #[gpui::test]

@@ -10,11 +10,11 @@ use gpui::{ParentElement as _, SharedString, Styled as _, Window, div};
 use gpui::{prelude::FluentBuilder as _, px, relative};
 use gpui_base::{Checkbox, Switch, SwitchThumb, SwitchTrack};
 
-/// `on` is what lies around it. With `pale`, the value is from somewhere else.
+/// `on` is what lies around it. With `is_mixed`, it depends on the window, and `is_on` is only that of some.
 pub fn switch(
     name: SharedString,
     is_on: bool,
-    pale: bool,
+    is_mixed: bool,
     on: Hsla,
     focus: &FocusHandle,
     window: &Window,
@@ -32,13 +32,13 @@ pub fn switch(
         .min_h(dip(28.))
         .px(px(2.))
         .map(|all| ringed(all.rounded(px(4.)), has_ring(focus, window), on, theme))
-        .when(pale, |all| all.text_color(theme.dim))
+        .when(is_mixed, |all| all.text_color(theme.dim))
         .child(word)
-        .child(track(is_on, pale, on, theme))
+        .child(track(is_on, is_mixed, on, theme))
 }
 
-fn track(is_on: bool, pale: bool, on: Hsla, theme: Theme) -> impl IntoElement {
-    let (ground, line, dot) = match (is_on, pale) {
+fn track(is_on: bool, is_mixed: bool, on: Hsla, theme: Theme) -> impl IntoElement {
+    let (ground, line, dot) = match (is_on, is_mixed) {
         (true, false) => (theme.accent, theme.accent, theme.on_accent),
         (true, true) => (gpui::transparent_black(), theme.outline, theme.outline),
         (false, _) => (on.blend(theme.well), theme.outline, theme.dim),
@@ -51,7 +51,7 @@ fn track(is_on: bool, pale: bool, on: Hsla, theme: Theme) -> impl IntoElement {
         .h(dip(20.))
         .rounded_full()
         .bg(ground)
-        .map(|track| match is_on && pale {
+        .map(|track| match is_on && is_mixed {
             true => track.border_2(),
             false => track.border_1(),
         })
@@ -129,10 +129,9 @@ impl Render for Toggle {
         let shown = self.row.shown(cx);
         let is_on = *shown.values()[0] == Value::Bool(true);
         let (name, card) = (t(self.row.name, cx), theme(cx).card);
-        let pale = shown.own.is_none();
         let is_locked = self.row.is_locked(cx);
         let (state, leaf) = (self.row.state.clone(), self.row.leaf);
-        let switch = switch(name, is_on, pale, card, &self.focus, window, cx)
+        let switch = switch(name, is_on, shown.is_mixed(), card, &self.focus, window, cx)
             .debug_selector(move || format!("toggle {}", leaf.name()))
             .disabled(is_locked)
             .when(is_locked, |all| all.opacity(0.45))
