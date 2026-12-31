@@ -38,6 +38,38 @@ fn win(id: i64, exe: &str, title: &str, dark: bool, focused: bool) -> Listed {
     }
 }
 
+#[gpui::test]
+fn open_programs_are_listed_where_there_is_room(cx: &mut TestAppContext) {
+    let mut bench = Bench::new("programs-room", "", cx);
+    let open = ["a.exe", "b.exe", "c.exe", "d.exe"];
+    let open = open
+        .iter()
+        .zip(1..)
+        .map(|(exe, i)| win(i, exe, exe, true, false));
+    bench.connected(open.collect());
+    bench.click_on("add rule");
+    let mut opened = |height: f32| {
+        bench.cx.simulate_resize(size(px(360.), px(height)));
+        bench.frames();
+        bench.click_on("exe open");
+        bench.frames();
+        let (button, list) = (bench.place("exe open"), bench.place("list"));
+        bench.keys("escape");
+        bench.frames();
+        (button, list)
+    };
+    let whole = opened(2400.).1.size.height;
+    for height in (300..600).step_by(4) {
+        let (button, list) = opened(height as f32);
+        // It is to be scrolled only if there is not enough room above the button either.
+        let above = button.top() - px(12.);
+        assert!(
+            list.size.height == whole || above < whole,
+            "in a panel {height} high: {list:?}"
+        );
+    }
+}
+
 impl Bench<'_> {
     fn form_of(&mut self, rule: usize) -> Option<Form> {
         self.with(|s| s.model().rules().get(rule).and_then(|r| r.form.clone()))
