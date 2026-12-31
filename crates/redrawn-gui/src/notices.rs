@@ -93,6 +93,7 @@ impl Notices {
             Unstarted::Missing => t(W::StartMissing, cx),
             Unstarted::Failed(why) => say(W::StartFailed, &[("error", why)], cx),
             Unstarted::Silent => t(W::StartSilent, cx),
+            Unstarted::Ended => t(W::StartEnded, cx),
         });
         let start = button("start", t(W::Start, cx), theme(cx).card, cx)
             .debug_selector(|| "start".into())
