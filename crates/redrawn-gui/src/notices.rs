@@ -4,7 +4,7 @@ use crate::link::Why;
 use crate::model;
 use crate::picture::{Icon, icon};
 use crate::state::{Redrawn, State, Trouble, Unstarted, shorten_middle};
-use crate::theme::{SMALL, dip, theme};
+use crate::theme::{TypeRamp as _, theme};
 use crate::words::{W, locale, say, t};
 use gpui::{AnyElement, App, Context, Entity, FontWeight, InteractiveElement as _, IntoElement};
 use gpui::{ParentElement as _, Render, Role, SharedString, Styled as _, Window, div};
@@ -41,7 +41,7 @@ impl Notices {
                 ),
             };
             let text = (!mistake.text.is_empty()).then(|| {
-                let text = code(div()).text_size(dip(13.));
+                let text = code(div());
                 text.child(mistake.text.clone())
             });
             all.push(notice(true, title, cx, |notice| {
@@ -130,8 +130,7 @@ impl Notices {
                 .flex_none()
                 .min_w_0()
                 .max_w_full()
-                .text_size(dip(SMALL))
-                .line_height(dip(17.))
+                .caption()
                 .text_color(theme.dim)
                 .child(text)
         };

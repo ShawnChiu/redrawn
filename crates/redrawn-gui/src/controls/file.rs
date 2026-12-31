@@ -3,7 +3,7 @@ use super::choice::{Menu, Named};
 use super::row::{Parts, Row};
 use super::{button, code, wrong};
 use crate::model::{Gesture, Refused, Scope, Shown, Value};
-use crate::theme::{SMALL, dip, theme};
+use crate::theme::{TypeRamp as _, theme};
 use crate::words::{W, say, t};
 use gpui::{AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _};
 use gpui::{
@@ -275,12 +275,10 @@ impl FileChoice {
         // The menu shows the name alone, and the message below a file that is not there says all of it.
         let is_elsewhere = file_name.contains(['/', '\\']);
         let path = (exists && is_elsewhere).then(|| {
-            code(div())
+            code(div().caption())
                 .debug_selector(move || format!("{leaf} path"))
                 .min_w_0()
                 .max_w_full()
-                .text_size(dip(SMALL))
-                .line_height(dip(17.))
                 .text_color(theme.dim)
                 .child(file_name.clone())
         });

@@ -5,7 +5,7 @@ use crate::model::{Gesture, Leaf, Op, Shown};
 use crate::names;
 use crate::picture::Icon;
 use crate::state::State;
-use crate::theme::{SMALL, dip, halo, theme};
+use crate::theme::{TypeRamp as _, dip, halo, theme};
 use crate::words::{W, say, t};
 use gpui::{AnyElement, App, Entity, FocusHandle, InteractiveElement as _, IntoElement};
 use gpui::{ParentElement as _, Role, ScrollHandle, SharedString, StatefulInteractiveElement as _};
@@ -148,8 +148,7 @@ impl Row {
                         .flex_col()
                         .gap(px(4.))
                         .pt(px(4.))
-                        .text_size(dip(SMALL))
-                        .line_height(dip(17.))
+                        .caption()
                         .text_color(theme.dim)
                         .children(notes),
                 )
@@ -167,8 +166,7 @@ impl Row {
         if shown.own.is_none() {
             let text = div()
                 .min_w_0()
-                .text_size(dip(SMALL))
-                .line_height(dip(16.))
+                .caption()
                 .text_color(theme.dim)
                 .text_right()
                 .children(from.map(|from| from.short));

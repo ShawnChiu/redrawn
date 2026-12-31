@@ -16,7 +16,7 @@ use crate::model::{Gesture, Leaf, Op, Page, Scope, Shown, Value, look_of};
 use crate::names;
 use crate::picture::{self, Icon};
 use crate::state::State;
-use crate::theme::{SMALL, dip, halo, theme};
+use crate::theme::{TypeRamp as _, dip, halo, theme};
 use crate::words::{W, say, t};
 use gpui::{
     AnyElement, AnyView, App, AppContext as _, Axis, Context, Entity, FocusHandle,
@@ -536,8 +536,7 @@ impl SpringPart {
             .gap(px(4.))
             .child(
                 div()
-                    .text_size(dip(SMALL))
-                    .line_height(dip(17.))
+                    .caption()
                     .text_color(theme.dim)
                     .child(t(self.name, cx)),
             )
@@ -825,8 +824,7 @@ impl CurveEditor {
                 .justify_between()
                 .gap_x(px(8.))
                 .gap_y(px(4.))
-                .text_size(dip(SMALL))
-                .line_height(dip(17.))
+                .caption()
                 .text_color(theme(cx).dim)
                 .child(label)
                 .child(back)
@@ -843,8 +841,7 @@ impl CurveEditor {
             let text = say(W::SpringTakes, &[("seconds", &format!("{seconds:.2}"))], cx);
             div()
                 .debug_selector(|| "spring time".into())
-                .text_size(dip(SMALL))
-                .line_height(dip(17.))
+                .caption()
                 .text_color(theme.dim)
                 .child(text)
         });
@@ -876,8 +873,7 @@ impl CurveEditor {
             .id("not-drawn")
             .debug_selector(|| "not drawn".into())
             .role(Role::Status)
-            .text_size(dip(SMALL))
-            .line_height(dip(17.))
+            .caption()
             .text_color(theme.dim)
             .child(t(word, cx));
         div()

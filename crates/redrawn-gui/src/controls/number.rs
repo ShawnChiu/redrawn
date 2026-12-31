@@ -5,7 +5,7 @@ use super::{Read, has_ring, ringed};
 use crate::model::{Gesture, Refused, Shown, Value};
 use crate::names;
 use crate::state::State;
-use crate::theme::{SMALL, dip, halo, theme};
+use crate::theme::{TypeRamp as _, dip, halo, theme};
 use crate::words::{W, or, say, t};
 use gpui::{App, AppContext as _, Context, Entity, FocusHandle, Hsla, InteractiveElement as _};
 use gpui::{IntoElement, KeyDownEvent, ParentElement as _, Render, SharedString, Styled};
@@ -504,8 +504,7 @@ impl Render for Slide {
                 .flex()
                 .justify_between()
                 .px(px(2.))
-                .text_size(dip(SMALL))
-                .line_height(dip(16.))
+                .caption()
                 .text_color(theme.dim)
                 .when(is_gone, |ends| ends.opacity(0.45))
                 .child(t(from, cx))

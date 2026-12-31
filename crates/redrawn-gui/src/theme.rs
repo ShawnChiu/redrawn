@@ -3,8 +3,9 @@
 use crate::Args;
 use crate::system::{Contrast, System, Watch};
 use futures::channel::mpsc::UnboundedSender;
-use gpui::{App, BoxShadow, Font, FontFallbacks, Global, Hsla, Rems, Rgba, font, point};
+use gpui::{App, BoxShadow, Font, FontFallbacks, FontWeight, Global, Hsla, Rems, Rgba, Styled};
 use gpui::{black, px, rems, rgb, rgba, white};
+use gpui::{font, point};
 use gpui_base::{
     ScrollbarMode, ScrollbarStyles, ScrollbarTheme, Theme as BaseTheme, apply_system_reduce_motion,
 };
@@ -230,8 +231,26 @@ pub fn dip(size: f32) -> Rems {
     rems(size / 16.)
 }
 
-/// Text that is not in the first line of what there is to say.
-pub const SMALL: f32 = 12.;
+/// The sizes of text in Windows 11, with the height of a line and the cut of the font that is made for each. What says
+/// nothing is Body, 14 on 20, and Body Strong is the same in semibold. There are no sizes between them.
+pub trait TypeRamp: Styled {
+    /// What is said about something else, 12 on 16.
+    fn caption(self) -> Self {
+        self.font_family("Segoe UI Variable Small")
+            .text_size(dip(12.))
+            .line_height(dip(16.))
+    }
+
+    /// The name of all that is below it, 20 on 28.
+    fn subtitle(self) -> Self {
+        self.font_family("Segoe UI Variable Display")
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_size(dip(20.))
+            .line_height(dip(28.))
+    }
+}
+
+impl<E: Styled> TypeRamp for E {}
 
 /// Around what has the focus, a little away from it. `on` is what lies there otherwise.
 pub fn ring(on: Hsla, theme: Theme) -> Vec<BoxShadow> {

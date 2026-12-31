@@ -10,7 +10,7 @@ pub mod segments;
 pub mod switch;
 
 use crate::picture::{Icon, icon};
-use crate::theme::{Theme, code_font, dip, ring, theme};
+use crate::theme::{Theme, TypeRamp as _, code_font, dip, ring, theme};
 use crate::words::{W, t};
 use gpui::{Anchor, App, Bounds, Div, ElementId, Hsla, IntoElement, Pixels};
 use gpui::{BorderStyle, Edges, InteractiveElement, ParentElement, transparent_black};
@@ -182,7 +182,7 @@ pub fn link(id: impl Into<ElementId>, text: SharedString, cx: &App) -> Button {
         .flex_none()
         .underline()
         .rounded(px(2.))
-        .line_height(dip(17.))
+        .line_height(dip(16.))
         .focus_visible(move |style| style.shadow(ring(theme.card, theme)))
         .hover(move |style| style.text_color(theme.accent))
         .accessibility_label(text.clone())
@@ -273,8 +273,7 @@ pub fn wrong(text: SharedString, cx: &App) -> impl IntoElement {
         .flex()
         .gap(px(6.))
         .pt(px(4.))
-        .text_size(dip(12.))
-        .line_height(dip(17.))
+        .caption()
         .text_color(bad)
         .child(icon(Icon::Alert, bad).size(dip(16.)))
         .child(div().flex_1().min_w_0().child(text))
@@ -320,8 +319,7 @@ impl gpui::Render for Tip {
         let tip = div()
             .debug_selector(|| "tip".into())
             .font(crate::theme::ui_font())
-            .text_size(dip(12.))
-            .line_height(dip(17.))
+            .caption()
             .px(px(8.))
             .py(px(4.))
             .rounded(px(4.))
