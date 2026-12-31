@@ -59,22 +59,32 @@ fn rate(monitor: &Monitor) -> Option<u32> {
     (is_known.as_bool() && mode.dmDisplayFrequency > 1).then_some(mode.dmDisplayFrequency)
 }
 
-/// The names of the graphics cards, each once: Windows may list one again for a virtual display.
+/// The names of the graphics cards.
 fn cards() -> Vec<String> {
-    let mut names = vec![];
     let Ok(factory) = (unsafe { CreateDXGIFactory1::<IDXGIFactory1>() }) else {
-        return names;
+        return vec![];
     };
     let all = (0..).map_while(|i| unsafe { factory.EnumAdapters1(i) }.ok());
-    for card in all.filter_map(|card| unsafe { card.GetDesc1() }.ok()) {
-        let name = text(&card.Description);
-        // Windows always has one that is only software besides the real ones.
-        let is_software = card.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 != 0;
-        if !is_software && !names.contains(&name) {
+    let all = all.filter_map(|card| unsafe { card.GetDesc1() }.ok());
+    let is_software = |flags: u32| flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 != 0;
+    in_use(all.map(|card| (text(&card.Description), is_software(card.Flags))))
+}
+
+/// Each name once: Windows may list a card again for a virtual display. It always has one that is only software besides the
+/// real ones, and draws with that if there are none, as in a virtual machine or without a driver.
+fn in_use(all: impl Iterator<Item = (String, bool)>) -> Vec<String> {
+    let (mut real, mut software) = (vec![], vec![]);
+    for (name, is_software) in all {
+        let names = if is_software {
+            &mut software
+        } else {
+            &mut real
+        };
+        if !names.contains(&name) {
             names.push(name);
         }
     }
-    names
+    if real.is_empty() { software } else { real }
 }
 
 /// Of Windows, with its revision, such as 26100.4351.
@@ -120,6 +130,22 @@ mod tests {
             assert_eq!(monitor((1920, 1080), Some(dpi), None), line);
         }
         assert_eq!(monitor((1920, 1080), None, None), "monitor: 1920x1080");
+    }
+
+    #[test]
+    fn software_draws_only_without_a_graphics_card() {
+        let of = |all: &[(&str, bool)]| {
+            let all = all.iter();
+            in_use(all.map(|&(name, is_software)| (name.to_string(), is_software)))
+        };
+        let (large, small) = (("GeForce", false), ("UHD Graphics", false));
+        let basic = ("Basic Render Driver", true);
+        assert_eq!(
+            of(&[large, basic, small, large]),
+            ["GeForce", "UHD Graphics"]
+        );
+        assert_eq!(of(&[basic, basic]), ["Basic Render Driver"]);
+        assert!(of(&[]).is_empty());
     }
 
     #[test]
