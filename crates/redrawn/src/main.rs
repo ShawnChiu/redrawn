@@ -332,6 +332,7 @@ impl App {
         }
         screens.iter_mut().for_each(Screen::show);
         self.screens = screens;
+        self.tell_tray();
         self.report();
     }
 

@@ -19,11 +19,16 @@ pub struct TrayWords {
     pub quit: &'static str,
     pub running: &'static str,
     pub paused: &'static str,
+    pub blocked: &'static str,
 }
 
 impl TrayWords {
-    pub fn tooltip(&self, on: bool) -> &'static str {
-        if on { self.running } else { self.paused }
+    pub fn tooltip(&self, on: bool, blocked: bool) -> &'static str {
+        match (on, blocked) {
+            (false, _) => self.paused,
+            (true, true) => self.blocked,
+            (true, false) => self.running,
+        }
     }
 }
 
@@ -229,8 +234,12 @@ mod tests {
             assert!(!tray.quit.is_empty());
             assert!(!tray.running.is_empty());
             assert!(!tray.paused.is_empty());
-            assert_eq!(tray.tooltip(true), tray.running);
-            assert_eq!(tray.tooltip(false), tray.paused);
+            assert!(!tray.blocked.is_empty());
+            assert_eq!(tray.tooltip(true, false), tray.running);
+            assert_eq!(tray.tooltip(true, true), tray.blocked);
+            // A pause comes first.
+            assert_eq!(tray.tooltip(false, false), tray.paused);
+            assert_eq!(tray.tooltip(false, true), tray.paused);
         }
         assert_eq!(LocaleId::from_code("unknown"), None);
     }

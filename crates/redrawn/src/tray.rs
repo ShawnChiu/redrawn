@@ -22,7 +22,7 @@ use windows::core::*;
 
 /// What the shell says of the icon.
 const WM_ICON: u32 = WM_APP;
-/// redrawn was paused or goes on.
+/// redrawn was paused or goes on, or has to step aside or no longer.
 const WM_STATE: u32 = WM_APP + 1;
 /// The icon was selected with the keyboard. The `windows` crate has no name for it.
 const NIN_KEYSELECT: u32 = NIN_SELECT | NINF_KEY;
@@ -42,6 +42,7 @@ pub struct Tray {
 /// What both threads have.
 struct Shared {
     on: AtomicBool,
+    blocked: AtomicBool,
     chosen: Mutex<Vec<Chosen>>,
 }
 
@@ -63,6 +64,7 @@ impl Tray {
     pub fn new(args: &Args) -> Option<Self> {
         let shared = Arc::new(Shared {
             on: AtomicBool::new(true),
+            blocked: AtomicBool::new(false),
             chosen: Mutex::default(),
         });
         let config = args.config.clone().or_else(|| settings::own_file(args));
@@ -93,9 +95,11 @@ impl Tray {
         })
     }
 
-    /// Says whether redrawn is paused.
-    pub fn show(&self, on: bool) {
-        if self.shared.on.swap(on, SeqCst) != on {
+    /// Says whether redrawn is paused, and whether another program keeps it from drawing.
+    pub fn show(&self, on: bool, blocked: bool) {
+        let was_on = self.shared.on.swap(on, SeqCst);
+        let was_blocked = self.shared.blocked.swap(blocked, SeqCst);
+        if (was_on, was_blocked) != (on, blocked) {
             self.post(WM_STATE);
         }
     }
@@ -168,7 +172,8 @@ impl Icon {
             uCallbackMessage: WM_ICON,
             ..Default::default()
         };
-        write_tip(&mut data.szTip, self.words().tooltip(self.on()));
+        let blocked = self.shared.blocked.load(SeqCst);
+        write_tip(&mut data.szTip, self.words().tooltip(self.on(), blocked));
         data
     }
 

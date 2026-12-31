@@ -263,11 +263,15 @@ impl App {
         if self.is_on() != before {
             self.go_or_rest();
         }
-        // A hold is no pause, so the icon hears only of this.
-        if let Some(tray) = &self.tray {
-            tray.show(self.on);
-        }
+        self.tell_tray();
         CHANGED.set();
+    }
+
+    /// Lets the icon say how it stands. A hold is no pause, so it hears nothing of that.
+    pub fn tell_tray(&self) {
+        if let Some(tray) = &self.tray {
+            tray.show(self.on, self.blocked.is_some());
+        }
     }
 
     /// Ends the main loop with its next round.

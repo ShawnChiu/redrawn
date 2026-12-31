@@ -10,6 +10,7 @@ resume = "Resume"
 quit = "Quit"
 running = "redrawn"
 paused = "redrawn (paused)"
+blocked = "redrawn (stepping aside, run it as administrator)"
 
 [panel]
 # Panel frame and global controls.

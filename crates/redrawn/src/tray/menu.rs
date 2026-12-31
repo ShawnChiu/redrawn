@@ -107,8 +107,16 @@ mod tests {
             "Settings"
         );
         assert_eq!(settings(Language::Locale(zh), "en-US"), "設定");
-        assert_eq!(zh.tray().tooltip(true), "redrawn");
-        assert_eq!(LocaleId::EN.tray().tooltip(false), "redrawn (paused)");
+        assert_eq!(zh.tray().tooltip(true, false), "redrawn");
+        assert_eq!(LocaleId::EN.tray().tooltip(false, true), "redrawn (paused)");
+        assert_eq!(
+            zh.tray().tooltip(true, true),
+            "redrawn（已自動暫停，請以系統管理員身分執行）"
+        );
+        assert_eq!(
+            LocaleId::EN.tray().tooltip(true, true),
+            "redrawn (stepping aside, run it as administrator)"
+        );
     }
 
     /// The menu is made and read back, but never shown.
