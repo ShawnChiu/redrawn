@@ -88,6 +88,8 @@ fn main() {
         return;
     }
     let args = Args::parse(words.into_iter()).unwrap_or_else(|e| {
+        // A shortcut may still have an option that is gone, and nobody sees stderr of that.
+        log::refuse(&e);
         log::say(&format!("{e}\nTry redrawn --help"));
         std::process::exit(2);
     });

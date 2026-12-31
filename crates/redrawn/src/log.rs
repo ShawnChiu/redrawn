@@ -29,6 +29,18 @@ pub fn start(args: &Args) {
     note(&about::start(args));
 }
 
+/// That redrawn does not even start, because of its arguments. Into the file only, and without `start`.
+pub fn refuse(why: &str) {
+    if let Some(file) = redrawn_config::log::file() {
+        refused(&file, why);
+    }
+}
+
+fn refused(file: &Path, why: &str) {
+    let version = env!("REDRAWN_VERSION");
+    write(file, &format!("redrawn {version} did not start: {why}"));
+}
+
 /// Like `eprintln!`, but never panics, and into the file too.
 pub fn say(text: &str) {
     // The file first: stderr can hold up for ever, as a console does while something is selected in it, and the
@@ -116,6 +128,17 @@ mod tests {
             lines(&file),
             ["starts", "redrawn stopped: no device", "starts"]
         );
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_start_with_wrong_arguments_is_written() {
+        let folder = folder("refused");
+        let file = folder.join("redrawn.log");
+        refused(&file, "unknown argument --plain");
+        let version = env!("REDRAWN_VERSION");
+        let expected = format!("redrawn {version} did not start: unknown argument --plain");
+        assert_eq!(lines(&file), [expected]);
         fs::remove_dir_all(folder).unwrap();
     }
 
