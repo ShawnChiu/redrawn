@@ -1400,6 +1400,28 @@ fn controls_stand_at_the_right_of_their_names_if_there_is_room(cx: &mut TestAppC
 }
 
 #[gpui::test]
+fn a_menu_with_a_long_name_stays_on_its_card(cx: &mut TestAppContext) {
+    let long = "a-name-that-is-longer-than-any-menu-in-the-narrowest-panel.hlsl";
+    let text = format!("[look]\nshader = \"{long}\"\n");
+    let mut bench = Bench::new("long-name", &text, cx);
+    bench.change(|state, cx| state.turn_to(Page::Colour, cx));
+    for (scale, width) in [(1., 540.), (1.5, 360.), (2., 360.), (2., 540.)] {
+        bench.cx.update(|_, cx| {
+            let mut theme = theme::theme(cx);
+            theme.text_scale = scale;
+            theme::set(theme, cx);
+        });
+        bench.cx.simulate_resize(size(px(width), px(2400.)));
+        bench.frames();
+        let (row, menu) = (bench.place("Tint"), bench.control("Tint"));
+        assert!(
+            menu.right() <= row.right() + px(0.5),
+            "text {scale}, width {width}: {menu:?} {row:?}"
+        );
+    }
+}
+
+#[gpui::test]
 fn a_new_panel_shows_all_of_its_first_page(cx: &mut TestAppContext) {
     // Nothing is set yet, and redrawn does not run, which a notice says.
     let mut bench = Bench::new("first-size", "", cx);
