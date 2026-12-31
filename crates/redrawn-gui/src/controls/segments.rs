@@ -1,5 +1,5 @@
 //! A few choices beside each other.
-use super::row::{Parts, Row};
+use super::row::{Parts, Row, Side};
 use crate::model::{Gesture, Value};
 use crate::theme::{Theme, dip, ring, theme};
 use crate::words::{W, t};
@@ -114,7 +114,7 @@ impl Render for Segments {
             .children(all);
         let focus = &self.focus[chosen.unwrap_or(0)];
         let parts = Parts {
-            below: Some(group.into_any_element()),
+            beside: Some(Side::Own(group.into_any_element())),
             ..Default::default()
         };
         self.row.draw(parts, focus, cx)

@@ -164,21 +164,46 @@ impl<'a> Bench<'a> {
         self.click(at);
     }
 
+    /// What stands at the right of the name in a row, or below it.
+    fn control(&mut self, row: &'static str) -> Bounds<Pixels> {
+        let leaf = match row {
+            "Radius" => "radius",
+            "Corner" => "corner",
+            "Border" => "border",
+            "BorderColour" => "border_color",
+            "ShadowY" => "shadow_y",
+            "Opacity" => "opacity",
+            "Blur" => "blur",
+            "BlurSaturation" => "blur_saturation",
+            "ShowsThrough" => "xray",
+            "Tint" => "shader",
+            "Time" => "animation",
+            "Pace" => "curve",
+            "Open" => "open.style",
+            "CloseIt" => "close.style",
+            "Move" => "move.style",
+            "Resize" => "resize.style",
+            "Transition" => "transition.style",
+            other => other.strip_prefix("row ").unwrap_or(other),
+        };
+        self.place(format!("{leaf} control").leak())
+    }
+
     /// In a row, so far along the rail of its slider.
     fn rail(&mut self, row: &'static str, part: f32) -> Point<Pixels> {
-        let row = self.place(row);
-        let (from, to) = (row.left() + px(9.), row.right() - px(56. + 10. + 9.));
-        point(from + (to - from) * part, row.top() + px(42.))
+        let all = self.control(row);
+        let (from, to) = (all.left() + px(9.), all.right() - px(64. + 10. + 9.));
+        point(from + (to - from) * part, all.top() + px(16.))
     }
 
     fn click_menu(&mut self, row: &'static str) {
-        let row = self.place(row);
-        self.click(point(row.left() + px(40.), row.top() + px(42.)));
+        let menu = self.control(row);
+        self.click(point(menu.left() + px(40.), menu.top() + px(16.)));
     }
 
     fn click_field(&mut self, row: &'static str) {
-        let row = self.place(row);
-        self.click(point(row.right() - px(28.), row.top() + px(42.)));
+        let all = self.control(row);
+        self.click(point(all.right() - px(28.), all.top() + px(16.)));
     }
 
     fn drag(&mut self, row: &'static str, from: f32, to: f32) {
@@ -406,8 +431,7 @@ fn what_is_being_typed_is_for_the_windows_that_it_was_typed_for(cx: &mut TestApp
 fn a_value_goes_back_to_where_it_is_from(cx: &mut TestAppContext) {
     let mut bench = Bench::new("reset", SAMPLE, cx);
     bench.click_on("scope 2");
-    let row = bench.place("Radius");
-    bench.click(point(row.right() - px(10.), row.top() + px(14.)));
+    bench.click_on("reset radius");
     assert_eq!(bench.own("radius"), None);
     assert!(!bench.file().contains("radius = 12"));
     // The slider has the focus now, and can go on.
@@ -540,8 +564,7 @@ fn tabs_turn_the_page_with_arrows(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_corner_is_chosen_with_keys(cx: &mut TestAppContext) {
     let mut bench = Bench::new("choice", SAMPLE, cx);
-    let row = bench.place("Corner");
-    let menu = point(row.center().x, row.top() + px(42.));
+    let menu = bench.control("Corner").center();
     bench.click(menu);
     bench.keys("down enter");
     assert_eq!(bench.own("corner"), Some(Value::text("square")));
@@ -607,8 +630,8 @@ fn each_corner_can_be_on_its_own(cx: &mut TestAppContext) {
         state.advanced = true;
         cx.notify();
     });
-    let row = bench.place("Four");
-    let switch = point(row.right() - px(20.), row.top() + px(14.));
+    let row = bench.control("Four");
+    let switch = point(row.right() - px(20.), row.center().y);
     bench.click(switch);
     let twenty = Value::Number(20.);
     assert_eq!(
@@ -623,8 +646,8 @@ fn each_corner_can_be_on_its_own(cx: &mut TestAppContext) {
     wanted[3] = Value::Number(5.);
     assert_eq!(bench.own("radius"), Some(Value::List(wanted)));
     // It has moved, because the sharp corner has a note now.
-    let row = bench.place("Four");
-    bench.click(point(row.right() - px(20.), row.top() + px(14.)));
+    let row = bench.control("Four");
+    bench.click(point(row.right() - px(20.), row.center().y));
     assert_eq!(bench.own("radius"), number(20.));
     assert_eq!(bench.own("corner"), Some(Value::text("squircle")));
 }
@@ -632,8 +655,7 @@ fn each_corner_can_be_on_its_own(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_colour_is_picked(cx: &mut TestAppContext) {
     let mut bench = Bench::new("colour", SAMPLE, cx);
-    let row = bench.place("BorderColour");
-    bench.click(point(row.left() + px(30.), row.top() + px(42.)));
+    bench.click_menu("BorderColour");
     // White has no hue, but the slider for it moves, and what comes next goes by it.
     bench.keys("pageup tab end");
     let both = |top: &str, bottom: &str| Some(Value::List([top, bottom].map(Value::text).into()));
@@ -902,7 +924,7 @@ fn glass_controls_update_settings(cx: &mut TestAppContext) {
     bench.keys("1 . 5 enter");
     assert_eq!(bench.own("blur"), number(80.));
     assert_eq!(bench.own("blur_saturation"), number(1.5));
-    let cheap = bench.place("ShowsThrough");
+    let cheap = bench.control("ShowsThrough");
     // The second is below the first in the wide letters of a test.
     bench.click(point(cheap.right() - px(40.), cheap.bottom() - px(14.)));
     assert_eq!(bench.own("xray"), Some(Value::Bool(false)));
@@ -1150,8 +1172,8 @@ fn the_panel_can_leave_the_top_layer(cx: &mut TestAppContext) {
     let mut bench = Bench::new("on-top", SAMPLE, cx);
     let own = bench.folder.join("panel.toml");
     let turn = |bench: &mut Bench| {
-        let row = bench.place("on top");
-        bench.click(point(row.right() - px(20.), row.top() + px(14.)));
+        let row = bench.control("on top");
+        bench.click(point(row.right() - px(20.), row.center().y));
     };
     bench.click_on("gear");
     assert!(!own.exists());
@@ -1204,8 +1226,8 @@ fn redrawn_can_start_with_windows(cx: &mut TestAppContext) {
         };
     });
     let turn = |bench: &mut Bench| {
-        let row = bench.place("with windows");
-        bench.click(point(row.right() - px(20.), row.top() + px(14.)));
+        let row = bench.control("with windows");
+        bench.click(point(row.right() - px(20.), row.center().y));
     };
     bench.click_on("gear");
     turn(&mut bench);
@@ -1407,6 +1429,52 @@ fn narrow_panel_with_large_text_scrolls_without_overlapping(cx: &mut TestAppCont
     });
     bench.frames();
     assert_eq!(bench.place("notice").top(), before - px(200.));
+}
+
+#[gpui::test]
+fn controls_stand_at_the_right_of_their_names_if_there_is_room(cx: &mut TestAppContext) {
+    let mut bench = Bench::new("beside", SAMPLE, cx);
+    let mut is_beside = |width: f32, row: &'static str| {
+        bench.cx.simulate_resize(size(px(width), px(2400.)));
+        bench.frames();
+        let (row, control) = (bench.place(row), bench.control(row));
+        assert!(
+            control.right() <= row.right() + px(0.5),
+            "{control:?} {row:?}"
+        );
+        // Below, it begins where the name does.
+        control.left() > row.left() + px(90.)
+    };
+    // All of them in a panel as wide as it is at first, with the same edge for what takes all the room.
+    for row in ["Corner", "Radius", "Border", "BorderColour"] {
+        assert!(is_beside(702., row), "{row}");
+    }
+    assert!(!is_beside(540., "Radius"));
+    assert!(is_beside(540., "Corner"));
+    let [radius, colour] = ["Radius", "BorderColour"].map(|row| {
+        bench.cx.simulate_resize(size(px(702.), px(2400.)));
+        bench.frames();
+        bench.control(row).left()
+    });
+    assert_eq!(radius, colour);
+}
+
+#[gpui::test]
+fn a_list_stays_in_the_panel(cx: &mut TestAppContext) {
+    let mut bench = Bench::new("list-inside", SAMPLE, cx);
+    for width in [702., 540., 360.] {
+        bench.cx.simulate_resize(size(px(width), px(900.)));
+        bench.frames();
+        bench.click_menu("Corner");
+        bench.frames();
+        let first = bench.place("choice 0");
+        assert!(
+            first.left() >= px(0.) && first.right() <= px(width),
+            "{width}: {first:?}"
+        );
+        bench.keys("escape");
+        bench.frames();
+    }
 }
 
 #[gpui::test]
@@ -1721,8 +1789,7 @@ fn closing_picker_and_losing_activation_save_dragged_values(cx: &mut TestAppCont
     let mut bench = Bench::new("settle-drag", SAMPLE, cx);
 
     // Drag a slider inside the colour picker and press Escape before releasing the mouse.
-    let row = bench.place("BorderColour");
-    bench.click(point(row.left() + px(30.), row.top() + px(42.)));
+    bench.click_menu("BorderColour");
     bench.frames();
     let bar = bench.place("colour bar 2");
     let from = point(bar.left() + bar.size.width * 0.9, bar.center().y);
@@ -1940,8 +2007,8 @@ fn turning_off_four_corners_with_uncommitted_edit_keeps_it_off(cx: &mut TestAppC
     // Upper-left radius field; its value becomes the single radius when per-corner is turned off.
     bench.click(point(row.left() + px(40.), row.center().y));
     bench.cx.simulate_input("15");
-    let row = bench.place("Four");
-    let at = point(row.right() - px(20.), row.top() + px(14.));
+    let row = bench.control("Four");
+    let at = point(row.right() - px(20.), row.center().y);
     bench.cx.update(|window, cx| {
         window.dispatch_event(
             gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
@@ -1976,8 +2043,8 @@ fn turning_off_four_corners_with_uncommitted_edit_keeps_it_off(cx: &mut TestAppC
     let row = bench.place("Four");
     bench.click(point(row.left() + px(40.), row.center().y));
     bench.cx.simulate_input("abc");
-    let row = bench.place("Four");
-    let at = point(row.right() - px(20.), row.top() + px(14.));
+    let row = bench.control("Four");
+    let at = point(row.right() - px(20.), row.center().y);
     bench.cx.update(|window, cx| {
         window.dispatch_event(
             gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {

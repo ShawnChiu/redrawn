@@ -7,11 +7,14 @@ use crate::picture::Icon;
 use crate::state::State;
 use crate::theme::{TypeRamp as _, dip, halo, theme};
 use crate::words::{W, say, t};
-use gpui::{AnyElement, App, Entity, FocusHandle, InteractiveElement as _, IntoElement};
+use gpui::{AnyElement, App, Div, Entity, FocusHandle, InteractiveElement as _, IntoElement};
 use gpui::{ParentElement as _, Role, ScrollHandle, SharedString, StatefulInteractiveElement as _};
 use gpui::{Styled as _, Window, div, prelude::FluentBuilder as _, px};
 use std::cell::Cell;
 use std::rc::Rc;
+
+/// So high is a name, in DIP: with 8 above and below it, that is a row of Windows' settings.
+const LEAST: f32 = 36.;
 
 type Notes = Rc<dyn Fn(&Entity<State>, &App) -> Option<Note>>;
 
@@ -36,11 +39,46 @@ pub struct Row {
     framed: Rc<Cell<u64>>,
 }
 
+/// What stands at the right of a name, by the room that it takes.
+pub enum Side {
+    /// As much as there is in it.
+    Own(AnyElement),
+    /// That of a menu, which is the same for all of them.
+    Menu(AnyElement),
+    /// All that the name leaves: what is more exact the wider it is, or stands beside another.
+    Wide(AnyElement),
+}
+
+/// A name with its control at the right, as on the pages of Windows' settings. Without room for both, the control goes
+/// below. `selector` is for tests.
+pub fn line(name: impl IntoElement, side: Side, selector: String) -> Div {
+    let (wanted, side) = match side {
+        Side::Own(it) => (100., div().flex_none().max_w_full().child(it)),
+        Side::Menu(it) => {
+            let menu = div().flex_1().flex_basis(dip(160.)).max_w(dip(220.));
+            (100., menu.child(it))
+        }
+        Side::Wide(it) => {
+            let wide = div().flex_1().flex_basis(dip(256.)).min_w_0();
+            (132., wide.child(it))
+        }
+    };
+    let name = div().flex_1().min_w_0().child(name);
+    let name = div().flex().items_center().min_h(dip(LEAST)).child(name);
+    div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap_x(px(12.))
+        .gap_y(px(4.))
+        .child(name.flex_1().flex_basis(dip(wanted)).min_w_0())
+        .child(side.debug_selector(|| selector))
+}
+
 /// What a control puts into its row.
 #[derive(Default)]
 pub struct Parts {
-    /// At the end of the line with the name.
-    pub beside: Option<AnyElement>,
+    pub beside: Option<Side>,
     pub below: Option<AnyElement>,
     pub wrong: Option<SharedString>,
 }
@@ -95,29 +133,35 @@ impl Row {
         }
         let is_framed = frame.is_some();
         let id = SharedString::from(format!("{:?} {}", self.name, self.leaf.name()));
-        let has_beside = parts.beside.is_some();
-        let source = self.source(&shown, focus, cx);
-        let has_source = source.is_some();
-        let head = div()
+        let (from, reset) = match shown.own {
+            _ if self.is_second => (None, None),
+            None => (self.source(&shown, cx), None),
+            Some(_) => (None, Some(self.reset(&shown, focus, cx))),
+        };
+        let name = div()
             .flex()
-            .flex_wrap()
             .items_center()
-            .gap_x(px(8.))
-            .gap_y(px(4.))
-            .min_h(dip(28.))
-            .child(div().flex_none().max_w_full().child(t(self.name, cx)))
+            .gap(px(8.))
             .child(
                 div()
                     .flex()
+                    .flex_col()
                     .flex_1()
                     .min_w_0()
-                    .when(has_beside && has_source, |all| {
-                        all.min_w(dip(if shown.own.is_some() { 28. } else { 48. }))
-                    })
-                    .justify_end()
-                    .children(source),
+                    .child(t(self.name, cx))
+                    .children(from),
             )
-            .children(parts.beside);
+            .children(reset);
+        let head = match parts.beside {
+            Some(side) => {
+                let what = match self.is_second {
+                    true => format!("{:?} control", self.name),
+                    false => format!("{} control", self.leaf.name()),
+                };
+                line(name, side, what)
+            }
+            None => name.min_h(dip(LEAST)),
+        };
         let notes = self.notes(cx);
         div()
             .id(id)
@@ -134,7 +178,7 @@ impl Row {
                     .child(self.reveal.draw(&self.page))
             })
             .child(head)
-            .children(parts.below)
+            .children(parts.below.map(|below| div().pt(px(4.)).child(below)))
             .children(parts.wrong.map(|text| {
                 let leaf = self.leaf.name();
                 div()
@@ -156,22 +200,17 @@ impl Row {
             .into_any_element()
     }
 
-    /// The source, or the button that goes back to it.
-    fn source(&self, shown: &Shown, focus: &FocusHandle, cx: &App) -> Option<AnyElement> {
-        if self.is_second {
-            return None;
-        }
+    /// Where the value is from.
+    fn source(&self, shown: &Shown, cx: &App) -> Option<AnyElement> {
+        let from = names::from(self.leaf, shown, self.state.read(cx), cx)?;
+        let text = div().caption().text_color(theme(cx).dim).child(from.short);
+        Some(text.into_any_element())
+    }
+
+    /// The button that goes back to it.
+    fn reset(&self, shown: &Shown, focus: &FocusHandle, cx: &App) -> AnyElement {
         let theme = theme(cx);
         let from = names::from(self.leaf, shown, self.state.read(cx), cx);
-        if shown.own.is_none() {
-            let text = div()
-                .min_w_0()
-                .caption()
-                .text_color(theme.dim)
-                .text_right()
-                .children(from.map(|from| from.short));
-            return Some(text.into_any_element());
-        }
         let name = t(self.name, cx);
         let label = match from {
             Some(from) => say(W::Reset, &[("setting", &name), ("value", &from.long)], cx),
@@ -182,7 +221,6 @@ impl Row {
         let reset = icon_button_in(theme.dim, "reset", Icon::Reset, label, on, cx)
             .tooltip(tip)
             .debug_selector(move || format!("reset {}", leaf.name()))
-            .mr(px(-4.))
             .disabled(self.is_locked(cx))
             .on_click(move |_, window, cx| {
                 finish_typing(cx);
@@ -193,7 +231,7 @@ impl Row {
                     let _ = state.change(op, Gesture::Once, cx);
                 });
             });
-        Some(reset.into_any_element())
+        reset.into_any_element()
     }
 
     fn notes(&self, cx: &App) -> Vec<AnyElement> {

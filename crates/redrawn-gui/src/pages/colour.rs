@@ -4,7 +4,7 @@ use crate::controls::choice::{Named, Picture};
 use crate::controls::field::{Field, finish_typing};
 use crate::controls::file::Kind as FileKind;
 use crate::controls::number::{Bar, Number, Range, Reading, entry};
-use crate::controls::row::{Control, Parts, Row};
+use crate::controls::row::{Control, Parts, Row, Side, line};
 use crate::controls::segments::{segment, track};
 use crate::controls::wrong;
 use crate::model::{Gesture, Leaf, Scope, Shown, Value, look_of};
@@ -226,7 +226,6 @@ impl AmountPart {
     }
 
     fn draw(&self, cx: &App) -> impl IntoElement + use<> {
-        let theme = theme(cx);
         let wrong_text = self.field.read(cx).wrong();
         let [row_sel, bar_sel, field_sel] = self.selectors;
         let control = div()
@@ -243,7 +242,7 @@ impl AmountPart {
             .child(
                 div()
                     .debug_selector(move || field_sel.into())
-                    .w(dip(56.))
+                    .w(dip(64.))
                     .flex_none()
                     .child(self.field.clone()),
             );
@@ -252,16 +251,11 @@ impl AmountPart {
             .debug_selector(move || row_sel.into())
             .role(Role::Group)
             .aria_label(t(self.name, cx))
-            .flex()
-            .flex_col()
-            .gap(px(4.))
-            .child(
-                div()
-                    .caption()
-                    .text_color(theme.dim)
-                    .child(t(self.name, cx)),
-            )
-            .child(control)
+            .child(line(
+                t(self.name, cx),
+                Side::Wide(control.into_any_element()),
+                format!("{row_sel} control"),
+            ))
             .children(wrong_text.map(|text| wrong(text, cx)))
     }
 }

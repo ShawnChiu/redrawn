@@ -1,5 +1,5 @@
 //! On or off.
-use super::row::{Control, Parts, Row};
+use super::row::{Control, Parts, Row, Side};
 use super::{has_ring, marked, ringed};
 use crate::model::{Gesture, Value};
 use crate::picture::{Icon, icon};
@@ -139,7 +139,7 @@ impl Render for Toggle {
                 });
             });
         let parts = Parts {
-            beside: Some(switch.into_any_element()),
+            beside: Some(Side::Own(switch.into_any_element())),
             ..Default::default()
         };
         self.row.draw(parts, &self.focus, cx)

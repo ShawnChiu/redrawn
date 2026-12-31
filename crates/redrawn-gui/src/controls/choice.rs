@@ -1,5 +1,5 @@
 //! A choice out of a list that drops down.
-use super::row::{Parts, Row};
+use super::row::{Parts, Row, Side};
 use super::{HEIGHT, Read, Reveal, beside, has_ring, marked, raised, ringed, sheet, tip};
 use crate::model::{Gesture, Shown, Value};
 use crate::names;
@@ -530,7 +530,7 @@ impl Choice {
 impl Render for Choice {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let parts = Parts {
-            below: Some(self.menu.clone().into_any_element()),
+            beside: Some(Side::Menu(self.menu.clone().into_any_element())),
             ..Default::default()
         };
         self.row.draw(parts, &self.menu.read(cx).focus, cx)

@@ -1,7 +1,7 @@
 //! Colours: two wells, one for the top and one for the bottom, that open to pick one.
 use super::field::{self, Entry, Field, Kind};
 use super::number::{Bar, Number, Range, Reading};
-use super::row::{Control, Parts, Row};
+use super::row::{Control, Parts, Row, Side};
 use super::switch::check;
 use super::{beside, has_ring, raised, ringed, sheet, wrong};
 use crate::model::{Gesture, Value};
@@ -125,8 +125,8 @@ impl Control for Colours {
 impl Render for Colours {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let well = |well: &Entity<Well>| {
-            // Two beside each other as long as the code of each has room.
-            div().flex_1().min_w(dip(145.)).child(well.clone())
+            // Two beside each other as long as the code of each has room, whatever they are called.
+            div().flex_auto().max_w_full().child(well.clone())
         };
         let wells = div()
             .flex()
@@ -134,7 +134,7 @@ impl Render for Colours {
             .gap(px(8.))
             .children(self.wells.iter().map(well));
         let parts = Parts {
-            below: Some(wells.into_any_element()),
+            beside: Some(Side::Wide(wells.into_any_element())),
             ..Default::default()
         };
         self.row.draw(parts, &self.wells[0].read(cx).focus, cx)
@@ -261,7 +261,13 @@ impl Well {
                         .child(side),
                 )
                 .child(framed)
-                .child(super::code(div()).flex_1().min_w_0().truncate().child(text));
+                .child(
+                    super::code(div().caption())
+                        .flex_auto()
+                        .min_w_0()
+                        .truncate()
+                        .child(text),
+                );
             ringed(button, is_seen, theme.card, theme).into_any_element()
         }
     }
