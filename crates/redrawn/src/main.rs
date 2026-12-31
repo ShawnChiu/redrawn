@@ -102,12 +102,16 @@ fn main() {
         log::say(&format!("redrawn stopped: {e}"));
         std::process::exit(1);
     }
+    // A run without this in the log was killed or has crashed.
+    log::note("redrawn ends");
 }
 
 fn run(args: Args) -> Result<()> {
     let started = Instant::now();
     LazyLock::force(&refresh::START);
     if !args.cloak {
+        // Before anything can fail that should be found in it.
+        log::start();
         // First of all: without it nobody could get rid of the stage.
         take_hotkey()?;
     }

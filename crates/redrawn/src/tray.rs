@@ -335,6 +335,8 @@ unsafe extern "system" fn on_message(
         WM_NOTICE => icon.notify(window),
         // Explorer was started again, or the scale of the screen changed.
         new if new == icon.taskbar_created => icon.add(window),
+        // Windows ends the program with the session, and the main loop never hears of it.
+        WM_ENDSESSION if wparam.0 != 0 => log::note("redrawn ends with the Windows session"),
         WM_CLOSE => unsafe {
             let _ = EndMenu();
             let _ = DestroyWindow(window);
@@ -399,6 +401,7 @@ fn write(to: &mut [u16], text: &str) {
 /// Ctrl+C, or the end of the console, ends the program without dropping anything: the icon would stay behind.
 extern "system" fn console_ends(_: u32) -> BOOL {
     remove(HWND(WINDOW.load(SeqCst) as _));
+    log::note("redrawn ends with its console");
     // Windows goes on to end the program, as it did before.
     false.into()
 }
