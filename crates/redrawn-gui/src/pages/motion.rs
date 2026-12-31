@@ -614,7 +614,7 @@ fn curve_plot(
         .max_w(dip(320.))
         .mx_auto()
         .aspect_ratio(2.)
-        .rounded(px(4.))
+        .rounded(crate::controls::ROUND)
         .bg(theme.ground)
         .border_1()
         .border_color(theme.edge)

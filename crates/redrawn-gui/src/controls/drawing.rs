@@ -858,7 +858,7 @@ impl Drawing {
             .max_w(dip(width))
             .mx_auto()
             .aspect_ratio(1. / height)
-            .rounded(px(4.))
+            .rounded(super::ROUND)
             .bg(theme.ground)
             .border_1()
             .border_color(theme.edge)

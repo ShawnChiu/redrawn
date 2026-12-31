@@ -328,7 +328,7 @@ impl<M: Lines> Render for Field<M> {
             .min_h(dip(HEIGHT))
             .px(px(8. - border))
             .py(px(4. - border))
-            .rounded(px(4.))
+            .rounded(super::ROUND)
             .bg(theme.card.blend(fill))
             .border(px(border))
             .border_color(line)
