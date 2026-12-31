@@ -206,6 +206,7 @@ impl Capture {
             let failed = now.failed;
             drop(now);
             drop(spare);
+            keep_time(&state);
             if failed {
                 tell();
             }
@@ -215,11 +216,8 @@ impl Capture {
 
     /// Changes the time between two pictures. If Windows refuses that, it stays as it is.
     pub fn set_every(&self, every: Duration) {
-        let mut now = self.0.lock().unwrap();
-        now.every = every;
-        let session = now.running.as_ref().map(|r| r.session.clone());
-        drop(now);
-        let _ = session.map(|s| s.SetMinUpdateInterval(every.into()));
+        self.0.lock().unwrap().every = every;
+        keep_time(&self.0);
     }
 
     /// There will never be a picture.
@@ -413,6 +411,24 @@ fn room(size: SizeInt32) -> SizeInt32 {
     }
 }
 
+/// Tells the session the time between two pictures. That may have changed since it began.
+fn keep_time(state: &Mutex<State>) {
+    let known = || {
+        let now = state.lock().unwrap();
+        (now.every, now.running.as_ref().map(|r| r.session.clone()))
+    };
+    let (mut every, mut session) = known();
+    while let Some(to) = session {
+        let _ = to.SetMinUpdateInterval(every.into());
+        let last = every;
+        (every, session) = known();
+        // Another thread may have told it a newer one just before.
+        if every == last {
+            break;
+        }
+    }
+}
+
 fn start(
     // Does not keep it, or a capture would never end.
     state: &Weak<Mutex<State>>,
@@ -478,6 +494,7 @@ fn start(
                 let new = start(&state_for_it, &device, &again, size, alpha)?;
                 let old = state.lock().unwrap().running.replace(new);
                 drop(old); // The state is free by now. Another picture may be waiting for it.
+                keep_time(&state);
                 break;
             }
         }
