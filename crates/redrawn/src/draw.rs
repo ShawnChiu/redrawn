@@ -694,8 +694,13 @@ impl Painter {
         let there = there.filter(|d| d.way() != Way::Shader && !d.window.kept);
         let there: Vec<Window> = there.map(|d| d.window.clone()).collect();
         let is_drawn = |window: &Window| there.iter().any(|t| same(t, window));
-        let shaders = &mut self.shaders;
-        let mut waiting = shaders.choose(windows, monitor, without, turns, is_drawn);
+        let (shaders, dresser, interop) = (&mut self.shaders, &mut self.dresser, self.interop);
+        // Otherwise it is done on the stage. Without a look, a window is to be as round as Windows has it.
+        let gaps = |window: &Window| {
+            let look = window.look.as_ref().filter(|_| !interop)?;
+            dresser.gaps(look, window.size)
+        };
+        let mut waiting = shaders.choose(windows, monitor, without, turns, is_drawn, gaps);
         if without {
             // A public thumbnail lies above all visuals, so what is above such a window has to be one, too.
             let mut public: Vec<RECT> = vec![];
