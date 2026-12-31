@@ -276,6 +276,8 @@ pub struct Menu {
     icon: Option<Icon>,
     /// Whether that is seen as a button also without the mouse, on a card.
     is_raised: bool,
+    /// Whether its button has too little room for the name of what is chosen.
+    is_cut: bool,
     pub focus: FocusHandle,
     /// Of the list.
     inside: FocusHandle,
@@ -299,6 +301,7 @@ impl Menu {
             choices,
             icon: None,
             is_raised: false,
+            is_cut: false,
             focus: cx.focus_handle(),
             inside,
             is_open: false,
@@ -324,6 +327,36 @@ impl Menu {
             is_raised: true,
             ..self.behind(icon)
         }
+    }
+
+    pub fn is_cut(&self) -> bool {
+        self.is_cut
+    }
+
+    /// Finds out whether there is room for a name, from inside of what it is in.
+    fn measure(&self, name: &str, window: &Window, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let style = window.text_style();
+        let size = style.font_size.to_pixels(window.rem_size());
+        // Only the file can have a name with more than one line.
+        let name = name.replace(['\r', '\n'], " ");
+        let run = style.to_run(name.len());
+        let line = window
+            .text_system()
+            .shape_line(name.into(), size, &[run], None);
+        let (wanted, was_cut, this) = (line.width, self.is_cut, cx.weak_entity());
+        let compare = move |room: Bounds<Pixels>, _: &mut Window, cx: &mut App| {
+            let is_cut = wanted > room.size.width;
+            if is_cut != was_cut {
+                // Nothing can be drawn anew while it is being drawn.
+                cx.defer(move |cx| {
+                    let _ = this.update(cx, |this, cx| {
+                        this.is_cut = is_cut;
+                        cx.notify();
+                    });
+                });
+            }
+        };
+        canvas(compare, |_, _, _, _| {}).absolute().inset_0()
     }
 
     fn open(&mut self, is_open: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -565,7 +598,15 @@ impl Render for Menu {
                     .py(px(4.))
                     .text_color(color)
                     .children(now.picture.map(|picture| picture(color)))
-                    .child(div().flex_1().min_w_0().truncate().child(now.name.clone()))
+                    .child(
+                        div()
+                            .relative()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .child(self.measure(&now.name, window, cx))
+                            .child(now.name.clone()),
+                    )
                     .child(icon(Icon::Down, theme.dim).size(dip(12.))),
             })
             .when(!now.disabled, |button| {
