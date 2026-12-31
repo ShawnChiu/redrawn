@@ -274,6 +274,8 @@ pub struct Menu {
     choices: Choices,
     /// What its button shows instead of what is chosen.
     icon: Option<Icon>,
+    /// Whether that is seen as a button also without the mouse, on a card.
+    is_raised: bool,
     pub focus: FocusHandle,
     /// Of the list.
     inside: FocusHandle,
@@ -296,6 +298,7 @@ impl Menu {
         Self {
             choices,
             icon: None,
+            is_raised: false,
             focus: cx.focus_handle(),
             inside,
             is_open: false,
@@ -312,6 +315,14 @@ impl Menu {
         Self {
             icon: Some(icon),
             ..self
+        }
+    }
+
+    /// The same on a card, beside a field.
+    pub fn behind_raised(self, icon: Icon) -> Self {
+        Self {
+            is_raised: true,
+            ..self.behind(icon)
         }
     }
 
@@ -526,12 +537,12 @@ impl Render for Menu {
             .map(|button| {
                 let is_seen = has_ring(&self.focus, window);
                 let (button, on) = match self.icon {
-                    Some(_) => {
+                    Some(_) if !self.is_raised => {
                         let hover = theme.ground.blend(theme.hover);
                         let button = button.hover(move |style| marked(style.bg(hover), theme));
                         (button, theme.ground)
                     }
-                    None => (raised(button, theme.card, theme), theme.card),
+                    _ => (raised(button, theme.card, theme), theme.card),
                 };
                 ringed(button, is_seen, on, theme)
             })
@@ -539,7 +550,7 @@ impl Render for Menu {
             .map(|button| match self.icon {
                 Some(picture) => button
                     .debug_selector(move || format!("{picture:?}"))
-                    .size(dip(28.))
+                    .size(dip(if self.is_raised { HEIGHT } else { 28. }))
                     .justify_center()
                     // It would cover the list.
                     .when(!self.is_open, |button| {

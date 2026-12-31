@@ -73,8 +73,8 @@ impl Condition {
         // Half a name, such as "zen.e", would be taken for a program.
         let exe_field =
             cx.new(|cx| Field::new(state, exe_entry(state), window, cx).only_when_done());
-        let exe_menu =
-            cx.new(|cx| Menu::new(open_program_choices(state), window, cx).behind(Icon::Down));
+        let exe_menu = cx
+            .new(|cx| Menu::new(open_program_choices(state), window, cx).behind_raised(Icon::Down));
         let title_op = cx.new(|cx| Menu::new(title_op_choices(state), window, cx));
         let title_field = cx.new(|cx| Field::new(state, title_entry(state), window, cx));
         let hour_from =
@@ -338,10 +338,6 @@ impl Condition {
                             div()
                                 .debug_selector(|| "exe open".into())
                                 .flex_none()
-                                .rounded(crate::controls::ROUND)
-                                .border_1()
-                                .border_color(rim)
-                                .bg(chip)
                                 .child(self.exe_menu.clone()),
                         )
                     }),

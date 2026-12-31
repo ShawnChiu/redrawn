@@ -39,6 +39,23 @@ fn win(id: i64, exe: &str, title: &str, dark: bool, focused: bool) -> Listed {
 }
 
 #[gpui::test]
+fn the_button_for_open_programs_goes_with_the_field_beside_it(cx: &mut TestAppContext) {
+    let mut bench = Bench::new("programs-button", "", cx);
+    bench.connected(vec![win(1, "a.exe", "A", true, false)]);
+    bench.click_on("add rule");
+    bench.frames();
+    let [field, button] = ["exe field", "exe open"].map(|it| bench.place(it));
+    assert_eq!(
+        (field.top(), field.bottom()),
+        (button.top(), button.bottom())
+    );
+    // On its card, and not as if it were beside one.
+    let seen = bench.under_mouse("exe open");
+    let theme = bench.cx.update(|_, cx| theme::theme(cx));
+    assert_eq!(seen, theme.card.blend(theme.fill_hover).into());
+}
+
+#[gpui::test]
 fn open_programs_are_listed_where_there_is_room(cx: &mut TestAppContext) {
     let mut bench = Bench::new("programs-room", "", cx);
     let open = ["a.exe", "b.exe", "c.exe", "d.exe"];
