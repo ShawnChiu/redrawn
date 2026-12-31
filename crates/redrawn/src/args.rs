@@ -21,6 +21,8 @@ Options:
                          update of Windows. There is no blur then, and there are fewer effects.
   -h, --help             Show this
   -V, --version          Show the version and the commit it was built from
+
+What it has to say is also in %LOCALAPPDATA%\redrawn\redrawn.log
 ";
 const VERSION: &str = concat!("redrawn ", env!("REDRAWN_VERSION"), "\n");
 
