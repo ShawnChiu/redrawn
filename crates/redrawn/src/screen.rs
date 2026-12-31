@@ -153,10 +153,10 @@ impl Screen {
 
     /// Those of `list` that have a place on the desktop. Not one that nobody has seen yet, because its program cloaks it
     /// until it has painted: it is new when it is seen.
-    pub fn there(&self, list: &[HWND], only_pid: Option<u32>) -> Vec<HWND> {
+    pub fn there(&self, list: &[HWND]) -> Vec<HWND> {
         let is_there = |&h: &HWND| match self.view.motion.was_there(h) {
             true => desktop::is_there(h),
-            false => desktop::is_showing(h, only_pid),
+            false => desktop::is_showing(h),
         };
         list.iter().copied().filter(is_there).collect()
     }

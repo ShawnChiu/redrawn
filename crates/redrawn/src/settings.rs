@@ -85,7 +85,7 @@ impl Default for Moment {
 impl Settings {
     /// Without a file, or with one that is no good, all is as built in.
     pub fn new(args: &Args) -> Self {
-        let file = args.config.clone().or_else(|| own_file(args));
+        let file = args.config.clone().or_else(own_file);
         let mut new = Self::with(file, built_in());
         if let Some(file) = args.config.as_ref().filter(|file| !file.exists()) {
             complain(&format!("there is no {}", file.display()));
@@ -321,8 +321,8 @@ impl Settings {
 }
 
 /// The one that nobody has to name. No test may ever read it.
-pub fn own_file(args: &Args) -> Option<PathBuf> {
-    let folder = std::env::var_os("APPDATA").filter(|_| args.only_pid.is_none())?;
+pub fn own_file() -> Option<PathBuf> {
+    let folder = std::env::var_os("APPDATA")?;
     Some(Path::new(&folder).join("redrawn").join("config.toml"))
 }
 
@@ -614,13 +614,8 @@ mod tests {
     }
 
     #[test]
-    fn a_test_never_reads_the_users_own_file() {
-        let args = Args {
-            only_pid: Some(1),
-            ..Args::default()
-        };
-        assert_eq!(own_file(&args), None);
-        let own = own_file(&Args::default()).unwrap();
+    fn the_users_own_file_is_in_appdata() {
+        let own = own_file().unwrap();
         assert!(own.ends_with("redrawn/config.toml"));
     }
 }

@@ -87,10 +87,8 @@ pub fn monitors() -> Result<Vec<Monitor>> {
 }
 
 /// The desktop's own window, which shows the wallpaper. Gone while Explorer restarts.
-pub fn progman(only_pid: Option<u32>) -> Option<HWND> {
-    // A test may bring its own, so that it never has to look at the user's.
-    let own = only_pid.and_then(|pid| find(&format!("RedrawnTestWallpaper{pid}")));
-    let found = own.or_else(|| find("Progman"))?;
+pub fn progman() -> Option<HWND> {
+    let found = find("Progman")?;
     unsafe { IsWindowVisible(found) }.as_bool().then_some(found)
 }
 
@@ -203,35 +201,22 @@ fn dwm_attribute<T: Default>(hwnd: HWND, which: DWMWINDOWATTRIBUTE) -> Option<T>
     Some(value)
 }
 
-/// The window with the focus. A test may not take that, and can say on its desktop which one is to count as if.
-pub fn front(progman: HWND, only_pid: Option<u32>) -> HWND {
-    let said = only_pid.map(|_| unsafe { GetPropW(progman, w!("RedrawnTestFront")) });
-    match said.filter(|said| !said.is_invalid()) {
-        Some(said) => HWND(said.0),
-        None => unsafe { GetForegroundWindow() },
-    }
-}
-
 /// The windows to draw, top to bottom, from those in `below`. Some may be off the screen. `front` is the one with the
 /// focus, once for all of them, so that no two can be active. `look` says how a program window is to look, if not as DWM
 /// draws it. It is told whether that is dark and whether it is active.
 pub fn to_draw(
     below: &[HWND],
     progman: HWND,
-    only_pid: Option<u32>,
     front: HWND,
     look: impl Fn(HWND, bool, bool) -> Option<Arc<Choice>>,
 ) -> Vec<Window> {
     let mut list = vec![];
     for &hwnd in below {
+        // "Show desktop" raises it, and it covers whatever is below it.
         if hwnd == progman {
-            // "Show desktop" raises it, and it covers whatever is below it.
-            if only_pid.is_none() {
-                break;
-            }
-            continue;
+            break;
         }
-        list.extend(visible(hwnd, only_pid, &look, front));
+        list.extend(visible(hwnd, &look, front));
     }
     list
 }
@@ -246,26 +231,19 @@ pub fn is_the_same(hwnd: HWND, thread: u32) -> bool {
     is_there(hwnd) && self::thread(hwnd) == thread
 }
 
-/// Is it there for the user to see? With `only_pid`, that process's cloaked windows count too.
-pub fn is_showing(hwnd: HWND, only_pid: Option<u32>) -> bool {
-    if !is_there(hwnd) {
-        return false;
-    }
-    if only_pid.is_some_and(|only| only != process(hwnd)) {
-        return false;
-    }
-    dwm_attribute(hwnd, DWMWA_CLOAKED).is_some_and(|cloaked| counts(cloaked, only_pid))
+/// Is it there for the user to see?
+pub fn is_showing(hwnd: HWND) -> bool {
+    is_there(hwnd) && dwm_attribute(hwnd, DWMWA_CLOAKED).is_some_and(counts)
 }
 
 /// `DWMWA_CLOAKED` says who hides a window: the program itself, the shell, or its owner.
-pub fn counts(cloaked: u32, only_pid: Option<u32>) -> bool {
-    cloaked == 0 || (cloaked == DWM_CLOAKED_APP && only_pid.is_some())
+pub fn counts(cloaked: u32) -> bool {
+    cloaked == 0
 }
 
-/// Does it matter on this monitor whether it lies above the stage or below? In a test, both the user's and its own do.
-pub fn matters(hwnd: HWND, monitor: &RECT, only_pid: Option<u32>) -> bool {
-    let is_showing = is_showing(hwnd, None) || (only_pid.is_some() && is_showing(hwnd, only_pid));
-    is_showing && frame(hwnd).is_some_and(|f| is_seen(constant_alpha(hwnd), &f, monitor))
+/// Does it matter on this monitor whether it lies above the stage or below?
+pub fn matters(hwnd: HWND, monitor: &RECT) -> bool {
+    is_showing(hwnd) && frame(hwnd).is_some_and(|f| is_seen(constant_alpha(hwnd), &f, monitor))
 }
 
 /// Is there anything to see on the monitor of one that is showing? Not if it is empty, or on another monitor or none.
@@ -275,18 +253,17 @@ fn is_seen(alpha: u8, frame: &RECT, monitor: &RECT) -> bool {
 
 fn visible(
     hwnd: HWND,
-    only_pid: Option<u32>,
     look: impl Fn(HWND, bool, bool) -> Option<Arc<Choice>>,
     front: HWND,
 ) -> Option<Window> {
-    if !is_showing(hwnd, only_pid) {
+    if !is_showing(hwnd) {
         return None;
     }
     let (rect, frame) = rect_and_frame(hwnd)?;
     if is_parked(&rect) {
         return None;
     }
-    let state = state(hwnd, look, front, only_pid.is_some());
+    let state = state(hwnd, look, front);
     let look = state.clone();
     let look = look.filter(|_| !unsafe { IsZoomed(hwnd) }.as_bool());
     let shadow = match &look {
@@ -499,14 +476,13 @@ pub fn state(
     hwnd: HWND,
     look: impl Fn(HWND, bool, bool) -> Option<Arc<Choice>>,
     front: HWND,
-    testing: bool,
 ) -> Option<State> {
     let info = info(hwnd)?;
     if !dwm_draws_frame(hwnd, info.dwStyle) {
         return None;
     }
     let dark = is_dark(hwnd);
-    let active = is_active(hwnd, front, looks_active(&info), testing, thread);
+    let active = is_active(hwnd, front, looks_active(&info), thread);
     let choice = look(hwnd, dark, active)?;
     Some(State {
         numbers: choice.numbers.clone(),
@@ -520,15 +496,9 @@ pub fn state(
 
 /// Does a window count as active, and can its title bar be right if it says so? One that is slow to hear that it has lost the
 /// focus still looks active, but only those of one thread can do so together. During a change there is no window in `front`
-/// for a moment. A test may not take the focus, and has to do without.
-fn is_active(
-    hwnd: HWND,
-    front: HWND,
-    looks_active: bool,
-    testing: bool,
-    thread: impl Fn(HWND) -> u32,
-) -> bool {
-    let goes_with = || testing || front.is_invalid() || thread(hwnd) == thread(front);
+/// for a moment.
+fn is_active(hwnd: HWND, front: HWND, looks_active: bool, thread: impl Fn(HWND) -> u32) -> bool {
+    let goes_with = || front.is_invalid() || thread(hwnd) == thread(front);
     hwnd == front || looks_active && goes_with()
 }
 
@@ -681,17 +651,16 @@ fn constant_alpha(hwnd: HWND) -> u8 {
 
 /// Does a window cover the whole monitor, as games and full-screen videos do? That may be the one with the focus, or the
 /// uppermost one there: a video plays on while the user works on another monitor.
-pub fn full_screen(list: &[HWND], progman: HWND, monitor: &RECT, only_pid: Option<u32>) -> bool {
-    // A test may not take the focus.
-    let front = only_pid.is_none().then(|| unsafe { GetForegroundWindow() });
+pub fn full_screen(list: &[HWND], progman: HWND, monitor: &RECT) -> bool {
+    let front = unsafe { GetForegroundWindow() };
     // What lies below the desktop is not to be seen.
     let above = list.iter().copied().take_while(|&h| h != progman);
-    let seen = above.filter(|&h| is_showing(h, only_pid) && constant_alpha(h) != 0);
+    let seen = above.filter(|&h| is_showing(h) && constant_alpha(h) != 0);
     let upper = uppermost(seen, monitor, ex_style, frame);
-    let mut both = front.into_iter().chain(upper);
+    let mut both = std::iter::once(front).chain(upper);
     // The desktop itself, the task view and the like cover everything as well.
     both.any(|h| {
-        (only_pid.is_some() || process(h) != process(progman))
+        process(h) != process(progman)
             && frame(h).is_some_and(|f| is_full_screen(&f, style(h), is_topmost(h), monitor))
     })
 }
@@ -777,16 +746,13 @@ mod tests {
         // The second one is of the same thread, and the third one of another.
         let [window, same, other] = [1, 2, 3].map(|h| HWND(h as _));
         let thread = |h: HWND| if h == other { 2 } else { 1 };
-        let active = |front, looks, testing| is_active(window, front, looks, testing, thread);
-        assert!(!active(other, true, false) && active(other, true, true));
-        assert!(active(same, true, false) && active(HWND::default(), true, false));
+        let active = |front, looks| is_active(window, front, looks, thread);
+        assert!(!active(other, true));
+        assert!(active(same, true) && active(HWND::default(), true));
         for front in [other, same, HWND::default()] {
-            assert!(!active(front, false, false) && !active(front, false, true));
+            assert!(!active(front, false));
         }
-        assert!(
-            active(window, false, false),
-            "slow to hear that it has got it"
-        );
+        assert!(active(window, false), "slow to hear that it has got it");
     }
 
     #[test]
@@ -799,11 +765,11 @@ mod tests {
 
     #[test]
     fn a_window_that_somebody_hides_is_not_there() {
-        // Hidden by somebody else, as on another virtual desktop, is hidden for tests too.
-        for (cloaked, for_a_test) in [(0, true), (1, true), (2, false), (4, false), (3, false)] {
-            assert_eq!(counts(cloaked, None), cloaked == 0);
-            assert_eq!(counts(cloaked, Some(1)), for_a_test, "{cloaked}");
+        // By the program itself, by the shell, as on another virtual desktop, or by its owner.
+        for cloaked in [1, 2, 4, 3] {
+            assert!(!counts(cloaked), "{cloaked}");
         }
+        assert!(counts(0));
     }
 
     #[test]
