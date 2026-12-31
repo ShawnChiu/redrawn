@@ -299,7 +299,7 @@ impl Render for Bar {
         let track = SliderTrack::new(&self.slider)
             .disabled(now.disabled)
             .relative()
-            .h(dip(28.))
+            .h(dip(super::HEIGHT))
             .child(self.rail(&now, cx));
         let slider = Slider::new(&self.slider)
             .track_focus(&self.focus)
