@@ -219,7 +219,7 @@ impl Well {
             .rounded(px(3.))
             .shadow(vec![halo(theme.outline, 1.)])
             .child(chip);
-        let (pale, is_locked) = (shown.own.is_none(), self.row.is_locked(cx));
+        let (is_mixed, is_locked) = (shown.is_mixed(), self.row.is_locked(cx));
         let label = say(W::Says, &[("label", &self.name(cx)), ("value", &text)], cx);
         let side = t([W::Top, W::Bottom][self.side], cx);
         let (focus, place, this) = (self.focus.clone(), self.place.clone(), cx.weak_entity());
@@ -252,7 +252,7 @@ impl Well {
                 .min_h(dip(HEIGHT))
                 .px(px(7.))
                 .py(px(4.))
-                .when(pale, |well| well.text_color(theme.dim))
+                .when(is_mixed, |well| well.text_color(theme.dim))
                 .child(
                     div()
                         .flex_none()
@@ -377,7 +377,7 @@ impl Picker {
                 let (value, disabled) = part.unwrap_or_default();
                 Reading {
                     values: vec![(value / range.step).round() * range.step],
-                    pale: false,
+                    is_mixed: false,
                     disabled,
                 }
             }),

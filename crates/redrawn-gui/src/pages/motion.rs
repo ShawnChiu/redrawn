@@ -475,7 +475,7 @@ impl SpringPart {
                 Reading {
                     disabled: state.is_locked() || values.is_empty(),
                     values,
-                    pale: shown.own.is_none(),
+                    is_mixed: false,
                 }
             }),
             write: Rc::new(move |value, gesture, cx| {
@@ -753,7 +753,6 @@ impl CurveEditor {
     fn mode_bar(
         &self,
         chosen: Option<usize>,
-        pale: bool,
         is_locked: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
@@ -763,7 +762,7 @@ impl CurveEditor {
         let items = names.into_iter().enumerate().map(|(i, name)| {
             let its = this.clone();
             let is_chosen = chosen == Some(i);
-            segment(i, t(name, cx), is_chosen, pale, &self.modes[i], cx)
+            segment(i, t(name, cx), is_chosen, &self.modes[i], cx)
                 .debug_selector(move || format!("mode {i}"))
                 .disabled(is_locked)
                 .set_position(i + 1, 2)
@@ -915,7 +914,6 @@ impl Render for CurveEditor {
             });
         }
         let shown = self.shown(cx);
-        let pale = shown.own.is_none();
         let is_locked = self.row.is_locked(cx);
         let current = classify(&shown);
         let chosen = match &current {
@@ -936,7 +934,7 @@ impl Render for CurveEditor {
             .flex_col()
             .gap(px(8.))
             .children(self.target_strip(cx))
-            .child(self.mode_bar(chosen, pale, is_locked, cx))
+            .child(self.mode_bar(chosen, is_locked, cx))
             .child(body);
         let parts = Parts {
             beside: self.play_button(cx).map(Side::Own),
@@ -974,7 +972,7 @@ fn act_curves(row: &Row) -> Choices {
             ChoiceReading {
                 name: now.map_or(t(W::Several, cx), |now| names::value(leaf, now, cx).into()),
                 picture: now.and_then(|now| picture_of(now, its.state.read(cx))),
-                pale: shown.own.is_none(),
+                is_mixed: shown.is_mixed(),
                 disabled: its.is_locked(cx),
             }
         }),
@@ -1254,23 +1252,21 @@ impl SingleTimes {
                 return field::Reading {
                     text: String::new(),
                     hint: SharedString::default(),
-                    pale: true,
                     disabled: true,
                 };
             }
-            let (value, pale) = match &shown.own {
-                Some(Value::Number(n)) => (Some(*n), false),
-                Some(Value::Text(s)) if s == "none" => (Some(0.), false),
+            let value = match &shown.own {
+                Some(Value::Number(n)) => Some(*n),
+                Some(Value::Text(s)) if s == "none" => Some(0.),
                 Some(Value::Table(_)) => match shown.own.as_ref().and_then(|v| v.get("time")) {
-                    Some(Value::Number(n)) => (Some(*n), false),
-                    _ => (single_inherited(&shown), true),
+                    Some(Value::Number(n)) => Some(*n),
+                    _ => single_inherited(&shown),
                 },
-                _ => (None, true),
+                _ => None,
             };
             field::Reading {
                 text: value.map(names::number).unwrap_or_default(),
                 hint: SharedString::default(),
-                pale,
                 disabled: state.is_locked(),
             }
         });
@@ -1332,7 +1328,7 @@ impl SingleTimes {
             read: Rc::new(move |cx| ChoiceReading {
                 name: t(W::AddSingle, cx),
                 picture: None,
-                pale: false,
+                is_mixed: false,
                 disabled: read_state.read(cx).is_locked(),
             }),
             items: Rc::new(move |cx| {

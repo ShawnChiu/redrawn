@@ -194,7 +194,7 @@ fn more(state: &Entity<State>, on_condition: ConditionAction) -> Choices {
         read: Rc::new(move |cx| Reading {
             name: SharedString::default(),
             picture: None,
-            pale: false,
+            is_mixed: false,
             disabled: read.read(cx).is_locked(),
         }),
         items: Rc::new(move |cx| {

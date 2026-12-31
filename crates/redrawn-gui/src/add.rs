@@ -553,7 +553,6 @@ impl Add {
                         i,
                         t(word, cx),
                         self.when == choice,
-                        false,
                         &self.when_handles[i],
                         cx,
                     )

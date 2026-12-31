@@ -36,8 +36,6 @@ pub struct Reading {
     pub text: String,
     /// Instead of no text.
     pub hint: SharedString,
-    /// Whether it is from somewhere else.
-    pub pale: bool,
     pub disabled: bool,
 }
 
@@ -303,7 +301,6 @@ impl<M: Lines> Render for Field<M> {
         } else {
             0.
         };
-        let is_strong = focused || is_wrong;
         let fill = if focused {
             theme.fill_typed
         } else {
@@ -336,7 +333,6 @@ impl<M: Lines> Render for Field<M> {
                 field.child(frame(rim, rim, (line, width)))
             })
             .when(now.disabled, |field| field.opacity(0.45))
-            .when(now.pale && !is_strong, |field| field.text_color(theme.dim))
             .when(is_code, super::code)
             .capture_action(cx.listener(|this, _: &MoveUp, window, cx| this.step(1., window, cx)))
             .capture_action(
