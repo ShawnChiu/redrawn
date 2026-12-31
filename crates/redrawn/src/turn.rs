@@ -1,11 +1,12 @@
 //! What is seen of windows that go from one look to another: for each window, where each setting comes from, where it
 //! goes to, since when and how.
-use crate::files::{known, seed};
+use crate::files::{Change as Begun, known, seed};
 use crate::look::{Change, Numbers, SETTINGS};
 use crate::settings::Choice;
 use redrawn_config::mixture::Mixture;
 use std::collections::HashMap;
 use std::path::Path;
+use std::rc::Rc;
 use std::sync::Arc;
 
 /// The handle of a window and its thread, for the same handle can come again.
@@ -66,7 +67,7 @@ struct Turn {
 /// A change that a file draws.
 struct Drawing {
     file: &'static Path,
-    seed: f32,
+    seed: Rc<f32>,
     /// The file of the look that it begins with, and its numbers.
     old: (Option<&'static Path>, Numbers),
     way: Way,
@@ -78,20 +79,21 @@ struct Way {
 }
 
 impl Turns {
-    /// Finds out what is seen at the time `now`, in seconds, from what each window is to look like and whether it is
-    /// active. These have to be all windows that there are: one that was not among them before is as it is to be at once,
-    /// and so is every one after another file has been read. True as long as anything is on its way.
+    /// Finds out what is seen at the time `seen`, in seconds, from what each window is to look like and whether it is
+    /// active. For `now`, see `Moment`. These have to be all windows that there are: one that was not among them before is
+    /// as it is to be at once, and so is every one after another file has been read. True as long as anything is on its way.
     pub fn step<'a>(
         &mut self,
         windows: impl IntoIterator<Item = (Id, &'a Arc<Choice>, bool)>,
         now: f64,
+        seen: f64,
     ) -> bool {
         let mut known = std::mem::take(&mut self.windows);
         let mut goes = false;
         for (id, to, active) in windows {
             let turn = known.remove(&id).filter(|turn| turn.to.leads_to(to));
             let mut turn = turn.unwrap_or_else(|| Turn::new(to, active));
-            goes |= turn.step(to, active, now);
+            goes |= turn.step((id, now.to_bits()), to, active, seen);
             self.windows.insert(id, turn);
         }
         goes
@@ -145,7 +147,7 @@ impl Turn {
         }
     }
 
-    fn step(&mut self, to: &Arc<Choice>, active: bool, now: f64) -> bool {
+    fn step(&mut self, change: Begun, to: &Arc<Choice>, active: bool, now: f64) -> bool {
         if std::mem::take(&mut self.waits) {
             self.begin_again(now);
         }
@@ -157,7 +159,7 @@ impl Turn {
             self.activates = Some(Way { begin: now, change });
         }
         if !Arc::ptr_eq(&self.to, to) {
-            self.go(to, now);
+            self.go(change, to, now);
         }
         for way in self.ways.iter_mut().chain([&mut self.activates]) {
             way.take_if(|way| way.is_over(now));
@@ -169,7 +171,7 @@ impl Turn {
     }
 
     /// Takes the way from here to another look.
-    fn go(&mut self, to: &Arc<Choice>, now: f64) {
+    fn go(&mut self, begun: Begun, to: &Arc<Choice>, now: f64) {
         let here = self.at(now);
         let (part, before, file) = (self.part(now), file_of(&self.to), file_of(to));
         let most = if part < 0.5 { self.file } else { before };
@@ -200,7 +202,7 @@ impl Turn {
         if let Some((file, change)) = own {
             self.drawing = Some(Drawing {
                 file,
-                seed: seed(),
+                seed: seed(begun),
                 old: (most, here),
                 way: Way { begin: now, change },
             });
@@ -246,7 +248,7 @@ impl Turn {
             own: self.drawing.as_ref().map(|drawing| Own {
                 file: drawing.file,
                 progress: drawing.way.part(now, false),
-                seed: drawing.seed,
+                seed: *drawing.seed,
                 old: (drawing.old.0, colours(&drawing.old.1)),
                 colours: colours(&self.to.numbers),
             }),
@@ -322,10 +324,10 @@ mod tests {
     /// What is seen of a window that begins to go from one to the other at 0, at these times.
     fn film(from: &Arc<Choice>, to: &Arc<Choice>, times: &[f64]) -> Vec<Numbers> {
         let mut turns = Turns::default();
-        turns.step([(ID, from, true)], -1.0);
-        turns.step([(ID, to, true)], 0.0);
+        turns.step([(ID, from, true)], -1.0, -1.0);
+        turns.step([(ID, to, true)], 0.0, 0.0);
         let mut at = |time: &f64| {
-            turns.step([(ID, to, true)], *time);
+            turns.step([(ID, to, true)], *time, *time);
             turns.numbers(ID).unwrap().clone()
         };
         times.iter().map(&mut at).collect()
@@ -351,11 +353,11 @@ mod tests {
         let [with, without] = &both(&Settings::of(TEXT));
         let mut turns = Turns::default();
         // One that is new is there at once.
-        assert!(!turns.step([(ID, with, true)], 7.0));
+        assert!(!turns.step([(ID, with, true)], 7.0, 7.0));
         assert_eq!(*turns.numbers(ID).unwrap(), with.numbers);
         assert_eq!(turns.numbers((2, 1)), None);
         let mut at = |choice, time| {
-            let goes = turns.step([(ID, choice, true)], time);
+            let goes = turns.step([(ID, choice, true)], time, time);
             (goes, turns.numbers(ID).unwrap().clone())
         };
         assert_eq!(at(without, 10.0), (true, with.numbers.clone()));
@@ -381,7 +383,7 @@ mod tests {
         let [with, without] = &both(&Settings::of(TEXT));
         let mut turns = Turns::default();
         let mut at = |choice, time| {
-            let goes = turns.step([(ID, choice, true)], time);
+            let goes = turns.step([(ID, choice, true)], time, time);
             (goes, turns.numbers(ID).unwrap().clone())
         };
         at(with, 0.0);
@@ -419,7 +421,7 @@ mod tests {
             .map(|(focused, hour)| settings.choice(&facts(focused, hour)));
         let mut turns = Turns::default();
         let mut at = |choice, time| {
-            let goes = turns.step([(ID, choice, true)], time);
+            let goes = turns.step([(ID, choice, true)], time, time);
             let now = turns.numbers(ID).unwrap();
             (goes, (now.opacity * 100.0).round(), now.border)
         };
@@ -452,8 +454,8 @@ mod tests {
         let text = "[look]\ntransition = 'none'";
         let [with, without] = &both(&Settings::of(text));
         let mut turns = Turns::default();
-        turns.step([(ID, with, true)], 0.0);
-        assert!(!turns.step([(ID, without, true)], 1.0));
+        turns.step([(ID, with, true)], 0.0, 0.0);
+        assert!(!turns.step([(ID, without, true)], 1.0, 1.0));
         assert_eq!(*turns.numbers(ID).unwrap(), without.numbers);
     }
 
@@ -462,21 +464,21 @@ mod tests {
         let [with, without] = &both(&Settings::of(TEXT));
         let [_, other] = &both(&Settings::of(&TEXT.replace("0.12", "0.2")));
         let mut turns = Turns::default();
-        turns.step([(ID, with, true), ((2, 1), with, true)], 0.0);
-        assert!(!turns.step([(ID, other, true), ((2, 1), with, true)], 1.0));
+        turns.step([(ID, with, true), ((2, 1), with, true)], 0.0, 0.0);
+        assert!(!turns.step([(ID, other, true), ((2, 1), with, true)], 1.0, 1.0));
         assert_eq!(*turns.numbers(ID).unwrap(), other.numbers);
         // One whose handle another one has got, and one that comes again.
-        assert!(!turns.step([(ID, other, true), ((2, 7), without, true)], 2.0));
+        assert!(!turns.step([(ID, other, true), ((2, 7), without, true)], 2.0, 2.0));
         assert_eq!(turns.numbers((2, 1)), None);
         assert_eq!(*turns.numbers((2, 7)).unwrap(), without.numbers);
-        turns.step([(ID, other, true)], 3.0);
+        turns.step([(ID, other, true)], 3.0, 3.0);
         assert_eq!(turns.windows.len(), 1);
-        assert!(!turns.step([(ID, other, true), ((2, 7), with, true)], 4.0));
+        assert!(!turns.step([(ID, other, true), ((2, 7), with, true)], 4.0, 4.0));
         // To and from what DWM draws.
         let [drawn, plain] = &both(&Settings::of(&format!("{TEXT}\nplain = true")));
-        turns.step([(ID, drawn, true)], 5.0);
-        assert!(!turns.step([(ID, plain, true)], 6.0));
-        assert!(!turns.step([(ID, drawn, true)], 7.0));
+        turns.step([(ID, drawn, true)], 5.0, 5.0);
+        assert!(!turns.step([(ID, plain, true)], 6.0, 6.0));
+        assert!(!turns.step([(ID, drawn, true)], 7.0, 7.0));
         assert_eq!(*turns.numbers(ID).unwrap(), drawn.numbers);
     }
 
@@ -509,7 +511,7 @@ mod tests {
         let mut now = 0.0;
         let mut after = |time: f64, to| {
             now += time;
-            let goes = turns.step([(ID, to, true)], now);
+            let goes = turns.step([(ID, to, true)], now, now);
             let Recipe { files, part, .. } = turns.recipe(ID, Numbers::colours);
             assert_eq!(goes, part < 1.0);
             (files, part)
@@ -551,9 +553,9 @@ mod tests {
         ";
         let [with, without] = &both(&Settings::of(text));
         let mut turns = Turns::default();
-        turns.step([(ID, with, true)], 0.0);
+        turns.step([(ID, with, true)], 0.0, 0.0);
         let mut at = |now: f64, waits| {
-            assert!(turns.step([(ID, without, false)], now));
+            assert!(turns.step([(ID, without, false)], now, now));
             if waits {
                 turns.hold(ID);
             }
@@ -589,15 +591,77 @@ mod tests {
             }
         );
         // Back from there, it is another change.
-        let goes = turns.step([(ID, with, true)], 2.0);
+        let goes = turns.step([(ID, with, true)], 2.0, 2.0);
         let back = turns.recipe(ID, Numbers::colours).own.unwrap();
         assert!(goes && back.seed != own.seed && back.progress == 0.0);
         assert_eq!(
             (back.old.0, back.colours),
             (path("a.hlsl"), with.numbers.colours())
         );
-        assert!(!turns.step([(ID, with, true)], 3.0));
+        assert!(!turns.step([(ID, with, true)], 3.0, 3.0));
         assert_eq!(turns.recipe(ID, Numbers::colours).own, None);
+    }
+
+    #[test]
+    fn a_change_has_the_same_seed_on_every_monitor() {
+        let text = "
+            [look]
+            transition = { style = 'own.hlsl', time = 1 }
+            [[rule]]
+            match.focused = false
+            opacity = 0.5
+        ";
+        let [with, without] = &both(&Settings::of(text));
+        // One of them shows each frame a little later than the other.
+        let mut monitors = [(Turns::default(), 0.0), (Turns::default(), 0.012)];
+        let mut seeds = |to, now| {
+            let seeds = monitors.each_mut().map(|(turns, later)| {
+                turns.step([(ID, to, true)], now, now + *later);
+                let own = turns.recipe(ID, Numbers::colours).own;
+                own.map(|own| own.seed)
+            });
+            assert_eq!(seeds[0], seeds[1]);
+            seeds[0]
+        };
+        assert_eq!(seeds(with, 0.0), None);
+        let first = seeds(without, 1.0);
+        assert!(first.is_some() && seeds(without, 1.5) == first);
+        // Back from there, and once more, each is another change.
+        let back = seeds(with, 1.6);
+        assert!(back.is_some() && back != first);
+        assert_ne!(seeds(without, 1.7), back);
+    }
+
+    #[test]
+    fn a_change_that_comes_again_before_the_first_is_over_has_another_seed() {
+        // Only the way there is drawn by a file, which has not ended when the way back has.
+        let text = "
+            [look]
+            curve = 'linear'
+            transition = { style = 'fade', time = 0.1 }
+            [[rule]]
+            match.focused = false
+            opacity = 0.5
+            transition = { in = { style = 'own.hlsl', time = 1 }, out = { style = 'fade', time = 0.1 } }
+        ";
+        let [with, without] = &both(&Settings::of(text));
+        let mut monitors = [Turns::default(), Turns::default()];
+        let mut own = |to, now| {
+            let [one, other] = monitors.each_mut().map(|turns| {
+                turns.step([(ID, to, true)], now, now);
+                let own = turns.recipe(ID, Numbers::colours).own;
+                own.map(|own| (own.seed, own.progress))
+            });
+            assert_eq!(one, other);
+            one
+        };
+        own(with, 0.0);
+        let first = own(without, 1.0).unwrap();
+        own(with, 1.3);
+        own(with, 1.5);
+        let again = own(without, 1.6).unwrap();
+        assert_eq!((first.1, again.1), (0.0, 0.0));
+        assert_ne!(first.0, again.0);
     }
 
     /// Those of which pictures are made.

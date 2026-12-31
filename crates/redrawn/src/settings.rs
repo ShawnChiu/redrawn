@@ -601,7 +601,7 @@ mod tests {
                 settings.preview(Box::new(looks.unwrap()), Moment::now());
                 for focused in [true, false] {
                     let choice = settings.choice(&Facts { focused, ..facts() });
-                    turns.step([((1, 1), &choice, focused)], step.into());
+                    turns.step([((1, 1), &choice, focused)], step.into(), step.into());
                     turns.recipe((1, 1), Numbers::colours);
                 }
                 let files = settings.shaders().count() + settings.actors().count();

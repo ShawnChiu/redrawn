@@ -1,9 +1,12 @@
 //! HLSL files of the user's that the stage itself draws with: the pictures of a window are at hand there, and what comes out
 //! is shown in the same frame as all the rest.
 use crate::shader::{Compiled, Fixed, LOOK_AT_FILE, Source};
+use crate::turn::Id;
+use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::hash::{BuildHasher, RandomState};
 use std::path::Path;
+use std::rc::{Rc, Weak};
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
@@ -41,9 +44,24 @@ pub fn known(file: &Path) -> &'static Path {
     new
 }
 
-/// From 0 to 1, and another one every time.
-pub fn seed() -> f32 {
-    (RandomState::new().hash_one(0) >> 32) as f32 / u32::MAX as f32
+/// A window, and what tells one of its changes from the one before. The same on every monitor.
+pub type Change = (Id, u64);
+
+/// From 0 to 1, and another one for every change of a window. Each monitor draws its part of that for itself, and may begin a
+/// little later: as long as somebody has the one of a `change`, everybody else on this thread gets the same.
+pub fn seed(change: Change) -> Rc<f32> {
+    thread_local!(static ALL: RefCell<Vec<(Change, Weak<f32>)>> = const { RefCell::new(vec![]) });
+    ALL.with_borrow_mut(|all| {
+        all.retain(|(_, seed)| seed.strong_count() > 0);
+        let known = all.iter().find(|(known, _)| *known == change);
+        if let Some(known) = known.and_then(|(_, seed)| seed.upgrade()) {
+            return known;
+        }
+        let new = (RandomState::new().hash_one(0) >> 32) as f32 / u32::MAX as f32;
+        let new = Rc::new(new);
+        all.push((change, Rc::downgrade(&new)));
+        new
+    })
 }
 
 /// What files are for. All of one sort are given the same.
@@ -328,6 +346,17 @@ pub fn surface(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_change_has_one_seed_until_nobody_draws_it_any_more() {
+        let (window, other) = (((7, 1), 0), ((8, 1), 0));
+        let first = seed(window);
+        assert_eq!(first, seed(window));
+        assert_ne!(first, seed(other));
+        let before = *first;
+        drop(first);
+        assert_ne!(before, *seed(window));
+    }
 
     /// On the processor, for no test may bring the graphics card to a halt.
     #[test]

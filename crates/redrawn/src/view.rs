@@ -101,7 +101,7 @@ impl View {
             let state = w.state.as_ref()?;
             Some((w.id(), &state.choice, state.active))
         });
-        let turns = self.turns.step(choices, seen);
+        let turns = self.turns.step(choices, now, seen);
         for window in windows.iter_mut() {
             if let Some(numbers) = self.turns.numbers(window.id()) {
                 window.wear(numbers.clone());

@@ -5,7 +5,9 @@ use crate::files::{Sheet, Sort, Tools, seed, surface};
 use crate::look::{Act, Colors, Form, State};
 use crate::overlay::size;
 use crate::shadow;
+use crate::turn::Id;
 use redrawn_config::mixture::Mixture;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Instant;
 use windows::UI::Composition::CompositionDrawingSurface;
@@ -198,7 +200,7 @@ pub struct Scene {
 /// A window that a file draws.
 pub struct Acting {
     tools: Arc<Tools>,
-    seed: f32,
+    seed: Rc<f32>,
     screen: (i32, i32),
     /// Its contents, with what Windows had cut off or drawn there filled in, and when that picture came. None for the last
     /// one.
@@ -234,6 +236,7 @@ type Made = ((i32, i32), Mixture, f32, Option<Instant>);
 
 impl Acting {
     pub fn new(
+        window: Id,
         tools: Arc<Tools>,
         dcomp: &IDCompositionDesktopDevice,
         screen: (i32, i32),
@@ -243,7 +246,7 @@ impl Acting {
         unsafe { visual.SetContent(&surface)? };
         Ok(Self {
             tools,
-            seed: seed(),
+            seed: seed((window, 0)),
             screen,
             bare: None,
             worn: None,
@@ -336,7 +339,7 @@ impl Acting {
         let (Some((bare, at)), Some(window)) = (&self.bare, &mut self.window) else {
             return Err(Error::new(E_FAIL, "there is no picture of it yet"));
         };
-        let (tools, context, seed) = (&self.tools, &self.tools.context, self.seed);
+        let (tools, context, seed) = (&self.tools, &self.tools.context, *self.seed);
         let drawn = window.draw(tools, seed, (bare, *at), scene)?;
         drawn.show(context, &self.surface)?;
         if let Some(mask) = &mut self.glass {
