@@ -552,7 +552,7 @@ fn has_small_corners(
 }
 
 /// Maximized windows have square corners and no shadow. Snapped ones are taken to be the same.
-fn is_fixed(hwnd: HWND) -> bool {
+pub fn is_fixed(hwnd: HWND) -> bool {
     unsafe { IsZoomed(hwnd).as_bool() || IsWindowArranged(hwnd).as_bool() }
 }
 
