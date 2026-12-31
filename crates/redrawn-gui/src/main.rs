@@ -39,7 +39,7 @@ use state::{Reach, State};
 use std::path::PathBuf;
 use std::time::Duration;
 
-/// All of them are for tests.
+/// All but `config` and `pipe` are for tests. redrawn passes those two on when it starts the panel.
 #[derive(Clone, Default)]
 pub struct Args {
     /// Never seen, never active and not in the taskbar.
@@ -53,8 +53,8 @@ pub struct Args {
     dpi: Option<u16>,
     /// Ends by itself after so long.
     seconds: Option<u64>,
-    /// Instead of the user's own.
-    settings: Option<PathBuf>,
+    /// The settings, if not the user's own.
+    config: Option<PathBuf>,
     /// The redrawn that was started with that.
     pipe: Option<String>,
     /// In DIP, to begin with.
@@ -89,7 +89,7 @@ impl Args {
                 }
                 "--dpi" => new.dpi = Some(args.next()?.parse().ok()?),
                 "--seconds" => new.seconds = Some(args.next()?.parse().ok()?),
-                "--settings" => new.settings = Some(args.next()?.into()),
+                "--config" => new.config = Some(args.next()?.into()),
                 "--pipe" => new.pipe = Some(args.next()?),
                 "--size" => {
                     let (width, height) = args.next()?.split_once('x').map(owned)?;
@@ -114,7 +114,7 @@ impl Args {
 
     fn settings(&self) -> Option<PathBuf> {
         let own = || Some(PathBuf::from(std::env::var_os("APPDATA")?).join("redrawn/config.toml"));
-        self.settings.clone().or_else(own)
+        self.config.clone().or_else(own)
     }
 }
 
@@ -250,10 +250,12 @@ fn connected(args: &Args, settings: PathBuf, cx: &mut App) -> Entity<State> {
     let state = cx.new(|cx| {
         let model = Model::open(settings);
         let ask = move |ask| link.ask(ask);
-        let reach = match args.cloak {
+        let mut reach = match args.cloak {
             true => Reach::only_asks(ask),
             false => Reach::new(ask),
         };
+        // Not `settings`: without the option, redrawn is started without it as well.
+        reach.config = args.config.clone();
         let mut state = State::new(model, reach, cx);
         state.advanced = args.advanced;
         if let Some(i) = args.rule.filter(|i| *i < state.model().rule_count()) {

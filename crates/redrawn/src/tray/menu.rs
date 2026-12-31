@@ -71,7 +71,7 @@ pub fn panel(program: &Path, pipe: Option<&str>, config: Option<&Path>) -> Comma
     if let Some(file) = config {
         // It is not to depend on where either of them runs.
         let file = std::path::absolute(file).unwrap_or_else(|_| file.into());
-        command.arg("--settings").arg(file);
+        command.arg("--config").arg(file);
     }
     command
 }
@@ -150,7 +150,7 @@ mod tests {
         let file = Path::new(r"C:\My Settings\a.toml");
         let told = panel(program, Some("own"), Some(file));
         let args: Vec<_> = told.get_args().collect();
-        let expected = ["--pipe", "own", "--settings", r"C:\My Settings\a.toml"];
+        let expected = ["--pipe", "own", "--config", r"C:\My Settings\a.toml"];
         assert_eq!(args, expected.map(OsStr::new));
         // A relative file is one of where redrawn runs.
         let told = panel(program, None, Some(Path::new("a.toml")));

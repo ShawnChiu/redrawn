@@ -41,7 +41,10 @@ pub enum Redrawn {
 pub struct Reach {
     /// How redrawn is asked for something. What it says comes through `State::hear`.
     pub ask: Box<dyn Fn(Ask)>,
-    pub start: fn() -> Start,
+    /// Starts redrawn, and tells it of `config`.
+    pub start: fn(Option<&Path>) -> Start,
+    /// The settings file that the panel was told of, if it was.
+    pub config: Option<PathBuf>,
     /// Whether redrawn starts with Windows, and how to change that.
     pub startup: fn() -> io::Result<Startup>,
     pub set_startup: fn(bool) -> io::Result<()>,
@@ -54,6 +57,7 @@ impl Reach {
         Self {
             ask: Box::new(ask),
             start: start::start,
+            config: None,
             startup: start::startup,
             set_startup: start::set_startup,
             outside: true,
@@ -63,7 +67,7 @@ impl Reach {
     /// For tests, which must neither start the user's redrawn nor change how Windows starts, nor be in the way.
     pub fn only_asks(ask: impl Fn(Ask) + 'static) -> Self {
         Self {
-            start: || Start::Missing,
+            start: |_| Start::Missing,
             startup: || Ok(Startup::default()),
             set_startup: |_| Ok(()),
             outside: false,
@@ -278,7 +282,7 @@ impl State {
     }
 
     pub fn start(&mut self, cx: &mut Context<Self>) {
-        self.unstarted = match (self.reach.start)() {
+        self.unstarted = match (self.reach.start)(self.reach.config.as_deref()) {
             Start::Started => None,
             Start::Missing => Some(Unstarted::Missing),
             Start::Failed(e) => Some(Unstarted::Failed(e.to_string())),

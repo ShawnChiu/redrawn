@@ -20,10 +20,11 @@ pub enum Start {
 }
 
 /// Starts redrawn.exe from the folder of the panel, without a console window. It goes on when the panel ends. If one
-/// runs already, the new one ends by itself.
-pub fn start() -> Start {
+/// runs already, the new one ends by itself. `config` is the settings file that it is to read instead of the user's
+/// own.
+pub fn start(config: Option<&Path>) -> Start {
     match program() {
-        Ok(program) => launch(&program),
+        Ok(program) => launch(&program, config),
         Err(e) => Start::Failed(e),
     }
 }
@@ -33,19 +34,28 @@ fn program() -> io::Result<PathBuf> {
     Ok(std::env::current_exe()?.with_file_name("redrawn.exe"))
 }
 
-fn launch(program: &Path) -> Start {
+fn launch(program: &Path, config: Option<&Path>) -> Start {
     if !program.is_file() {
         return Start::Missing;
     }
+    match command(program, config).spawn() {
+        Ok(_) => Start::Started,
+        Err(e) => Start::Failed(e),
+    }
+}
+
+fn command(program: &Path, config: Option<&Path>) -> Command {
     let mut command = Command::new(program);
+    if let Some(file) = config {
+        // It is not to depend on where either of them runs.
+        let file = std::path::absolute(file).unwrap_or_else(|_| file.into());
+        command.arg("--config").arg(file);
+    }
     // A console of its own that nobody sees, and nothing of the panel's to hold on to.
     command.creation_flags(CREATE_NO_WINDOW.0);
     command.stdin(Stdio::null());
     command.stdout(Stdio::null()).stderr(Stdio::null());
-    match command.spawn() {
-        Ok(_) => Start::Started,
-        Err(e) => Start::Failed(e),
-    }
+    command
 }
 
 /// What the registry says of starting with Windows. All false without it, which is how it is until the user asks.
@@ -158,6 +168,7 @@ fn value(key: &str, kind: REG_ROUTINE_FLAGS) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::ffi::OsStr;
     use std::time::{Duration, Instant};
 
     #[test]
@@ -167,14 +178,14 @@ mod tests {
         let folder = std::env::temp_dir().join(name);
         std::fs::create_dir_all(&folder).unwrap();
         assert!(matches!(
-            launch(&folder.join("redrawn.exe")),
+            launch(&folder.join("redrawn.exe"), None),
             Start::Missing
         ));
-        assert!(matches!(launch(&folder), Start::Missing));
+        assert!(matches!(launch(&folder, None), Start::Missing));
         // A program of our own, which only leaves a mark beside itself.
         let program = folder.join("leave a mark.cmd");
         std::fs::write(&program, "@echo off\r\necho done> \"%~dp0mark\"\r\n").unwrap();
-        assert!(matches!(launch(&program), Start::Started));
+        assert!(matches!(launch(&program, None), Start::Started));
         let end = Instant::now() + Duration::from_secs(5);
         while !folder.join("mark").exists() {
             assert!(Instant::now() < end, "it never ran");
@@ -185,6 +196,22 @@ mod tests {
             assert!(Instant::now() < end, "it never ended");
             std::thread::sleep(Duration::from_millis(10));
         }
+    }
+
+    #[test]
+    fn redrawn_hears_of_the_settings_that_the_panel_was_told_of() {
+        let program = Path::new(r"C:\Program Files\redrawn\redrawn.exe");
+        let plain = command(program, None);
+        assert_eq!(plain.get_program(), program.as_os_str());
+        assert_eq!(plain.get_args().count(), 0);
+        let told = command(program, Some(Path::new(r"C:\My Settings\a.toml")));
+        let args: Vec<_> = told.get_args().collect();
+        assert_eq!(args, ["--config", r"C:\My Settings\a.toml"].map(OsStr::new));
+        // A relative file is one of where the panel runs.
+        let told = command(program, Some(Path::new("a.toml")));
+        let file = std::env::current_dir().unwrap().join("a.toml");
+        let args: Vec<_> = told.get_args().collect();
+        assert_eq!(args, [OsStr::new("--config"), file.as_os_str()]);
     }
 
     #[test]
