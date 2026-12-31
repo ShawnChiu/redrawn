@@ -79,57 +79,51 @@ impl Overlay {
         }
         Ok(())
     }
-}
 
-/// The windows below all of `overlays` in `list`, or none when these are not where they belong.
-pub fn below<'a>(
-    overlays: &[&Overlay],
-    list: &'a [HWND],
-    only_pid: Option<u32>,
-) -> Option<&'a [HWND]> {
-    let ours: Vec<_> = overlays.iter().map(|o| o.windows()).collect();
-    // Those of a monitor where the stage steps aside may lie anywhere.
-    let is_other = |h| desktop::process(h) != std::process::id();
-    let matters = |h| desktop::matters(h, only_pid) && is_other(h);
-    let below = below_ours(list, &ours, matters, desktop::is_topmost);
-    below.filter(|_| overlays.iter().all(|o| o.placed))
-}
-
-/// Puts all of them directly below the lowest topmost window. Bars, menus and tooltips then lie
-/// above us, and new windows open below us.
-pub fn place<'a>(
-    overlays: impl IntoIterator<Item = &'a mut Overlay>,
-    list: &[HWND],
-    only_pid: Option<u32>,
-) -> Result<()> {
-    let mut lowest = None;
-    let mut above_all_normal = true;
-    for &hwnd in list {
-        if desktop::process(hwnd) == std::process::id() {
-            continue; // Ours, and those the input method adds to them.
+    /// Puts both directly below the lowest topmost window, unless they are where they belong already. Bars, menus and
+    /// tooltips then lie above us, and new windows open below us. `list` has all windows from top to bottom. True if it
+    /// has to be read again.
+    pub fn place(&mut self, list: &[HWND], monitor: &RECT, only_pid: Option<u32>) -> Result<bool> {
+        if self.is_in_place(list, monitor, only_pid) {
+            return Ok(false);
         }
-        if !desktop::is_topmost(hwnd) {
-            above_all_normal = false;
-        } else if above_all_normal || desktop::matters(hwnd, only_pid) {
-            lowest = Some(hwnd);
-        }
-    }
-    let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
-    let mut after = lowest.unwrap_or(HWND_TOPMOST);
-    for overlay in overlays {
-        for hwnd in overlay.windows() {
-            unsafe {
-                if !desktop::is_topmost(hwnd) {
-                    SetWindowPos(hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, flags)?;
-                }
-                // The neighbour may have closed by now; the next look repairs that.
-                let _ = SetWindowPos(hwnd, Some(after), 0, 0, 0, 0, flags);
+        let mut lowest = None;
+        let mut above_all_normal = true;
+        for &hwnd in list.iter().filter(|&&h| is_other(h)) {
+            if !desktop::is_topmost(hwnd) {
+                above_all_normal = false;
+            } else if above_all_normal || desktop::matters(hwnd, monitor, only_pid) {
+                lowest = Some(hwnd);
             }
-            after = hwnd;
         }
-        overlay.placed = true;
+        for hwnd in self.windows() {
+            if !desktop::is_topmost(hwnd) {
+                put(hwnd, HWND_TOPMOST)?;
+            }
+        }
+        // The neighbour may have closed by now; the next look repairs that.
+        let _ = put(self.stage, lowest.unwrap_or(HWND_TOPMOST));
+        let _ = put(self.wallpaper, self.stage);
+        self.placed = true;
+        Ok(true)
     }
-    Ok(())
+
+    /// Do both lie where they belong on their monitor?
+    pub fn is_in_place(&self, list: &[HWND], monitor: &RECT, only_pid: Option<u32>) -> bool {
+        // Those of a monitor where the stage steps aside may lie anywhere.
+        let matters = |h| is_other(h) && desktop::matters(h, monitor, only_pid);
+        self.placed && lie_between(list, self.windows(), matters, desktop::is_topmost)
+    }
+}
+
+/// Is it neither one of ours nor one that the input method adds to them?
+fn is_other(hwnd: HWND) -> bool {
+    desktop::process(hwnd) != std::process::id()
+}
+
+fn put(hwnd: HWND, after: HWND) -> Result<()> {
+    let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
+    unsafe { SetWindowPos(hwnd, Some(after), 0, 0, 0, 0, flags) }
 }
 
 #[derive(Debug, PartialEq)]
@@ -148,36 +142,25 @@ fn next(show: bool, stage: bool, wallpaper: bool) -> Option<Cover> {
     }
 }
 
-/// See `below`. `ours` are the stage and the wallpaper of each monitor. Windows that nobody sees may lie anywhere; the input
-/// method puts one of its own between our two.
-fn below_ours<'a>(
-    list: &'a [HWND],
-    ours: &[[HWND; 2]],
+/// Are the stage and the wallpaper below all topmost windows and above all others? Those that do not matter may lie anywhere;
+/// the input method puts one of its own between our two.
+fn lie_between(
+    list: &[HWND],
+    [stage, wallpaper]: [HWND; 2],
     matters: impl Fn(HWND) -> bool,
     is_topmost: impl Fn(HWND) -> bool,
-) -> Option<&'a [HWND]> {
+) -> bool {
     let at = |ours| list.iter().position(|&h| h == ours);
-    let (mut first, mut last) = (list.len(), 0);
-    for [stage, wallpaper] in ours {
-        let (above, below) = (at(*stage)?, at(*wallpaper)?);
-        if above > below || !is_topmost(*stage) || !is_topmost(*wallpaper) {
-            return None;
-        }
-        (first, last) = (first.min(above), last.max(below));
-    }
-    if first > last {
-        return None;
-    }
-    let seen = |part: &[HWND]| -> Vec<HWND> {
-        let part = part.iter().copied();
-        part.filter(|&h| matters(h) && !ours.as_flattened().contains(&h))
-            .collect()
+    let (Some(first), Some(last)) = (at(stage), at(wallpaper)) else {
+        return false;
     };
-    let (above, below) = (&list[..first], &list[last + 1..]);
-    let is_placed = seen(&list[first + 1..last]).is_empty()
-        && seen(above).into_iter().all(&is_topmost)
-        && !seen(below).into_iter().any(&is_topmost);
-    is_placed.then_some(below)
+    if first > last || !is_topmost(stage) || !is_topmost(wallpaper) {
+        return false;
+    }
+    let (above, between, below) = (&list[..first], &list[first + 1..last], &list[last + 1..]);
+    above.iter().all(|&h| is_topmost(h) || !matters(h))
+        && !between.iter().any(|&h| matters(h))
+        && !below.iter().any(|&h| is_topmost(h) && matters(h))
 }
 
 impl Drop for Overlay {
@@ -279,20 +262,18 @@ mod tests {
         let [bar, stage, wallpaper, a, b, hidden] = [1, 2, 3, 4, 5, 6].map(|h| HWND(h as _));
         let topmost = [bar, stage, wallpaper, hidden];
         let is_placed = |list: &[HWND], topmost: &[HWND]| {
-            let ours = [[stage, wallpaper]];
-            let below = below_ours(list, &ours, |h| h != hidden, |h| topmost.contains(&h));
-            below.map(<[_]>::to_vec)
+            let is_topmost = |h| topmost.contains(&h);
+            lie_between(list, [stage, wallpaper], |h| h != hidden, is_topmost)
         };
-        let good = |list: &[HWND]| is_placed(list, &topmost);
-        assert_eq!(good(&[bar, stage, wallpaper, a, b]), Some(vec![a, b]));
-        assert_eq!(good(&[stage, wallpaper]), Some(vec![]));
-        for list in [
-            [hidden, bar, stage, wallpaper, a],
-            [bar, stage, hidden, wallpaper, a],
+        for good in [
+            &[bar, stage, wallpaper, a, b][..],
+            &[stage, wallpaper],
+            &[hidden, bar, stage, wallpaper, a],
+            &[bar, stage, hidden, wallpaper, a],
+            &[stage, wallpaper, hidden],
         ] {
-            assert_eq!(good(&list), Some(vec![a]));
+            assert!(is_placed(good, &topmost), "{good:?}");
         }
-        assert_eq!(good(&[stage, wallpaper, hidden]), Some(vec![hidden]));
         for wrong in [
             &[a, stage, wallpaper, b][..],
             &[stage, a, wallpaper, b],
@@ -301,38 +282,44 @@ mod tests {
             &[stage, a],
             &[a, b],
         ] {
-            assert_eq!(good(wrong), None, "{wrong:?}");
+            assert!(!is_placed(wrong, &topmost), "{wrong:?}");
         }
         // They have lost their place among the topmost ones.
-        assert_eq!(is_placed(&[stage, wallpaper, a], &[stage]), None);
-        assert_eq!(is_placed(&[stage, wallpaper, a], &[wallpaper]), None);
+        assert!(!is_placed(&[stage, wallpaper, a], &[stage]));
+        assert!(!is_placed(&[stage, wallpaper, a], &[wallpaper]));
     }
 
     #[test]
-    fn those_of_all_monitors_lie_together() {
-        // A bar, the stage and the wallpaper of two monitors, and a window.
-        let [bar, stage, wallpaper, second, third, a] = [1, 2, 3, 4, 5, 6].map(|h| HWND(h as _));
-        let ours = [[stage, wallpaper], [second, third]];
-        let placed = |list: &[HWND], ours: &[[HWND; 2]]| {
-            let below = below_ours(list, ours, |_| true, |h| h != a);
-            below.map(<[_]>::to_vec)
+    fn those_of_each_monitor_have_a_place_of_their_own() {
+        // The stage and the wallpaper of two monitors, a bar on the second one, and a window on both.
+        let [stage, wallpaper, second, third, bar, a] = [1, 2, 3, 4, 5, 6].map(|h| HWND(h as _));
+        let placed = |list: &[HWND]| {
+            let on_first = |h| h == a;
+            let on_second = |h| h == a || h == bar;
+            [
+                lie_between(list, [stage, wallpaper], on_first, |h| h != a),
+                lie_between(list, [second, third], on_second, |h| h != a),
+            ]
         };
         // Whose come first does not matter, for they never lie over each other.
         for list in [
             [bar, stage, wallpaper, second, third, a],
             [bar, second, third, stage, wallpaper, a],
             [bar, stage, second, third, wallpaper, a],
-        ] {
-            assert_eq!(placed(&list, &ours), Some(vec![a]), "{list:?}");
-        }
-        for wrong in [
+            // The bar is only in the way where it is seen.
             [stage, wallpaper, bar, second, third, a],
-            [bar, stage, wallpaper, a, second, third],
-            [bar, stage, wallpaper, third, second, a],
         ] {
-            assert_eq!(placed(&wrong, &ours), None, "{wrong:?}");
+            assert_eq!(placed(&list), [true, true], "{list:?}");
         }
-        assert_eq!(placed(&[bar, stage, wallpaper, a], &ours), None);
-        assert_eq!(placed(&[bar, a], &[]), None);
+        for (list, expected) in [
+            ([stage, wallpaper, second, third, bar, a], [true, false]),
+            ([second, bar, third, stage, wallpaper, a], [true, false]),
+            ([bar, stage, wallpaper, a, second, third], [true, false]),
+            ([bar, stage, wallpaper, third, second, a], [true, false]),
+            ([bar, stage, a, wallpaper, second, third], [false, false]),
+        ] {
+            assert_eq!(placed(&list), expected, "{list:?}");
+        }
+        assert_eq!(placed(&[bar, stage, wallpaper, a]), [true, false]);
     }
 }
