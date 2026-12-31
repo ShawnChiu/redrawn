@@ -1,6 +1,6 @@
 //! One setting on a page: its name, where its value is from or how to take it back, and what there is to say about it.
 use super::field::finish_typing;
-use super::{Reveal, icon_button, link, wrong};
+use super::{Reveal, icon_button_in, link, tip, wrong};
 use crate::model::{Gesture, Leaf, Op, Shown};
 use crate::names;
 use crate::picture::Icon;
@@ -180,7 +180,9 @@ impl Row {
             None => say(W::ResetOnly, &[("setting", &name)], cx),
         };
         let (state, leaf, focus) = (self.state.clone(), self.leaf, focus.clone());
-        let reset = icon_button("reset", Icon::Reset, label, theme.card, cx)
+        let (tip, on) = (tip(label.clone()), theme.card);
+        let reset = icon_button_in(theme.dim, "reset", Icon::Reset, label, on, cx)
+            .tooltip(tip)
             .debug_selector(move || format!("reset {}", leaf.name()))
             .mr(px(-4.))
             .disabled(self.is_locked(cx))

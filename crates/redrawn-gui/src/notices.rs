@@ -152,9 +152,9 @@ impl Notices {
             .mx(px(12.))
             .mb(px(8.))
             .p(px(12.))
-            .rounded(px(6.))
+            .rounded(px(4.))
             .border_1()
-            .border_color(theme.line)
+            .border_color(theme.edge)
             .bg(theme.card)
             .child(icon(Icon::Alert, theme.text))
             .child(
@@ -218,9 +218,9 @@ fn notice(
         .mx(px(12.))
         .mb(px(8.))
         .p(px(12.))
-        .rounded(px(6.))
+        .rounded(px(4.))
         .border_1()
-        .border_color(if is_bad { theme.bad } else { theme.line })
+        .border_color(if is_bad { theme.bad } else { theme.edge })
         .bg(theme.card)
         .child(icon(Icon::Alert, color))
         .child(more(
