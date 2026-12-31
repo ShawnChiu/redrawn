@@ -250,7 +250,7 @@ impl Settings {
         .on_change(move |on, _, _, cx| {
             let _ = its.update(cx, |this, cx| this.start_with_windows(on, cx));
         });
-        let this_one = link("this one", t(W::StartThisOne, cx), cx)
+        let this_one = link("this one", t(W::StartThisOne, cx), theme.card, cx)
             .on_click(cx.listener(|this, _, _, cx| this.start_with_windows(true, cx)));
         let note = |text| div().max_w_full().child(t(text, cx));
         let note = match () {

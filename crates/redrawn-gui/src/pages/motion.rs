@@ -800,7 +800,7 @@ impl CurveEditor {
         let word = curve_target_word(self.target)?;
         let state = self.row.state.clone();
         let label = say(W::CurveFor, &[("action", &t(word, cx))], cx);
-        let back = link("curve-back", t(W::AllAnimations, cx), cx)
+        let back = link("curve-back", t(W::AllAnimations, cx), theme(cx).card, cx)
             .debug_selector(|| "curve back".into())
             .on_click(move |_, _, cx| {
                 state.update(cx, |state, cx| {
