@@ -177,7 +177,7 @@ impl Reading {
 }
 
 /// Only for programs of this user, on this computer. The name is had by nobody else as long as this is there.
-fn open(name: &str) -> Result<Wire> {
+pub fn open(name: &str) -> Result<Wire> {
     let user = user()?;
     let rights = HSTRING::from(format!("O:{user}D:P(A;;GRGW;;;{user})"));
     let mut last = Error::empty();
@@ -266,7 +266,7 @@ fn tell(wire: &Wire, reports: Receiver<Report>) {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
     use redrawn_config::pipe::{Client, Failed, LONGEST_TEXT, Reports, Status};
     use std::fs::{File, OpenOptions};
@@ -274,7 +274,7 @@ mod tests {
     use std::time::Instant;
 
     /// Nobody else has a pipe of this name.
-    fn name(test: &str) -> String {
+    pub fn name(test: &str) -> String {
         format!("redrawn-test-{}-{test}", std::process::id())
     }
 
@@ -284,7 +284,7 @@ mod tests {
     }
 
     /// Asks again until there is something, for five seconds at most.
-    fn wait_for<T>(mut check: impl FnMut() -> Option<T>) -> T {
+    pub fn wait_for<T>(mut check: impl FnMut() -> Option<T>) -> T {
         let end = Instant::now() + Duration::from_secs(5);
         loop {
             if let Some(found) = check() {
@@ -314,7 +314,7 @@ mod tests {
     }
 
     /// Without any of the rules that a good panel keeps.
-    fn raw(name: &str) -> File {
+    pub fn raw(name: &str) -> File {
         wait_for(|| {
             let mut how = OpenOptions::new();
             how.read(true).write(true).open(path(name)).ok()
@@ -338,7 +338,7 @@ mod tests {
         false
     }
 
-    fn framed(message: &[u8]) -> Vec<u8> {
+    pub fn framed(message: &[u8]) -> Vec<u8> {
         [&(message.len() as u32).to_le_bytes(), message].concat()
     }
 

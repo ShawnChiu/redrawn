@@ -1,3 +1,4 @@
+use crate::command::Command;
 use redrawn_config::pipe;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -6,6 +7,13 @@ use std::time::Duration;
 const HELP: &str = r"redrawn draws every window on the desktop again, the way you like it.
 
 Usage: redrawn [options]
+       redrawn <command>
+
+Commands, for the redrawn that runs already:
+  pause                  Show windows as Windows draws them
+  resume                 Draw them again after a pause
+  toggle                 Pause or resume, as Ctrl+Alt+Backspace does
+  quit                   End redrawn
 
 Options:
       --config <file>    Read the settings from another file than %APPDATA%\redrawn\config.toml
@@ -28,6 +36,8 @@ pub fn answer(words: &[String]) -> Option<&'static str> {
 
 #[derive(Debug, Default, PartialEq)]
 pub struct Args {
+    /// What the redrawn that runs already is to do, instead of another one.
+    pub command: Option<Command>,
     /// Exit after this time.
     pub seconds: Option<Duration>,
     /// For tests: never show the two windows, only note when it would be done. Nor stand in the way of the user's
@@ -62,8 +72,20 @@ impl Args {
                 "--seconds" => args.seconds = Some(Duration::from_secs(number()?.into())),
                 "--cloak" => args.cloak = true,
                 "--documented-only" => args.documented_only = true,
-                _ => return Err(format!("unknown argument {word}")),
+                _ => match Command::of(&word) {
+                    Some(command) if args.command.is_none() => args.command = Some(command),
+                    Some(_) => return Err("only one command at a time".into()),
+                    None => return Err(format!("unknown argument {word}")),
+                },
             }
+        }
+        let alone = Self {
+            command: args.command,
+            pipe: args.pipe.clone(),
+            ..Self::default()
+        };
+        if args.command.is_some() && args != alone {
+            return Err("a command takes no options".into());
         }
         Ok(args)
     }
@@ -96,9 +118,42 @@ mod tests {
             config: Some("e.toml".into()),
             documented_only: true,
             pipe: Some("p".into()),
+            command: None,
         };
         assert_eq!(all, Ok(expected));
         assert_eq!(parse(""), Ok(Args::default()));
+    }
+
+    #[test]
+    fn a_command_stands_alone() {
+        for (word, command) in [
+            ("pause", Command::Pause),
+            ("resume", Command::Resume),
+            ("toggle", Command::Toggle),
+            ("quit", Command::Quit),
+        ] {
+            assert_eq!(parse(word).unwrap().command, Some(command));
+            assert!(HELP.contains(&format!("\n  {word} ")), "{word}");
+        }
+        // But for the pipe, which says to whom it goes.
+        for line in ["--pipe p pause", "pause --pipe p"] {
+            let args = parse(line).unwrap();
+            assert_eq!(
+                (args.command, args.pipe),
+                (Some(Command::Pause), Some("p".into()))
+            );
+        }
+        for line in [
+            "pause quit",
+            "pause pause",
+            "pause --config a.toml",
+            "--cloak quit",
+            "Pause",
+        ] {
+            assert!(parse(line).is_err(), "{line}");
+        }
+        // Not where an option has its value.
+        assert_eq!(parse("--config pause").unwrap().command, None);
     }
 
     #[test]
