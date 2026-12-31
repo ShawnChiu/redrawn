@@ -77,6 +77,14 @@ impl Bench<'_> {
     }
 }
 
+/// Not all of a day is seen at once.
+fn choose_hour(bench: &mut Bench, choice: &'static str) {
+    let hour: u32 = choice.trim_start_matches("choice ").parse().unwrap();
+    bench.keys(if hour < 12 { "home" } else { "end" });
+    bench.frames();
+    bench.click_on(choice);
+}
+
 #[gpui::test]
 fn each_part_of_the_form_writes_what_redrawn_reads_and_shows_again_after_reopening(
     cx: &mut TestAppContext,
@@ -176,10 +184,10 @@ fn each_part_of_the_form_writes_what_redrawn_reads_and_shows_again_after_reopeni
     assert_redrawn_reads(&bench.file());
     assert_eq!(bench.form_of(0).unwrap().hours, Some((21, 6)));
     bench.click_on("hour from");
-    bench.click_on("choice 9");
+    choose_hour(&mut bench, "choice 9");
     bench.frames();
     bench.click_on("hour to");
-    bench.click_on("choice 17");
+    choose_hour(&mut bench, "choice 17");
     bench.frames();
     assert_redrawn_reads(&bench.file());
     let expected = Form {
@@ -387,19 +395,37 @@ fn hours_over_midnight_and_same_hour_twice(cx: &mut TestAppContext) {
 
     // Change to 22:00 to 3:00 (still over midnight).
     bench.click_on("hour from");
-    bench.click_on("choice 22");
+    choose_hour(&mut bench, "choice 22");
     bench.frames();
     bench.click_on("hour to");
-    bench.click_on("choice 3");
+    choose_hour(&mut bench, "choice 3");
     bench.frames();
     assert_redrawn_reads(&bench.file());
     assert_eq!(bench.reopen_form_from_disk(0).unwrap().hours, Some((22, 3)));
+
+    // Not all hours are seen at once. The chosen one is, and where the button is: GPUI scrolls 2 less than there are.
+    for (button, chosen) in [("hour from", "choice 22"), ("hour to", "choice 3")] {
+        let place = bench.place(button);
+        bench.click_on(button);
+        bench.frames();
+        let list = [bench.place("list"), bench.place(chosen)];
+        assert!(
+            list[0].top() >= px(0.) && list[0].bottom() <= bench.height(),
+            "{list:?}"
+        );
+        assert!(
+            (list[1].center().y - place.center().y).abs() < px(2.5),
+            "{list:?} {place:?}"
+        );
+        bench.keys("escape");
+        bench.frames();
+    }
 
     // Same hour twice: picking 3 for From when To is 3 refuses without writing.
     let before = bench.file();
     let previews = bench.previews();
     bench.click_on("hour from");
-    bench.click_on("choice 3");
+    choose_hour(&mut bench, "choice 3");
     bench.frames();
     bench.place("hour wrong");
     assert_eq!(
@@ -411,7 +437,7 @@ fn hours_over_midnight_and_same_hour_twice(cx: &mut TestAppContext) {
 
     // Also picking 22 for To when From is 22 refuses without writing.
     bench.click_on("hour to");
-    bench.click_on("choice 22");
+    choose_hour(&mut bench, "choice 22");
     bench.frames();
     bench.place("hour wrong");
     assert_eq!(bench.file(), before);
@@ -419,7 +445,7 @@ fn hours_over_midnight_and_same_hour_twice(cx: &mut TestAppContext) {
 
     // Picking a distinct hour clears the error and updates the file.
     bench.click_on("hour to");
-    bench.click_on("choice 5");
+    choose_hour(&mut bench, "choice 5");
     bench.frames();
     assert!(bench.cx.debug_bounds("hour wrong").is_none());
     assert_eq!(bench.hour_wrong(), None);
@@ -783,7 +809,7 @@ fn condition_and_other_file_speak_both_languages(cx: &mut TestAppContext) {
     bench.click_on("time between");
     bench.frames();
     bench.click_on("hour to");
-    bench.click_on("choice 21");
+    choose_hour(&mut bench, "choice 21");
     bench.frames();
     assert_eq!(
         bench.hour_wrong().as_deref(),
