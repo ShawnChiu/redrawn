@@ -9,6 +9,7 @@ resume = "繼續"
 quit = "結束"
 running = "redrawn"
 paused = "redrawn（已暫停）"
+blocked = "redrawn（已自動暫停，請以系統管理員身分執行）"
 
 [panel]
 # 面板外框與全域控制。

@@ -5,7 +5,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use toml::de::{DeTable, DeValue};
 
-const TRAY_KEYS: [&str; 6] = ["settings", "pause", "resume", "quit", "running", "paused"];
+const TRAY_KEYS: [&str; 7] = [
+    "settings", "pause", "resume", "quit", "running", "paused", "blocked",
+];
 
 struct LocaleEntry {
     code: String,
@@ -163,7 +165,7 @@ fn parse_locale(code: &str, path: &Path) -> LocaleEntry {
                     DeValue::String(s) if !s.is_empty() => s.to_string(),
                     _ => panic!("{} [tray].{key} must be a non-empty string", path.display()),
                 };
-                if matches!(key, "running" | "paused") {
+                if matches!(key, "running" | "paused" | "blocked") {
                     assert!(
                         value.encode_utf16().count() <= 127,
                         "{} [tray].{key} must fit in NOTIFYICONDATAW::szTip (<= 127 UTF-16 code units)",
