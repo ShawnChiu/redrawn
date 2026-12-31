@@ -5,15 +5,14 @@ mod client;
 mod wire;
 
 use crate::look::Act;
-use crate::settings::{Given, Wrong};
+use crate::settings::Wrong;
 pub use client::{Client, Failed, Reports};
 use std::collections::VecDeque;
-use std::path::PathBuf;
 use std::time::Duration;
 pub use wire::{Wire, name, path, user};
 
 /// To be raised with every change of what is said here. Only the same versions talk to each other.
-pub const VERSION: u32 = 2;
+pub const VERSION: u32 = 3;
 /// In bytes. No message is longer, and none with settings either.
 pub const LONGEST: usize = 1 << 20;
 pub const LONGEST_TEXT: usize = 256 << 10;
@@ -72,18 +71,9 @@ pub struct Status {
     pub file: Option<String>,
     /// What is wrong in that.
     pub mistake: Option<Mistake>,
-    pub said: Said,
     /// The file name of the program that keeps redrawn from drawing, in small letters. Empty if the name is not known, and
     /// None if nothing is in the way.
     pub blocked: Option<String>,
-}
-
-/// `Given` for as long as one likes.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Said {
-    pub plain: bool,
-    pub no_xray: bool,
-    pub shaders: Vec<(Option<String>, PathBuf)>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -104,24 +94,6 @@ pub struct Listed {
     pub focused: bool,
     /// The left, top, right and bottom side in pixels, without borders that nobody sees.
     pub place: [i32; 4],
-}
-
-impl Said {
-    pub fn of(given: &Given) -> Self {
-        Self {
-            plain: given.plain,
-            no_xray: given.no_xray,
-            shaders: given.shaders.to_vec(),
-        }
-    }
-
-    pub fn given(&self) -> Given<'_> {
-        Given {
-            plain: self.plain,
-            no_xray: self.no_xray,
-            shaders: &self.shaders,
-        }
-    }
 }
 
 impl Mistake {
@@ -206,7 +178,6 @@ impl Report {
                     on,
                     file,
                     mistake,
-                    said,
                     blocked,
                 } = status;
                 to.kind(0).flag(*on);
@@ -215,11 +186,6 @@ impl Report {
                 };
                 to.maybe(file.as_ref(), text);
                 to.maybe(mistake.as_ref(), Writer::mistake);
-                to.flag(said.plain).flag(said.no_xray);
-                to.list(&said.shaders, |to, (program, file)| {
-                    to.maybe(program.as_ref(), text);
-                    to.text(&file.to_string_lossy());
-                });
                 to.maybe(blocked.as_ref(), text)
             }
             Self::Previewed { number, mistake } => {
@@ -249,14 +215,6 @@ impl Report {
                 on: from.flag()?,
                 file: from.maybe(Reader::text)?,
                 mistake: from.maybe(Reader::mistake)?,
-                said: Said {
-                    plain: from.flag()?,
-                    no_xray: from.flag()?,
-                    shaders: from.list(|from| {
-                        let program = from.maybe(Reader::text)?;
-                        Some((program, from.text()?.into()))
-                    })?,
-                },
                 blocked: from.maybe(Reader::text)?,
             }),
             1 => Self::Previewed {
@@ -449,14 +407,6 @@ mod tests {
                 on: true,
                 file: Some("C:/設定/config.toml".into()),
                 mistake: Some(mistake(Some((3, 70)))),
-                said: Said {
-                    plain: true,
-                    no_xray: true,
-                    shaders: vec![
-                        (None, "a.hlsl".into()),
-                        (Some("b.exe".into()), "c.hlsl".into()),
-                    ],
-                },
                 blocked: Some("程式.exe".into()),
             }),
             Report::Previewed {

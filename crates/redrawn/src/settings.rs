@@ -86,12 +86,11 @@ impl Settings {
     /// Without a file, or with one that is no good, all is as built in.
     pub fn new(args: &Args) -> Self {
         let file = args.config.clone().or_else(|| own_file(args));
-        let looks = built_in(&args.given());
-        let mut new = Self::with(file.filter(|_| !args.plain), looks);
+        let mut new = Self::with(file, built_in());
         if let Some(file) = args.config.as_ref().filter(|file| !file.exists()) {
             complain(&format!("there is no {}", file.display()));
         }
-        new.refresh(args);
+        new.refresh();
         // Whoever has them now goes by them already.
         new.is_new = false;
         new
@@ -99,7 +98,7 @@ impl Settings {
 
     #[cfg(test)]
     pub fn of(text: &str) -> Self {
-        let looks = parse(text, Path::new(""), &Args::default().given());
+        let looks = parse(text, Path::new(""));
         Self::with(None, looks.unwrap())
     }
 
@@ -123,7 +122,7 @@ impl Settings {
 
     /// Reads the file if it has changed. If the new one is no good, the last good one stays, and also while there is
     /// none. It takes the place of a preview that is older.
-    pub fn refresh(&mut self, args: &Args) {
+    pub fn refresh(&mut self) {
         let Some(file) = &self.file else {
             return;
         };
@@ -156,7 +155,7 @@ impl Settings {
             }
         };
         (self.stamp, self.read) = (Some(stamp), Some(now));
-        match read(file, bytes, args) {
+        match read(file, bytes) {
             Ok(new) => {
                 self.mistake = None;
                 let is_seen = |came: &Moment| !came.is_before(stamp, self.unchanged);
@@ -174,14 +173,14 @@ impl Settings {
     }
 
     /// Draws by others than those of the file, until there is a newer one.
-    pub fn preview(&mut self, looks: Box<Looks>, came: Moment) {
+    pub fn preview(&mut self, looks: Looks, came: Moment) {
         // The file may have been saved, and read, while these were on their way.
         let is_older = self.stamp.is_some_and(|stamp| came.is_before(stamp, None));
         if self.read > Some(came.at) && is_older {
             return;
         }
         self.preview = Some(came);
-        self.go_by(self.kept(*looks));
+        self.go_by(self.kept(looks));
     }
 
     /// Goes by the file again.
@@ -343,14 +342,14 @@ fn whole(what: String) -> Mistake {
 }
 
 /// A mistake is told for the panel and for the console.
-fn read(file: &Path, bytes: Vec<u8>, args: &Args) -> Result<Looks, (Mistake, String)> {
+fn read(file: &Path, bytes: Vec<u8>) -> Result<Looks, (Mistake, String)> {
     let name = file.display();
     let text = String::from_utf8(bytes).map_err(|_| {
         let what = "has to be saved as UTF-8";
         (whole(what.into()), format!("{name} {what}"))
     })?;
     let folder = file.parent().unwrap_or(Path::new(""));
-    parse(&text, folder, &args.given()).map_err(|wrong| {
+    parse(&text, folder).map_err(|wrong| {
         let mistake = Mistake::of(&text, &wrong);
         (mistake, format!("{name}, {}", tell(&text, wrong)))
     })
@@ -440,7 +439,6 @@ mod tests {
     /// A file with settings of so many corners, and what is read of it.
     struct Case {
         file: PathBuf,
-        args: Args,
         settings: Settings,
     }
 
@@ -458,11 +456,7 @@ mod tests {
                 ..Args::default()
             };
             let settings = Settings::new(&args);
-            Self {
-                file,
-                args,
-                settings,
-            }
+            Self { file, settings }
         }
 
         fn save(&self, text: &str) {
@@ -471,14 +465,14 @@ mod tests {
 
         fn preview(&mut self, number: u32, came: Moment) {
             let folder = self.settings.folder();
-            let looks = parse(&radius(number), &folder, &self.args.given());
-            self.settings.preview(Box::new(looks.unwrap()), came);
+            let looks = parse(&radius(number), &folder);
+            self.settings.preview(looks.unwrap(), came);
         }
 
         /// What is seen when the file has been looked at again.
         fn seen(&mut self) -> f32 {
             std::thread::sleep(LOOK_AT_FILE + TICK);
-            self.settings.refresh(&self.args);
+            self.settings.refresh();
             self.now()
         }
 
@@ -593,12 +587,11 @@ mod tests {
     fn nothing_is_left_of_a_preview() {
         let mut settings = Settings::of(&radius(1));
         let mut turns = Turns::default();
-        let given = Args::default();
         let mut drag = |steps: std::ops::Range<u32>| {
             for step in steps {
                 let text = dragged(step, "");
-                let looks = parse(&text, Path::new(""), &given.given());
-                settings.preview(Box::new(looks.unwrap()), Moment::now());
+                let looks = parse(&text, Path::new(""));
+                settings.preview(looks.unwrap(), Moment::now());
                 for focused in [true, false] {
                     let choice = settings.choice(&Facts { focused, ..facts() });
                     turns.step([((1, 1), &choice, focused)], step.into(), step.into());
@@ -608,7 +601,7 @@ mod tests {
                 assert!(files + settings.resizers().count() >= 4);
                 for wrong in ["no = 1", "radius = 'a'", "x = [", "[a]"] {
                     let text = dragged(step, wrong);
-                    assert!(parse(&text, Path::new(""), &given.given()).is_err());
+                    assert!(parse(&text, Path::new("")).is_err());
                 }
             }
             settings.end_preview();

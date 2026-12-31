@@ -806,7 +806,6 @@ mod tests {
         }
     }
 
-    /// With `--no-motion`, such as a maximized one.
     #[test]
     fn a_window_is_cut_to_its_frame_also_when_nothing_moves() {
         let mut window = Window {

@@ -2,7 +2,7 @@
 use super::choice::{Menu, Named};
 use super::row::{Parts, Row};
 use super::{button, code, wrong};
-use crate::model::{Gesture, Leaf, Refused, Scope, Shown, Value};
+use crate::model::{Gesture, Refused, Scope, Shown, Value};
 use crate::theme::{SMALL, dip, theme};
 use crate::words::{W, say, t};
 use gpui::{AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _};
@@ -148,19 +148,11 @@ pub fn copy_example(folder: &Path, kind: Kind) -> io::Result<String> {
 }
 
 /// The single HLSL file active for this setting, if any.
-fn current_file(leaf: Leaf, shown: &Shown) -> Option<String> {
+fn current_file(shown: &Shown) -> Option<String> {
     let [Value::Text(name)] = shown.values()[..] else {
         return None;
     };
-    if is_hlsl(name) {
-        return Some(name.clone());
-    }
-    // A shader passed via `--shader` may have any ending.
-    if leaf.name() == "shader" && !matches!(name.as_str(), "" | "warm" | "dim" | "invert" | "gray")
-    {
-        return Some(name.clone());
-    }
-    None
+    is_hlsl(name).then(|| name.clone())
 }
 
 /// A choice row whose menu also lets the user pick an HLSL file or start from an example.
@@ -358,7 +350,7 @@ impl Render for FileChoice {
                 .into_any_element(),
             None => self.menu.clone().into_any_element(),
         };
-        let file = current_file(self.row.leaf, &self.seen.1);
+        let file = current_file(&self.seen.1);
         let below = match file {
             Some(name) => div()
                 .flex()

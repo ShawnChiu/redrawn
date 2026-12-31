@@ -29,7 +29,7 @@ fn report_windows(bench: &mut Bench, windows: Vec<Listed>) {
 }
 
 fn assert_redrawn_reads(text: &str) {
-    parse(text, Path::new(""), &Default::default())
+    parse(text, Path::new(""))
         .unwrap_or_else(|err| panic!("redrawn refused config: {err:?}\n{text}"));
 }
 
