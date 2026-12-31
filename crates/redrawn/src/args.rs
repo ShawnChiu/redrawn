@@ -43,7 +43,8 @@ pub struct Args {
     /// Exit after this time.
     pub seconds: Option<Duration>,
     /// For tests: never show the two windows, only note when it would be done. Nor stand in the way of the user's
-    /// redrawn: take no hot key, no icon in the notification area and not the usual pipe.
+    /// redrawn: not count as the one that runs, and take no hot key, no icon in the notification area and not the usual
+    /// pipe.
     pub cloak: bool,
     /// The settings, if not the user's own.
     pub config: Option<PathBuf>,

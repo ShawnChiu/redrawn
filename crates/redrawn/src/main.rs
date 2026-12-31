@@ -36,6 +36,7 @@ mod screen;
 mod settings;
 mod shader;
 mod shadow;
+mod single;
 mod tray;
 mod tree;
 mod trouble;
@@ -101,6 +102,8 @@ fn main() {
         }
         return;
     }
+    // First of all, and until the process ends: two stages over each other are never right.
+    let _first = (!args.cloak).then(|| begin(&args)).flatten();
     if let Err(e) = run(args) {
         log::say(&format!("redrawn stopped: {e}"));
         std::process::exit(1);
@@ -109,14 +112,28 @@ fn main() {
     log::note("redrawn ends");
 }
 
+/// Begins the log, or ends the process if another redrawn runs already. If nobody can tell, the user still gets a stage.
+fn begin(args: &Args) -> Option<single::First> {
+    let first = single::claim(&redrawn_config::pipe::name());
+    if let Ok(None) = first {
+        log::refuse("another one runs already");
+        log::say("redrawn runs already");
+        std::process::exit(redrawn_config::RUNS_ALREADY);
+    }
+    // Before anything can fail that should be found in it.
+    log::start(args);
+    first.unwrap_or_else(|e| {
+        log::say(&format!("cannot tell whether redrawn runs already: {e}"));
+        None
+    })
+}
+
 fn run(args: Args) -> Result<()> {
     let started = Instant::now();
     LazyLock::force(&refresh::START);
     if !args.cloak {
-        // Before anything can fail that should be found in it.
-        log::start(&args);
-        // First of all: without it nobody could get rid of the stage.
-        take_hotkey()?;
+        // Before there is a stage, for this is the fastest way to get rid of it.
+        take_hotkey();
     }
     unsafe { DisableProcessWindowsGhosting() };
     let mut app = App::new(args)?;
@@ -183,11 +200,15 @@ fn wait_for_frame(urgent: &Signal) -> bool {
     woken != WAIT_OBJECT_0.0
 }
 
-/// Ctrl+Alt+Backspace. Fails when another program or another stage has it.
-fn take_hotkey() -> Result<()> {
+/// Ctrl+Alt+Backspace. If another program has it, redrawn does without, for there are other ways to pause it.
+fn take_hotkey() {
     let keys = MOD_CONTROL | MOD_ALT | MOD_NOREPEAT;
-    unsafe { RegisterHotKey(None, 1, keys, VK_BACK.0 as u32) }
-        .inspect_err(|_| log::say("Ctrl+Alt+Backspace is taken: perhaps redrawn runs already"))
+    if unsafe { RegisterHotKey(None, 1, keys, VK_BACK.0 as u32) }.is_err() {
+        log::say(
+            "Ctrl+Alt+Backspace belongs to another program. \
+             The icon in the notification area and `redrawn toggle` do the same.",
+        );
+    }
 }
 
 /// A stage that no longer follows the desktop is a frozen picture over it. The main thread may
