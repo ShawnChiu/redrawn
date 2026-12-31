@@ -5,7 +5,7 @@ use crate::model;
 use crate::picture::{Icon, icon};
 use crate::state::{Redrawn, State, Trouble, Unstarted, shorten_middle};
 use crate::theme::{SMALL, dip, theme};
-use crate::words::{W, say, t};
+use crate::words::{W, locale, say, t};
 use gpui::{AnyElement, App, Context, Entity, FontWeight, InteractiveElement as _, IntoElement};
 use gpui::{ParentElement as _, Render, Role, SharedString, Styled as _, Window, div};
 use gpui::{StatefulInteractiveElement as _, px};
@@ -65,7 +65,10 @@ impl Notices {
         }
         match state.redrawn() {
             Redrawn::Unknown => {}
-            Redrawn::Here(status) if status.on => {}
+            Redrawn::Here(status) if status.on => {
+                let program = status.blocked.as_deref();
+                all.extend(program.map(|program| blocked(program, cx)));
+            }
             Redrawn::Here(_) => all.push(notice(false, t(W::Paused, cx), cx, |n| n)),
             Redrawn::Gone(why) => all.push(self.gone(*why, cx)),
         }
@@ -172,6 +175,17 @@ impl Notices {
             .child(dismiss)
             .into_any_element()
     }
+}
+
+/// What redrawn steps aside for. `program` is empty if its name is not known.
+fn blocked(program: &str, cx: &App) -> AnyElement {
+    // The same as in the notification.
+    let words = locale(cx).tray();
+    let title = words.steps_aside_for(program).into();
+    notice(false, title, cx, |notice| {
+        let notice = notice.debug_selector(|| "blocked".into());
+        notice.child(div().flex_none().child(words.steps_aside_more))
+    })
 }
 
 /// `more` puts in what there is to say below the title.

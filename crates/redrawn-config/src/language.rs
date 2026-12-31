@@ -20,6 +20,9 @@ pub struct TrayWords {
     pub running: &'static str,
     pub paused: &'static str,
     pub blocked: &'static str,
+    steps_aside: &'static str,
+    steps_aside_unknown: &'static str,
+    pub steps_aside_more: &'static str,
 }
 
 impl TrayWords {
@@ -28,6 +31,15 @@ impl TrayWords {
             (false, _) => self.paused,
             (true, true) => self.blocked,
             (true, false) => self.running,
+        }
+    }
+
+    /// Says that redrawn steps aside for a window of this program, whose name is empty if nobody knows it. There is more to
+    /// say in `steps_aside_more`.
+    pub fn steps_aside_for(&self, program: &str) -> String {
+        match program {
+            "" => self.steps_aside_unknown.into(),
+            _ => self.steps_aside.replace("{program}", program),
         }
     }
 }
@@ -240,6 +252,9 @@ mod tests {
             // A pause comes first.
             assert_eq!(tray.tooltip(false, false), tray.paused);
             assert_eq!(tray.tooltip(false, true), tray.paused);
+            assert!(tray.steps_aside_for("a.exe").contains("a.exe"));
+            assert_eq!(tray.steps_aside_for(""), tray.steps_aside_unknown);
+            assert!(!tray.steps_aside_unknown.is_empty() && !tray.steps_aside_more.is_empty());
         }
         assert_eq!(LocaleId::from_code("unknown"), None);
     }

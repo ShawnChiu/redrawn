@@ -13,7 +13,7 @@ use std::time::Duration;
 pub use wire::{Wire, name, path, user};
 
 /// To be raised with every change of what is said here. Only the same versions talk to each other.
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 /// In bytes. No message is longer, and none with settings either.
 pub const LONGEST: usize = 1 << 20;
 pub const LONGEST_TEXT: usize = 256 << 10;
@@ -73,6 +73,9 @@ pub struct Status {
     /// What is wrong in that.
     pub mistake: Option<Mistake>,
     pub said: Said,
+    /// The file name of the program that keeps redrawn from drawing, in small letters. Empty if the name is not known, and
+    /// None if nothing is in the way.
+    pub blocked: Option<String>,
 }
 
 /// `Given` for as long as one likes.
@@ -204,6 +207,7 @@ impl Report {
                     file,
                     mistake,
                     said,
+                    blocked,
                 } = status;
                 to.kind(0).flag(*on);
                 let text = |to: &mut Writer, text: &String| {
@@ -215,7 +219,8 @@ impl Report {
                 to.list(&said.shaders, |to, (program, file)| {
                     to.maybe(program.as_ref(), text);
                     to.text(&file.to_string_lossy());
-                })
+                });
+                to.maybe(blocked.as_ref(), text)
             }
             Self::Previewed { number, mistake } => {
                 to.kind(1).number(*number);
@@ -252,6 +257,7 @@ impl Report {
                         Some((program, from.text()?.into()))
                     })?,
                 },
+                blocked: from.maybe(Reader::text)?,
             }),
             1 => Self::Previewed {
                 number: from.number()?,
@@ -451,6 +457,7 @@ mod tests {
                         (Some("b.exe".into()), "c.hlsl".into()),
                     ],
                 },
+                blocked: Some("程式.exe".into()),
             }),
             Report::Previewed {
                 number: u32::MAX,

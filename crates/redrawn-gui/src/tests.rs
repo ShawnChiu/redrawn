@@ -1903,3 +1903,37 @@ fn resetting_row_when_own_equals_inherited_does_not_commit_uncommitted_edit(
     bench.frames();
     assert_eq!(bench.own("radius"), None);
 }
+
+#[gpui::test]
+fn what_redrawn_steps_aside_for_is_said(cx: &mut TestAppContext) {
+    let mut bench = Bench::new("blocked", SAMPLE, cx);
+    bench.cx.simulate_accessibility_activation();
+    bench.connected(vec![]);
+    let mut tree = |on, blocked: Option<&str>| {
+        let status = Status {
+            on,
+            blocked: blocked.map(String::from),
+            ..Default::default()
+        };
+        bench.change(|state, cx| state.hear(News::Report(Report::Status(status)), cx));
+        bench.frames();
+        let shown = bench.cx.debug_bounds("blocked").is_some();
+        assert_eq!(shown, on && blocked.is_some());
+        bench.cx.update(|w, _| w.debug_a11y_tree_json()).unwrap()
+    };
+    let named = tree(true, Some("admin.exe"));
+    let title = "\"label\": \"redrawn steps aside for admin.exe\"";
+    assert!(named.contains(title), "{named}");
+    let unnamed = tree(true, Some(""));
+    let title = "\"label\": \"redrawn steps aside for another program\"";
+    assert!(unnamed.contains(title), "{unnamed}");
+    let free = tree(true, None);
+    assert!(!free.contains("steps aside"), "{free}");
+    // During a pause only that is said.
+    let paused = tree(false, Some("admin.exe"));
+    assert!(
+        paused.contains("\"label\": \"Redrawing paused\""),
+        "{paused}"
+    );
+    assert!(!paused.contains("steps aside"), "{paused}");
+}
