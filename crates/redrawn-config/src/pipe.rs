@@ -6,7 +6,7 @@ mod wire;
 
 use crate::look::Act;
 use crate::settings::Wrong;
-pub use client::{Client, Failed, Reports};
+pub use client::{Client, Failed, Reports, open};
 use std::collections::VecDeque;
 use std::time::Duration;
 pub use wire::{Wire, name, path, user};

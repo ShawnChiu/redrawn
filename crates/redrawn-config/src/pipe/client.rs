@@ -46,9 +46,6 @@ impl Client {
     /// To the one that was started with `--pipe` and this name.
     pub fn connect_to(name: &str) -> Result<(Self, Reports), Failed> {
         let wire = open(name)?;
-        if !wire.is_ours().map_err(Failed::Broken)? {
-            return Err(Failed::Stranger);
-        }
         wire.send(&hello()).map_err(Failed::Broken)?;
         let theirs = wire.receive(Some(PATIENCE)).map_err(Failed::Broken)?;
         match version(&theirs) {
@@ -133,8 +130,9 @@ impl Shared {
     }
 }
 
-/// Whoever is at the other end can find out nothing about this process, and do nothing in its name.
-fn open(name: &str) -> Result<Wire, Failed> {
+/// The pipe with this name, if it belongs to this user. Whoever is at the other end can find out nothing about this
+/// process, and do nothing in its name.
+pub fn open(name: &str) -> Result<Wire, Failed> {
     let mut how = OpenOptions::new();
     how.read(true).write(true);
     how.custom_flags(FILE_FLAG_OVERLAPPED.0);
@@ -146,5 +144,9 @@ fn open(name: &str) -> Result<Wire, Failed> {
                 Some(code) if code == ERROR_PIPE_BUSY.0 => Failed::Busy,
                 _ => Failed::Broken(e),
             })?;
-    Wire::new(pipe.into()).map_err(Failed::Broken)
+    let wire = Wire::new(pipe.into()).map_err(Failed::Broken)?;
+    if !wire.is_ours().map_err(Failed::Broken)? {
+        return Err(Failed::Stranger);
+    }
+    Ok(wire)
 }

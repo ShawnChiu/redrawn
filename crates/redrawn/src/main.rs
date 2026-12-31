@@ -6,6 +6,7 @@ mod blocked;
 mod capture;
 mod close;
 mod coming;
+mod command;
 mod contents;
 mod corner;
 mod cover;
@@ -38,6 +39,7 @@ mod turn;
 mod view;
 
 use args::Args;
+use command::{Asked, Commands};
 use desktop::Dwm;
 use events::{CHANGED, Ears, Signal, URGENT};
 use panel::{Fronts, Panel};
@@ -85,6 +87,14 @@ fn main() {
         eprintln!("{e}\nTry redrawn --help");
         std::process::exit(2);
     });
+    if let Some(command) = args.command {
+        let name = args.pipe.unwrap_or_else(redrawn_config::pipe::name);
+        if let Err(e) = command::send(&name, command) {
+            eprintln!("{e}");
+            std::process::exit(1);
+        }
+        return;
+    }
     if let Err(e) = run(args) {
         eprintln!("redrawn stopped: {e}");
         std::process::exit(1);
@@ -208,6 +218,8 @@ struct App {
     notices: blocked::Notices,
     /// None for tests that have not asked for one.
     pipe: Option<Pipe>,
+    /// The same.
+    commands: Option<Commands>,
     panel: Option<Panel>,
     /// The icon in the notification area. None for tests, or if there can be none.
     tray: Option<Tray>,
@@ -238,6 +250,7 @@ impl App {
             fronts: Fronts::default(),
             blocked: None,
             notices: blocked::Notices::default(),
+            commands: args.pipe_name().map(|name| Commands::new(&name)),
             pipe: args.pipe_name().map(|name| Pipe::new(name, reading)),
             panel: None,
             tray: (!args.cloak).then(|| Tray::new(&args)).flatten(),
@@ -320,6 +333,7 @@ impl App {
         CHANGED.clear();
         self.hear();
         self.hear_tray();
+        let asked = self.hear_commands();
         let start = Instant::now();
         let since = self.last.replace(start).unwrap_or(start);
         let mut screens = std::mem::take(&mut self.screens);
@@ -350,6 +364,8 @@ impl App {
         self.screens = screens;
         self.tell_tray();
         self.report();
+        // Not before it can be seen.
+        asked.into_iter().for_each(Asked::done);
     }
 
     /// Brings all of `screens` that may be shown up to date with the desktop, at which somebody looked last at the time `since`.

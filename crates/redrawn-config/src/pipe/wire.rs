@@ -124,7 +124,15 @@ impl Wire {
         Ok(pid)
     }
 
-    /// Of the same: sends whoever is there away, and is ready for the next one. Nobody else may use it meanwhile.
+    /// Of the other one: which process has made the pipe?
+    pub fn maker(&self) -> Result<u32> {
+        let mut pid = 0;
+        unsafe { GetNamedPipeServerProcessId(self.pipe(), &mut pid)? };
+        Ok(pid)
+    }
+
+    /// Of the one that has made the pipe: sends whoever is there away, and is ready for the next one. Nobody else may
+    /// use it meanwhile.
     pub fn renew(&self) -> Result<()> {
         unsafe {
             let _ = DisconnectNamedPipe(self.pipe());
@@ -154,17 +162,27 @@ impl Wire {
 
     /// The next message. Its beginning may take so long, or for ever.
     pub fn receive(&self, within: Option<Duration>) -> Result<Vec<u8>> {
-        let mut length = [0; 4];
-        let (first, rest) = length.split_at_mut(1);
-        self.fill(first, within.map(|time| Instant::now() + time))?;
-        let end = Some(Instant::now() + PATIENCE);
-        self.fill(rest, end)?;
+        let mut first = [0];
+        self.fill(&mut first, within.map(|time| Instant::now() + time))?;
+        self.rest(first, Instant::now() + PATIENCE)
+    }
+
+    /// The next message, if all of it is there by then.
+    pub fn receive_by(&self, end: Instant) -> Result<Vec<u8>> {
+        let mut first = [0];
+        self.fill(&mut first, Some(end))?;
+        self.rest(first, end)
+    }
+
+    fn rest(&self, first: [u8; 1], end: Instant) -> Result<Vec<u8>> {
+        let mut length = [first[0], 0, 0, 0];
+        self.fill(&mut length[1..], Some(end))?;
         let length = u32::from_le_bytes(length) as usize;
         if length > LONGEST {
             return Err(ErrorKind::FileTooLarge.into());
         }
         let mut message = vec![0; length];
-        self.fill(&mut message, end)?;
+        self.fill(&mut message, Some(end))?;
         Ok(message)
     }
 
