@@ -17,6 +17,7 @@ mod dress;
 mod events;
 mod files;
 mod glass;
+mod log;
 mod look;
 #[cfg(test)]
 mod memory;
@@ -75,7 +76,7 @@ static FAILURES: AtomicU32 = AtomicU32::new(0);
 /// Reports something that failed but does not end the program.
 fn complain(text: &str) {
     FAILURES.fetch_add(1, Relaxed);
-    eprintln!("{text}");
+    log::say(text);
 }
 
 fn main() {
@@ -86,19 +87,19 @@ fn main() {
         return;
     }
     let args = Args::parse(words.into_iter()).unwrap_or_else(|e| {
-        eprintln!("{e}\nTry redrawn --help");
+        log::say(&format!("{e}\nTry redrawn --help"));
         std::process::exit(2);
     });
     if let Some(command) = args.command {
         let name = args.pipe.unwrap_or_else(redrawn_config::pipe::name);
         if let Err(e) = command::send(&name, command) {
-            eprintln!("{e}");
+            log::say(&e.to_string());
             std::process::exit(1);
         }
         return;
     }
     if let Err(e) = run(args) {
-        eprintln!("redrawn stopped: {e}");
+        log::say(&format!("redrawn stopped: {e}"));
         std::process::exit(1);
     }
 }
@@ -179,7 +180,7 @@ fn wait_for_frame(urgent: &Signal) -> bool {
 fn take_hotkey() -> Result<()> {
     let keys = MOD_CONTROL | MOD_ALT | MOD_NOREPEAT;
     unsafe { RegisterHotKey(None, 1, keys, VK_BACK.0 as u32) }
-        .inspect_err(|_| eprintln!("Ctrl+Alt+Backspace is taken: perhaps redrawn runs already"))
+        .inspect_err(|_| log::say("Ctrl+Alt+Backspace is taken: perhaps redrawn runs already"))
 }
 
 /// A stage that no longer follows the desktop is a frozen picture over it. The main thread may
@@ -190,7 +191,7 @@ fn watchdog() {
         std::thread::sleep(WATCHDOG_TICK);
         if is_stuck(&SILENT) {
             // From another thread: the main one may be stuck while it writes there itself.
-            let say = || eprintln!("redrawn stopped: its main thread was stuck for 3 s");
+            let say = || log::say("redrawn stopped: its main thread was stuck for 3 s");
             let _ = std::thread::Builder::new().spawn(say);
             std::thread::sleep(Duration::from_millis(100));
             unsafe {

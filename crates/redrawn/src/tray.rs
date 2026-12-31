@@ -3,7 +3,7 @@
 mod menu;
 
 use crate::events::CHANGED;
-use crate::{App, Args, settings};
+use crate::{App, Args, log, settings};
 pub use menu::Chosen;
 use menu::{Choice, Item, Words};
 use redrawn_config::language::Language;
@@ -86,7 +86,7 @@ impl Tray {
         let (ready, window) = channel();
         let thread = std::thread::spawn(move || {
             if let Err(e) = icon.run(ready) {
-                eprintln!("no icon in the notification area: {e}");
+                log::say(&format!("no icon in the notification area: {e}"));
             }
         });
         // Nothing comes if there is no window.
@@ -202,7 +202,7 @@ impl Icon {
                 let _ = Shell_NotifyIconW(NIM_SETVERSION, &data);
             } else {
                 // As when redrawn starts before the taskbar. It comes with `taskbar_created` then.
-                eprintln!("no icon in the notification area yet");
+                log::say("no icon in the notification area yet");
             }
             // The shell has a copy of its own.
             let _ = DestroyIcon(data.hIcon);
@@ -282,7 +282,7 @@ impl Icon {
             Ok(child) => {
                 let _ = unsafe { AllowSetForegroundWindow(child.id()) };
             }
-            Err(e) => eprintln!("the settings cannot be opened: {e}"),
+            Err(e) => log::say(&format!("the settings cannot be opened: {e}")),
         }
     }
 }

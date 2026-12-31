@@ -11,6 +11,7 @@ use crate::dress::{Dress, Dresser, Tint};
 use crate::events::CHANGED;
 use crate::files::{Files, Sheet, Tools, larger};
 use crate::glass::{Front, Glass, Pane};
+use crate::log;
 use crate::look::{Act, State, Style};
 use crate::ordinal::Ordinal;
 use crate::overlay::size;
@@ -477,7 +478,9 @@ impl Painter {
             if !args.documented_only {
                 interop = dispatcher_queue().and_then(|_| interop_compositor(&drawing));
                 if let Err(e) = &interop {
-                    eprintln!("no InteropCompositor, using DirectComposition: {e}");
+                    log::say(&format!(
+                        "no InteropCompositor, using DirectComposition: {e}"
+                    ));
                 }
             }
             let dcomp = match interop {
@@ -490,7 +493,7 @@ impl Painter {
                 ordinal_147()
             };
             if create_visual.is_none() && !args.documented_only {
-                eprintln!("no dwmapi ordinal 147, using captured pictures");
+                log::say("no dwmapi ordinal 147, using captured pictures");
             }
 
             // Only the InteropCompositor's device is a `Compositor` as well.
@@ -923,7 +926,9 @@ impl Painter {
                     at += 1;
                 }
                 Err(e) if public => {
-                    eprintln!("dwmapi ordinal 147 fails, using captured pictures: {e}");
+                    log::say(&format!(
+                        "dwmapi ordinal 147 fails, using captured pictures: {e}"
+                    ));
                     CHANGED.set(); // Until there are some, public thumbnails.
                     self.ordinal.give_up(window.id());
                     for drawn in &now {
