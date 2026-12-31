@@ -1,5 +1,6 @@
 //! Covers the desktop with the wallpaper and draws every window on top of it. The real windows
 //! stay where they are, right below, and take all input.
+mod about;
 mod act;
 mod args;
 mod blocked;
@@ -111,7 +112,7 @@ fn run(args: Args) -> Result<()> {
     LazyLock::force(&refresh::START);
     if !args.cloak {
         // Before anything can fail that should be found in it.
-        log::start();
+        log::start(&args);
         // First of all: without it nobody could get rid of the stage.
         take_hotkey()?;
     }
