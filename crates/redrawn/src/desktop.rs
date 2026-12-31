@@ -491,7 +491,29 @@ pub fn state(
         active,
         dpi: dpi(hwnd)?,
         line: dwm_attribute(hwnd, DWMWA_VISIBLE_FRAME_BORDER_THICKNESS).unwrap_or(0),
+        round: round(
+            dwm_attribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE),
+            info.dwStyle,
+            ex_style(hwnd),
+            is_fixed(hwnd),
+        ),
     })
+}
+
+/// How far from each corner DWM begins to cut a window round whose frame it draws, in DIPs. Windows 10 does not, and has no
+/// `corner` to ask for.
+fn round(
+    corner: Option<DWM_WINDOW_CORNER_PREFERENCE>,
+    style: WINDOW_STYLE,
+    ex_style: WINDOW_EX_STYLE,
+    is_fixed: bool,
+) -> f32 {
+    match corner {
+        None | Some(DWMWCP_DONOTROUND) => 0.0,
+        _ if is_fixed => 0.0,
+        Some(corner) if has_small_corners(corner, style, ex_style) => 4.0,
+        _ => 8.0,
+    }
 }
 
 /// Left to itself, DWM gives them to tool windows with a system menu.
@@ -719,6 +741,29 @@ mod tests {
             bottom,
         };
         is_full_screen(&frame, style | WS_VISIBLE, false, &MONITOR)
+    }
+
+    #[test]
+    fn windows_are_as_round_as_dwm_makes_them() {
+        let (frame, tool) = (WS_OVERLAPPEDWINDOW, WS_EX_TOOLWINDOW);
+        let none = WINDOW_EX_STYLE::default();
+        for (corner, style, ex_style, is_fixed, wanted) in [
+            (Some(DWMWCP_DEFAULT), frame, none, false, 8.0),
+            (Some(DWMWCP_DEFAULT), frame, tool, false, 4.0),
+            (Some(DWMWCP_DEFAULT), WS_CAPTION, tool, false, 8.0),
+            (Some(DWMWCP_ROUND), frame, tool, false, 8.0),
+            (Some(DWMWCP_ROUNDSMALL), frame, none, false, 4.0),
+            (Some(DWMWCP_DONOTROUND), frame, none, false, 0.0),
+            (Some(DWMWCP_ROUND), frame, none, true, 0.0),
+            (Some(DWMWCP_ROUNDSMALL), frame, tool, true, 0.0),
+            (None, frame, none, false, 0.0),
+        ] {
+            let found = round(corner, style, ex_style, is_fixed);
+            assert_eq!(
+                found, wanted,
+                "{corner:?}, {style:?}, {ex_style:?}, {is_fixed}"
+            );
+        }
     }
 
     #[test]

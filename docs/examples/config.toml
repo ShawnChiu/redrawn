@@ -15,8 +15,9 @@ radius = 13                         # how large they are
 # - a number: 1 is straight, 2 is round, and the more the squarer; less than 1 goes inwards;
 # - a curve of your own, as the path of an SVG picture, such as "M0,1 C0,0.3 0.3,0 1,0". Draw the upper left corner in
 #   any place and size: from the left side of the window up to its top. The others are its mirror images.
-# Windows itself gives most windows round corners with a radius of 8. With squarer or smaller ones than that, a border
-# of 3 hides the gap.
+# Windows itself cuts the corners of most windows round, with a radius of 8. Where yours show more than that, the few
+# pixels that are missing are filled with what is beside them. They are not with --documented-only, where a border of 3
+# hides the gap.
 corner = 2.618
 
 border = 1                          # how wide; 0 for none

@@ -3,6 +3,7 @@
 use crate::corner::{Shape, Shapes, coverage};
 use crate::look::{Color, Colors, Form, State};
 use crate::overlay::size;
+use crate::patch::{Round, Taken};
 use crate::shadow::upload;
 use redrawn_config::mixture::Mixture;
 use std::collections::HashMap;
@@ -238,13 +239,20 @@ impl Dresser {
         (pixels.collect(), cut)
     }
 
-    /// Where the contents of a window are that is as large as that.
-    pub fn mask(&mut self, state: &State, [w, h]: [i32; 2]) -> Mask {
+    /// Where the contents of a window are that is as large as that. Without what is to be filled if DWM has cut it `round`.
+    pub fn mask(&mut self, state: &State, [w, h]: [i32; 2], round: Option<Round>) -> Mask {
         Mask::new(
             &self.shapes(state, w as f32, h as f32),
             state.border(),
             [w, h],
+            round,
         )
+    }
+
+    /// How DWM has cut a window of this size, if that is to be filled.
+    pub fn gaps(&mut self, state: &State, (w, h): (i32, i32)) -> Option<Round> {
+        let (round, shapes) = (Round::of(state), self.shapes(state, w as f32, h as f32));
+        round.leaves_gaps(&shapes, (w, h)).then_some(round)
     }
 
     fn corner(
@@ -493,25 +501,35 @@ pub struct Mask {
     pub insets: [i32; 2],
     /// All four colours are the same.
     pub pixels: Vec<u8>,
+    /// What has been taken out of it.
+    pub taken: Option<Taken>,
 }
 
 impl Mask {
-    fn new(shapes: &Shapes, wide: f32, sides: [i32; 2]) -> Self {
+    fn new(shapes: &Shapes, wide: f32, sides: [i32; 2], round: Option<Round>) -> Self {
         let corner = shapes.reach().max(wide).ceil() as i32;
+        let corner = corner.max(round.map_or(0, |round| round.reach()));
         // Two pixels between the corners are enough. If there is no room for them, it is as long as the window.
         let least = 2 * corner + 2;
         let [w, h] = sides.map(|side| side.clamp(1, least));
         let insets = sides.map(|side| if side < least { 0 } else { corner });
         let inside = |side: i32| (side as f32 - 2.0 * wide).max(0.0);
         let outline = shapes.inner.around(inside(w), inside(h));
-        let all = coverage(&outline, Vector2::new(wide, wide), [w as usize, h as usize]);
-        let pixels = all.iter().flat_map(|v| [(255.0 * v).round() as u8; 4]);
+        let mut all = coverage(&outline, Vector2::new(wide, wide), [w as usize, h as usize]);
+        let taken = round.map(|round| round.take(&mut all, (w, h), shapes));
         Self {
             size: (w, h),
             insets,
-            pixels: pixels.collect(),
+            pixels: grey(&all),
+            taken,
         }
     }
+}
+
+/// So much of all four colours.
+pub fn grey(all: &[f32]) -> Vec<u8> {
+    let pixels = all.iter().flat_map(|v| [(255.0 * v).round() as u8; 4]);
+    pixels.collect()
 }
 
 /// How much of each pixel belongs to a window of this size, and how much to its contents inside the border.
@@ -627,29 +645,35 @@ mod tests {
                     let [w, h] = sides.map(|side| side as f32);
                     let shapes = Shapes::new(&state.form(), true).fitting(w, h);
                     let wide = state.border();
-                    let mask = Mask::new(&shapes, wide, sides);
-                    let (w, h) = mask.size;
-                    let at = |x: i32, y: i32| mask.pixels[(4 * (y * w + x)) as usize];
-                    let [x, y] = mask.insets;
-                    let of = format!("{text}, {dpi} dpi, {sides:?}");
-                    assert!(x > 0 || w == sides[0], "{of}");
-                    assert!(y > 0 || h == sides[1], "{of}");
-                    let is_in = |at: i32, side: i32| at >= wide as i32 && at < side - wide as i32;
-                    for (x, down) in (x..w - x)
-                        .filter(|_| x > 0)
-                        .flat_map(|x| (0..h).map(move |y| (x, y)))
-                    {
-                        assert_eq!(at(x, down), 255 * is_in(down, h) as u8, "{of}, {x},{down}");
-                    }
-                    for (along, y) in (y..h - y)
-                        .filter(|_| y > 0)
-                        .flat_map(|y| (0..w).map(move |x| (x, y)))
-                    {
-                        assert_eq!(
-                            at(along, y),
-                            255 * is_in(along, w) as u8,
-                            "{of}, {along},{y}"
-                        );
+                    // With the corners as they are, and without what is to be filled there.
+                    let round = Round::of(&state);
+                    let gaps = round.leaves_gaps(&shapes, sides.into());
+                    for round in [None, gaps.then_some(round)] {
+                        let mask = Mask::new(&shapes, wide, sides, round);
+                        let (w, h) = mask.size;
+                        let at = |x: i32, y: i32| mask.pixels[(4 * (y * w + x)) as usize];
+                        let [x, y] = mask.insets;
+                        let of = format!("{text}, {dpi} dpi, {sides:?}, {round:?}");
+                        assert!(x > 0 || w == sides[0], "{of}");
+                        assert!(y > 0 || h == sides[1], "{of}");
+                        let is_in =
+                            |at: i32, side: i32| at >= wide as i32 && at < side - wide as i32;
+                        for (x, down) in (x..w - x)
+                            .filter(|_| x > 0)
+                            .flat_map(|x| (0..h).map(move |y| (x, y)))
+                        {
+                            assert_eq!(at(x, down), 255 * is_in(down, h) as u8, "{of}, {x},{down}");
+                        }
+                        for (along, y) in (y..h - y)
+                            .filter(|_| y > 0)
+                            .flat_map(|y| (0..w).map(move |x| (x, y)))
+                        {
+                            assert_eq!(
+                                at(along, y),
+                                255 * is_in(along, w) as u8,
+                                "{of}, {along},{y}"
+                            );
+                        }
                     }
                 }
             }
