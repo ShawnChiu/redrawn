@@ -2,7 +2,7 @@
 use crate::controls::choice::{Choices, Item, Menu, Reading};
 use crate::controls::row::{Side, line};
 use crate::controls::switch::switch;
-use crate::controls::{Reveal, icon_button, link, rows, wrong};
+use crate::controls::{Reveal, button, code, icon_button, link, rows, wrong};
 use crate::model::{self, Language, LocaleId};
 use crate::notices::Notices;
 use crate::picture::Icon;
@@ -51,7 +51,7 @@ pub struct Settings {
     scroll: ScrollHandle,
     reveal: Reveal,
     focused: Option<FocusHandle>,
-    rows: [FocusHandle; 4],
+    rows: [FocusHandle; 5],
     /// What scrolls away with the page when the panel is narrow and tight.
     pub notices: Option<Entity<Notices>>,
 }
@@ -84,7 +84,7 @@ impl Settings {
             scroll: ScrollHandle::new(),
             reveal: Reveal::default(),
             focused: None,
-            rows: [(); 4].map(|_| cx.focus_handle()),
+            rows: [(); 5].map(|_| cx.focus_handle()),
             notices: None,
         }
     }
@@ -280,6 +280,39 @@ impl Settings {
             .children(note.map(|note| note.caption().text_color(theme.dim)))
             .children(refused)
     }
+
+    /// Where redrawn's log is. None if that is not known.
+    fn log(&self, cx: &App) -> Option<impl IntoElement + use<>> {
+        let reach = &self.state.read(cx).reach;
+        reach.log.as_ref()?;
+        let is_there = reach.written_log().is_some();
+        let theme = theme(cx);
+        let state = self.state.clone();
+        let open = button("open log", t(W::LogOpen, cx), theme.card, cx)
+            .disabled(!is_there)
+            .when(!is_there, |button| button.opacity(0.45))
+            .on_click(move |_, _, cx| state.read(cx).reach.open_log(cx));
+        let name = t(W::Log, cx);
+        let place = code(div().caption())
+            .text_color(theme.dim)
+            .child(redrawn_config::log::PLACE);
+        let why = (!is_there).then(|| {
+            let why = div().caption().text_color(theme.dim);
+            why.child(t(W::NoLog, cx))
+        });
+        let row = div()
+            .id("log")
+            .debug_selector(|| "log".into())
+            .role(Role::Group)
+            .aria_label(name.clone())
+            .child(line(
+                div().child(name).child(place),
+                Side::Own(open.into_any_element()),
+                "log control".into(),
+            ))
+            .children(why);
+        Some(row)
+    }
 }
 
 impl Render for Settings {
@@ -318,6 +351,7 @@ impl Render for Settings {
             .children(unsaved);
         let on_top = self.on_top(window, cx);
         let with_windows = self.with_windows(window, cx);
+        let log = self.log(cx);
         div()
             .id("settings")
             .role(Role::Region)
@@ -348,7 +382,9 @@ impl Render for Settings {
                     self.place(language, &self.rows[1], window, cx),
                     self.place(on_top, &self.rows[2], window, cx),
                     self.place(with_windows, &self.rows[3], window, cx),
-                ],
+                ]
+                .into_iter()
+                .chain(log.map(|log| self.place(log, &self.rows[4], window, cx))),
                 cx,
             ))
     }

@@ -1332,6 +1332,30 @@ fn redrawn_can_start_with_windows(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_log_is_opened_from_the_settings(cx: &mut TestAppContext) {
+    let mut bench = Bench::new("log", SAMPLE, cx);
+    bench.click_on("gear");
+    // Nobody knows where it is.
+    assert!(bench.cx.debug_bounds("log").is_none());
+    let log = bench.folder.join("redrawn.log");
+    let its = log.clone();
+    bench.change(|state, cx| {
+        state.reach.outside = true;
+        state.reach.log = Some(its);
+        cx.notify();
+    });
+    // redrawn has never been started, which is said below.
+    let height = bench.place("log").size.height;
+    bench.click_on("log control");
+    assert_eq!(bench.cx.opened_path(), None);
+    fs::write(&log, "redrawn starts").unwrap();
+    bench.change(|_, cx| cx.notify());
+    assert!(bench.place("log").size.height < height);
+    bench.click_on("log control");
+    assert_eq!(bench.cx.opened_path(), Some(log));
+}
+
+#[gpui::test]
 fn redrawn_is_started(cx: &mut TestAppContext) {
     let mut bench = Bench::new("start", SAMPLE, cx);
     let gone = |bench: &mut Bench| {
