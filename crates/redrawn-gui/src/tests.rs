@@ -13,10 +13,13 @@ use gpui::{AppContext as _, Bounds, Entity, KeyUpEvent, Keystroke, Modifiers};
 use gpui::{MouseButton, Pixels, Point, TestAppContext, VisualTestContext};
 use gpui::{point, px, size};
 use gpui_base::Root;
+use redrawn_config::RUNS_ALREADY;
 use redrawn_config::look::Act;
 use redrawn_config::pipe::{Ask, Listed, Report, Status};
 use std::cell::{Cell, RefCell};
+use std::os::windows::process::ExitStatusExt as _;
 use std::path::PathBuf;
+use std::process::ExitStatus;
 use std::rc::Rc;
 use std::time::Duration;
 use std::{fs, io};
@@ -1182,7 +1185,7 @@ fn redrawn_is_started(cx: &mut TestAppContext) {
         state.reach.config = Some("other.toml".into());
         state.reach.start = |config| {
             assert_eq!(config, Some("other.toml".as_ref()));
-            Start::Started
+            Start::Started(Box::new(|| None))
         };
     });
     // The switch does the same.
@@ -1201,6 +1204,69 @@ fn redrawn_is_started(cx: &mut TestAppContext) {
     bench.asked.borrow_mut().clear();
     bench.click_on("power");
     assert_eq!(*bench.asked.borrow(), [Ask::On(false)]);
+}
+
+#[gpui::test]
+fn a_redrawn_that_ends_is_not_waited_for(cx: &mut TestAppContext) {
+    let mut bench = Bench::new("start-ended", SAMPLE, cx);
+    let now =
+        |bench: &mut Bench| bench.with(|state| (state.is_starting(), state.unstarted().cloned()));
+    let (waits, ended) = ((true, None), (false, Some(Unstarted::Ended)));
+    bench.change(|state, cx| {
+        state.reach.start = |_| Start::Started(Box::new(|| Some(ExitStatus::from_raw(1))));
+        state.hear(News::Gone(Why::NotRunning), cx);
+    });
+    bench.click_on("start");
+    assert_eq!(now(&mut bench), waits);
+    bench.wait(200);
+    assert_eq!(now(&mut bench), ended);
+    // The next try is a new one, here with a redrawn that ends only after a while.
+    bench.change(|state, _| {
+        state.reach.start = |_| {
+            let mut looks = 0;
+            Start::Started(Box::new(move || {
+                looks += 1;
+                (looks > 3).then(|| ExitStatus::from_raw(0))
+            }))
+        };
+    });
+    bench.click_on("start");
+    for _ in 0..3 {
+        bench.wait(100);
+        assert_eq!(now(&mut bench), waits);
+    }
+    bench.wait(100);
+    assert_eq!(now(&mut bench), ended);
+    // What becomes of it once it was there is another matter.
+    bench.click_on("start");
+    bench.connected(vec![]);
+    bench.wait(1_000);
+    assert_eq!(now(&mut bench), (false, None));
+}
+
+#[gpui::test]
+fn a_redrawn_that_runs_already_is_waited_for(cx: &mut TestAppContext) {
+    let mut bench = Bench::new("start-twice", SAMPLE, cx);
+    let now =
+        |bench: &mut Bench| bench.with(|state| (state.is_starting(), state.unstarted().cloned()));
+    bench.change(|state, cx| {
+        state.reach.start = |_| {
+            let status = ExitStatus::from_raw(RUNS_ALREADY as u32);
+            Start::Started(Box::new(move || Some(status)))
+        };
+        state.hear(News::Gone(Why::NotRunning), cx);
+    });
+    bench.click_on("start");
+    bench.wait(1_000);
+    assert_eq!(now(&mut bench), (true, None));
+    bench.wait(9_100);
+    assert_eq!(now(&mut bench), (false, Some(Unstarted::Silent)));
+    bench.click_on("start");
+    bench.wait(1_000);
+    bench.connected(vec![]);
+    assert_eq!(now(&mut bench), (false, None));
+    bench.wait(10_100);
+    assert_eq!(now(&mut bench), (false, None));
 }
 
 #[gpui::test]

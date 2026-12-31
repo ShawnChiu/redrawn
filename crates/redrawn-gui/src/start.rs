@@ -4,16 +4,18 @@
 use std::io;
 use std::os::windows::process::CommandExt as _;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Command, ExitStatus, Stdio};
 use windows::Win32::Foundation::ERROR_FILE_NOT_FOUND;
 use windows::Win32::System::Registry::*;
 use windows::Win32::System::Threading::CREATE_NO_WINDOW;
 use windows::core::{HSTRING, Result};
 
+/// Looks whether redrawn has ended, and with what. Never waits. Nothing holds on to redrawn once this is dropped.
+pub type Ended = Box<dyn FnMut() -> Option<ExitStatus>>;
+
 /// What became of a start.
-#[derive(Debug)]
 pub enum Start {
-    Started,
+    Started(Ended),
     /// There is no redrawn.exe beside the panel.
     Missing,
     Failed(io::Error),
@@ -39,7 +41,8 @@ fn launch(program: &Path, config: Option<&Path>) -> Start {
         return Start::Missing;
     }
     match command(program, config).spawn() {
-        Ok(_) => Start::Started,
+        // If Windows does not say, it counts as running.
+        Ok(mut child) => Start::Started(Box::new(move || child.try_wait().ok().flatten())),
         Err(e) => Start::Failed(e),
     }
 }
@@ -168,11 +171,12 @@ fn value(key: &str, kind: REG_ROUTINE_FLAGS) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use redrawn_config::RUNS_ALREADY;
     use std::ffi::OsStr;
     use std::time::{Duration, Instant};
 
     #[test]
-    fn only_a_program_that_is_there_is_started() {
+    fn only_a_program_that_is_there_is_started_and_its_end_is_seen() {
         // With spaces, as paths often have them.
         let name = format!("redrawn start test {}", std::process::id());
         let folder = std::env::temp_dir().join(name);
@@ -182,18 +186,29 @@ mod tests {
             Start::Missing
         ));
         assert!(matches!(launch(&folder, None), Start::Missing));
-        // A program of our own, which only leaves a mark beside itself.
+        // A program of our own, which only leaves a mark beside itself and ends as redrawn may.
         let program = folder.join("leave a mark.cmd");
-        std::fs::write(&program, "@echo off\r\necho done> \"%~dp0mark\"\r\n").unwrap();
-        assert!(matches!(launch(&program, None), Start::Started));
+        std::fs::write(
+            &program,
+            "@echo off\r\necho done> \"%~dp0mark\"\r\nexit 4\r\n",
+        )
+        .unwrap();
+        let Start::Started(mut ended) = launch(&program, None) else {
+            panic!("it was not started");
+        };
         let end = Instant::now() + Duration::from_secs(5);
-        while !folder.join("mark").exists() {
-            assert!(Instant::now() < end, "it never ran");
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        // It may still be closing its file.
-        while std::fs::remove_dir_all(&folder).is_err() {
+        let status = loop {
+            if let Some(status) = ended() {
+                break status;
+            }
             assert!(Instant::now() < end, "it never ended");
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        assert_eq!(status.code(), Some(RUNS_ALREADY));
+        assert!(folder.join("mark").exists(), "it never ran");
+        // Someone may still be looking at the new file, such as a virus scanner.
+        while std::fs::remove_dir_all(&folder).is_err() {
+            assert!(Instant::now() < end, "it cannot be removed");
             std::thread::sleep(Duration::from_millis(10));
         }
     }

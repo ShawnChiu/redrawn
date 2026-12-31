@@ -5,10 +5,11 @@ use crate::model::{
     What, Window,
 };
 use crate::names;
-use crate::start::{self, Start, Startup};
+use crate::start::{self, Ended, Start, Startup};
 use crate::words::{W, say, t};
 use futures::channel::oneshot;
 use gpui::{App, Context, PathPromptOptions, SharedString, Task};
+use redrawn_config::RUNS_ALREADY;
 use redrawn_config::look::Act;
 use redrawn_config::pipe::{Ask, Listed, Report, Status};
 use std::io;
@@ -28,6 +29,8 @@ const SOON: Duration = Duration::from_millis(20);
 const TRIES: u32 = 5;
 /// Whoever starts redrawn hears of it long before that, or never.
 const PATIENCE: Duration = Duration::from_secs(10);
+/// Until then, this is how often it is looked whether redrawn has ended.
+const LOOK_STARTING: Duration = Duration::from_millis(100);
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Redrawn {
@@ -107,6 +110,8 @@ pub enum Unstarted {
     Failed(String),
     /// It was started, but nobody has heard of it since.
     Silent,
+    /// It was started, and ended before anybody had heard of it.
+    Ended,
 }
 
 /// What there is beside the list, or instead of all.
@@ -283,20 +288,38 @@ impl State {
 
     pub fn start(&mut self, cx: &mut Context<Self>) {
         self.unstarted = match (self.reach.start)(self.reach.config.as_deref()) {
-            Start::Started => None,
+            Start::Started(ended) => {
+                self.starting = Some(Self::wait_for_redrawn(ended, cx));
+                None
+            }
             Start::Missing => Some(Unstarted::Missing),
             Start::Failed(e) => Some(Unstarted::Failed(e.to_string())),
         };
-        if self.unstarted.is_none() {
-            self.starting = Some(cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(PATIENCE).await;
-                let _ = this.update(cx, |this, cx| {
-                    (this.starting, this.unstarted) = (None, Some(Unstarted::Silent));
-                    cx.notify();
-                });
-            }));
-        }
         cx.notify();
+    }
+
+    /// Gives up when there is no more hope. Whoever hears of redrawn before that drops this.
+    fn wait_for_redrawn(ended: Ended, cx: &mut Context<Self>) -> Task<()> {
+        cx.spawn(async move |this, cx| {
+            let begin = cx.background_executor().now();
+            let mut ended = Some(ended);
+            let why = loop {
+                cx.background_executor().timer(LOOK_STARTING).await;
+                match ended.as_mut().and_then(|ended| ended()) {
+                    // Someone else has started one at the same time, and that will be heard of just as well.
+                    Some(status) if status.code() == Some(RUNS_ALREADY) => ended = None,
+                    Some(_) => break Unstarted::Ended,
+                    None => {}
+                }
+                if cx.background_executor().now() - begin >= PATIENCE {
+                    break Unstarted::Silent;
+                }
+            };
+            let _ = this.update(cx, |this, cx| {
+                (this.starting, this.unstarted) = (None, Some(why));
+                cx.notify();
+            });
+        })
     }
 
     pub fn trouble(&self) -> Option<Trouble> {
