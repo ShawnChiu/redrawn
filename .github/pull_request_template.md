@@ -3,7 +3,7 @@
 ## Summary
 
 <!-- What changes for someone who uses redrawn, and why. For a new or changed setting, show it in a few lines of
-config.toml. -->
+config.toml, and describe it in docs/examples/config.toml. -->
 
 ## Details
 
@@ -12,17 +12,21 @@ doesn't explain, what else you tried and why you chose this way. -->
 
 ## Pictures
 
-<!-- If windows look or move differently: before and after, in the same place, as pictures or a short recording. -->
+_Only if windows look or move differently: before and after, in the same place, as pictures or a short recording.
+Otherwise delete this section._
 
-## Testing
+## How did you test this?
 
-<!-- Which tests are new, and whether they fail without this change. What you tried by hand, on which build of Windows,
-graphics card and screens with their scaling, and what you could not try. -->
+_Write your answers in place of these questions. GitHub runs the format check, Clippy and all tests by itself, so there
+is no need to mention those._
 
-- [ ] The checks in CONTRIBUTING.md pass on the pull request, and each commit builds
-- [ ] If windows look or move differently, I have looked at them myself and added pictures above
-- [ ] Commit messages follow CONTRIBUTING.md
-- [ ] New or changed settings are described in `docs/examples/config.toml`
+**By hand:** _Start redrawn and then `cargo run -p redrawn-scenes`. Which scenes did you look at, and what did you see?
+Which one shows this change best? If none does, what did you do instead? Also say your build of Windows, your graphics
+card, and each screen with its resolution, scaling and refresh rate._
+
+**New tests:** _Which tests are new or changed, and do they fail without this change? If there are none, why?_
+
+**Not tested:** _What did you not try, or could not?_
 
 ## Limitations
 
