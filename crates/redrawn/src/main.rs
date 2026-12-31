@@ -44,6 +44,7 @@ use panel::{Fronts, Panel};
 use pipe::Pipe;
 use screen::{Desk, Screen};
 use settings::Settings;
+use std::io::Write as _;
 use std::sync::LazyLock;
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::time::{Duration, Instant};
@@ -74,8 +75,14 @@ fn complain(text: &str) {
 }
 
 fn main() {
-    let args = Args::parse(std::env::args().skip(1)).unwrap_or_else(|e| {
-        eprintln!("{e}");
+    let words: Vec<String> = std::env::args().skip(1).collect();
+    if let Some(text) = args::answer(&words) {
+        // `print!` would panic if the reader has gone already, and there is nothing to do about that.
+        let _ = std::io::stdout().write_all(text.as_bytes());
+        return;
+    }
+    let args = Args::parse(words.into_iter()).unwrap_or_else(|e| {
+        eprintln!("{e}\nTry redrawn --help");
         std::process::exit(2);
     });
     if let Err(e) = run(args) {

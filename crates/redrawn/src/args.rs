@@ -2,6 +2,30 @@ use redrawn_config::pipe;
 use std::path::PathBuf;
 use std::time::Duration;
 
+/// Says nothing of the options that are for tests.
+const HELP: &str = r"redrawn draws every window on the desktop again, the way you like it.
+
+Usage: redrawn [options]
+
+Options:
+      --config <file>    Read the settings from another file than %APPDATA%\redrawn\config.toml
+      --documented-only  Use only what Windows documents. Try this if windows look wrong after an
+                         update of Windows. There is no blur then, and there are fewer effects.
+  -h, --help             Show this
+  -V, --version          Show the version
+";
+const VERSION: &str = concat!("redrawn ", env!("CARGO_PKG_VERSION"), "\n");
+
+/// What is to be printed instead of running, if any of `words` asks for that. It does so wherever it stands, also
+/// beside wrong ones and where another option expects its value: whoever asks for help never gets a run.
+pub fn answer(words: &[String]) -> Option<&'static str> {
+    words.iter().find_map(|word| match word.as_str() {
+        "-h" | "--help" => Some(HELP),
+        "-V" | "--version" => Some(VERSION),
+        _ => None,
+    })
+}
+
 #[derive(Debug, Default, PartialEq)]
 pub struct Args {
     /// Exit after this time.
@@ -55,8 +79,12 @@ impl Args {
 mod tests {
     use super::*;
 
+    fn words(line: &str) -> Vec<String> {
+        line.split_whitespace().map(String::from).collect()
+    }
+
     fn parse(line: &str) -> Result<Args, String> {
-        Args::parse(line.split_whitespace().map(String::from))
+        Args::parse(words(line).into_iter())
     }
 
     #[test]
@@ -83,6 +111,46 @@ mod tests {
             "--seconds soon",
         ] {
             assert!(parse(line).is_err(), "{line}");
+        }
+    }
+
+    #[test]
+    fn help_and_version_are_answered_wherever_they_stand() {
+        let of = |line: &str| answer(&words(line));
+        for (asks, wanted) in [
+            ("-h", HELP),
+            ("--help", HELP),
+            ("-V", VERSION),
+            ("--version", VERSION),
+        ] {
+            for line in [
+                asks.to_string(),
+                format!("--what {asks} more"),
+                format!("--seconds soon {asks}"),
+                format!("--config {asks}"),
+            ] {
+                assert_eq!(of(&line), Some(wanted), "{line}");
+            }
+        }
+        // The first one counts.
+        assert_eq!(of("-V -h"), Some(VERSION));
+        for line in ["", "--config a.toml --documented-only", "-v", "help"] {
+            assert_eq!(of(line), None, "{line}");
+        }
+    }
+
+    #[test]
+    fn the_help_names_every_option_but_those_for_tests() {
+        for public in [
+            "--config <file>",
+            "--documented-only",
+            "-h, --help",
+            "-V, --version",
+        ] {
+            assert!(HELP.contains(public), "{public}");
+        }
+        for hidden in ["--cloak", "--seconds", "--pipe"] {
+            assert!(!HELP.contains(hidden), "{hidden}");
         }
     }
 
