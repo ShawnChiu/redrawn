@@ -194,6 +194,9 @@ struct App {
     /// One for each monitor.
     screens: Vec<Screen>,
     fronts: Fronts,
+    /// The program for whose window redrawn steps aside, because Windows does not let it go below that. Empty if nobody knows
+    /// its name.
+    blocked: Option<String>,
     /// None for tests that have not asked for one.
     pipe: Option<Pipe>,
     panel: Option<Panel>,
@@ -224,6 +227,7 @@ impl App {
             dwm: Dwm::find(),
             screens,
             fronts: Fronts::default(),
+            blocked: None,
             pipe: args.pipe_name().map(|name| Pipe::new(name, reading)),
             panel: None,
             tray: (!args.is_test()).then(|| Tray::new(&args)).flatten(),
@@ -309,6 +313,11 @@ impl App {
         let start = Instant::now();
         let since = self.last.replace(start).unwrap_or(start);
         let mut screens = std::mem::take(&mut self.screens);
+        let blocked = self.blocked.clone();
+        // While the panel holds redrawn back, nobody looks, and it is as it was.
+        if self.is_on() || !self.on {
+            self.blocked = None;
+        }
         if self.is_on() {
             if let Err(e) = self.draw(&mut screens, start, since) {
                 screens.iter_mut().for_each(|screen| screen.fail(&e, start));
@@ -317,6 +326,9 @@ impl App {
             self.updates += 1;
             self.spent += spent;
             self.worst = self.worst.max(spent);
+        }
+        if let Some(program) = self.blocked.as_ref().filter(|_| self.blocked != blocked) {
+            complain(&in_the_way(program));
         }
         screens.iter_mut().for_each(Screen::show);
         self.screens = screens;
@@ -372,10 +384,18 @@ impl App {
             list = desktop::top_level(&ours);
         }
         // Still out of place when others were faster; then the next look has to do it.
-        shown.retain(|screen| {
-            let monitor = &screen.monitor.place;
-            screen.overlay.is_in_place(&list, monitor, only_pid)
+        let mut forbidden_by = None;
+        shown.retain_mut(|screen| {
+            let (overlay, monitor) = (&screen.overlay, &screen.monitor.place);
+            let is_in_place = overlay.is_in_place(&list, monitor, only_pid);
+            if !is_in_place && overlay.forbidden_by.is_some() {
+                forbidden_by = forbidden_by.or(overlay.forbidden_by);
+                // That can last.
+                screen.rest();
+            }
+            is_in_place
         });
+        self.blocked = forbidden_by.map(|hwnd| desktop::program(hwnd).unwrap_or_default());
         if shown.is_empty() {
             return Ok(());
         }
@@ -426,6 +446,17 @@ impl App {
             ms(self.worst),
         );
     }
+}
+
+/// What to say of the program that `App::blocked` names.
+fn in_the_way(program: &str) -> String {
+    let program = match program {
+        "" => "a program",
+        name => name,
+    };
+    format!(
+        "stepping aside: {program} runs as administrator and has a window on top. Run redrawn as administrator too"
+    )
 }
 
 #[cfg(test)]
