@@ -109,11 +109,17 @@ open = { style = "burn.hlsl", time = 1, curve = "linear" }
 close = { style = "burn.hlsl", time = 1, curve = "linear" }
 ```
 
-`redrawn.exe` can also be started by itself, with these options:
+## Commands
 
-| Option | |
+`redrawn.exe` can also be started by itself, and with `--config <file>` it reads its settings from another file. While it
+runs, these commands are for shortcuts and scripts, such as those of a tiling window manager:
+
+| Command | |
 |---|---|
-| `--config <file>` | settings from another file |
+| `redrawn.exe pause` | shows windows as Windows draws them |
+| `redrawn.exe resume` | draws them again |
+| `redrawn.exe toggle` | pauses or resumes |
+| `redrawn.exe quit` | ends redrawn |
 
 ## Good to know
 
