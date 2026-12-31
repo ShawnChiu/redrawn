@@ -256,6 +256,7 @@ fn connected(args: &Args, settings: PathBuf, cx: &mut App) -> Entity<State> {
         };
         // Not `settings`: without the option, redrawn is started without it as well.
         reach.config = args.config.clone();
+        reach.log = redrawn_config::log::file();
         let mut state = State::new(model, reach, cx);
         state.advanced = args.advanced;
         if let Some(i) = args.rule.filter(|i| *i < state.model().rule_count()) {

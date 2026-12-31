@@ -83,7 +83,7 @@ To update, end redrawn and close the panel. Then run `git pull` and the build ag
 redrawn from the panel.
 
 If redrawn does not start, or is suddenly gone, look into `%LOCALAPPDATA%\redrawn\redrawn.log`. It writes there what
-goes wrong.
+goes wrong. The panel's own settings, behind the gear, have a button that opens it.
 
 ## Settings
 

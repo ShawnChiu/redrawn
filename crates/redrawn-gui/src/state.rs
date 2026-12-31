@@ -48,6 +48,8 @@ pub struct Reach {
     pub start: fn(Option<&Path>) -> Start,
     /// The settings file that the panel was told of, if it was.
     pub config: Option<PathBuf>,
+    /// Where redrawn writes what goes wrong, if that is known.
+    pub log: Option<PathBuf>,
     /// Whether redrawn starts with Windows, and how to change that.
     pub startup: fn() -> io::Result<Startup>,
     pub set_startup: fn(bool) -> io::Result<()>,
@@ -61,6 +63,7 @@ impl Reach {
             ask: Box::new(ask),
             start: start::start,
             config: None,
+            log: None,
             startup: start::startup,
             set_startup: start::set_startup,
             outside: true,
@@ -93,10 +96,21 @@ impl Reach {
         })
     }
 
+    /// The log, once there is one: it comes with the first start of redrawn.
+    pub fn written_log(&self) -> Option<&Path> {
+        self.log.as_deref().filter(|file| file.is_file())
+    }
+
     /// Opens a file in the user's editor, unless the panel stays inside itself.
     pub fn open_file(&self, path: &Path, cx: &App) {
         if self.outside {
             cx.open_with_system(path);
+        }
+    }
+
+    pub fn open_log(&self, cx: &App) {
+        if let Some(file) = self.written_log() {
+            self.open_file(file, cx);
         }
     }
 }
