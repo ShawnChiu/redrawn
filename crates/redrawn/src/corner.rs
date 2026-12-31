@@ -90,8 +90,13 @@ impl Shape {
         Self(corners.map(|corner| corner.iter().map(|p| p * by).collect()))
     }
 
+    /// The curve of one of them.
+    pub fn corner(&self, which: usize) -> &[Vector2] {
+        &self.0[which]
+    }
+
     /// What is left of it `wide` away from its edge.
-    fn inside(&self, wide: f32) -> Self {
+    pub fn inside(&self, wide: f32) -> Self {
         let corners = self.0.each_ref();
         // Most windows have four of the same.
         let first = inside(corners[0], wide);
