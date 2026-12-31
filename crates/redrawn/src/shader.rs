@@ -1,5 +1,5 @@
 //! An HLSL file of the user's, through which the picture of a window goes before it is shown.
-use crate::capture::{Capture, EVERY_FRAME, Picture};
+use crate::capture::{Capture, EVERY_FRAME, Picture, Wanted};
 use crate::contents::Lent;
 use crate::desktop::{self, Window};
 use crate::events::{CHANGED, Signal};
@@ -810,7 +810,7 @@ impl Job {
         };
         let capture = self.capture.get_or_insert_with(|| {
             let (shared, hwnd) = (shared.clone(), HWND(window.hwnd as _));
-            Capture::new(&gpu.device, hwnd, EVERY_FRAME, false, move || {
+            Capture::new(&gpu.device, hwnd, EVERY_FRAME, Wanted::Nothing, move || {
                 shared.wake.set()
             })
         });

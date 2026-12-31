@@ -501,7 +501,7 @@ pub fn state(
 }
 
 /// How far from each corner DWM begins to cut a window round whose frame it draws, in DIPs. Windows 10 does not, and has no
-/// `corner` to ask for.
+/// `corner` to ask for. For some that it leaves square, see `cut`.
 fn round(
     corner: Option<DWM_WINDOW_CORNER_PREFERENCE>,
     style: WINDOW_STYLE,
@@ -513,6 +513,29 @@ fn round(
         _ if is_fixed => 0.0,
         Some(corner) if has_small_corners(corner, style, ex_style) => 4.0,
         _ => 8.0,
+    }
+}
+
+/// What can be asked about the frame of a window and matters to DWM when it cuts the corners.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Frame {
+    /// How round the program wants them.
+    pub corner: Option<i32>,
+    /// As far as it is about the frame.
+    pub style: u32,
+    /// The window has taken all of the frame for its contents. If it has asked DWM to extend the frame into them, they are
+    /// cut, and otherwise they are not.
+    pub is_filled: bool,
+}
+
+impl Frame {
+    pub fn of(hwnd: HWND) -> Option<Self> {
+        let info = info(hwnd)?;
+        Some(Self {
+            corner: dwm_attribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE),
+            style: (info.dwStyle & (WS_CAPTION | WS_THICKFRAME)).0,
+            is_filled: info.rcClient == info.rcWindow,
+        })
     }
 }
 
