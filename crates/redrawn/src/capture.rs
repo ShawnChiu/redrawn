@@ -558,7 +558,8 @@ fn start(
     let session = pool.CreateCaptureSession(item)?;
     session.SetIsBorderRequired(false)?;
     session.SetIsCursorCaptureEnabled(false)?;
-    session.SetMinUpdateInterval(every.unwrap_or(EVERY_FRAME).into())?;
+    // Without it some pictures are missing, which is better than having none.
+    let _ = session.SetMinUpdateInterval(every.unwrap_or(EVERY_FRAME).into());
     session.StartCapture()?;
     Ok(Running { pool, session })
 }
