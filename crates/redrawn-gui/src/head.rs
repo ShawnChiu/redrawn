@@ -5,6 +5,7 @@ use crate::controls::{button, code, has_ring, link};
 use crate::list;
 use crate::model::{Page, Scope};
 use crate::names;
+use crate::notices::{Bar, Kind};
 use crate::picture::Icon;
 use crate::state::State;
 use crate::theme::{TypeRamp as _, dip, ring, theme};
@@ -174,25 +175,14 @@ impl Head {
 
     /// That nothing on the page counts, and how to change that.
     fn plain(&self, cx: &App) -> impl IntoElement + use<> {
-        let theme = theme(cx);
         let state = self.state.clone();
-        let redraw = button("redraw", t(W::RedrawAgain, cx), theme.card, cx)
+        let on = Kind::Info.fill(theme(cx));
+        let redraw = button("redraw", t(W::RedrawAgain, cx), on, cx)
             .debug_selector(|| "redraw".into())
             .disabled(state.read(cx).is_locked())
             .on_click(move |_, _, cx| state.update(cx, |state, cx| state.set_plain(false, cx)));
-        div()
-            .flex()
-            .items_center()
-            .gap(px(10.))
-            .mt(px(10.))
-            .px(px(12.))
-            .py(px(10.))
-            .rounded(px(4.))
-            .bg(theme.card)
-            .border_1()
-            .border_color(theme.edge)
-            .child(div().flex_1().min_w_0().child(t(W::PlainOn, cx)))
-            .child(redraw)
+        let bar = Bar::new(Kind::Info, t(W::PlainOn, cx)).act(redraw);
+        div().mt(px(10.)).child(bar.draw(cx))
     }
 }
 

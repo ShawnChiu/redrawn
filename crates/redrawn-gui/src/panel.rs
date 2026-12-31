@@ -15,10 +15,10 @@ use crate::state::{Redrawn, State, View};
 use crate::theme::{Theme, TypeRamp as _, dip, theme, ui_font};
 use crate::words::{ActiveLocale, W, say, t};
 use crate::{names, window};
-use gpui::{AnyView, App, AppContext as _, Context, Entity, FocusHandle, IntoElement};
+use gpui::{AnyElement, AnyView, App, AppContext as _, Context, Entity, FocusHandle, IntoElement};
 use gpui::{InteractiveElement as _, KeyBinding, KeyDownEvent, MouseButton, ParentElement as _};
 use gpui::{Render, Role, StatefulInteractiveElement as _, Styled as _, Window, WindowControlArea};
-use gpui::{div, prelude::FluentBuilder as _, px, relative};
+use gpui::{div, prelude::FluentBuilder as _, px};
 use gpui_base::Button;
 use gpui_base::input::{Redo, Undo};
 
@@ -275,6 +275,7 @@ impl Panel {
         is_narrow: bool,
         is_low: bool,
         scrolls_all: bool,
+        notices: Option<AnyElement>,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let view = self.state.read(cx).view();
@@ -348,7 +349,17 @@ impl Panel {
             .min_h_0()
             .overflow_hidden()
             .when(!scrolls_all, |body| body.child(self.list.clone()))
-            .child(main)
+            .child(match notices {
+                Some(notices) => div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .min_h_0()
+                    .child(notices)
+                    .child(main),
+                None => main,
+            })
     }
 
     fn step_button(&self, is_undo: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -442,12 +453,19 @@ impl Render for Panel {
         let notices = div()
             .id("notices")
             .flex_none()
-            .max_h(relative(0.3))
+            .max_h(size.height * 0.3)
             .overflow_y_scroll()
-            .child(self.notices.clone());
+            .child(self.notices.clone())
+            .into_any_element();
         let is_settings = self.state.read(cx).view() == View::Settings;
         // In a narrow panel with large text or little height, notices and the list scroll with the page rather than shrinking.
         let scrolls_all = is_narrow && (is_low || theme.text_scale > 1.);
+        // Otherwise they are above the page, but not above the list beside it.
+        let (above, beside) = match (scrolls_all, is_settings || is_narrow) {
+            (true, _) => (None, None),
+            (false, true) => (Some(notices), None),
+            (false, false) => (None, Some(notices)),
+        };
         self.settings.update(cx, |settings, _| {
             settings.notices = scrolls_all.then(|| self.notices.clone());
         });
@@ -508,11 +526,11 @@ impl Render for Panel {
                 }
             }))
             .child(self.title_bar(window, cx))
-            .when(!scrolls_all, |panel| panel.child(notices))
+            .children(above)
             .child(match is_settings {
                 true => self.settings.clone().into_any_element(),
                 false => self
-                    .body(is_narrow, is_low, scrolls_all, cx)
+                    .body(is_narrow, is_low, scrolls_all, beside, cx)
                     .into_any_element(),
             })
             .child(self.footer(cx))
