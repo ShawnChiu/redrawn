@@ -230,6 +230,23 @@ impl<'a> Bench<'a> {
         );
     }
 
+    /// What is painted behind something with the mouse on it.
+    fn under_mouse(&mut self, what: &'static str) -> gpui::Background {
+        let at = self.place(what);
+        let none = Modifiers::default();
+        self.cx.simulate_mouse_move(at.center(), None, none);
+        self.frames();
+        self.cx.update(|window, _| {
+            let at = at.scale(window.scale_factor());
+            let quads = window.painted_quads();
+            let mut its = quads.iter().rev().filter(|quad| {
+                let away = quad.bounds.origin - at.origin;
+                away.x.0.abs() < 1. && away.y.0.abs() < 1. && !quad.background.is_transparent()
+            });
+            its.next().expect("nothing is painted there").background
+        })
+    }
+
     /// redrawn is there, with these windows.
     fn connected(&mut self, windows: Vec<Listed>) {
         self.change(|state, cx| {
@@ -1013,6 +1030,27 @@ fn an_animation_plays_on_the_front_window_that_has_it(cx: &mut TestAppContext) {
         state.hear(News::Report(Report::Status(Status::default())), cx);
     });
     assert_eq!(why(&mut bench), Err(W::Paused));
+}
+
+#[gpui::test]
+fn what_is_chosen_keeps_the_accent_under_the_mouse(cx: &mut TestAppContext) {
+    let mut bench = Bench::new("under-mouse", SAMPLE, cx);
+    bench.connected(vec![listed("zen.exe", "Zen", false)]);
+    let accent = bench.cx.update(|_, cx| theme::theme(cx).accent.into());
+    assert_ne!(bench.under_mouse("peek"), accent);
+    let (at, none) = (bench.place("peek").center(), Modifiers::default());
+    bench.cx.simulate_mouse_down(at, MouseButton::Left, none);
+    assert_eq!(bench.under_mouse("peek"), accent);
+    bench.cx.simulate_mouse_up(at, MouseButton::Left, none);
+    assert_ne!(bench.under_mouse("peek"), accent);
+
+    bench.click_on("add from window");
+    bench.click_on("pick window 0");
+    assert_eq!(bench.under_mouse("by exe"), accent);
+    assert_ne!(bench.under_mouse("by title"), accent);
+    bench.click_on("by title");
+    assert_eq!(bench.under_mouse("by title"), accent);
+    assert_ne!(bench.under_mouse("by exe"), accent);
 }
 
 #[gpui::test]

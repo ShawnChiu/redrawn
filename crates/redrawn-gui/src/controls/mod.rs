@@ -99,7 +99,23 @@ pub fn marked<E: Styled>(element: E, theme: Theme) -> E {
 
 /// One with words in it.
 pub fn button(id: impl Into<ElementId>, text: SharedString, on: Hsla, cx: &App) -> Button {
-    raised(bare(id, on, cx), on, theme(cx))
+    worded(raised(bare(id, on, cx), on, theme(cx)), text)
+}
+
+/// The same while it is held down. The mouse on it changes nothing: on the grey of that, its text could not be read.
+pub fn held_button(id: impl Into<ElementId>, text: SharedString, on: Hsla, cx: &App) -> Button {
+    let theme = theme(cx);
+    let button = bare(id, on, cx)
+        .bg(theme.accent)
+        .text_color(theme.on_accent)
+        .when(theme.contrast, |button| {
+            button.border_1().border_color(theme.accent)
+        });
+    worded(button, text)
+}
+
+fn worded(button: Button, text: SharedString) -> Button {
+    button
         .min_h(dip(28.))
         .px(px(13.))
         .py(px(4.))

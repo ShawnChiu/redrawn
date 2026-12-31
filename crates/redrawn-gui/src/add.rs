@@ -492,14 +492,14 @@ impl Add {
                 .px(px(8.))
                 .py(px(4.))
                 .rounded(px(3.))
-                .hover(move |style| style.bg(theme.card.blend(theme.hover)))
                 .focus_visible(move |style| style.shadow(ring(theme.card, theme)))
+                // On the grey of the mouse, the text of the chosen one could not be read.
                 .map(|it| match is_chosen {
                     true => it
                         .bg(theme.accent)
                         .text_color(theme.on_accent)
                         .font_weight(FontWeight::SEMIBOLD),
-                    false => it,
+                    false => it.hover(move |style| style.bg(theme.card.blend(theme.hover))),
                 })
                 .child(div().flex_1().min_w_0().text_left().child(text))
                 .on_change(move |_, _, _, cx| {

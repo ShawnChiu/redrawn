@@ -3,7 +3,7 @@ use crate::add::Add;
 use crate::condition::Condition;
 use crate::controls::field::finish_typing;
 use crate::controls::switch::switch;
-use crate::controls::{button, icon_button, marked, silent_icon_button, tip_below};
+use crate::controls::{button, held_button, icon_button, marked, silent_icon_button, tip_below};
 use crate::head::{Head, PAGES};
 use crate::list::List;
 use crate::model::{Form, Match, Page};
@@ -384,6 +384,7 @@ impl Panel {
             cx.listener(move |this: &mut Self, _: &gpui::MouseUpEvent, _, cx| this.hold(on, cx))
         };
         let (up, up_outside) = (hold(false), hold(false));
+        let button = if self.is_peeking { held_button } else { button };
         button("peek", t(W::Peek, cx), theme.ground, cx)
             .debug_selector(|| "peek".into())
             // With large text it takes two lines.
@@ -392,9 +393,6 @@ impl Panel {
             .track_focus(&self.peek)
             .disabled(!is_there)
             .when(!is_there, |button| button.opacity(0.4))
-            .when(self.is_peeking, |button| {
-                button.bg(theme.accent).text_color(theme.on_accent)
-            })
             .when(is_there, |button| {
                 button
                     .on_mouse_down(
