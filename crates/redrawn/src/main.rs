@@ -361,16 +361,28 @@ impl App {
             return Ok(());
         }
 
-        if below(&shown, &list, only_pid).is_none() {
-            let overlays = shown.iter_mut().map(|screen| &mut screen.overlay);
-            overlay::place(overlays, &list, only_pid)?;
+        let mut has_changed = false;
+        shown.retain_mut(|screen| {
+            let monitor = &screen.monitor.place;
+            let done = screen.overlay.place(&list, monitor, only_pid);
+            has_changed |= matches!(done, Ok(true));
+            done.inspect_err(|e| screen.fail(e, start)).is_ok()
+        });
+        if has_changed {
             list = desktop::top_level(&ours);
         }
         // Still out of place when others were faster; then the next look has to do it.
-        let Some(below) = below(&shown, &list, only_pid) else {
+        shown.retain(|screen| {
+            let monitor = &screen.monitor.place;
+            screen.overlay.is_in_place(&list, monitor, only_pid)
+        });
+        if shown.is_empty() {
             return Ok(());
-        };
-        let front = self.front(below, progman);
+        }
+        // Where the stage is in place, those are the ones below it.
+        let is_below = |&h: &HWND| !desktop::is_topmost(h);
+        let below: Vec<HWND> = list.iter().copied().filter(is_below).collect();
+        let front = self.front(&below, progman);
         shown.retain_mut(|screen| {
             let done = screen.prepare(&self.args, &self.settings);
             done.inspect_err(|e| screen.fail(e, start)).is_ok()
@@ -378,7 +390,7 @@ impl App {
         let there = shown.iter().map(|screen| screen.there(&list, only_pid));
         let there: Vec<_> = there.collect();
         let look = |hwnd, dark, active| self.settings.look(hwnd, dark, active);
-        let mut windows = desktop::to_draw(below, progman, only_pid, front, look);
+        let mut windows = desktop::to_draw(&below, progman, only_pid, front, look);
         let places = windows.iter().map(|w| (w.hwnd, (w.rect, w.frame)));
         events::set_drawn(places.chain([(progman, Default::default())]));
         // Nobody has heard of one that was new and went before that.
@@ -414,12 +426,6 @@ impl App {
             ms(self.worst),
         );
     }
-}
-
-/// See `overlay::below`.
-fn below<'a>(shown: &[&mut Screen], list: &'a [HWND], only_pid: Option<u32>) -> Option<&'a [HWND]> {
-    let overlays: Vec<_> = shown.iter().map(|screen| &screen.overlay).collect();
-    overlay::below(&overlays, list, only_pid)
 }
 
 #[cfg(test)]

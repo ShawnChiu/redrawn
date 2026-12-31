@@ -262,9 +262,15 @@ pub fn counts(cloaked: u32, only_pid: Option<u32>) -> bool {
     cloaked == 0 || (cloaked == DWM_CLOAKED_APP && only_pid.is_some())
 }
 
-/// Does its place among the topmost windows matter? In a test, both the user's and its own do.
-pub fn matters(hwnd: HWND, only_pid: Option<u32>) -> bool {
-    is_showing(hwnd, None) || (only_pid.is_some() && is_showing(hwnd, only_pid))
+/// Does it matter on this monitor whether it lies above the stage or below? In a test, both the user's and its own do.
+pub fn matters(hwnd: HWND, monitor: &RECT, only_pid: Option<u32>) -> bool {
+    let is_showing = is_showing(hwnd, None) || (only_pid.is_some() && is_showing(hwnd, only_pid));
+    is_showing && frame(hwnd).is_some_and(|f| is_seen(constant_alpha(hwnd), &f, monitor))
+}
+
+/// Is there anything to see on the monitor of one that is showing? Not if it is empty, or on another monitor or none.
+fn is_seen(alpha: u8, frame: &RECT, monitor: &RECT) -> bool {
+    alpha != 0 && overlap(frame, monitor)
 }
 
 fn visible(
@@ -735,6 +741,24 @@ mod tests {
             bottom,
         };
         is_full_screen(&frame, style | WS_VISIBLE, false, &MONITOR)
+    }
+
+    #[test]
+    fn only_what_is_seen_on_a_monitor_can_be_in_the_way_there() {
+        let seen = |alpha, left, right| {
+            let (top, bottom) = (100, 200);
+            let frame = RECT {
+                left,
+                top,
+                right,
+                bottom,
+            };
+            is_seen(alpha, &frame, &MONITOR)
+        };
+        assert!(seen(255, 100, 200) && seen(1, 100, 200) && seen(255, -100, 1));
+        assert!(!seen(0, 100, 200));
+        // Empty, on the monitor beside it, and where window managers put what is to be hidden.
+        assert!(!seen(255, 100, 100) && !seen(255, 1920, 3840) && !seen(255, -32000, -31000));
     }
 
     #[test]
