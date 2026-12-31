@@ -35,8 +35,8 @@ pub struct Reading {
     /// What is chosen.
     pub name: SharedString,
     pub picture: Option<Picture>,
-    /// Whether it is from somewhere else.
-    pub pale: bool,
+    /// Whether it depends on the window, so that nothing is.
+    pub is_mixed: bool,
     pub disabled: bool,
 }
 
@@ -119,7 +119,7 @@ impl Named {
                 Reading {
                     name: now.map_or(t(W::Several, cx), |now| names::value(leaf, now, cx).into()),
                     picture: now.and_then(|now| (self.pictured)(now, its.state.read(cx))),
-                    pale: shown.own.is_none(),
+                    is_mixed: shown.is_mixed(),
                     disabled: its.is_locked(cx),
                 }
             }),
@@ -559,7 +559,7 @@ impl Render for Menu {
         let (theme, now) = (theme(cx), (self.choices.read)(cx));
         let place = self.place.clone();
         let measure = canvas(move |it, _, _| place.set(it), |_, _, _, _| {});
-        let color = if now.pale { theme.dim } else { theme.text };
+        let color = if now.is_mixed { theme.dim } else { theme.text };
         let this = cx.entity();
         let button = div()
             .id("button")

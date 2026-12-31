@@ -244,7 +244,6 @@ impl Drawing {
                 field::Reading {
                     text,
                     hint: hint.into(),
-                    pale: false,
                     disabled: now.disabled,
                 }
             }),

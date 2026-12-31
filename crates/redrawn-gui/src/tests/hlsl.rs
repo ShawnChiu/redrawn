@@ -1,6 +1,5 @@
 //! HLSL files in Tint (Colour) and Open, Close, Move, Resize, Transition (Motion).
 use super::*;
-use crate::model::Gesture;
 use redrawn_config::look::Style;
 use redrawn_config::settings::parse;
 use std::path::Path;

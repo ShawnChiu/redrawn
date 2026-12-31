@@ -83,8 +83,8 @@ impl Range {
 pub struct Reading {
     /// More than one if it depends on the window.
     pub values: Vec<f64>,
-    /// Whether it is from somewhere else.
-    pub pale: bool,
+    /// Whether that is why, and not for having one value for each corner.
+    pub is_mixed: bool,
     pub disabled: bool,
 }
 
@@ -204,7 +204,7 @@ impl Bar {
     fn rail(&self, now: &Reading, cx: &App) -> impl IntoElement + use<> {
         let theme = theme(cx);
         let painted = self.way.as_ref().map(|way| way(cx));
-        let height = match (&painted, now.pale) {
+        let height = match (&painted, now.is_mixed) {
             (Some(_), _) => 12.,
             (None, true) => 2.,
             (None, false) => 4.,
@@ -212,10 +212,10 @@ impl Bar {
         let range = self.number.range;
         let mut parts: Vec<_> = now.values.iter().map(|v| range.part(*v)).collect();
         parts.dedup();
-        let is_filled = painted.is_none() && !now.pale && parts.len() == 1;
+        let is_filled = painted.is_none() && !now.is_mixed && parts.len() == 1;
         let filled = is_filled.then(|| relative(parts[0]));
         let is_painted = painted.is_some();
-        let is_hollow = now.pale && !is_painted;
+        let is_hollow = now.is_mixed && !is_painted;
         SliderIndicator::new(&self.slider)
             .absolute()
             .left(dip(HALF))
@@ -338,7 +338,6 @@ pub fn entry(number: &Number) -> Entry {
             super::field::Reading {
                 text,
                 hint,
-                pale: now.pale,
                 disabled: now.disabled,
             }
         }),
@@ -435,7 +434,7 @@ impl Slide {
                 if disabled.as_ref().is_some_and(|when| when(&its.state, cx)) {
                     return Reading {
                         values: vec![],
-                        pale: shown.own.is_none(),
+                        is_mixed: false,
                         disabled: true,
                     };
                 }
@@ -489,7 +488,7 @@ fn reading(shown: &Shown, how: How, is_locked: bool) -> Reading {
     Reading {
         disabled: is_locked || values.is_empty(),
         values,
-        pale: shown.own.is_none(),
+        is_mixed: shown.is_mixed(),
     }
 }
 

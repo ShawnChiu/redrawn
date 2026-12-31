@@ -170,7 +170,7 @@ impl Drawn {
         let chosen = state.read(cx).corner;
         let one = |i: usize| {
             let state = state.clone();
-            segment(i, t(SIDES[i], cx), i == chosen, false, &self.corners[i], cx)
+            segment(i, t(SIDES[i], cx), i == chosen, &self.corners[i], cx)
                 .set_position(i + 1, 4)
                 .on_change(move |_, _, _, cx| {
                     state.update(cx, |state, cx| {
@@ -315,7 +315,7 @@ impl Four {
                 Reading {
                     name: names::corner(&now, cx),
                     picture: picture_of(&now, state),
-                    pale: false,
+                    is_mixed: false,
                     disabled: state.is_locked(),
                 }
             }),
@@ -363,7 +363,7 @@ impl Four {
                 };
                 Reading {
                     values: value,
-                    pale: false,
+                    is_mixed: false,
                     disabled: state.is_locked(),
                 }
             }),
