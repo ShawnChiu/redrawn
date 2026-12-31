@@ -50,7 +50,7 @@ const PICTURES: Duration = Duration::from_millis(250);
 /// How much of the old contents, from their right and their lower end, does not lie over the new ones of a window that
 /// grows, in DIPs. There often is a border or a scroll bar, which would be seen in the middle of it.
 const END: f32 = 20.0;
-/// How far from each corner Windows begins to cut a window round, in DIPs.
+/// How far from each corner Windows begins to cut a window round at most, in DIPs.
 const ROUND: f32 = 8.0;
 /// How long one of DWM's pictures lasts after it was taken off the stage. It is still seen until that is committed and
 /// the next frame begins, and would be empty.

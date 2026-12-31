@@ -18,6 +18,8 @@ pub struct State {
     pub dpi: u32,
     /// How many pixels just inside the frame DWM takes for a line of its own.
     pub line: u32,
+    /// How far from each corner DWM begins to cut the window round, in DIPs. 0 if it does not.
+    pub round: f32,
 }
 
 impl State {
@@ -64,6 +66,7 @@ impl State {
             active: false,
             dpi: 96,
             line: 1,
+            round: 8.0,
         }
     }
 }

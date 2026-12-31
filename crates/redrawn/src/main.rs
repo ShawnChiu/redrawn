@@ -23,6 +23,7 @@ mod motion;
 mod ordinal;
 mod overlay;
 mod panel;
+mod patch;
 mod pictures;
 mod pipe;
 mod play;
