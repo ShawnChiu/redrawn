@@ -1375,6 +1375,11 @@ fn narrow_panel_with_large_text_scrolls_without_overlapping(cx: &mut TestAppCont
             start.top() >= notice.top() && start.bottom() <= notice.bottom(),
             "height {height}: {start:?} {notice:?}"
         );
+        let text = bench.place("notice text");
+        assert!(
+            text.right() <= notice.right() && notice.right() <= px(360.),
+            "height {height}: {text:?} {notice:?}"
+        );
         assert!(
             notice.bottom() <= scope.top(),
             "height {height}: {notice:?} {scope:?}"
@@ -1402,6 +1407,24 @@ fn narrow_panel_with_large_text_scrolls_without_overlapping(cx: &mut TestAppCont
     });
     bench.frames();
     assert_eq!(bench.place("notice").top(), before - px(200.));
+}
+
+#[gpui::test]
+fn a_notice_is_above_the_page_and_not_above_the_list(cx: &mut TestAppContext) {
+    let mut bench = Bench::new("notice-beside", SAMPLE, cx);
+    bench.change(|state, cx| state.hear(News::Gone(Why::NotRunning), cx));
+    bench.cx.simulate_resize(size(px(702.), px(766.)));
+    bench.frames();
+    let (notice, list) = (bench.place("notice"), bench.place("scope 0"));
+    let (card, tab) = (bench.place("Corner"), bench.place("tab 0"));
+    assert!(notice.left() >= list.right(), "{notice:?} {list:?}");
+    assert!(notice.bottom() <= tab.top(), "{notice:?} {tab:?}");
+    // It ends where the cards do, which have 16 around what is in them.
+    assert_eq!(notice.left(), card.left() - px(16.));
+    assert_eq!(notice.right(), card.right() + px(16.));
+    // The button is beside the text.
+    let (start, text) = (bench.place("start"), bench.place("notice text"));
+    assert!(start.left() >= text.right() && start.bottom() <= notice.bottom());
 }
 
 #[gpui::test]
