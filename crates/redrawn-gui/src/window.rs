@@ -193,6 +193,14 @@ fn work_area(screen: HMONITOR) -> RECT {
     info.rcWork
 }
 
+/// Where a panel without a place of its own begins: at the upper right, away from the edges as far as there is room.
+fn corner(work: RECT, (w, h): (i32, i32), margin: i32) -> [i32; 2] {
+    [
+        (work.right - w - margin).max(work.left),
+        (work.top + margin).min(work.bottom - h),
+    ]
+}
+
 fn place(hwnd: HWND, wanted: Wanted, cloak: bool) {
     let more = if cloak {
         // Tool windows are left alone by tiling window managers.
@@ -215,13 +223,11 @@ fn place(hwnd: HWND, wanted: Wanted, cloak: bool) {
         let scaled = |dip: i32| (dip as f32 * dpi as f32 / 96.).round() as i32;
         let old = left.map(|(it, _)| it.size.into());
         let size: (i32, i32) = wanted.size.or(old).unwrap_or(SIZE);
-        let (w, h) = (scaled(size.0), scaled(size.1).min(work.bottom - work.top));
+        let w = scaled(size.0).min(work.right - work.left);
+        let h = scaled(size.1).min(work.bottom - work.top);
         let [x, y] = match left {
             Some((it, _)) => it.at,
-            None => [
-                work.right - w - scaled(MARGIN),
-                (work.top + scaled(MARGIN)).min(work.bottom - h),
-            ],
+            None => corner(work, (w, h), scaled(MARGIN)),
         };
         let after = if wanted.on_top {
             HWND_TOPMOST
@@ -284,6 +290,23 @@ mod tests {
     fn zero_dpi_window_does_not_panic() {
         pretend_dpi(HWND::default(), 144);
         assert_eq!(placed(HWND::default()), None);
+    }
+
+    #[test]
+    fn a_new_panel_begins_on_the_screen() {
+        let screen = |left, top, right, bottom| RECT {
+            left,
+            top,
+            right,
+            bottom,
+        };
+        // With room for the margin, and with too little or none, as on an upright screen at 150 %.
+        let wide = screen(0, 0, 1920, 1040);
+        assert_eq!(corner(wide, (900, 950), 30), [990, 30]);
+        assert_eq!(corner(wide, (900, 1040), 30), [990, 0]);
+        let upright = screen(-1080, -400, 0, 1460);
+        assert_eq!(corner(upright, (1060, 1140), 36), [-1080, -364]);
+        assert_eq!(corner(upright, (1080, 1140), 36), [-1080, -364]);
     }
 
     #[test]
