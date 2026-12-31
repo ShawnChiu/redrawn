@@ -8,8 +8,9 @@ Open an issue with:
 
 - What happened and what you expected
 - The steps that make it happen
-- What `redrawn.exe --version` says, your build of Windows, your graphics card, and each screen with its resolution and
-  scaling
+- The log, `%LOCALAPPDATA%\redrawn\redrawn.log`, from the last start of redrawn before it happened. Each start begins
+  with the version, your build of Windows, your graphics cards and your screens. Paths in the log can contain your user
+  name, so look through it before you post it
 - Your `config.toml` and any HLSL files it names
 
 A picture or a short recording helps most.
