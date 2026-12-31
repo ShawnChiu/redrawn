@@ -602,7 +602,7 @@ impl Add {
             .min_h(dip(32.))
             .px(px(16.))
             .py(px(4.))
-            .rounded(px(4.))
+            .rounded(crate::controls::ROUND)
             .bg(theme.accent)
             .text_color(theme.on_accent)
             .font_weight(FontWeight::SEMIBOLD)
