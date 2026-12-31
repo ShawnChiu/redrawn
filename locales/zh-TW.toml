@@ -343,6 +343,9 @@ start_this_one = "改為此路徑"
 off_in_windows = "已在 Windows「啟動應用程式」中停用"
 not_changed = "變更失敗：{error}"
 panel_not_saved = "無法儲存 panel.toml，關閉面板後設定將不會保留"
+log = "記錄檔"
+log_open = "開啟"
+no_log = "啟動過 redrawn 後才會建立"
 
 # 欄位驗證錯誤。
 not_in_range = "數值需介於 {min} 至 {max}（目前：{current}）"

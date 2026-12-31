@@ -367,6 +367,9 @@ start_this_one = "Use this one"
 off_in_windows = "Disabled in Windows Startup apps"
 not_changed = "Failed to change: {error}"
 panel_not_saved = "Cannot save panel.toml; changes apply to this session only"
+log = "Log file"
+log_open = "Open"
+no_log = "There is none until redrawn has been started"
 
 # Input validation messages.
 not_in_range = "Must be between {min} and {max} (currently {current})"
