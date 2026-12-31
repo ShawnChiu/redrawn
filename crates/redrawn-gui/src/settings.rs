@@ -7,12 +7,10 @@ use crate::notices::Notices;
 use crate::picture::Icon;
 use crate::start::Startup;
 use crate::state::{State, View};
-use crate::theme::{SMALL, dip, theme};
+use crate::theme::{TypeRamp as _, dip, theme};
 use crate::window;
 use crate::words::{self, W, say, t};
-use gpui::{
-    App, AppContext as _, Context, Entity, FocusHandle, FontWeight, InteractiveElement as _,
-};
+use gpui::{App, AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _};
 use gpui::{
     IntoElement, KeyDownEvent, ParentElement as _, Render, Role, ScrollHandle, SharedString,
     Styled as _, WeakEntity,
@@ -286,11 +284,7 @@ impl Settings {
                     .child(div().flex_1().min_w_0().child(name))
                     .child(switch),
             )
-            .children(note.map(|note| {
-                note.text_size(dip(SMALL))
-                    .line_height(dip(17.))
-                    .text_color(theme.dim)
-            }))
+            .children(note.map(|note| note.caption().text_color(theme.dim)))
             .children(refused)
     }
 }
@@ -316,13 +310,7 @@ impl Render for Settings {
             .gap(px(6.))
             .ml(px(-6.))
             .child(back)
-            .child(
-                div()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_size(dip(16.))
-                    .line_height(dip(22.))
-                    .child(t(W::Settings, cx)),
-            );
+            .child(div().subtitle().child(t(W::Settings, cx)));
         let unsaved = self.is_unsaved.then(|| wrong(t(W::PanelNotSaved, cx), cx));
         let language = div()
             .id("language")

@@ -9,7 +9,7 @@ use crate::model::{Gesture, Leaf, Refused, Scope, Value, look_of};
 use crate::names;
 use crate::picture;
 use crate::state::State;
-use crate::theme::{SMALL, dip, halo, theme};
+use crate::theme::{TypeRamp as _, dip, halo, theme};
 use crate::words::{W, say, t};
 use gpui::{AnyElement, App, AppContext as _, Bounds, Context, Entity, ExternalPaths, FocusHandle};
 use gpui::{
@@ -956,8 +956,7 @@ impl Drawing {
                         .parent_node()
                         .set_live(gpui::accesskit::Live::Polite);
                 })
-                .text_size(dip(SMALL))
-                .line_height(dip(17.))
+                .caption()
                 .child(t(what, cx))
                 .into_any_element(),
         });
@@ -968,8 +967,7 @@ impl Drawing {
             .gap(px(4.))
             .child(
                 div()
-                    .text_size(dip(SMALL))
-                    .line_height(dip(17.))
+                    .caption()
                     .text_color(theme(cx).dim)
                     .child(t(W::AsText, cx)),
             )

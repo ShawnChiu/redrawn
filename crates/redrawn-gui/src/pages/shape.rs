@@ -14,7 +14,7 @@ use crate::model::{Gesture, Leaf, Value};
 use crate::names;
 use crate::picture;
 use crate::state::State;
-use crate::theme::{SMALL, dip, theme};
+use crate::theme::{TypeRamp as _, theme};
 use crate::words::{W, say, t};
 use gpui::{App, AppContext as _, Context, Entity, FocusHandle, IntoElement, ParentElement as _};
 use gpui::{
@@ -384,8 +384,7 @@ impl Four {
             .gap(px(4.))
             .child(
                 div()
-                    .text_size(dip(SMALL))
-                    .line_height(dip(17.))
+                    .caption()
                     .text_color(theme(cx).dim)
                     .child(t(cell.name, cx)),
             )

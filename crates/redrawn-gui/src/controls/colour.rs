@@ -6,7 +6,7 @@ use super::switch::check;
 use super::{beside, has_ring, raised, ringed, sheet, wrong};
 use crate::model::{Gesture, Value};
 use crate::state::State;
-use crate::theme::{SMALL, dip, halo, theme};
+use crate::theme::{TypeRamp as _, dip, halo, theme};
 use crate::words::{W, say, t};
 use gpui::{AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Hsla, IntoElement};
 use gpui::{Bounds, Pixels, StatefulInteractiveElement as _, canvas, rgb};
@@ -256,19 +256,12 @@ impl Well {
                 .child(
                     div()
                         .flex_none()
-                        .text_size(dip(SMALL))
+                        .caption()
                         .text_color(theme.dim)
                         .child(side),
                 )
                 .child(framed)
-                .child(
-                    super::code(div())
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .text_size(dip(SMALL))
-                        .child(text),
-                );
+                .child(super::code(div()).flex_1().min_w_0().truncate().child(text));
             ringed(button, is_seen, theme.card, theme).into_any_element()
         }
     }

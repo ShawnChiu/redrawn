@@ -4,7 +4,7 @@ use crate::controls::{Reveal, code, has_ring, marked, raised, sheet};
 use crate::model::{Name, Scope};
 use crate::picture::{self, Icon, icon};
 use crate::state::{State, View};
-use crate::theme::{SMALL, dip, ring, theme};
+use crate::theme::{TypeRamp as _, dip, ring, theme};
 use crate::words::{W, say, t};
 use crate::{names, words};
 use gpui::{App, Bounds, Context, Div, Entity, FocusHandle, FontWeight, Hsla};
@@ -451,21 +451,16 @@ impl List {
                     .flex_col()
                     .flex_1()
                     .min_w_0()
-                    .line_height(dip(18.))
                     .child(
                         div()
                             .line_clamp(2)
                             .text_ellipsis()
-                            .when(is_text, |name| code(name).text_size(dip(13.)))
+                            .when(is_text, code)
                             .child(name),
                     )
-                    .children(count.map(|count| {
-                        div()
-                            .text_size(dip(SMALL))
-                            .line_height(dip(16.))
-                            .text_color(theme.dim)
-                            .child(count)
-                    })),
+                    .children(
+                        count.map(|count| div().caption().text_color(theme.dim).child(count)),
+                    ),
             )
     }
 
@@ -591,7 +586,7 @@ impl List {
         }
         let order = (count > 1).then(|| {
             div()
-                .text_size(dip(SMALL))
+                .caption()
                 .text_color(theme.dim)
                 .child(t(W::HigherWin, cx))
         });

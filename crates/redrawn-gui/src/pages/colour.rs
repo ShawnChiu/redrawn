@@ -10,7 +10,7 @@ use crate::controls::wrong;
 use crate::model::{Gesture, Leaf, Scope, Shown, Value, look_of};
 use crate::picture;
 use crate::state::State;
-use crate::theme::{SMALL, dip, theme};
+use crate::theme::{TypeRamp as _, dip, theme};
 use crate::words::{W, say, t};
 use gpui::{
     App, AppContext as _, Axis, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
@@ -257,8 +257,7 @@ impl AmountPart {
             .gap(px(4.))
             .child(
                 div()
-                    .text_size(dip(SMALL))
-                    .line_height(dip(17.))
+                    .caption()
                     .text_color(theme.dim)
                     .child(t(self.name, cx)),
             )
@@ -443,8 +442,7 @@ impl TintEditor {
                     .min_w_0()
                     .text_center()
                     .truncate()
-                    .text_size(dip(SMALL))
-                    .line_height(dip(17.))
+                    .caption()
                     .text_color(theme.dim)
                     .child(t(name, cx))
             }));
@@ -458,8 +456,7 @@ impl TintEditor {
                         .w(dip(label_w))
                         .flex_none()
                         .truncate()
-                        .text_size(dip(SMALL))
-                        .line_height(dip(17.))
+                        .caption()
                         .text_color(theme.dim)
                         .child(t(ROW_NAMES[r], cx)),
                 )
@@ -546,8 +543,7 @@ impl Render for TintEditor {
             TintKind::File => Some(
                 div()
                     .debug_selector(|| "tint file note".into())
-                    .text_size(dip(SMALL))
-                    .line_height(dip(17.))
+                    .caption()
                     .text_color(theme.dim)
                     .child(t(W::FileInUse, cx))
                     .into_any_element(),

@@ -6,7 +6,7 @@ use crate::model::{Form, Match, TitleOp, Window as DeskWindow};
 use crate::names;
 use crate::picture::{Icon, icon};
 use crate::state::{Redrawn, State, View};
-use crate::theme::{SMALL, dip, ring, theme};
+use crate::theme::{TypeRamp as _, dip, ring, theme};
 use crate::words::{W, say, t};
 use gpui::{AnyElement, AnyView, App, Axis, Context, Entity, FocusHandle, FontWeight};
 use gpui::{InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Render};
@@ -312,9 +312,7 @@ impl Add {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_size(dip(16.))
-                    .line_height(dip(22.))
+                    .subtitle()
                     .child(t(W::AddTitle, cx)),
             )
     }
@@ -429,8 +427,7 @@ impl Add {
 
         let rules_body: AnyElement = if matched.is_empty() {
             div()
-                .text_size(dip(SMALL))
-                .line_height(dip(17.))
+                .caption()
                 .text_color(theme.dim)
                 .child(t(W::AddNoRules, cx))
                 .into_any_element()
@@ -748,8 +745,7 @@ pub(crate) fn window_line(dark: bool, label: &WindowLabel, cx: &App) -> gpui::Di
                         div()
                             .min_w_0()
                             .text_left()
-                            .text_size(dip(SMALL))
-                            .line_height(dip(17.))
+                            .caption()
                             .text_color(theme.dim)
                             .child(label.details.clone()),
                     )
