@@ -36,6 +36,9 @@ cbuffer Window : register(b0) { float Time; float Scale; float2 Size; float4 Bla
 /// For windows that go through a shader only to be drawn at all.
 const PLAIN: &str = "float4 main(float4 at : SV_Position) : SV_Target { return Picture[at.xy]; }";
 
+/// The time between two pictures of a window that is not on this monitor. There has to be one when it comes.
+const RARELY: Duration = Duration::from_millis(250);
+
 /// Times that are nearer to each other than this, in seconds, are of one refresh, for they are only known roughly.
 const SOONEST: f64 = 0.001;
 
@@ -515,6 +518,8 @@ struct Job {
     values: Values,
     /// This and all below is of the present device.
     capture: Option<Capture>,
+    /// Are there only few pictures?
+    rests: bool,
     canvas: Option<Canvas>,
     /// With its size, which is not always that of the picture.
     drawn: Option<(Picture, Values, (i32, i32))>,
@@ -785,6 +790,7 @@ impl Job {
             window: Arc::downgrade(window),
             values: *window.values.lock().unwrap(),
             capture: None,
+            rests: false,
             canvas: None,
             drawn: None,
             old: None,
@@ -814,6 +820,10 @@ impl Job {
         let size = in_use(picture.size, picture.filled, self.since.elapsed());
         let now = (picture, self.values, size);
         let is_out = !window.seen.load(SeqCst) && self.drawn.is_some();
+        if self.rests != is_out {
+            capture.set_every(if is_out { RARELY } else { EVERY_FRAME });
+            self.rests = is_out;
+        }
         if is_out || !again && self.drawn.as_ref() == Some(&now) {
             return Ok(());
         }
@@ -857,6 +867,7 @@ impl Job {
     /// The window is drawn as without a shader.
     fn forget(&mut self) {
         (self.capture, self.canvas, self.drawn, self.old) = (None, None, None, None);
+        self.rests = false;
         if let Some(window) = self.window.upgrade() {
             window.put(None);
         }
