@@ -1,7 +1,7 @@
 //! The settings of the panel itself, on a page of their own. They are about no windows, so there is no undo for them.
 use crate::controls::choice::{Choices, Item, Menu, Reading};
 use crate::controls::switch::switch;
-use crate::controls::{Reveal, card, icon_button, link, wrong};
+use crate::controls::{Reveal, icon_button, link, rows, wrong};
 use crate::model::{self, Language, LocaleId};
 use crate::notices::Notices;
 use crate::picture::Icon;
@@ -363,11 +363,13 @@ impl Render for Settings {
                     .child(notices)
             }))
             .child(self.place(head, &self.rows[0], window, cx))
-            .child(
-                card(cx)
-                    .child(self.place(language, &self.rows[1], window, cx))
-                    .child(self.place(on_top, &self.rows[2], window, cx))
-                    .child(self.place(with_windows, &self.rows[3], window, cx)),
-            )
+            .child(rows(
+                [
+                    self.place(language, &self.rows[1], window, cx),
+                    self.place(on_top, &self.rows[2], window, cx),
+                    self.place(with_windows, &self.rows[3], window, cx),
+                ],
+                cx,
+            ))
     }
 }
