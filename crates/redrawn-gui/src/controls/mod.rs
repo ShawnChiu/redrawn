@@ -12,12 +12,10 @@ pub mod switch;
 use crate::picture::{Icon, icon};
 use crate::theme::{Theme, code_font, dip, ring, theme};
 use crate::words::{W, t};
-use gpui::{
-    Anchor, App, Bounds, Div, ElementId, Hsla, InteractiveElement as _, IntoElement,
-    ParentElement as _, Pixels,
-};
+use gpui::{Anchor, App, Bounds, Div, ElementId, Hsla, IntoElement, Pixels};
+use gpui::{BorderStyle, Edges, InteractiveElement, ParentElement, transparent_black};
 use gpui::{FocusHandle, ScrollHandle, SharedString, Stateful, StatefulInteractiveElement as _};
-use gpui::{Styled, Window, canvas, div, point, prelude::FluentBuilder as _, px};
+use gpui::{Styled, Window, canvas, div, point, prelude::FluentBuilder as _, px, quad};
 use gpui_base::Button;
 use std::cell::Cell;
 use std::rc::Rc;
@@ -38,14 +36,57 @@ pub fn ringed<E: Styled>(element: E, is_seen: bool, on: Hsla, theme: Theme) -> E
     }
 }
 
-fn plain(id: impl Into<ElementId>, on: Hsla, cx: &App) -> Button {
+fn bare(id: impl Into<ElementId>, on: Hsla, cx: &App) -> Button {
     let theme = theme(cx);
     Button::new(id)
         .flex_none()
         .rounded(px(4.))
         .line_height(dip(20.))
-        .hover(move |style| marked(style.bg(theme.hover), theme))
         .focus_visible(move |style| style.shadow(ring(on, theme)))
+}
+
+/// One that is only seen as a button when the mouse is on it.
+fn plain(id: impl Into<ElementId>, on: Hsla, cx: &App) -> Button {
+    let theme = theme(cx);
+    let hover = on.blend(theme.hover);
+    bare(id, on, cx).hover(move |style| marked(style.bg(hover), theme))
+}
+
+/// What can be pressed or opened: a little lighter than `on`, which it lies on, with a faint line around it.
+pub fn raised<E>(element: E, on: Hsla, theme: Theme) -> E
+where
+    E: Styled + InteractiveElement + ParentElement,
+{
+    let [fill, hover, rim, strong] =
+        [theme.fill, theme.fill_hover, theme.rim, theme.rim_strong].map(|it| on.blend(it));
+    let element = element
+        .relative()
+        .rounded(px(4.))
+        .bg(fill)
+        .hover(move |style| marked(style.bg(hover), theme));
+    match (theme.contrast, theme.dark) {
+        (true, _) => element.border_1().border_color(rim),
+        (false, true) => element.child(frame(rim, strong, (rim, 1.))),
+        (false, false) => element.child(frame(rim, rim, (strong, 1.))),
+    }
+}
+
+/// A line around what this is put into, which has to be `relative`. It is painted because a border has only one colour,
+/// and takes no room. The lower side comes with its width.
+pub fn frame(sides: Hsla, upper: Hsla, (lower, width): (Hsla, f32)) -> impl IntoElement {
+    let line = move |widths: Edges<Pixels>, color: Hsla, bounds: Bounds<Pixels>| {
+        let style = BorderStyle::default();
+        quad(bounds, px(4.), transparent_black(), widths, color, style)
+    };
+    let paint = move |bounds, _, window: &mut Window, _: &mut App| {
+        let (none, thin) = (Edges::default(), px(1.));
+        let top = Edges { top: thin, ..none };
+        let bottom = px(width);
+        window.paint_quad(line(Edges::all(thin), sides, bounds));
+        window.paint_quad(line(top, upper, bounds));
+        window.paint_quad(line(Edges { bottom, ..none }, lower, bounds));
+    };
+    canvas(|_, _, _| (), paint).absolute().inset_0()
 }
 
 /// What is under the mouse or chosen has no colour of its own in a contrast theme.
@@ -56,14 +97,12 @@ pub fn marked<E: Styled>(element: E, theme: Theme) -> E {
     }
 }
 
-/// One with a border and words in it.
+/// One with words in it.
 pub fn button(id: impl Into<ElementId>, text: SharedString, on: Hsla, cx: &App) -> Button {
-    plain(id, on, cx)
+    raised(bare(id, on, cx), on, theme(cx))
         .min_h(dip(28.))
-        .px(px(12.))
-        .py(px(3.))
-        .border_1()
-        .border_color(theme(cx).outline)
+        .px(px(13.))
+        .py(px(4.))
         .accessibility_label(text.clone())
         .child(div().min_w_0().child(text))
 }
@@ -77,6 +116,21 @@ pub fn icon_button(
     cx: &App,
 ) -> Button {
     silent_icon_button(id, picture, text.clone(), on, cx).tooltip(tip(text))
+}
+
+/// The same, seen as a button also without the mouse.
+pub fn raised_icon_button(
+    id: impl Into<ElementId>,
+    picture: Icon,
+    text: SharedString,
+    on: Hsla,
+    cx: &App,
+) -> Button {
+    raised(bare(id, on, cx), on, theme(cx))
+        .size(dip(28.))
+        .accessibility_label(text.clone())
+        .child(icon(picture, theme(cx).text))
+        .tooltip(tip(text))
 }
 
 /// The same without its tooltip, for one that has it elsewhere: there can be only one.
@@ -146,11 +200,11 @@ pub fn sheet(id: impl Into<ElementId>, cx: &App) -> Stateful<Div> {
     let theme = theme(cx);
     div()
         .id(id)
-        .rounded(px(6.))
+        .rounded(px(8.))
         .bg(theme.card)
         .text_color(theme.text)
         .border_1()
-        .border_color(theme.outline)
+        .border_color(theme.edge)
         .shadow_lg()
         .overflow_y_scroll()
 }
@@ -225,7 +279,8 @@ impl gpui::Render for Tip {
             .bg(theme.card)
             .text_color(theme.text)
             .border_1()
-            .border_color(theme.outline)
+            .border_color(theme.edge)
+            .shadow_md()
             .max_w(dip(320.))
             .child(self.text.clone());
         match self.down > px(0.) {

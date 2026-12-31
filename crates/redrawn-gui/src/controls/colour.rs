@@ -3,7 +3,7 @@ use super::field::{self, Entry, Field, Kind};
 use super::number::{Bar, Number, Range, Reading};
 use super::row::{Control, Parts, Row};
 use super::switch::check;
-use super::{beside, has_ring, marked, ringed, sheet, wrong};
+use super::{beside, has_ring, raised, ringed, sheet, wrong};
 use crate::model::{Gesture, Value};
 use crate::state::State;
 use crate::theme::{SMALL, dip, halo, theme};
@@ -226,9 +226,7 @@ impl Well {
         let measure = canvas(move |it, _, _| place.set(it), |_, _, _, _| {});
         move |is_open, window, _| {
             let is_seen = has_ring(&focus, window);
-            let button = div()
-                .id("well")
-                .relative()
+            let button = raised(div().id("well"), theme.card, theme)
                 .child(measure.absolute().inset_0())
                 .role(gpui::Role::Button)
                 .aria_label(label)
@@ -252,14 +250,9 @@ impl Well {
                 .items_center()
                 .gap(px(6.))
                 .min_h(dip(28.))
-                .px(px(6.))
-                .py(px(3.))
-                .rounded(px(4.))
-                .border_1()
-                .border_color(theme.outline)
-                .bg(theme.ground)
+                .px(px(7.))
+                .py(px(4.))
                 .when(pale, |well| well.text_color(theme.dim))
-                .hover(move |style| marked(style.bg(theme.hover), theme))
                 .child(
                     div()
                         .flex_none()

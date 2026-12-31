@@ -34,14 +34,14 @@ pub fn switch(
         .map(|all| ringed(all.rounded(px(4.)), has_ring(focus, window), on, theme))
         .when(pale, |all| all.text_color(theme.dim))
         .child(word)
-        .child(track(is_on, pale, theme))
+        .child(track(is_on, pale, on, theme))
 }
 
-fn track(is_on: bool, pale: bool, theme: Theme) -> impl IntoElement {
+fn track(is_on: bool, pale: bool, on: Hsla, theme: Theme) -> impl IntoElement {
     let (ground, line, dot) = match (is_on, pale) {
         (true, false) => (theme.accent, theme.accent, theme.on_accent),
         (true, true) => (gpui::transparent_black(), theme.outline, theme.outline),
-        (false, _) => (theme.ground, theme.outline, theme.outline),
+        (false, _) => (on.blend(theme.well), theme.outline, theme.dim),
     };
     SwitchTrack::new("track")
         .checked(is_on)
@@ -83,7 +83,11 @@ pub fn check(name: SharedString, is_on: bool, focus: &FocusHandle, cx: &App) -> 
         .rounded(px(3.))
         .border_1()
         .border_color(if is_on { theme.accent } else { theme.outline })
-        .bg(if is_on { theme.accent } else { theme.ground })
+        .bg(if is_on {
+            theme.accent
+        } else {
+            theme.card.blend(theme.well)
+        })
         .when(is_on, |square| {
             square.child(icon(Icon::Check, theme.on_accent).size(dip(14.)))
         });

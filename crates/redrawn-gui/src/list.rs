@@ -1,6 +1,6 @@
 //! The windows that can be adjusted: all, and those of each rule. In a narrow panel it is behind a button.
 use crate::controls::field::finish_typing;
-use crate::controls::{Reveal, code, has_ring, marked, sheet};
+use crate::controls::{Reveal, code, has_ring, marked, raised, sheet};
 use crate::model::{Name, Scope};
 use crate::picture::{self, Icon, icon};
 use crate::state::{State, View};
@@ -525,6 +525,12 @@ impl List {
             .inset_0()
         });
         let id = rule_index.map_or(0, |i| i + 1);
+        let on = if self.is_narrow {
+            theme.card
+        } else {
+            theme.ground
+        };
+        let hover = on.blend(theme.hover);
         div()
             .id(id)
             .debug_selector(|| format!("scope {id}"))
@@ -542,9 +548,9 @@ impl List {
             .items_center()
             .mb(px(2.))
             .rounded(px(4.))
-            .hover(move |style| marked(style.bg(theme.hover), theme))
+            .hover(move |style| marked(style.bg(hover), theme))
             .when(is_chosen, |item| {
-                let item = marked(item.bg(theme.chosen), theme);
+                let item = marked(item.bg(hover), theme);
                 let item = item.aria_active_descendant().child(bar);
                 item.child(self.reveal.draw(&self.scroll))
                     .when(has_ring(&self.focus, window), |item| {
@@ -552,7 +558,7 @@ impl List {
                     })
             })
             .when(is_dragged, |item| {
-                marked(item.bg(theme.chosen).opacity(0.6), theme)
+                marked(item.bg(hover).opacity(0.6), theme)
             })
             .children(measure)
             .child(self.line(scope, cx).flex_1())
@@ -693,7 +699,7 @@ impl List {
             .py(px(6.))
             .rounded(px(4.))
             .line_height(dip(20.))
-            .hover(move |style| marked(style.bg(theme.hover), theme))
+            .hover(move |style| marked(style.bg(on.blend(theme.hover)), theme))
             .focus_visible(move |style| style.shadow(ring(on, theme)))
             .child(icon(picture, theme.text))
             .child(div().flex_1().min_w_0().text_left().child(label))
@@ -706,9 +712,8 @@ impl List {
         let (name, _) = name(scope, self.state.read(cx), cx);
         let place = self.button_place.clone();
         let measure = canvas(move |bounds, _, _| place.set(bounds), |_, _, _, _| {});
-        Button::new("scope")
+        raised(Button::new("scope"), theme.ground, theme)
             .debug_selector(|| "scope".into())
-            .relative()
             .track_focus(&self.button)
             .accessibility_label(say(
                 W::Says,
@@ -720,13 +725,9 @@ impl List {
             .justify_between()
             .gap(px(8.))
             .min_h(px(48.))
-            .pl(px(8.))
-            .pr(px(10.))
-            .py(px(6.))
-            .rounded(px(4.))
-            .border_1()
-            .border_color(theme.outline)
-            .bg(theme.card)
+            .pl(px(9.))
+            .pr(px(11.))
+            .py(px(7.))
             .line_height(dip(20.))
             .focus_visible(move |style| style.shadow(ring(theme.ground, theme)))
             .on_click(cx.listener(|this, _, window, cx| this.open(!this.is_open, window, cx)))
