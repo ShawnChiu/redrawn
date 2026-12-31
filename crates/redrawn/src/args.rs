@@ -20,9 +20,9 @@ Options:
       --documented-only  Use only what Windows documents. Try this if windows look wrong after an
                          update of Windows. There is no blur then, and there are fewer effects.
   -h, --help             Show this
-  -V, --version          Show the version
+  -V, --version          Show the version and the commit it was built from
 ";
-const VERSION: &str = concat!("redrawn ", env!("CARGO_PKG_VERSION"), "\n");
+const VERSION: &str = concat!("redrawn ", env!("REDRAWN_VERSION"), "\n");
 
 /// What is to be printed instead of running, if any of `words` asks for that. It does so wherever it stands, also
 /// beside wrong ones and where another option expects its value: whoever asks for help never gets a run.
@@ -189,6 +189,8 @@ mod tests {
         }
         // The first one counts.
         assert_eq!(of("-V -h"), Some(VERSION));
+        // What follows depends on where it was built.
+        assert!(VERSION.starts_with(concat!("redrawn ", env!("CARGO_PKG_VERSION"))));
         for line in ["", "--config a.toml --documented-only", "-v", "help"] {
             assert_eq!(of(line), None, "{line}");
         }
