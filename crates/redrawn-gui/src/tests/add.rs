@@ -559,6 +559,24 @@ fn a_file_with_a_mistake_is_not_said_to_have_no_rules(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn when_a_rule_counts_is_as_high_as_a_button(cx: &mut TestAppContext) {
+    let mut bench = Bench::new("add-when-height", SAMPLE, cx);
+    bench.connected(vec![win(
+        1,
+        "code.exe",
+        "main.rs",
+        true,
+        false,
+        [0, 0, 800, 600],
+    )]);
+    bench.click_on("add from window");
+    bench.click_on("pick window 0");
+    bench.frames();
+    let [when, button] = ["when", "add confirm"].map(|it| bench.place(it).size.height);
+    assert_eq!(when, button);
+}
+
+#[gpui::test]
 fn locked_panel_cannot_add_rules(cx: &mut TestAppContext) {
     let mut bench = Bench::new("add-locked", SAMPLE, cx);
     let broken = "[look]\nradius = nope\n";

@@ -558,7 +558,6 @@ impl Add {
                         cx,
                     )
                     .debug_selector(move || selector.into())
-                    .min_h(dip(28.))
                     .disabled(is_locked)
                     .set_position(i + 1, 3)
                     .on_change(move |_, _, _, cx| {
@@ -569,6 +568,7 @@ impl Add {
                     })
                 });
         let when_group = segments::track("add-when", theme)
+            .debug_selector(|| "when".into())
             .axis(Axis::Horizontal)
             .aria_label(t(W::AddWhen, cx))
             .when(is_locked, |all| all.opacity(0.45))
