@@ -124,6 +124,10 @@ close = { style = "burn.hlsl", time = 1, curve = "linear" }
 
 ## Thanks
 
+To [LeopardWM](https://github.com/jcardama/LeopardWM). Working on
+[a layout for its overview](https://github.com/jcardama/LeopardWM/pull/267) gave me both the idea for redrawn and the
+way it draws windows.
+
 To [ADeltaX](https://blog.adeltax.com/dwm-thumbnails-but-with-idcompositionvisual/), whose article shows how to get live
 pictures of other windows.
 
