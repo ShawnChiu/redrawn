@@ -219,6 +219,14 @@ fn height(items: &[Item], window: &Window) -> Pixels {
     entry(window) * items.len() as f32 + px(3.) * lines as f32
 }
 
+/// Above the first entry and below the last one, with the line around the list.
+const AROUND: Pixels = px(5.);
+
+/// Of a list with all of these entries.
+fn whole(items: &[Item], window: &Window) -> Pixels {
+    height(items, window) + AROUND * 2.
+}
+
 /// Where the list of a button opens.
 struct Place {
     /// How far below the button it begins.
@@ -233,15 +241,13 @@ impl Place {
     fn over(button: Bounds<Pixels>, items: &[Item], window: &Window) -> Self {
         /// What is kept free at the edges of the window.
         const AWAY: Pixels = px(8.);
-        /// Above the first entry and below the last one, with the line around the list.
-        const AROUND: Pixels = px(5.);
         /// A longer list is to be scrolled.
         const MOST: usize = 15;
         let none = px(0.);
         let room = window.viewport_size().height - AWAY * 2.;
-        let most = height(&items[..items.len().min(MOST)], window) + AROUND * 2.;
+        let most = whole(&items[..items.len().min(MOST)], window);
         let shown = most.min(room);
-        let hidden = height(items, window) + AROUND * 2. - shown;
+        let hidden = whole(items, window) - shown;
         // From the top of all entries to the middle of the chosen one.
         let chosen = items.iter().position(|item| item.is_chosen).unwrap_or(0);
         let before = height(&items[..items.len().min(chosen + 1)], window) + AROUND;
@@ -561,7 +567,7 @@ impl Render for Menu {
             let (items, button) = ((self.choices.items)(cx), self.place.get());
             let (anchor, away, height) = match self.icon {
                 Some(_) => {
-                    let wanted = height(&items, window) * (16. / f32::from(window.rem_size()));
+                    let wanted = whole(&items, window) * (16. / f32::from(window.rem_size()));
                     let (anchor, height) = beside(button, wanted.into(), window);
                     (anchor, px(4.), height)
                 }
