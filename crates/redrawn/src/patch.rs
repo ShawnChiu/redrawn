@@ -40,7 +40,7 @@ pub struct Taken {
 /// A piece of a row or a column of pixels that shows what is somewhere else in the window.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Patch {
-    /// Where it is in `Taken`.
+    /// Where it is in `Taken`, or in a picture.
     pub at: (i32, i32),
     pub size: (i32, i32),
     /// How far from there what it shows is.
@@ -127,6 +127,17 @@ impl Round {
             })
         });
         runs.filter(|run| run.begin < run.end).collect()
+    }
+
+    /// All that is missing in a picture of the size `w`, `h`.
+    pub fn missing(&self, (w, h): (i32, i32)) -> Vec<Patch> {
+        if w.min(h) < 3 * self.reach() {
+            return vec![];
+        }
+        let runs = self.runs();
+        let of = |corner| runs.iter().map(move |run| (corner, run));
+        let part = |(corner, run): (usize, &Run)| run.part(corner, run.begin..run.end, (w, h));
+        (0..4).flat_map(of).map(part).collect()
     }
 
     /// Takes what is to be filled out of the `mask` of a window of the size `w`, `h`.
@@ -262,6 +273,38 @@ mod tests {
                 // The other way is up to 0.02 off where the circle is almost level.
                 assert!((a - b).abs() < 0.03, "{dpi} dpi, {x},{y}: {a} is not {b}");
             }
+        }
+    }
+
+    #[test]
+    fn a_picture_is_whole_when_what_is_missing_is_filled() {
+        let (w, h) = SIZE;
+        for dpi in [96, 120, 144, 168, 192] {
+            let state = window("radius = 0", dpi).0;
+            let (round, line) = (Round::of(&state), state.line as i32);
+            let reach = round.reach();
+            let left = round.left(reach as usize + 1);
+            // Where DWM's line is, there always is a border.
+            let is_there = |x: i32, y: i32| {
+                let (x, y) = (x.min(w - 1 - x), y.min(h - 1 - y));
+                let is_far = x > reach || y > reach;
+                x < line || y < line || is_far || left[(y * (reach + 1) + x) as usize] >= WHOLE
+            };
+            let missing = round.missing(SIZE);
+            for (x, y) in (0..h).flat_map(|y| (0..w).map(move |x| (x, y))) {
+                let covers = |patch: &&Patch| {
+                    let (x, y) = (x - patch.at.0, y - patch.at.1);
+                    (0..patch.size.0).contains(&x) && (0..patch.size.1).contains(&y)
+                };
+                let over: Vec<_> = missing.iter().filter(covers).collect();
+                assert_eq!(over.len(), !is_there(x, y) as usize, "{dpi} dpi, {x},{y}");
+                for patch in over {
+                    let (x, y) = (x + patch.from.0, y + patch.from.1);
+                    assert!((0..w).contains(&x) && (0..h).contains(&y));
+                    assert!(is_there(x, y), "{dpi} dpi, from {x},{y}");
+                }
+            }
+            assert!(round.missing((3 * reach - 1, h)).is_empty());
         }
     }
 

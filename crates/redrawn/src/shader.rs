@@ -5,6 +5,7 @@ use crate::desktop::{self, Window};
 use crate::events::{CHANGED, Signal};
 use crate::files::Sheet;
 use crate::overlay::size;
+use crate::patch::Round;
 use crate::refresh::{self, Refresh};
 use crate::turn::{Recipe, Turns};
 use crate::{complain, resize, wait_for_frame};
@@ -117,6 +118,8 @@ pub struct Values {
     pub scale: f32,
     pub dark: bool,
     pub recipe: Recipe,
+    /// How DWM has cut its picture, if that is to be filled in there.
+    pub round: Option<Round>,
 }
 
 /// What came out of the shader. Another size has another one, which already shows its first picture. So whoever puts
@@ -204,7 +207,7 @@ impl Shaders {
     /// one, and returns them. Those that are `drawn` in another way until then need not wait, but what `turns` knows of
     /// their files does. With `every`, those without a file go through a shader that changes nothing, and otherwise an
     /// active window goes through none that is only for the others: there would be a frame between what is typed and what
-    /// is seen.
+    /// is seen. `gaps` tells whose corners are to be filled in their pictures.
     pub fn choose(
         &mut self,
         windows: &mut Vec<Window>,
@@ -212,6 +215,7 @@ impl Shaders {
         every: bool,
         turns: &mut Turns,
         drawn: impl Fn(&Window) -> bool,
+        mut gaps: impl FnMut(&Window) -> Option<Round>,
     ) -> Vec<HWND> {
         let mut waiting = vec![];
         self.left.clear();
@@ -249,6 +253,7 @@ impl Shaders {
                 scale: window.state.as_ref().map_or(1.0, |s| s.scale()),
                 dark: window.state.as_ref().is_some_and(|s| s.dark),
                 recipe,
+                round: gaps(window),
             };
             let known = self.windows.get(&window.id());
             let last = known
@@ -329,6 +334,7 @@ impl Shaders {
             scale: 1.0,
             dark: false,
             recipe: Recipe::NONE,
+            round: None,
         };
         let shown = known.unwrap_or_else(|| plain.window(progman, values));
         Some(self.wallpaper.insert(shown))
@@ -847,7 +853,7 @@ impl Job {
         // One that has jumped to a larger size may have its new contents already. Until it is drawn in that size, the
         // old ones are to be seen.
         if is_new || now.0.all == size {
-            gpu.take(canvas, &now.0)?;
+            gpu.take(canvas, &now.0, now.1.round)?;
             self.old = match (own, self.old.take()) {
                 (None, _) => None,
                 (Some(own), Some(old)) if old.0 == own.seed => Some(old),
@@ -1064,19 +1070,31 @@ impl Gpu {
         }
     }
 
-    fn take(&self, canvas: &Canvas, picture: &Picture) -> Result<()> {
-        let (w, h) = canvas.output.size;
-        let part = D3D11_BOX {
-            right: w as u32,
-            bottom: h as u32,
-            back: 1,
-            ..Default::default()
-        };
+    /// Fills what is missing of it if Windows has cut it `round`.
+    fn take(&self, canvas: &Canvas, picture: &Picture, round: Option<Round>) -> Result<()> {
+        let size = canvas.output.size;
         let (from, to) = (picture.texture()?, &canvas.picture.texture);
-        unsafe {
-            self.context
-                .CopySubresourceRegion(to, 0, 0, 0, 0, &from, 0, Some(&part))
+        let copy = |(x, y): (i32, i32), (left, top): (i32, i32), (across, down): (i32, i32)| {
+            let part = D3D11_BOX {
+                left: left as u32,
+                top: top as u32,
+                front: 0,
+                right: (left + across) as u32,
+                bottom: (top + down) as u32,
+                back: 1,
+            };
+            let (x, y) = (x as u32, y as u32);
+            unsafe {
+                self.context
+                    .CopySubresourceRegion(to, 0, x, y, 0, &from, 0, Some(&part))
+            };
         };
+        copy((0, 0), (0, 0), size);
+        let missing = round.map(|round| round.missing(size));
+        for patch in missing.iter().flatten() {
+            let ((x, y), (right, down)) = (patch.at, patch.from);
+            copy(patch.at, (x + right, y + down), patch.size);
+        }
         Ok(())
     }
 
