@@ -443,10 +443,11 @@ impl Picture {
 }
 
 /// Whether DWM has cut the corner in which an edge with these alphas begins. There is only a shadow then. None if there is
-/// nothing beside it either.
+/// nothing beside it either, as in a picture that is only a pixel or two wide.
 fn is_cut(edge: &[u8]) -> Option<bool> {
-    let most = edge.iter().copied().max()?;
-    (most >= FAINT).then(|| edge[0] < most / 2)
+    let (corner, beside) = edge.split_first()?;
+    let most = *beside.iter().max()?;
+    (most >= FAINT).then_some(*corner < most / 2)
 }
 
 /// How large a buffer is for a window of this size. A little larger, so that one that the user pulls at rarely needs
@@ -582,6 +583,7 @@ mod tests {
         // Nothing has been painted yet.
         assert_eq!(is_cut(&[0; 64]), None);
         assert_eq!(is_cut(&[12; 64]), None);
+        assert_eq!(is_cut(&[255]), None);
     }
 
     #[test]
