@@ -10,7 +10,7 @@ pub mod segments;
 pub mod switch;
 
 use crate::picture::{Icon, icon};
-use crate::theme::{Theme, TypeRamp as _, code_font, dip, ring, theme};
+use crate::theme::{Theme, TypeRamp as _, code_font, dip, ring, shadow, theme};
 use crate::words::{W, t};
 use gpui::{Anchor, App, Bounds, Div, ElementId, Hsla, IntoElement, Pixels};
 use gpui::{BorderStyle, Edges, InteractiveElement, ParentElement, transparent_black};
@@ -257,12 +257,13 @@ pub fn sheet(id: impl Into<ElementId>, cx: &App) -> Stateful<Div> {
     let theme = theme(cx);
     div()
         .id(id)
-        .rounded(px(8.))
-        .bg(theme.card)
+        // 8 inside of the line.
+        .rounded(px(9.))
+        .bg(theme.flyout)
         .text_color(theme.text)
         .border_1()
-        .border_color(theme.edge)
-        .shadow_lg()
+        .border_color(theme.flyout_edge)
+        .shadow(shadow(theme))
         .overflow_y_scroll()
 }
 
@@ -331,11 +332,11 @@ impl gpui::Render for Tip {
             .px(px(8.))
             .py(px(4.))
             .rounded(ROUND)
-            .bg(theme.card)
+            .bg(theme.flyout)
             .text_color(theme.text)
             .border_1()
-            .border_color(theme.edge)
-            .shadow_md()
+            .border_color(theme.flyout_edge)
+            .shadow(shadow(theme))
             .max_w(dip(320.))
             .child(self.text.clone());
         match self.down > px(0.) {

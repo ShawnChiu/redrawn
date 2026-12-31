@@ -20,6 +20,9 @@ pub struct Theme {
     pub outline: Hsla,
     /// Around cards.
     pub edge: Hsla,
+    /// What pops up over the rest, and the line around it.
+    pub flyout: Hsla,
+    pub flyout_edge: Hsla,
     /// Between parts of the panel, which nobody has to see to use it. To be laid over them, as all of these.
     pub line: Hsla,
     /// What is pressed, opened or typed in, and the same under the mouse and with the focus.
@@ -83,6 +86,9 @@ impl Theme {
             outline,
             // CardStrokeColorDefaultSolid.
             edge: pick(0x1c1c1cff, 0xebebebff),
+            // What AcrylicInAppFillColorDefault is without transparency, and SurfaceStrokeColorFlyout.
+            flyout: pick(0x2c2c2cff, 0xf9f9f9ff),
+            flyout_edge: ground.blend(pick(0x00000033, 0x0000000f)),
             // DividerStrokeColorDefault.
             line: pick(0xffffff15, 0x0000000f),
             // ControlFillColorDefault, Secondary and InputActive.
@@ -127,6 +133,8 @@ impl Theme {
             dim: text,
             outline: text,
             edge: text,
+            flyout: ground,
+            flyout_edge: text,
             line: text,
             fill: ground,
             fill_hover: ground,
@@ -282,6 +290,23 @@ pub fn halo(color: Hsla, width: f32) -> BoxShadow {
     }
 }
 
+/// Below what pops up over the rest.
+pub fn shadow(theme: Theme) -> Vec<BoxShadow> {
+    let (near, far) = match (theme.contrast, theme.dark) {
+        (true, _) => return Vec::new(),
+        (false, true) => (0.24, 0.28),
+        (false, false) => (0.12, 0.14),
+    };
+    let one = |alpha, down, blur| BoxShadow {
+        color: black().opacity(alpha),
+        offset: point(px(0.), px(down)),
+        blur_radius: px(blur),
+        spread_radius: px(0.),
+        inset: false,
+    };
+    vec![one(near, 0., 2.), one(far, 8., 16.)]
+}
+
 pub fn ui_font() -> Font {
     // The whole family has no name that GPUI finds. It takes Segoe UI then and says nothing.
     with_chinese("Segoe UI Variable Text")
@@ -370,7 +395,8 @@ mod tests {
             });
             let on_ground = [theme.fill, theme.fill_hover, theme.hover];
             let on_card = [theme.fill, theme.fill_hover, theme.fill_typed, theme.hover];
-            let below = [theme.ground, theme.card].into_iter();
+            let on_flyout = [theme.flyout, theme.flyout.blend(theme.hover)];
+            let below = [theme.ground, theme.card].into_iter().chain(on_flyout);
             let below = below.chain(on_ground.map(|it| theme.ground.blend(it)));
             for below in below.chain(on_card.map(|it| theme.card.blend(it))) {
                 assert!(ratio(theme.dim, below) >= 4.5);
