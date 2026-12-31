@@ -1,12 +1,12 @@
 //! The tint editor (three amounts and 3×4 mixture) under Advanced on Colour.
 use super::*;
-use redrawn_config::settings::{Given, parse};
+use redrawn_config::settings::parse;
 use std::path::Path;
 
 const BASE: &str = "[look]\nsaturation = 0.8\n";
 
 fn parse_look(text: &str) {
-    parse(text, Path::new(""), &Given::default()).unwrap_or_else(|e| panic!("{e:?}\n{text}"));
+    parse(text, Path::new("")).unwrap_or_else(|e| panic!("{e:?}\n{text}"));
 }
 
 impl Bench<'_> {

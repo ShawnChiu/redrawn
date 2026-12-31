@@ -21,8 +21,7 @@ pub use value::{Leaf, Value};
 use history::History;
 use redrawn_config::condition::Facts;
 use redrawn_config::look::Look;
-use redrawn_config::pipe::Said;
-use redrawn_config::settings::{Given, Looks, Rule, built_in, parse};
+use redrawn_config::settings::{Looks, Rule, built_in, parse};
 use source::{Places, facts};
 use std::cell::{OnceCell, RefCell};
 use std::collections::HashMap;
@@ -187,14 +186,14 @@ fn match_of(text: &str, rule: usize) -> Option<Value> {
 /// What a setting makes of a window for which nothing else is said, for a picture of it.
 pub fn look_of(leaf: Leaf, value: &Value) -> Option<Look> {
     let text = set_leaf("", Scope::All, leaf, value);
-    let looks = parse(&text, Path::new(""), &Given::default()).ok()?;
+    let looks = parse(&text, Path::new("")).ok()?;
     // Those that are built in are for some windows only.
     let holding: Vec<_> = looks.rules.iter().map(|r| r.when.is_none()).collect();
     Some(looks.look(&holding))
 }
 
-fn read_text(text: &str, folder: &Path, said: &Said) -> Result<Looks, Mistake> {
-    parse(text, folder, &said.given()).map_err(|(at, what)| {
+fn read_text(text: &str, folder: &Path) -> Result<Looks, Mistake> {
+    parse(text, folder).map_err(|(at, what)| {
         let line = text.bytes().take(at).filter(|b| *b == b'\n').count();
         Mistake {
             line: line + 1,
@@ -233,8 +232,6 @@ impl Read {
 pub struct Model {
     path: PathBuf,
     folder: PathBuf,
-    /// What redrawn was started with.
-    said: Said,
     /// The bytes of the file as last read or written. None if there was none.
     disk: Option<Vec<u8>>,
     /// The settings as they are now, without a byte order mark. The last good ones if the file has a mistake.
@@ -257,11 +254,10 @@ impl Model {
     pub fn open(path: impl Into<PathBuf>) -> Self {
         let path: PathBuf = path.into();
         let folder = path.parent().unwrap_or(Path::new("")).to_path_buf();
-        let built_in = built_in(&Given::default());
+        let built_in = built_in();
         let mut model = Self {
             path,
             folder,
-            said: Said::default(),
             disk: None,
             text: String::new(),
             bom: false,
@@ -305,23 +301,11 @@ impl Model {
     }
 
     fn places_in(&self, looks: &Looks) -> Places {
-        let of_programs = self.said.shaders.iter().filter(|(p, _)| p.is_some());
-        Places::new(looks, self.built_in, of_programs.count())
+        Places::new(looks, self.built_in)
     }
 
     fn parsed(&self, text: &str) -> Result<Looks, Mistake> {
-        read_text(text, &self.folder, &self.said)
-    }
-
-    /// Takes in what redrawn was started with, which counts where the file says nothing else.
-    pub fn start_with(&mut self, said: Said) {
-        if said == self.said {
-            return;
-        }
-        if let Ok(looks) = read_text(&self.text, &self.folder, &said) {
-            self.said = said;
-            self.take(self.text.clone(), looks);
-        }
+        read_text(text, &self.folder)
     }
 
     pub fn rule_count(&self) -> usize {

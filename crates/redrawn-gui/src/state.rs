@@ -10,7 +10,7 @@ use crate::words::{W, say, t};
 use futures::channel::oneshot;
 use gpui::{App, Context, PathPromptOptions, SharedString, Task};
 use redrawn_config::look::Act;
-use redrawn_config::pipe::{Ask, Listed, Report, Said, Status};
+use redrawn_config::pipe::{Ask, Listed, Report, Status};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -874,10 +874,6 @@ impl State {
                 if why != Why::NotRunning {
                     (self.starting, self.unstarted) = (None, None);
                 }
-                if why == Why::NotRunning {
-                    // The next one is started without any arguments, as far as the panel knows.
-                    self.model.start_with(Said::default());
-                }
                 self.lists_windows = false;
                 self.desk.windows.clear();
                 if !changed {
@@ -891,7 +887,6 @@ impl State {
                 if same {
                     return;
                 }
-                self.model.start_with(status.said.clone());
                 if !matches!(&self.redrawn, Redrawn::Here(old) if old.file == status.file) {
                     let file = status.file.as_deref().filter(|file| !file.is_empty());
                     let ours = normalized_path(self.model.path());

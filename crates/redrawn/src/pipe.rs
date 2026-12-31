@@ -3,8 +3,8 @@
 use crate::events::CHANGED;
 use crate::settings::Moment;
 use redrawn_config::pipe::{
-    Ask, LONGEST, MOST_WAITING, Mistake, PATIENCE, Report, Said, VERSION, Wire, add, hello, path,
-    user, version,
+    Ask, LONGEST, MOST_WAITING, Mistake, PATIENCE, Report, VERSION, Wire, add, hello, path, user,
+    version,
 };
 use redrawn_config::settings::{Looks, parse};
 use std::collections::VecDeque;
@@ -37,7 +37,7 @@ pub enum Event {
     /// Settings, read already.
     Preview {
         number: u32,
-        looks: std::result::Result<Box<Looks>, Mistake>,
+        looks: std::result::Result<Looks, Mistake>,
         came: Moment,
     },
     Gone,
@@ -52,7 +52,6 @@ pub struct Guest {
 /// What settings are read with, but for their text.
 pub struct Reading {
     pub folder: PathBuf,
-    pub said: Said,
 }
 
 #[derive(Default)]
@@ -168,13 +167,12 @@ impl Mail {
 }
 
 impl Reading {
-    fn read(&self, text: &str) -> std::result::Result<Box<Looks>, Mistake> {
-        let read = || parse(text, &self.folder, &self.said.given());
+    fn read(&self, text: &str) -> std::result::Result<Looks, Mistake> {
+        let read = || parse(text, &self.folder);
         // Anybody may send anything, and this thread has to go on.
         let read = catch_unwind(AssertUnwindSafe(read));
         let read = read.unwrap_or_else(|_| Err((0, "this cannot be read".into())));
-        read.map(Box::new)
-            .map_err(|wrong| Mistake::of(text, &wrong))
+        read.map_err(|wrong| Mistake::of(text, &wrong))
     }
 }
 
@@ -281,8 +279,8 @@ mod tests {
     }
 
     fn pipe(name: &str) -> Pipe {
-        let (folder, said) = (PathBuf::new(), Said::default());
-        Pipe::new(name.into(), Reading { folder, said })
+        let folder = PathBuf::new();
+        Pipe::new(name.into(), Reading { folder })
     }
 
     /// Asks again until there is something, for five seconds at most.

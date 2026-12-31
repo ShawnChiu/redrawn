@@ -509,12 +509,8 @@ fn both_languages_work_for_the_curve_editor(cx: &mut TestAppContext) {
 const PLAIN_LOOK: &str = "[look]\nradius = 12\n";
 
 fn parse_look(text: &str) -> redrawn_config::look::Look {
-    let looks = redrawn_config::settings::parse(
-        text,
-        std::path::Path::new(""),
-        &redrawn_config::settings::Given::default(),
-    )
-    .unwrap_or_else(|e| panic!("redrawn-config refused config:\n{text}\nerror: {e:?}"));
+    let looks = redrawn_config::settings::parse(text, std::path::Path::new(""))
+        .unwrap_or_else(|e| panic!("redrawn-config refused config:\n{text}\nerror: {e:?}"));
     let holding: Vec<_> = looks.rules.iter().map(|r| r.when.is_none()).collect();
     looks.look(&holding)
 }

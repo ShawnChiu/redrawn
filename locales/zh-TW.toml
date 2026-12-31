@@ -156,7 +156,6 @@ join = "・"
 
 # 數值來源與重設。
 built_in = "預設"
-given = "啟動參數"
 from = "繼承自 {source}"
 nth = "第 {index} 條規則"
 same_time = "同全域時間"

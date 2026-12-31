@@ -47,7 +47,7 @@ fn window(exe: &str, title: &str, dark: bool, focused: bool) -> Window {
 }
 
 fn read_text(text: &str, folder: &Path) -> Result<Looks, Mistake> {
-    super::read_text(text, folder, &Said::default())
+    super::read_text(text, folder)
 }
 
 fn desk() -> Desk {
@@ -651,7 +651,7 @@ fn the_values_of_a_scope_are_those_that_redrawn_gives_its_windows() {
                 // Without what the scope says, as redrawn would read that.
                 let without = text::remove(&settings, &leaf_path(scope, leaf), len);
                 let without = read_text(&without, &folder.0).unwrap();
-                let places = Places::new(&without, model.built_in, 0);
+                let places = Places::new(&without, model.built_in);
                 let upto = Model::upto(places, scope);
                 let wanted = distinct(
                     kinds
@@ -1811,18 +1811,6 @@ fn save_reports_outside_changes_even_when_writing_fails() {
 }
 
 #[test]
-fn invalid_start_with_does_not_break_rule_count() {
-    let folder = Folder::new("invalid-said");
-    let mut model = folder.model("");
-    model.start_with(Said {
-        shaders: vec![(Some("notepad".into()), "a.hlsl".into())],
-        ..Default::default()
-    });
-    assert_eq!(model.rule_count(), 0);
-    assert_eq!(model.shown(ALL, Leaf::of("radius"), &desk()).own, None);
-}
-
-#[test]
 fn the_place_of_the_window_is_kept_beside_the_language() {
     let folder = Folder::new("place");
     let file = folder.join("panel.toml");
@@ -1873,29 +1861,6 @@ fn on_top_is_kept_beside_the_language_and_removed_when_default() {
     // An invalid value falls back to true.
     fs::write(&file, "on_top = \"no\"\n").unwrap();
     assert!(on_top(&file));
-}
-
-#[test]
-fn what_redrawn_was_started_with_is_a_source() {
-    let folder = Folder::new("said");
-    let file = folder.join("config.toml");
-    fs::write(&file, "[look]\nradius = 5\n").unwrap();
-    let mut model = Model::open(file);
-    let desk = desk();
-    let leaf = Leaf::of("shader");
-    model.start_with(Said {
-        shaders: vec![(None, "warm".into())],
-        ..Default::default()
-    });
-    let shown = model.shown(Scope::All, leaf, &desk);
-    assert_eq!(shown.inherited[..], [(Value::text("warm"), Source::Given)]);
-    // The settings are still those of the file.
-    assert_eq!(model.rule_count(), 0);
-    let radius = model.shown(Scope::All, Leaf::of("radius"), &desk);
-    assert_eq!(radius.own, Some(Value::Number(5.)));
-    model.start_with(Said::default());
-    let shown = model.shown(Scope::All, leaf, &desk);
-    assert_eq!(shown.inherited[..], [(Value::text(""), Source::BuiltIn)]);
 }
 
 #[test]

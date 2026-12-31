@@ -275,7 +275,6 @@ pub fn from(leaf: Leaf, shown: &Shown, state: &State, cx: &App) -> Option<From> 
             let from = match source {
                 Source::SameTime => return Some(both(t(W::SameTime, cx))),
                 Source::BuiltIn => t(W::BuiltIn, cx),
-                Source::Given => t(W::Given, cx),
                 Source::All if state.scope() == Scope::All => t(of_the_scope(leaf), cx),
                 Source::All => say(
                     W::From,

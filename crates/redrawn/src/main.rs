@@ -221,7 +221,7 @@ impl App {
             screen.prepare(&args, &settings)?;
             screens.push(screen);
         }
-        let reading = panel::reading(&args, &settings);
+        let reading = panel::reading(&settings);
         Ok(Self {
             settings,
             on: true,
@@ -359,7 +359,7 @@ impl App {
         let Some(progman) = desktop::progman(only_pid) else {
             return screens.iter_mut().try_for_each(Screen::forget_wallpaper);
         };
-        self.settings.refresh(&self.args);
+        self.settings.refresh();
         if self.settings.have_changed() {
             // Also those that step aside, for nobody tells them later.
             let screens = screens.iter_mut();
@@ -425,9 +425,6 @@ impl App {
         events::set_drawn(places.chain([(progman, Default::default())]));
         // Nobody has heard of one that was new and went before that.
         windows.retain(|w| desktop::is_there(w.hwnd));
-        if self.args.no_motion {
-            windows.iter_mut().for_each(|w| w.moves = false);
-        }
         let desk = Desk {
             progman,
             windows,

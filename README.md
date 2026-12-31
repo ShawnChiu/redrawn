@@ -114,11 +114,6 @@ close = { style = "burn.hlsl", time = 1, curve = "linear" }
 | Option | |
 |---|---|
 | `--config <file>` | settings from another file |
-| `--shader <file>` | an HLSL file for all windows, or with `notepad.exe=<file>` for those of one program, unless the settings say otherwise |
-| `--no-xray` | windows in between show through as well, not only the wallpaper, unless the settings say otherwise |
-| `--no-glass` | nothing shows through windows |
-| `--no-motion` | no animations |
-| `--plain` | windows as Windows draws them |
 
 ## Good to know
 

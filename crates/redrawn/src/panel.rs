@@ -5,8 +5,8 @@ use crate::events::CHANGED;
 use crate::look::Act;
 use crate::pipe::{Event, Guest, Reading};
 use crate::play::Plays;
-use crate::{App, Args, Settings};
-use redrawn_config::pipe::{Ask, Listed, MOST_WINDOWS, Report, Said, Status};
+use crate::{App, Settings};
+use redrawn_config::pipe::{Ask, Listed, MOST_WINDOWS, Report, Status};
 use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::UI::WindowsAndMessaging::PostQuitMessage;
 
@@ -94,10 +94,9 @@ impl Fronts {
 }
 
 /// What the settings of a panel are read with.
-pub fn reading(args: &Args, settings: &Settings) -> Reading {
+pub fn reading(settings: &Settings) -> Reading {
     Reading {
         folder: settings.folder(),
-        said: Said::of(&args.given()),
     }
 }
 
@@ -124,7 +123,7 @@ impl App {
         }
         if self.panel.is_some() {
             // So that it hears of a mistake there also while nothing is drawn.
-            self.settings.refresh(&self.args);
+            self.settings.refresh();
         }
     }
 
@@ -180,7 +179,6 @@ impl App {
             on: self.on,
             file: file.map(|file| file.to_string_lossy().into()),
             mistake: self.settings.mistake().cloned(),
-            said: Said::of(&self.args.given()),
             blocked: self.blocked.clone(),
         };
         let is_new = panel.status.as_ref() != Some(&status);
