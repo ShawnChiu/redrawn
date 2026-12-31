@@ -349,7 +349,9 @@ impl Add {
                             .py(px(6.))
                             .rounded(px(4.))
                             .line_height(dip(20.))
-                            .hover(move |style| marked(style.bg(theme.hover), theme))
+                            .hover(move |style| {
+                                marked(style.bg(theme.card.blend(theme.hover)), theme)
+                            })
                             .focus_visible(move |style| style.shadow(ring(theme.card, theme)))
                             .child(window_line(win.dark, &label, cx).flex_1())
                             .child(icon(Icon::Right, theme.dim))
@@ -490,8 +492,8 @@ impl Add {
                 .px(px(8.))
                 .py(px(4.))
                 .rounded(px(3.))
-                .hover(move |style| style.bg(theme.hover))
-                .focus_visible(move |style| style.shadow(ring(theme.ground, theme)))
+                .hover(move |style| style.bg(theme.card.blend(theme.hover)))
+                .focus_visible(move |style| style.shadow(ring(theme.card, theme)))
                 .map(|it| match is_chosen {
                     true => it
                         .bg(theme.accent)
@@ -517,8 +519,8 @@ impl Add {
             .p(px(2.))
             .rounded(px(5.))
             .border_1()
-            .border_color(theme.outline)
-            .bg(theme.ground)
+            .border_color(theme.card.blend(theme.rim))
+            .bg(theme.card.blend(theme.well))
             .when(is_locked, |all| all.opacity(0.45))
             .child(by_option(
                 0,

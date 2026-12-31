@@ -10,7 +10,7 @@ use crate::controls::number::{Bar, Number, Range, Reading, entry};
 use crate::controls::row::{Control, Note, Parts, Row};
 use crate::controls::segments::{segment, track};
 use crate::controls::switch::Toggle;
-use crate::controls::{Reveal, fold, icon_button, link, wrong};
+use crate::controls::{Reveal, fold, icon_button, link, raised_icon_button, wrong};
 use crate::line::{Kind, Line};
 use crate::model::{Gesture, Leaf, Op, Page, Scope, Shown, Value, look_of};
 use crate::names;
@@ -319,10 +319,8 @@ fn play_button(
             Some(why) => t(why, cx),
             None => say(W::Play, &[("action", &t(name, cx))], cx),
         };
-        icon_button("play", Icon::Play, label, theme.card, cx)
+        raised_icon_button("play", Icon::Play, label, theme.card, cx)
             .debug_selector(move || format!("play {act:?}"))
-            .border_1()
-            .border_color(theme.outline)
             .disabled(why.is_some())
             .when(why.is_some(), |button| button.opacity(0.45))
             .on_click(move |_, _, cx| {
@@ -626,7 +624,7 @@ fn curve_plot(
         .rounded(px(4.))
         .bg(theme.ground)
         .border_1()
-        .border_color(theme.line)
+        .border_color(theme.edge)
         .when(is_disabled, |plot| plot.opacity(0.45))
         .child(lines)
         .children(ends)
@@ -795,10 +793,8 @@ impl CurveEditor {
             Some(why) => t(why, cx),
             None => say(W::Play, &[("action", &t(act_word(act), cx))], cx),
         };
-        let button = icon_button("play-curve", Icon::Play, label, theme.card, cx)
+        let button = raised_icon_button("play-curve", Icon::Play, label, theme.card, cx)
             .debug_selector(|| "play curve".into())
-            .border_1()
-            .border_color(theme.outline)
             .disabled(why.is_some())
             .when(why.is_some(), |button| button.opacity(0.45))
             .on_click(move |_, _, cx| {

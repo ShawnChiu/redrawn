@@ -231,7 +231,9 @@ impl Panel {
             .tooltip(tip_below(t(W::Settings, cx), 42.))
             .track_focus(&self.gear)
             .aria_expanded(is_open)
-            .when(is_open, |gear| marked(gear.bg(theme.chosen), theme))
+            .when(is_open, |gear| {
+                marked(gear.bg(theme.ground.blend(theme.hover)), theme)
+            })
             .mr(px(10.))
             .on_click(cx.listener(|this, _, window, cx| this.toggle_settings(window, cx)));
         let close = Button::new("close")

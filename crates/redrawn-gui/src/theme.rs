@@ -1,9 +1,10 @@
-//! The colours and sizes of the panel, which follow Windows while it runs.
+//! The colours and sizes of the panel, which follow Windows while it runs. The colours are those of WinUI, from
+//! `Common_themeresources_any.xaml` of `microsoft/microsoft-ui-xaml`.
 use crate::Args;
 use crate::system::{Contrast, System, Watch};
 use futures::channel::mpsc::UnboundedSender;
 use gpui::{App, BoxShadow, Font, FontFallbacks, Global, Hsla, Rems, Rgba, font, point};
-use gpui::{black, px, rems, rgb, white};
+use gpui::{black, px, rems, rgb, rgba, white};
 use gpui_base::{
     ScrollbarMode, ScrollbarStyles, ScrollbarTheme, Theme as BaseTheme, apply_system_reduce_motion,
 };
@@ -14,18 +15,32 @@ pub struct Theme {
     pub card: Hsla,
     pub text: Hsla,
     pub dim: Hsla,
-    /// Of controls.
+    /// Of what is known only by its outline: switches, boxes to tick, sliders and the lower side of text fields.
     pub outline: Hsla,
-    /// Between parts of the panel, which nobody has to see to use it.
+    /// Around cards.
+    pub edge: Hsla,
+    /// Between parts of the panel, which nobody has to see to use it. To be laid over them, as all of these.
     pub line: Hsla,
+    /// What is pressed, opened or typed in, and the same under the mouse and with the focus.
+    pub fill: Hsla,
+    pub fill_hover: Hsla,
+    pub fill_typed: Hsla,
+    /// Around that, and on its one side that is seen better: the upper one if it is dark, or else the lower one.
+    pub rim: Hsla,
+    pub rim_strong: Hsla,
+    /// In a switch that is off.
+    pub well: Hsla,
+    /// What has no fill of its own, when it is under the mouse or chosen.
     pub hover: Hsla,
-    pub chosen: Hsla,
+    /// Around the dot of a slider.
+    pub knob: Hsla,
     pub accent: Hsla,
     pub on_accent: Hsla,
     pub bad: Hsla,
     /// Around what has the focus.
     pub focus: Hsla,
     pub text_scale: f32,
+    pub dark: bool,
     /// Whether these are the colours of a contrast theme, where only lines tell one part from another.
     pub contrast: bool,
 }
@@ -37,18 +52,15 @@ impl Theme {
         if let Some(colors) = system.contrast {
             return Self::contrast(colors, system.text_scale);
         }
-        let [ground, card, text, dim, outline, line, hover, chosen, bad] = if system.dark {
-            [
-                0x202020, 0x2c2c2c, 0xf0f0f0, 0xb0b0b0, 0x8a8a8a, 0x3a3a3a, 0x353535, 0x3b3b3b,
-                0xffa39b,
-            ]
-        } else {
-            [
-                0xf3f3f3, 0xffffff, 0x1c1c1c, 0x5a5a5a, 0x7a7a7a, 0xe2e2e2, 0xececec, 0xe4e4e4,
-                0xb3261e,
-            ]
-        }
-        .map(|color| rgb(color).into());
+        let pick = |dark: u32, light: u32| Hsla::from(rgba(if system.dark { dark } else { light }));
+        // SolidBackgroundFillColorBase, and CardBackgroundFillColorDefault on it.
+        let ground = pick(0x202020ff, 0xf3f3f3ff);
+        let card = ground.blend(pick(0xffffff0d, 0xffffffb3));
+        // TextFillColorPrimary and Secondary. Tertiary is too pale on light ground to be read by everybody.
+        let text = card.blend(pick(0xffffffff, 0x000000e4));
+        let dim = card.blend(pick(0xffffffc5, 0x0000009e));
+        // ControlStrongStrokeColorDefault.
+        let outline = card.blend(pick(0xffffff8b, 0x00000072));
         // The user may have chosen one that cannot be seen on a card.
         let seen = system.accents.into_iter().find(|a| ratio(*a, card) >= 3.);
         let accent = seen.unwrap_or(text);
@@ -62,14 +74,30 @@ impl Theme {
             text,
             dim,
             outline,
-            line,
-            hover,
-            chosen,
+            // CardStrokeColorDefaultSolid.
+            edge: pick(0x1c1c1cff, 0xebebebff),
+            // DividerStrokeColorDefault.
+            line: pick(0xffffff15, 0x0000000f),
+            // ControlFillColorDefault, Secondary and InputActive.
+            fill: pick(0xffffff0f, 0xffffffb3),
+            fill_hover: pick(0xffffff15, 0xf9f9f980),
+            fill_typed: pick(0x1e1e1eb3, 0xffffffff),
+            // ControlStrokeColorDefault and Secondary.
+            rim: pick(0xffffff12, 0x0000000f),
+            rim_strong: pick(0xffffff18, 0x00000029),
+            // ControlAltFillColorSecondary.
+            well: pick(0x00000019, 0x00000006),
+            // SubtleFillColorSecondary.
+            hover: pick(0xffffff0f, 0x00000009),
+            // ControlSolidFillColorDefault.
+            knob: pick(0x454545ff, 0xffffffff),
             accent,
             on_accent,
-            bad,
+            // SystemFillColorCritical.
+            bad: pick(0xff99a4ff, 0xc42b1cff),
             focus: text,
             text_scale: system.text_scale,
+            dark: system.dark,
             contrast: false,
         }
     }
@@ -87,14 +115,22 @@ impl Theme {
             text,
             dim: text,
             outline: text,
+            edge: text,
             line: text,
+            fill: ground,
+            fill_hover: ground,
+            fill_typed: ground,
+            rim: text,
+            rim_strong: text,
+            well: ground,
             hover: ground,
-            chosen: ground,
+            knob: ground,
             accent,
             on_accent,
             bad: text,
             focus: accent,
             text_scale,
+            dark: ground.l < 0.5,
             contrast: true,
         }
     }
@@ -248,6 +284,25 @@ mod tests {
         assert!(ratio(theme.outline, theme.card) >= 3.);
     }
 
+    /// Measured in the settings of Windows 11, build 26300.
+    #[test]
+    fn a_dark_panel_looks_as_the_settings_of_windows() {
+        let theme = Theme::new(System {
+            dark: true,
+            accents: [white(); 3],
+            text_scale: 1.,
+            contrast: None,
+        });
+        let button = theme.card.blend(theme.fill);
+        let [rim, strong] = [theme.rim, theme.rim_strong].map(|rim| theme.card.blend(rim));
+        let seen = [theme.ground, theme.card, theme.edge, button, rim, strong];
+        let measured = [0x202020, 0x2b2b2b, 0x1d1d1d, 0x373737, 0x3a3a3a, 0x3f3f3f];
+        for (seen, measured) in seen.into_iter().zip(measured) {
+            let measured = Hsla::from(rgb(measured));
+            assert!((seen.l - measured.l).abs() < 1.5 / 255., "{measured:?}");
+        }
+    }
+
     #[test]
     fn text_is_readable_on_all_that_lies_below_it() {
         for dark in [true, false] {
@@ -257,7 +312,11 @@ mod tests {
                 text_scale: 1.,
                 contrast: None,
             });
-            for below in [theme.ground, theme.card, theme.hover, theme.chosen] {
+            let on_ground = [theme.fill, theme.fill_hover, theme.hover];
+            let on_card = [theme.fill, theme.fill_hover, theme.fill_typed, theme.hover];
+            let below = [theme.ground, theme.card].into_iter();
+            let below = below.chain(on_ground.map(|it| theme.ground.blend(it)));
+            for below in below.chain(on_card.map(|it| theme.card.blend(it))) {
                 assert!(ratio(theme.dim, below) >= 4.5);
                 assert!(ratio(theme.bad, below) >= 4.5);
             }

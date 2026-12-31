@@ -861,7 +861,7 @@ impl Drawing {
             .rounded(px(4.))
             .bg(theme.ground)
             .border_1()
-            .border_color(theme.line)
+            .border_color(theme.edge)
             .drag_over::<ExternalPaths>(move |style, _, _, _| style.border_color(theme.accent))
             .on_drop(cx.listener(move |this, paths: &ExternalPaths, _, cx| {
                 if let Some(path) = paths.paths().first() {
