@@ -249,7 +249,7 @@ impl Well {
                 .flex()
                 .items_center()
                 .gap(px(6.))
-                .min_h(dip(28.))
+                .min_h(dip(super::HEIGHT))
                 .px(px(7.))
                 .py(px(4.))
                 .when(pale, |well| well.text_color(theme.dim))

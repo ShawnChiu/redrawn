@@ -31,7 +31,7 @@ pub fn segment(
         .flex_auto()
         .items_center()
         .justify_center()
-        .min_h(dip(22.))
+        .min_h(dip(26.))
         .px(px(8.))
         .rounded(px(3.))
         // On the grey of this, the text of the chosen one could not be read.

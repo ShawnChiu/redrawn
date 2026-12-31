@@ -1,6 +1,6 @@
 //! A field to type in. What is typed counts after a short rest, with Enter, or when the field is left. What is wrong with
 //! it is said, and until it is right the old value stays.
-use super::{Read, frame};
+use super::{HEIGHT, Read, frame};
 use crate::caret::Caret;
 use crate::model::{Gesture, Scope};
 use crate::state::State;
@@ -325,7 +325,7 @@ impl<M: Lines> Render for Field<M> {
             .w_full()
             .flex()
             .items_center()
-            .min_h(dip(28.))
+            .min_h(dip(HEIGHT))
             .px(px(8. - border))
             .py(px(4. - border))
             .rounded(px(4.))
