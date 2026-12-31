@@ -1,6 +1,6 @@
 //! A choice out of a list that drops down.
 use super::row::{Parts, Row};
-use super::{Read, Reveal, beside, has_ring, marked, raised, ringed, sheet, tip};
+use super::{HEIGHT, Read, Reveal, beside, has_ring, marked, raised, ringed, sheet, tip};
 use crate::model::{Gesture, Shown, Value};
 use crate::names;
 use crate::picture::{Icon, icon};
@@ -459,8 +459,9 @@ impl Render for Menu {
                     .child(icon(picture, theme.text)),
                 None => button
                     .gap(px(8.))
-                    .min_h(dip(28.))
-                    .px(px(8.))
+                    .min_h(dip(HEIGHT))
+                    .pl(px(12.))
+                    .pr(px(10.))
                     .py(px(4.))
                     .text_color(color)
                     .children(now.picture.map(|picture| picture(color)))

@@ -114,9 +114,12 @@ pub fn held_button(id: impl Into<ElementId>, text: SharedString, on: Hsla, cx: &
     worded(button, text)
 }
 
+/// Of a button, a menu and a field, in DIP, as in WinUI.
+pub const HEIGHT: f32 = 32.;
+
 fn worded(button: Button, text: SharedString) -> Button {
     button
-        .min_h(dip(28.))
+        .min_h(dip(HEIGHT))
         .px(px(13.))
         .py(px(4.))
         .accessibility_label(text.clone())
@@ -143,7 +146,7 @@ pub fn raised_icon_button(
     cx: &App,
 ) -> Button {
     raised(bare(id, on, cx), on, theme(cx))
-        .size(dip(28.))
+        .size(dip(HEIGHT))
         .accessibility_label(text.clone())
         .child(icon(picture, theme(cx).text))
         .tooltip(tip(text))
