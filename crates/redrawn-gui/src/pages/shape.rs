@@ -6,7 +6,7 @@ use crate::controls::colour::Colours;
 use crate::controls::drawing::{self, Drawing, Subject};
 use crate::controls::field::{Entry, Field, finish_typing};
 use crate::controls::number::{How, Range};
-use crate::controls::row::{Control, Note, Parts, Row};
+use crate::controls::row::{Control, Note, Parts, Row, Side};
 use crate::controls::segments::{segment, track};
 use crate::controls::switch::{Toggle, switch};
 use crate::line::Kind;
@@ -434,11 +434,11 @@ impl Render for Four {
                 div().flex().gap(px(10.)).children(cells)
             };
             let all = [[0, 1], [3, 2]].map(line);
-            let below = div().flex().flex_col().gap(px(10.)).mt(px(8.));
+            let below = div().flex().flex_col().gap(px(10.)).mt(px(4.));
             below.children(all).into_any_element()
         });
         let parts = Parts {
-            beside: Some(switch.into_any_element()),
+            beside: Some(Side::Own(switch.into_any_element())),
             below: cells,
             ..Default::default()
         };

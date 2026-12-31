@@ -1,6 +1,6 @@
 //! A number: a slider with a field beside it.
 use super::field::{Entry, Field, Kind};
-use super::row::{Parts, Row};
+use super::row::{Parts, Row, Side};
 use super::{Read, has_ring, ringed};
 use crate::model::{Gesture, Refused, Shown, Value};
 use crate::names;
@@ -515,14 +515,14 @@ impl Render for Slide {
             .min_w_0()
             .child(self.bar.clone())
             .children(ends);
-        let below = div()
+        let control = div()
             .flex()
             .items_start()
             .gap(px(10.))
             .child(slider)
-            .child(div().w(dip(56.)).flex_none().child(self.field.clone()));
+            .child(div().w(dip(64.)).flex_none().child(self.field.clone()));
         let parts = Parts {
-            below: Some(below.into_any_element()),
+            beside: Some(Side::Wide(control.into_any_element())),
             wrong: self.field.read(cx).wrong(),
             ..Default::default()
         };
