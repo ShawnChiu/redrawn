@@ -185,6 +185,8 @@ impl FileChoice {
             });
         let choices = named.of(&row);
         let menu = cx.new(|cx| Menu::new(choices, window, cx));
+        // What is below it goes by whether its name is cut.
+        cx.observe(&menu, |_, _, cx| cx.notify()).detach();
         let seen = (row.state.read(cx).scope(), row.shown(cx));
         Self {
             row,
@@ -272,9 +274,11 @@ impl FileChoice {
         let folder = self.row.state.read(cx).model().folder();
         let full_path = disk_path(folder, &file_name);
         let exists = full_path.is_file();
-        // The menu shows the name alone, and the message below a file that is not there says all of it.
+        // The menu shows the name alone and as much of it as there is room for, and the message below a file that is
+        // not there says all of it.
         let is_elsewhere = file_name.contains(['/', '\\']);
-        let path = (exists && is_elsewhere).then(|| {
+        let has_more = is_elsewhere || self.menu.read(cx).is_cut();
+        let path = (exists && has_more).then(|| {
             code(div().caption())
                 .debug_selector(move || format!("{leaf} path"))
                 .min_w_0()

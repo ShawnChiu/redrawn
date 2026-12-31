@@ -1,5 +1,6 @@
 //! HLSL files in Tint (Colour) and Open, Close, Move, Resize, Transition (Motion).
 use super::*;
+use crate::model::Gesture;
 use redrawn_config::look::Style;
 use redrawn_config::settings::parse;
 use std::path::Path;
@@ -206,6 +207,36 @@ fn a_file_in_another_folder_is_written_and_opened(cx: &mut TestAppContext) {
         fs::canonicalize(bench.cx.opened_path().expect("opened")).unwrap(),
         fs::canonicalize(&local).unwrap()
     );
+}
+
+#[gpui::test]
+fn a_name_that_is_too_long_for_the_menu_is_below_it(cx: &mut TestAppContext) {
+    let names = [
+        "a.hlsl",
+        "evening-light.hlsl",
+        "soft-evening-light-with-warm-shadows.hlsl",
+    ];
+    let mut bench = Bench::new("hlsl-long", BASE, cx);
+    bench.click_on("tab 2");
+    let mut seen = vec![];
+    for name in names {
+        fs::write(bench.folder.join(name), "// shader").unwrap();
+        bench.change(|state, cx| {
+            let _ = state.set(Leaf::of("shader"), Value::text(name), Gesture::Once, cx);
+        });
+        // To and fro, as it goes by the room that there is now.
+        for width in [720., 540., 720.] {
+            bench.cx.simulate_resize(size(px(width), px(2400.)));
+            bench.frames();
+            let path = bench.cx.debug_bounds("shader path");
+            let row = bench.place("Tint");
+            assert!(path.is_none_or(|path| path.right() <= row.right() + px(0.5)));
+            seen.push(path.is_some());
+        }
+    }
+    assert_eq!(seen[..3], [false; 3]);
+    assert_eq!(seen[3..6], [false, true, false]);
+    assert_eq!(seen[6..], [true; 3]);
 }
 
 #[gpui::test]
