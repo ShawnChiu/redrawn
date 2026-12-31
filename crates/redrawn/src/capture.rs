@@ -325,69 +325,25 @@ impl Picture {
         Ok(())
     }
 
-    /// Finds out what the middle row and the middle column tell. That takes the graphics card a moment.
+    /// Finds out what the middle row and the middle column tell.
     fn look(&mut self, device: &ID3D11Device) -> Result<()> {
         let (w, h) = (self.size.0 as u32, self.size.1 as u32);
-        let from = self.texture()?;
         let (mut found, mut edges) = ([(0, 0, 0); 2], 0);
-        let lines = [(0, h / 2, w, 1), (w / 2, 0, 1, h)];
-        for (found, (x, y, across, down)) in found.iter_mut().zip(lines) {
-            let line = D3D11_TEXTURE2D_DESC {
-                Width: across,
-                Height: down,
-                MipLevels: 1,
-                ArraySize: 1,
-                Format: DXGI_FORMAT_B8G8R8A8_UNORM,
-                SampleDesc: DXGI_SAMPLE_DESC {
-                    Count: 1,
-                    Quality: 0,
-                },
-                Usage: D3D11_USAGE_STAGING,
-                CPUAccessFlags: D3D11_CPU_ACCESS_READ.0 as u32,
-                ..Default::default()
+        let lines = [((0, h / 2), (w, 1)), ((w / 2, 0), (1, h))];
+        for (found, (at, size)) in found.iter_mut().zip(lines) {
+            let line = self.line(device, at, size)?;
+            let length = line.len();
+            let shines = |&i: &usize| line[i][3] < OPAQUE;
+            let is_edge = |&i: &usize| {
+                let (a, b) = (line[i - 1], line[i]);
+                (0..3).any(|color| a[color].abs_diff(b[color]) > EDGE)
             };
-            let part = D3D11_BOX {
-                left: x,
-                top: y,
-                front: 0,
-                right: x + across,
-                bottom: y + down,
-                back: 1,
-            };
-            unsafe {
-                let mut to = None;
-                device.CreateTexture2D(&line, None, Some(&mut to))?;
-                let to = to.ok_or(Error::empty())?;
-                let context = device.GetImmediateContext()?;
-                context.CopySubresourceRegion(&to, 0, 0, 0, 0, &from, 0, Some(&part));
-                context.Flush();
-                let mut map = D3D11_MAPPED_SUBRESOURCE::default();
-                // Whoever waits in there keeps all others from the device.
-                let now = D3D11_MAP_FLAG_DO_NOT_WAIT.0 as u32;
-                while let Err(e) = context.Map(&to, 0, D3D11_MAP_READ, now, Some(&mut map)) {
-                    if e.code() != DXGI_ERROR_WAS_STILL_DRAWING {
-                        return Err(e);
-                    }
-                    std::thread::sleep(Duration::from_millis(1));
-                }
-                let (length, step) = match down {
-                    1 => (across as usize, 4),
-                    _ => (down as usize, map.RowPitch as usize),
-                };
-                let pixel = |i: usize| *(map.pData as *const u8).add(i * step).cast::<[u8; 4]>();
-                let shines = |&i: &usize| pixel(i)[3] < OPAQUE;
-                let is_edge = |&i: &usize| {
-                    let (a, b) = (pixel(i - 1), pixel(i));
-                    (0..3).any(|color| a[color].abs_diff(b[color]) > EDGE)
-                };
-                let all: Vec<usize> = (1..length).filter(is_edge).collect();
-                edges += all.len();
-                let last = all.iter().rfind(|&&i| i + FRAME < length);
-                let begin = (0..length / 2).rev().find(shines).map_or(0, |i| i + 1);
-                let end = (length / 2..length).find(shines).unwrap_or(length);
-                *found = (begin as i32, end as i32, last.map_or(0, |&i| i as i32));
-                context.Unmap(&to, 0);
-            }
+            let all: Vec<usize> = (1..length).filter(is_edge).collect();
+            edges += all.len();
+            let last = all.iter().rfind(|&&i| i + FRAME < length);
+            let begin = (0..length / 2).rev().find(shines).map_or(0, |i| i + 1);
+            let end = (length / 2..length).find(shines).unwrap_or(length);
+            *found = (begin as i32, end as i32, last.map_or(0, |&i| i as i32));
         }
         let [(left, right, across), (top, bottom, down)] = found;
         self.solid = RECT {
@@ -398,6 +354,62 @@ impl Picture {
         };
         (self.edges, self.last) = (edges, (across, down));
         Ok(())
+    }
+
+    /// Some pixels of a row or of a column of it. That takes the graphics card a moment.
+    fn line(
+        &self,
+        device: &ID3D11Device,
+        (x, y): (u32, u32),
+        (across, down): (u32, u32),
+    ) -> Result<Vec<[u8; 4]>> {
+        let line = D3D11_TEXTURE2D_DESC {
+            Width: across,
+            Height: down,
+            MipLevels: 1,
+            ArraySize: 1,
+            Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+            SampleDesc: DXGI_SAMPLE_DESC {
+                Count: 1,
+                Quality: 0,
+            },
+            Usage: D3D11_USAGE_STAGING,
+            CPUAccessFlags: D3D11_CPU_ACCESS_READ.0 as u32,
+            ..Default::default()
+        };
+        let part = D3D11_BOX {
+            left: x,
+            top: y,
+            front: 0,
+            right: x + across,
+            bottom: y + down,
+            back: 1,
+        };
+        unsafe {
+            let mut to = None;
+            device.CreateTexture2D(&line, None, Some(&mut to))?;
+            let to = to.ok_or(Error::empty())?;
+            let context = device.GetImmediateContext()?;
+            context.CopySubresourceRegion(&to, 0, 0, 0, 0, &self.texture()?, 0, Some(&part));
+            context.Flush();
+            let mut map = D3D11_MAPPED_SUBRESOURCE::default();
+            // Whoever waits in there keeps all others from the device.
+            let now = D3D11_MAP_FLAG_DO_NOT_WAIT.0 as u32;
+            while let Err(e) = context.Map(&to, 0, D3D11_MAP_READ, now, Some(&mut map)) {
+                if e.code() != DXGI_ERROR_WAS_STILL_DRAWING {
+                    return Err(e);
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            let (length, step) = match down {
+                1 => (across as usize, 4),
+                _ => (down as usize, map.RowPitch as usize),
+            };
+            let pixel = |i: usize| *(map.pData as *const u8).add(i * step).cast::<[u8; 4]>();
+            let all = (0..length).map(pixel).collect();
+            context.Unmap(&to, 0);
+            Ok(all)
+        }
     }
 }
 
