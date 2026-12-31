@@ -171,7 +171,7 @@ impl Screen {
         let progman = desk.progman;
         let mut windows = desk.windows.clone();
         if let Some(panel) = panel {
-            panel.play(&mut self.view.plays, &windows, times.0);
+            panel.play(&mut self.view.plays, &windows, monitor, times.0);
         }
         let is_the_same = |h, thread| desktop::thread(h) == thread;
         let on = |w: &Window| desktop::monitor_of(&w.frame).unwrap_or(*monitor);
