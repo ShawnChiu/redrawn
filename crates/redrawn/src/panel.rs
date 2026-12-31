@@ -7,7 +7,7 @@ use crate::pipe::{Event, Guest, Reading};
 use crate::play::Plays;
 use crate::{App, Args, Settings};
 use redrawn_config::pipe::{Ask, Listed, MOST_WINDOWS, Report, Said, Status};
-use windows::Win32::Foundation::HWND;
+use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::UI::WindowsAndMessaging::PostQuitMessage;
 
 /// A panel that is connected, and what it wants for as long as it is.
@@ -34,10 +34,11 @@ impl Panel {
         }
     }
 
-    /// Begins what it wants to see played, on one monitor after the other. `windows` are those that are there.
-    pub fn play(&mut self, plays: &mut Plays, windows: &[Window], now: f64) {
+    /// Begins what it wants to see played, on one monitor after the other. `windows` are those that are there, on whatever
+    /// monitor.
+    pub fn play(&mut self, plays: &mut Plays, windows: &[Window], monitor: &RECT, now: f64) {
         for (hwnd, act, begins) in &mut self.plays {
-            *begins |= plays.begin(windows, *hwnd, *act, now);
+            *begins |= plays.begin(windows, monitor, (*hwnd, *act), now);
         }
     }
 }

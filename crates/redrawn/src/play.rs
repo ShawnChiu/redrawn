@@ -27,8 +27,14 @@ struct Play {
 
 impl Plays {
     /// Shows one of `windows` doing that from the time `now` on, in seconds, instead of what it was to show before. False if
-    /// there is nothing to see.
-    pub fn begin(&mut self, windows: &[Window], hwnd: HWND, act: Act, now: f64) -> bool {
+    /// there is nothing to see of it on this monitor. It may still get there from another one.
+    pub fn begin(
+        &mut self,
+        windows: &[Window],
+        monitor: &RECT,
+        (hwnd, act): (HWND, Act),
+        now: f64,
+    ) -> bool {
         let Some(window) = windows.iter().find(|w| w.hwnd == hwnd) else {
             return false;
         };
@@ -48,7 +54,7 @@ impl Plays {
             act,
             end: now + stays,
         });
-        true
+        window.is_on(monitor)
     }
 
     /// Changes `windows` to what they are taken for. `monitor` tells which one a window is on, and `is_the_same`
@@ -188,7 +194,9 @@ mod tests {
             (3100, -150),
         ] {
             let (mut plays, window) = (Plays::default(), window(ONE, x));
-            assert!(plays.begin(std::slice::from_ref(&window), ONE, Act::Move, 1.0));
+            let begins = [SCREEN, OTHER]
+                .map(|on| plays.begin(std::slice::from_ref(&window), &on, (ONE, Act::Move), 1.0));
+            assert_eq!(begins, [x < OTHER.left, x >= OTHER.left]); // Said of the monitor that it is on.
             let (seen, goes_on) = after(&mut plays, &window, 1.1);
             let seen = seen.unwrap();
             assert!(goes_on && !seen.pretends && seen.size == window.size);
@@ -215,7 +223,7 @@ mod tests {
         let both = [window(ONE, -710), window(HWND(2 as _), 10)];
         let mut plays = Plays::default();
         for window in &both {
-            assert!(plays.begin(&both, window.hwnd, Act::Move, 1.0));
+            assert!(plays.begin(&both, &monitor(window), (window.hwnd, Act::Move), 1.0));
         }
         let mut windows = both.to_vec();
         plays.step(&mut windows, monitor, 1.1, |_, _| true);
@@ -226,7 +234,12 @@ mod tests {
     #[test]
     fn a_window_is_taken_for_smaller_for_a_while() {
         let (mut plays, window) = (Plays::default(), window(ONE, 300));
-        assert!(plays.begin(std::slice::from_ref(&window), ONE, Act::Resize, 1.0));
+        assert!(plays.begin(
+            std::slice::from_ref(&window),
+            &SCREEN,
+            (ONE, Act::Resize),
+            1.0
+        ));
         let (seen, goes_on) = after(&mut plays, &window, 1.1);
         let seen = seen.unwrap();
         // Its picture still has the other size.
@@ -244,7 +257,7 @@ mod tests {
             (Act::Close, LOOK.close.time() as f64 + GONE),
         ] {
             let (mut plays, window) = (Plays::default(), window(ONE, 300));
-            assert!(plays.begin(std::slice::from_ref(&window), ONE, act, 1.0));
+            assert!(plays.begin(std::slice::from_ref(&window), &SCREEN, (ONE, act), 1.0));
             let is = [plays.will_open(ONE), plays.has_closed(ONE)];
             assert_eq!(is, [act == Act::Open, act == Act::Close]);
             assert!(after(&mut plays, &window, 1.0 + stays - 0.01) == (None, true));
@@ -258,7 +271,7 @@ mod tests {
         let mut plays = Plays::default();
         let begins = |plays: &mut Plays, window: Window, hwnd| {
             [Act::Open, Act::Close, Act::Move, Act::Resize]
-                .map(|act| plays.begin(std::slice::from_ref(&window), hwnd, act, 1.0))
+                .map(|act| plays.begin(std::slice::from_ref(&window), &SCREEN, (hwnd, act), 1.0))
         };
         assert_eq!(begins(&mut plays, window(ONE, 0), HWND(2 as _)), [false; 4]);
         let mut still = window(ONE, 0);
@@ -277,7 +290,7 @@ mod tests {
     fn nothing_is_played_with_another_window() {
         let (mut plays, one, two) = (Plays::default(), window(ONE, 300), window(HWND(2 as _), 0));
         let both = [one, two];
-        assert!(plays.begin(&both, ONE, Act::Close, 1.0));
+        assert!(plays.begin(&both, &SCREEN, (ONE, Act::Close), 1.0));
         let mut windows = both.to_vec();
         assert!(plays.step(
             &mut windows,

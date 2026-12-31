@@ -830,7 +830,10 @@ mod tests {
     fn a_window_can_be_taken_for_closed_for_a_while() {
         let mut desktop = desktop(&[(1, [100, 100, 600, 400])]);
         let (windows, hwnd) = (desktop.windows.clone(), HWND(1 as _));
-        let begins = desktop.view.plays.begin(&windows, hwnd, Act::Close, 1.016);
+        let begins = desktop
+            .view
+            .plays
+            .begin(&windows, &SCREEN, (hwnd, Act::Close), 1.016);
         assert!(begins);
         goes(
             &mut desktop,
