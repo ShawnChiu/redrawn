@@ -20,6 +20,8 @@ use windows::core::{Error as Code, HSTRING, Owned};
 const LIMIT: Duration = Duration::from_secs(5);
 /// How long to wait before looking again at a pipe that is busy or not gone yet.
 const AGAIN: Duration = Duration::from_millis(10);
+/// So long a change may take until it can be seen. Nobody else is heard before that.
+const SETTLED: Duration = Duration::from_secs(1);
 
 const DONE: &[u8] = b"done";
 const UNKNOWN: &[u8] = b"unknown";
@@ -42,6 +44,7 @@ type Queue = Mutex<Option<Vec<Asked>>>;
 /// A command that somebody waits for.
 pub struct Asked {
     pub command: Command,
+    came: Instant,
     answer: Sender<()>,
 }
 
@@ -114,18 +117,33 @@ impl Asked {
 
 impl App {
     /// Does what somebody has asked for, as the hot key and the menu of the icon would. They wait for an answer.
-    pub fn hear_commands(&mut self) -> Vec<Asked> {
+    pub fn hear_commands(&mut self) {
         let all = self.commands.as_ref().map(Commands::take);
-        let all = all.unwrap_or_default();
-        for asked in &all {
+        for asked in all.unwrap_or_default() {
             match asked.command {
                 Command::Pause => self.switch(|app| app.on = false),
                 Command::Resume => self.switch(|app| app.on = true),
                 Command::Toggle => self.toggle(),
                 Command::Quit => self.quit(),
             }
+            self.asked.push(asked);
         }
-        all
+    }
+
+    /// To be called when all screens have been told to show or to hide what they draw. Hiding it takes them more than one
+    /// frame, and whoever has asked for a pause may count on seeing the real windows after it.
+    pub fn answer_commands(&mut self) {
+        let is_seen = self.screens.iter().any(|screen| !screen.overlay.is_off());
+        settle(&mut self.asked, self.on || !is_seen);
+    }
+}
+
+/// Answers all if what they have asked for `is_done`. What takes too long has failed.
+fn settle(asked: &mut Vec<Asked>, is_done: bool) {
+    if is_done {
+        asked.drain(..).for_each(Asked::done);
+    } else {
+        asked.retain(|asked| asked.came.elapsed() < SETTLED);
     }
 }
 
@@ -168,7 +186,11 @@ fn attend(wire: &Wire, queue: &Queue) -> Io<()> {
     let answer = if let Some(command) = command {
         let (answer, answered) = channel();
         match queue.lock().unwrap().as_mut() {
-            Some(all) => all.push(Asked { command, answer }),
+            Some(all) => all.push(Asked {
+                command,
+                came: Instant::now(),
+                answer,
+            }),
             None => return Ok(()),
         }
         CHANGED.set();
@@ -401,6 +423,29 @@ mod tests {
             let is_resume = |asked: &Asked| asked.command == Command::Resume;
             wait_for(|| commands.take().into_iter().find(is_resume)).done();
             assert!(sent.join().unwrap().is_ok());
+        });
+    }
+
+    #[test]
+    fn a_change_is_answered_when_it_can_be_seen() {
+        let name = name("command-settle");
+        let commands = start(&name);
+        scope(|all| {
+            let sent = all.spawn(|| send(&name, Command::Pause));
+            let mut asked = vec![next(&commands)];
+            settle(&mut asked, false);
+            assert!(asked.len() == 1 && !sent.is_finished());
+            settle(&mut asked, true);
+            assert!(asked.is_empty() && sent.join().unwrap().is_ok());
+        });
+        // It never comes to that, and others want to be heard as well.
+        scope(|all| {
+            let sent = all.spawn(|| send(&name, Command::Pause));
+            let mut asked = vec![next(&commands)];
+            asked[0].came = Instant::now().checked_sub(SETTLED).unwrap();
+            settle(&mut asked, false);
+            assert!(asked.is_empty());
+            assert!(matches!(sent.join().unwrap(), Err(Failed::Refused)));
         });
     }
 

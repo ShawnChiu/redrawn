@@ -218,8 +218,6 @@ struct App {
     notices: blocked::Notices,
     /// None for tests that have not asked for one.
     pipe: Option<Pipe>,
-    /// The same.
-    commands: Option<Commands>,
     panel: Option<Panel>,
     /// The icon in the notification area. None for tests, or if there can be none.
     tray: Option<Tray>,
@@ -229,6 +227,11 @@ struct App {
     most: usize,
     spent: Duration,
     worst: Duration,
+    /// None for tests that have not asked for one. Goes after all the rest, because its pipe may be all that tells others
+    /// whether redrawn has ended.
+    commands: Option<Commands>,
+    /// Those that wait for an answer. Go after `commands`, or they would hear that they have failed when redrawn ends.
+    asked: Vec<Asked>,
 }
 
 impl App {
@@ -250,7 +253,6 @@ impl App {
             fronts: Fronts::default(),
             blocked: None,
             notices: blocked::Notices::default(),
-            commands: args.pipe_name().map(|name| Commands::new(&name)),
             pipe: args.pipe_name().map(|name| Pipe::new(name, reading)),
             panel: None,
             tray: (!args.cloak).then(|| Tray::new(&args)).flatten(),
@@ -259,6 +261,8 @@ impl App {
             most: 0,
             spent: Duration::ZERO,
             worst: Duration::ZERO,
+            commands: args.pipe_name().map(|name| Commands::new(&name)),
+            asked: vec![],
             args,
         })
     }
@@ -333,7 +337,7 @@ impl App {
         CHANGED.clear();
         self.hear();
         self.hear_tray();
-        let asked = self.hear_commands();
+        self.hear_commands();
         let start = Instant::now();
         let since = self.last.replace(start).unwrap_or(start);
         let mut screens = std::mem::take(&mut self.screens);
@@ -364,8 +368,7 @@ impl App {
         self.screens = screens;
         self.tell_tray();
         self.report();
-        // Not before it can be seen.
-        asked.into_iter().for_each(Asked::done);
+        self.answer_commands();
     }
 
     /// Brings all of `screens` that may be shown up to date with the desktop, at which somebody looked last at the time `since`.
