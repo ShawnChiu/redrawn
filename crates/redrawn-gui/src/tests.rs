@@ -8,6 +8,7 @@ use crate::start::{Start, Startup};
 use crate::state::{Reach, Redrawn, State, Trouble, Unstarted, View};
 use crate::system::System;
 use crate::theme::{self, Theme};
+use crate::window;
 use crate::words::{self, W};
 use gpui::{AppContext as _, Bounds, Entity, KeyUpEvent, Keystroke, Modifiers};
 use gpui::{MouseButton, Pixels, Point, TestAppContext, VisualTestContext};
@@ -1385,16 +1386,34 @@ fn controls_stand_at_the_right_of_their_names_if_there_is_room(cx: &mut TestAppC
     };
     // All of them in a panel as wide as it is at first, with the same edge for what takes all the room.
     for row in ["Corner", "Radius", "Border", "BorderColour"] {
-        assert!(is_beside(702., row), "{row}");
+        assert!(is_beside(window::SIZE.0 as f32, row), "{row}");
     }
     assert!(!is_beside(540., "Radius"));
     assert!(is_beside(540., "Corner"));
     let [radius, colour] = ["Radius", "BorderColour"].map(|row| {
-        bench.cx.simulate_resize(size(px(702.), px(2400.)));
+        let width = px(window::SIZE.0 as f32);
+        bench.cx.simulate_resize(size(width, px(2400.)));
         bench.frames();
         bench.control(row).left()
     });
     assert_eq!(radius, colour);
+}
+
+#[gpui::test]
+fn a_new_panel_shows_all_of_its_first_page(cx: &mut TestAppContext) {
+    // Nothing is set yet, and redrawn does not run, which a notice says.
+    let mut bench = Bench::new("first-size", "", cx);
+    bench.change(|state, cx| state.hear(News::Gone(Why::NotRunning), cx));
+    let (width, height) = window::SIZE;
+    bench
+        .cx
+        .simulate_resize(size(px(width as f32), px(height as f32)));
+    bench.frames();
+    let (last, seen) = (bench.place("advanced"), bench.place("scroll"));
+    assert!(
+        last.bottom() + px(16.) <= seen.bottom(),
+        "{last:?} {seen:?}"
+    );
 }
 
 #[gpui::test]
