@@ -71,6 +71,9 @@ fn track(is_on: bool, pale: bool, on: Hsla, theme: Theme) -> impl IntoElement {
         )
 }
 
+/// How high it is, in DIP, with its name on one line.
+pub const CHECK: f32 = 28.;
+
 /// A box to tick, for what goes with something else.
 pub fn check(name: SharedString, is_on: bool, focus: &FocusHandle, cx: &App) -> Checkbox {
     let theme = theme(cx);
@@ -98,7 +101,7 @@ pub fn check(name: SharedString, is_on: bool, focus: &FocusHandle, cx: &App) -> 
         .flex()
         .items_center()
         .gap(px(8.))
-        .min_h(dip(28.))
+        .min_h(dip(CHECK))
         .rounded(px(4.))
         .focus_visible(move |style| style.shadow(vec![halo(theme.focus, 4.), halo(theme.card, 2.)]))
         .hover(move |style| marked(style, theme))

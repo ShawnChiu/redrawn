@@ -2,8 +2,8 @@
 use super::field::{self, Entry, Field, Kind};
 use super::number::{Bar, Number, Range, Reading};
 use super::row::{Control, Parts, Row, Side};
-use super::switch::check;
-use super::{beside, has_ring, raised, ringed, sheet, wrong};
+use super::switch::{CHECK, check};
+use super::{HEIGHT, beside, has_ring, raised, ringed, sheet, wrong};
 use crate::model::{Gesture, Value};
 use crate::state::State;
 use crate::theme::{TypeRamp as _, dip, halo, theme};
@@ -249,7 +249,7 @@ impl Well {
                 .flex()
                 .items_center()
                 .gap(px(6.))
-                .min_h(dip(super::HEIGHT))
+                .min_h(dip(HEIGHT))
                 .px(px(7.))
                 .py(px(4.))
                 .when(pale, |well| well.text_color(theme.dim))
@@ -276,7 +276,7 @@ impl Well {
 impl Render for Well {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let this = cx.weak_entity();
-        let (anchor, height) = beside(self.place.get(), 215., window);
+        let (anchor, height) = beside(self.place.get(), Picker::HIGH, window);
         let picker = self.picker.clone();
         let is_locked = self.row.is_locked(cx);
         let popover = Popover::new(("colour", self.side))
@@ -317,6 +317,15 @@ struct Picker {
 const NAMES: [W; 4] = [W::Hue, W::Strength, W::Brightness, W::Opaque];
 
 impl Picker {
+    /// Between two lines, and around all of them.
+    const GAP: f32 = 4.;
+    const AROUND: f32 = 12.;
+    /// In DIP, with the edge: the sliders and the code, then the box to tick, if the words of each fit on a line.
+    const HIGH: f32 = {
+        let lines = NAMES.len() as f32 + 1.;
+        lines * (HEIGHT + Self::GAP) + CHECK + 2. * (Self::AROUND + 1.)
+    };
+
     fn new(row: Row, side: usize, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let this = cx.weak_entity();
         let bars = [0, 1, 2, 3].map(|i| {
@@ -501,10 +510,11 @@ impl Render for Picker {
             .on_change(move |_, _, _, cx| this.update(cx, Self::join));
         let width = window.viewport_size().width - px(16.);
         sheet("picker", cx)
+            .debug_selector(|| "picker".into())
             .flex()
             .flex_col()
-            .gap(px(4.))
-            .p(px(12.))
+            .gap(px(Self::GAP))
+            .p(px(Self::AROUND))
             .w(dip(308.))
             .max_w(width)
             .max_h(self.height)

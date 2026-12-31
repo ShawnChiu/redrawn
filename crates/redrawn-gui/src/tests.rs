@@ -936,6 +936,34 @@ fn glass_controls_update_settings(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn colours_open_where_there_is_room_for_all_of_them(cx: &mut TestAppContext) {
+    let mut bench = Bench::new("colours-room", "", cx);
+    // Its words are on one line each, as the English ones are with a real font.
+    bench.cx.update(|_, cx| words::set_locale(zh_tw(), cx));
+    bench.change(|state, cx| state.hear(News::Gone(Why::NotRunning), cx));
+    let mut opened = |height: f32| {
+        let width = px(window::SIZE.0 as f32);
+        bench.cx.simulate_resize(size(width, px(height)));
+        bench.frames();
+        bench.click_menu("BorderColour");
+        bench.frames();
+        let (button, picker) = (bench.control("BorderColour"), bench.place("picker"));
+        bench.keys("escape");
+        bench.frames();
+        (button, picker)
+    };
+    let whole = opened(2400.).1.size.height;
+    let (mut is_above, mut is_below) = (false, false);
+    for height in (window::SIZE.1 - 40..window::SIZE.1 + 40).step_by(4) {
+        let (button, picker) = opened(height as f32);
+        assert_eq!(picker.size.height, whole, "in a panel {height} high");
+        is_above |= picker.bottom() <= button.top();
+        is_below |= picker.top() >= button.bottom();
+    }
+    assert!(is_above && is_below);
+}
+
+#[gpui::test]
 fn colours_have_names(cx: &mut TestAppContext) {
     let text = "[look]\nshader = \"mine/old film.hlsl\"\n";
     let mut bench = Bench::new("tints", text, cx);
