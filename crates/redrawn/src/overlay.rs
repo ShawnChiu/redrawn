@@ -80,29 +80,23 @@ impl Overlay {
         Ok(())
     }
 
-    /// Puts both directly below the lowest topmost window, unless they are where they belong already. Bars, menus and
-    /// tooltips then lie above us, and new windows open below us. `list` has all windows from top to bottom. True if it
-    /// has to be read again.
+    /// Puts both directly below the lowest topmost window that Windows lets them, unless they are where they belong already.
+    /// Bars, menus and tooltips then lie above us, and new windows open below us. `list` has all windows from top to bottom.
+    /// True if it has to be read again.
     pub fn place(&mut self, list: &[HWND], monitor: &RECT, only_pid: Option<u32>) -> Result<bool> {
         if self.is_in_place(list, monitor, only_pid) {
             return Ok(false);
         }
-        let mut lowest = None;
-        let mut above_all_normal = true;
-        for &hwnd in list.iter().filter(|&&h| is_other(h)) {
-            if !desktop::is_topmost(hwnd) {
-                above_all_normal = false;
-            } else if above_all_normal || desktop::matters(hwnd, monitor, only_pid) {
-                lowest = Some(hwnd);
-            }
-        }
+        let matters = |h| desktop::matters(h, monitor, only_pid);
+        let list = list.iter().copied();
+        let list = list.filter(|&h| h == self.stage || is_other(h));
+        let topmost = to_pass(list, self.stage, matters, desktop::is_topmost);
         for hwnd in self.windows() {
             if !desktop::is_topmost(hwnd) {
                 put(hwnd, HWND_TOPMOST)?;
             }
         }
-        // The neighbour may have closed by now; the next look repairs that.
-        let _ = put(self.stage, lowest.unwrap_or(HWND_TOPMOST));
+        go_below(&topmost, matters, |above| put(self.stage, above));
         let _ = put(self.wallpaper, self.stage);
         self.placed = true;
         Ok(true)
@@ -139,6 +133,47 @@ fn next(show: bool, stage: bool, wallpaper: bool) -> Option<Cover> {
         (true, false, _) | (false, true, false) => Some(Cover::Stage),
         (true, true, false) | (false, _, true) => Some(Cover::Wallpaper),
         _ => None,
+    }
+}
+
+/// The topmost windows of `list` that the stage has to go below yet, from top to bottom.
+fn to_pass(
+    list: impl Iterator<Item = HWND>,
+    stage: HWND,
+    matters: impl Fn(HWND) -> bool,
+    is_topmost: impl Fn(HWND) -> bool,
+) -> Vec<HWND> {
+    let mut to_pass = vec![];
+    let mut above_all_normal = true;
+    for hwnd in list {
+        if !is_topmost(hwnd) {
+            above_all_normal = false;
+        } else if hwnd == stage {
+            // Below those already, unless a window lies above it as well. One that forbids to go there would only drive it up
+            // again.
+            if above_all_normal {
+                to_pass.clear();
+            }
+        } else if above_all_normal || matters(hwnd) {
+            to_pass.push(hwnd);
+        }
+    }
+    to_pass
+}
+
+/// Finds the place below the lowest of `topmost`, which come from top to bottom, with `go`. Windows lets nobody go below a
+/// window of a program with more rights. One that does not matter may lie below us as well, so then it is the next one up. But
+/// not beyond one that does, for that would be covered. If all forbid it, the stage stays where it is.
+fn go_below(
+    topmost: &[HWND],
+    matters: impl Fn(HWND) -> bool,
+    mut go: impl FnMut(HWND) -> Result<()>,
+) {
+    for &hwnd in topmost.iter().rev() {
+        // One that has closed by now does not matter either.
+        if go(hwnd).is_ok() || matters(hwnd) {
+            return;
+        }
     }
 }
 
@@ -254,6 +289,52 @@ mod tests {
         // It is wanted again, or no more, before it was done.
         assert_eq!(next(false, true, false), Some(Cover::Stage));
         assert_eq!(next(true, true, false), Some(Cover::Wallpaper));
+    }
+
+    #[test]
+    fn the_stage_is_not_moved_from_below_a_window() {
+        // Two that are topmost, of which nobody sees the second one, and a window.
+        let [stage, bar, hidden, a] = [1, 2, 3, 4].map(|h| HWND(h as _));
+        let passes = |list: &[HWND], topmost: &[HWND]| {
+            let is_topmost = |h| topmost.contains(&h);
+            to_pass(list.iter().copied(), stage, |h| h != hidden, is_topmost)
+        };
+        let all = [stage, bar, hidden];
+        assert_eq!(passes(&[stage, bar, hidden, a], &all), [bar, hidden]);
+        assert_eq!(passes(&[bar, stage, hidden, a], &all), [hidden]);
+        assert_eq!(passes(&[bar, hidden, stage, a], &all), []);
+        // It is not among the topmost ones any more, and comes back above all of them.
+        assert_eq!(passes(&[bar, hidden, a, stage], &all[1..]), [bar, hidden]);
+        // A window has come between them.
+        assert_eq!(passes(&[bar, a, stage], &all), [bar]);
+        // Those of input methods may come last in the list, wherever they are.
+        assert_eq!(passes(&[stage, a, hidden], &all), []);
+        assert_eq!(passes(&[stage, a, bar], &all), [bar]);
+    }
+
+    #[test]
+    fn a_window_that_forbids_it_is_passed_over_only_if_nobody_sees_it() {
+        // From top to bottom: a menu, a bar, and two that nobody sees.
+        let [menu, bar, hidden, other] = [1, 2, 3, 4].map(|h| HWND(h as _));
+        let all = [menu, bar, hidden, other];
+        let tried = |all: &[HWND], forbids: &[HWND]| {
+            let mut tried = vec![];
+            let seen = |h| h == menu || h == bar;
+            go_below(all, seen, |h| {
+                tried.push(h);
+                match forbids.contains(&h) {
+                    true => Err(E_ACCESSDENIED.into()),
+                    false => Ok(()),
+                }
+            });
+            tried
+        };
+        assert_eq!(tried(&all, &[]), [other]);
+        assert_eq!(tried(&all, &[other]), [other, hidden]);
+        assert_eq!(tried(&all, &[other, hidden]), [other, hidden, bar]);
+        // The bar would be covered, although the menu lets us.
+        assert_eq!(tried(&all, &[other, hidden, bar]), [other, hidden, bar]);
+        assert_eq!(tried(&[hidden], &[hidden]), [hidden]);
     }
 
     #[test]
