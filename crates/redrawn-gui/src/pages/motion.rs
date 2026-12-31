@@ -7,7 +7,7 @@ use crate::controls::drawing::{self, Drawing, Subject};
 use crate::controls::field::{self, Entry, Field, Kind as FieldKind, finish_typing};
 use crate::controls::file::Kind as FileKind;
 use crate::controls::number::{Bar, Number, Range, Reading, entry};
-use crate::controls::row::{Control, Note, Parts, Row, Then};
+use crate::controls::row::{Control, Note, Parts, Row};
 use crate::controls::segments::{segment, track};
 use crate::controls::switch::Toggle;
 use crate::controls::{Reveal, fold, icon_button, link, wrong};
@@ -209,7 +209,7 @@ fn own_curve(state: &Entity<State>, cx: &App) -> Option<Note> {
     };
     is_own.then_some(Note {
         text: None,
-        act: Some((W::EditCurve, Then::Open(leaf))),
+        act: Some((W::EditCurve, leaf)),
     })
 }
 
