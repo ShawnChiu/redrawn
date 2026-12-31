@@ -141,10 +141,22 @@ pub fn silent_icon_button(
     on: Hsla,
     cx: &App,
 ) -> Button {
+    icon_button_in(theme(cx).text, id, picture, text, on, cx)
+}
+
+/// The same in another colour, for one that is not to stand out.
+pub fn icon_button_in(
+    color: Hsla,
+    id: impl Into<ElementId>,
+    picture: Icon,
+    text: SharedString,
+    on: Hsla,
+    cx: &App,
+) -> Button {
     plain(id, on, cx)
         .size(dip(28.))
         .accessibility_label(text)
-        .child(icon(picture, theme(cx).text))
+        .child(icon(picture, color))
 }
 
 /// Within a text or below one.
@@ -178,21 +190,42 @@ pub fn fold(id: impl Into<ElementId>, name: W, open: bool, on: Hsla, cx: &App) -
         .child(t(name, cx))
 }
 
+/// So far is it from the edge of a card to what is in it, with the edge itself.
+const INSIDE: f32 = 16.;
+
 pub fn card(cx: &App) -> Div {
-    let theme = theme(cx);
+    empty_card(theme(cx))
+        .gap(px(12.))
+        .pt(px(10.))
+        .px(px(INSIDE - 1.))
+        .pb(px(12.))
+}
+
+fn empty_card(theme: Theme) -> Div {
     div()
         .flex()
         .flex_col()
         .flex_none()
-        .gap(px(12.))
-        .pt(px(10.))
-        .px(px(12.))
-        .pb(px(12.))
-        .rounded(px(6.))
+        .rounded(px(4.))
+        .border_1()
+        .border_color(theme.edge)
         .bg(theme.card)
-        .when(theme.contrast, |card| {
-            card.border_1().border_color(theme.line)
-        })
+}
+
+/// A card with settings below each other, and a line between them.
+pub fn rows<E: IntoElement>(all: impl IntoIterator<Item = E>, cx: &App) -> Div {
+    let theme = theme(cx);
+    let all = all.into_iter().enumerate().map(move |(i, row)| {
+        div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .px(px(INSIDE - 1.))
+            .py(px(8.))
+            .when(i > 0, |row| row.border_t_1().border_color(theme.edge))
+            .child(row)
+    });
+    empty_card(theme).children(all)
 }
 
 /// What pops up over the rest.

@@ -133,7 +133,7 @@ impl Head {
                 .absolute()
                 .left(px(10.))
                 .right(px(10.))
-                .bottom(px(-1.))
+                .bottom_0()
                 .h(px(3.))
                 .rounded(px(2.))
                 .bg(theme.accent);
@@ -173,8 +173,6 @@ impl Head {
             .flex_wrap()
             .gap(px(4.))
             .mt(px(6.))
-            .border_b_1()
-            .border_color(theme.line)
             .children(tabs)
     }
 
@@ -193,11 +191,10 @@ impl Head {
             .mt(px(10.))
             .px(px(12.))
             .py(px(10.))
-            .rounded(px(6.))
+            .rounded(px(4.))
             .bg(theme.card)
-            .when(theme.contrast, |band| {
-                band.border_1().border_color(theme.line)
-            })
+            .border_1()
+            .border_color(theme.edge)
             .child(div().flex_1().min_w_0().child(t(W::PlainOn, cx)))
             .child(redraw)
     }

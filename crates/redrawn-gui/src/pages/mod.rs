@@ -9,7 +9,7 @@ use crate::controls::file::{FileChoice, Kind as FileKind};
 use crate::controls::number::{How, Range, Slide};
 use crate::controls::row::{Control, Row};
 use crate::controls::segments::Segments;
-use crate::controls::{Reveal, card, fold};
+use crate::controls::{Reveal, fold, rows};
 use crate::model::{Leaf, Page, Value};
 use crate::state::State;
 use crate::theme::theme;
@@ -237,11 +237,11 @@ impl Sheet {
     }
 
     fn drawn(&self, cards: &[Placed], window: &Window, cx: &App) -> Vec<AnyElement> {
-        let one = |rows: &Placed| {
-            let rows = rows
+        let one = |all: &Placed| {
+            let all = all
                 .iter()
                 .map(|(row, focus)| self.place(row.clone(), focus, window, cx));
-            card(cx).children(rows).into_any_element()
+            rows(all, cx).into_any_element()
         };
         cards.iter().map(one).collect()
     }
