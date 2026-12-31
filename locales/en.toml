@@ -11,6 +11,10 @@ quit = "Quit"
 running = "redrawn"
 paused = "redrawn (paused)"
 blocked = "redrawn (stepping aside, run it as administrator)"
+# When a program's window keeps redrawn from drawing. In a Windows notification and in the panel.
+steps_aside = "redrawn steps aside for {program}"
+steps_aside_unknown = "redrawn steps aside for another program"
+steps_aside_more = "That program has more rights, so Windows does not let redrawn go below its window. Run redrawn as administrator to avoid this"
 
 [panel]
 # Panel frame and global controls.

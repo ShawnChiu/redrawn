@@ -5,8 +5,17 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use toml::de::{DeTable, DeValue};
 
-const TRAY_KEYS: [&str; 7] = [
-    "settings", "pause", "resume", "quit", "running", "paused", "blocked",
+const TRAY_KEYS: [&str; 10] = [
+    "settings",
+    "pause",
+    "resume",
+    "quit",
+    "running",
+    "paused",
+    "blocked",
+    "steps_aside",
+    "steps_aside_unknown",
+    "steps_aside_more",
 ];
 
 struct LocaleEntry {
@@ -172,6 +181,12 @@ fn parse_locale(code: &str, path: &Path) -> LocaleEntry {
                         path.display()
                     );
                 }
+                assert_eq!(
+                    value.contains("{program}"),
+                    key == "steps_aside",
+                    "{}: only [tray].steps_aside has a {{program}} in it",
+                    path.display()
+                );
                 tray.insert(key.to_string(), value);
             }
         }
