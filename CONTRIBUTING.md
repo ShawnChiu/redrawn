@@ -8,8 +8,8 @@ Open an issue with:
 
 - What happened and what you expected
 - The steps that make it happen
-- The version or commit of redrawn, your build of Windows, your graphics card, and each screen with its resolution and
-  scaling
+- The version of redrawn, which `redrawn.exe --version` says, or the commit, your build of Windows, your graphics card,
+  and each screen with its resolution and scaling
 - Your `config.toml` and any HLSL files it names
 
 A picture or a short recording helps most.
