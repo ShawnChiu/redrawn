@@ -3,6 +3,7 @@
 pub mod condition;
 pub mod curve;
 pub mod language;
+pub mod log;
 pub mod look;
 pub mod mixture;
 pub mod path;
