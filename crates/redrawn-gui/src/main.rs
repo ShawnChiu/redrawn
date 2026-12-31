@@ -123,10 +123,6 @@ fn owned((a, b): (&str, &str)) -> (String, String) {
 }
 
 fn main() {
-    // Before anything of GPUI: this is what Windows runs at sign-in.
-    if std::env::args().skip(1).eq(["--background"]) {
-        std::process::exit(start::background());
-    }
     let args = Args::parse(std::env::args().skip(1));
     let Some((args, settings)) = args.and_then(|args| {
         let settings = args.settings()?;

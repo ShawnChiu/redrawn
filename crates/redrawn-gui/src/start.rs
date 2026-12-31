@@ -3,7 +3,7 @@
 
 use std::io;
 use std::os::windows::process::CommandExt as _;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use windows::Win32::Foundation::ERROR_FILE_NOT_FOUND;
 use windows::Win32::System::Registry::*;
@@ -22,19 +22,15 @@ pub enum Start {
 /// Starts redrawn.exe from the folder of the panel, without a console window. It goes on when the panel ends. If one
 /// runs already, the new one ends by itself.
 pub fn start() -> Start {
-    let own = std::env::current_exe();
-    match own {
-        Ok(own) => launch(&own.with_file_name("redrawn.exe")),
+    match program() {
+        Ok(program) => launch(&program),
         Err(e) => Start::Failed(e),
     }
 }
 
-/// The exit code of `--background`, which does nothing but this.
-pub fn background() -> i32 {
-    match start() {
-        Start::Started => 0,
-        _ => 1,
-    }
+/// The redrawn.exe that belongs to this panel, whether it is there or not.
+fn program() -> io::Result<PathBuf> {
+    Ok(std::env::current_exe()?.with_file_name("redrawn.exe"))
 }
 
 fn launch(program: &Path) -> Start {
@@ -57,7 +53,7 @@ fn launch(program: &Path) -> Start {
 pub struct Startup {
     /// There is a value for redrawn.
     pub on: bool,
-    /// It runs something else than this panel, as after the folder was moved. Switching it on again mends that.
+    /// It runs something else than our redrawn.exe, as after the folder was moved. Switching it on again mends that.
     pub elsewhere: bool,
     /// Windows' own settings of startup apps have switched it off, and only they can switch it on again.
     pub off_in_windows: bool,
@@ -84,19 +80,18 @@ impl Keys {
 }
 
 pub fn startup() -> io::Result<Startup> {
-    let panel = std::env::current_exe()?;
-    Ok(read(&Keys::of_windows(), &command_of(&panel)))
+    Ok(read(&Keys::of_windows(), &command_of(&program()?)))
 }
 
 pub fn set_startup(on: bool) -> io::Result<()> {
-    let panel = std::env::current_exe()?;
-    let command = on.then(|| command_of(&panel));
+    let program = program()?;
+    let command = on.then(|| command_of(&program));
     Ok(write(&Keys::of_windows(), command.as_deref())?)
 }
 
 /// What Windows is to run. The quotes are for folders with spaces.
-fn command_of(panel: &Path) -> String {
-    format!("\"{}\" --background", panel.display())
+fn command_of(program: &Path) -> String {
+    format!("\"{}\"", program.display())
 }
 
 fn read(keys: &Keys, command: &str) -> Startup {
@@ -194,10 +189,10 @@ mod tests {
 
     #[test]
     fn what_windows_runs_is_quoted() {
-        let panel = Path::new(r"C:\Program Files\redrawn\redrawn-gui.exe");
+        let program = Path::new(r"C:\Program Files\redrawn\redrawn.exe");
         assert_eq!(
-            command_of(panel),
-            r#""C:\Program Files\redrawn\redrawn-gui.exe" --background"#
+            command_of(program),
+            r#""C:\Program Files\redrawn\redrawn.exe""#
         );
     }
 
@@ -235,7 +230,7 @@ mod tests {
             run: format!(r"{}\Run", own.0),
             approved: format!(r"{}\Approved", own.0),
         };
-        let command = command_of(Path::new(r"C:\A Folder\redrawn-gui.exe"));
+        let command = command_of(Path::new(r"C:\A Folder\redrawn.exe"));
         let now = || read(&keys, &command);
         let on = Startup {
             on: true,
@@ -247,11 +242,7 @@ mod tests {
         write(&keys, Some(&command)).unwrap();
         assert_eq!(now(), on);
         assert_eq!(read(&keys, &command.to_uppercase()), on);
-        write(
-            &keys,
-            Some(&command_of(Path::new(r"D:\old\redrawn-gui.exe"))),
-        )
-        .unwrap();
+        write(&keys, Some(&command_of(Path::new(r"D:\old\redrawn.exe")))).unwrap();
         assert_eq!(
             now(),
             Startup {
