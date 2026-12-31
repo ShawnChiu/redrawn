@@ -3,7 +3,6 @@
 use crate::args::Args;
 use crate::desktop::{self, Monitor};
 use crate::overlay::size;
-use std::ffi::c_void;
 use windows::Win32::Graphics::Dxgi::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::Registry::*;
@@ -80,28 +79,23 @@ fn cards() -> Vec<String> {
 
 /// Of Windows, with its revision, such as 26100.4351.
 fn build() -> Option<String> {
-    let mut build = [0u16; 16];
-    let to = build.as_mut_ptr().cast();
-    value(
-        w!("CurrentBuildNumber"),
-        RRF_RT_REG_SZ,
-        to,
-        size_of_val(&build),
-    )?;
+    let mut build = [0; 32];
+    value(w!("CurrentBuildNumber"), RRF_RT_REG_SZ, &mut build)?;
+    let build = build.as_chunks::<2>().0.iter();
+    let build: Vec<u16> = build.map(|&pair| u16::from_le_bytes(pair)).collect();
     let build = text(&build);
-    let mut revision = 0u32;
-    let to = (&raw mut revision).cast();
-    match value(w!("UBR"), RRF_RT_REG_DWORD, to, size_of::<u32>()) {
-        Some(()) => Some(format!("{build}.{revision}")),
+    let mut revision = [0; 4];
+    match value(w!("UBR"), RRF_RT_REG_DWORD, &mut revision) {
+        Some(()) => Some(format!("{build}.{}", u32::from_le_bytes(revision))),
         None => Some(build),
     }
 }
 
-/// Reads what Windows says of itself under `name` into `to`, which has room for `size` bytes.
-fn value(name: PCWSTR, kind: REG_ROUTINE_FLAGS, to: *mut c_void, size: usize) -> Option<()> {
+/// Reads what Windows says of itself under `name`. None if there is no such thing, or more than `to` has room for.
+fn value(name: PCWSTR, kind: REG_ROUTINE_FLAGS, to: &mut [u8]) -> Option<()> {
     let key = w!(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion");
-    let mut size = size as u32;
-    let (to, size) = (Some(to), Some(&mut size as *mut u32));
+    let mut size = to.len() as u32;
+    let (to, size) = (Some(to.as_mut_ptr().cast()), Some(&raw mut size));
     unsafe { RegGetValueW(HKEY_LOCAL_MACHINE, key, name, kind, None, to, size) }
         .ok()
         .ok()
