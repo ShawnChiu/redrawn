@@ -13,8 +13,10 @@ use windows::Win32::UI::HiDpi::{GetDpiForMonitor, GetDpiForWindow, MDT_EFFECTIVE
 use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-/// In DIP.
-const SIZE: (i32, i32) = (540, 720);
+/// In DIP, as long as the user has not given it another. The page for shapes, with which it opens, needs 702 × 742 in
+/// English to be seen to its end, with the notice that redrawn is not running and two colours beside each other. This is
+/// a little more, for text is not equally wide at every scale.
+pub const SIZE: (i32, i32) = (720, 760);
 /// From the edges of the screen.
 const MARGIN: i32 = 24;
 
