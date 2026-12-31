@@ -12,6 +12,8 @@ pub struct Overlay {
     stage_on: bool,
     wallpaper_on: bool,
     placed: bool,
+    /// The window that both have to be below, but that Windows does not let them, since the last `place`.
+    pub forbidden_by: Option<HWND>,
     /// Stay cloaked and only note what would have been done.
     pretend: bool,
     steps: isize,
@@ -26,6 +28,7 @@ impl Overlay {
             stage_on: false,
             wallpaper_on: false,
             placed: false,
+            forbidden_by: None,
             pretend,
             steps: 0,
         })
@@ -84,6 +87,7 @@ impl Overlay {
     /// Bars, menus and tooltips then lie above us, and new windows open below us. `list` has all windows from top to bottom.
     /// True if it has to be read again.
     pub fn place(&mut self, list: &[HWND], monitor: &RECT, only_pid: Option<u32>) -> Result<bool> {
+        self.forbidden_by = None;
         if self.is_in_place(list, monitor, only_pid) {
             return Ok(false);
         }
@@ -96,7 +100,7 @@ impl Overlay {
                 put(hwnd, HWND_TOPMOST)?;
             }
         }
-        go_below(&topmost, matters, |above| put(self.stage, above));
+        self.forbidden_by = go_below(&topmost, matters, |above| put(self.stage, above));
         let _ = put(self.wallpaper, self.stage);
         self.placed = true;
         Ok(true)
@@ -163,18 +167,22 @@ fn to_pass(
 
 /// Finds the place below the lowest of `topmost`, which come from top to bottom, with `go`. Windows lets nobody go below a
 /// window of a program with more rights. One that does not matter may lie below us as well, so then it is the next one up. But
-/// not beyond one that does, for that would be covered. If all forbid it, the stage stays where it is.
+/// not beyond one that does, for that would be covered. Returns that one. If all forbid it, the stage stays where it is.
 fn go_below(
     topmost: &[HWND],
     matters: impl Fn(HWND) -> bool,
     mut go: impl FnMut(HWND) -> Result<()>,
-) {
+) -> Option<HWND> {
     for &hwnd in topmost.iter().rev() {
-        // One that has closed by now does not matter either.
-        if go(hwnd).is_ok() || matters(hwnd) {
-            return;
+        match go(hwnd) {
+            Ok(()) => return None,
+            // For any other reason, the next look has to do it.
+            Err(e) if matters(hwnd) => return (e.code() == E_ACCESSDENIED).then_some(hwnd),
+            // One that has closed by now does not matter either.
+            Err(_) => {}
         }
     }
+    None
 }
 
 /// Are the stage and the wallpaper below all topmost windows and above all others? Those that do not matter may lie anywhere;
@@ -317,23 +325,29 @@ mod tests {
         // From top to bottom: a menu, a bar, and two that nobody sees.
         let [menu, bar, hidden, other] = [1, 2, 3, 4].map(|h| HWND(h as _));
         let all = [menu, bar, hidden, other];
-        let tried = |all: &[HWND], forbids: &[HWND]| {
+        let went = |all: &[HWND], forbids: &[HWND], error: HRESULT| {
             let mut tried = vec![];
             let seen = |h| h == menu || h == bar;
-            go_below(all, seen, |h| {
+            let forbidden_by = go_below(all, seen, |h| {
                 tried.push(h);
                 match forbids.contains(&h) {
-                    true => Err(E_ACCESSDENIED.into()),
+                    true => Err(error.into()),
                     false => Ok(()),
                 }
             });
-            tried
+            (tried, forbidden_by)
         };
+        let tried = |all: &[HWND], forbids: &[HWND]| went(all, forbids, E_ACCESSDENIED).0;
         assert_eq!(tried(&all, &[]), [other]);
         assert_eq!(tried(&all, &[other]), [other, hidden]);
         assert_eq!(tried(&all, &[other, hidden]), [other, hidden, bar]);
         // The bar would be covered, although the menu lets us.
         assert_eq!(tried(&all, &[other, hidden, bar]), [other, hidden, bar]);
+        let by = |forbids: &[HWND], error| went(&all, forbids, error).1;
+        assert_eq!(by(&[other, hidden, bar], E_ACCESSDENIED), Some(bar));
+        assert_eq!(by(&[other, hidden], E_ACCESSDENIED), None);
+        // That has nothing to do with rights.
+        assert_eq!(by(&[other, hidden, bar], E_FAIL), None);
         assert_eq!(tried(&[hidden], &[hidden]), [hidden]);
     }
 
