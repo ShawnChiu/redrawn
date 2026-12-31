@@ -2,6 +2,7 @@
 //! stay where they are, right below, and take all input.
 mod act;
 mod args;
+mod blocked;
 mod capture;
 mod close;
 mod coming;
@@ -197,6 +198,7 @@ struct App {
     /// The program for whose window redrawn steps aside, because Windows does not let it go below that. Empty if nobody knows
     /// its name.
     blocked: Option<String>,
+    notices: blocked::Notices,
     /// None for tests that have not asked for one.
     pipe: Option<Pipe>,
     panel: Option<Panel>,
@@ -228,6 +230,7 @@ impl App {
             screens,
             fronts: Fronts::default(),
             blocked: None,
+            notices: blocked::Notices::default(),
             pipe: args.pipe_name().map(|name| Pipe::new(name, reading)),
             panel: None,
             tray: (!args.is_test()).then(|| Tray::new(&args)).flatten(),
@@ -328,7 +331,13 @@ impl App {
             self.worst = self.worst.max(spent);
         }
         if let Some(program) = self.blocked.as_ref().filter(|_| self.blocked != blocked) {
-            complain(&in_the_way(program));
+            complain(&blocked::line(program));
+        }
+        let program = self.blocked.as_deref();
+        if self.notices.is_due(program, start)
+            && let (Some(program), Some(tray)) = (program, &self.tray)
+        {
+            tray.notify(program);
         }
         screens.iter_mut().for_each(Screen::show);
         self.screens = screens;
@@ -447,17 +456,6 @@ impl App {
             ms(self.worst),
         );
     }
-}
-
-/// What to say of the program that `App::blocked` names.
-fn in_the_way(program: &str) -> String {
-    let program = match program {
-        "" => "a program",
-        name => name,
-    };
-    format!(
-        "stepping aside: {program} runs as administrator and has a window on top. Run redrawn as administrator too"
-    )
 }
 
 #[cfg(test)]
