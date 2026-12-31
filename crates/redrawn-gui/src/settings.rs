@@ -1,5 +1,6 @@
 //! The settings of the panel itself, on a page of their own. They are about no windows, so there is no undo for them.
 use crate::controls::choice::{Choices, Item, Menu, Reading};
+use crate::controls::row::{Side, line};
 use crate::controls::switch::switch;
 use crate::controls::{Reveal, icon_button, link, rows, wrong};
 use crate::model::{self, Language, LocaleId};
@@ -7,7 +8,7 @@ use crate::notices::Notices;
 use crate::picture::Icon;
 use crate::start::Startup;
 use crate::state::{State, View};
-use crate::theme::{TypeRamp as _, dip, theme};
+use crate::theme::{TypeRamp as _, theme};
 use crate::window;
 use crate::words::{self, W, say, t};
 use gpui::{App, AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _};
@@ -217,15 +218,11 @@ impl Settings {
             .debug_selector(|| "on top".into())
             .role(Role::Group)
             .aria_label(name.clone())
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .min_h(dip(28.))
-                    .child(div().flex_1().min_w_0().child(name))
-                    .child(switch),
-            )
+            .child(line(
+                name,
+                Side::Own(switch.into_any_element()),
+                "on top control".into(),
+            ))
             .children(unsaved)
     }
 
@@ -275,15 +272,11 @@ impl Settings {
             .debug_selector(|| "with windows".into())
             .role(Role::Group)
             .aria_label(name.clone())
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .min_h(dip(28.))
-                    .child(div().flex_1().min_w_0().child(name))
-                    .child(switch),
-            )
+            .child(line(
+                name,
+                Side::Own(switch.into_any_element()),
+                "with windows control".into(),
+            ))
             .children(note.map(|note| note.caption().text_color(theme.dim)))
             .children(refused)
     }
@@ -317,14 +310,11 @@ impl Render for Settings {
             .debug_selector(|| "language".into())
             .role(Role::Group)
             .aria_label(t(W::Language, cx))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .min_h(dip(28.))
-                    .child(t(W::Language, cx)),
-            )
-            .child(self.languages.clone())
+            .child(line(
+                t(W::Language, cx),
+                Side::Menu(self.languages.clone().into_any_element()),
+                "language control".into(),
+            ))
             .children(unsaved);
         let on_top = self.on_top(window, cx);
         let with_windows = self.with_windows(window, cx);

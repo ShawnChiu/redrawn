@@ -7,7 +7,7 @@ use crate::controls::drawing::{self, Drawing, Subject};
 use crate::controls::field::{self, Entry, Field, Kind as FieldKind, finish_typing};
 use crate::controls::file::Kind as FileKind;
 use crate::controls::number::{Bar, Number, Range, Reading, entry};
-use crate::controls::row::{Control, Note, Parts, Row};
+use crate::controls::row::{Control, Note, Parts, Row, Side, line};
 use crate::controls::segments::{segment, track};
 use crate::controls::switch::Toggle;
 use crate::controls::{Reveal, fold, icon_button, link, raised_icon_button, wrong};
@@ -504,7 +504,6 @@ impl SpringPart {
     }
 
     fn draw(&self, cx: &App) -> impl IntoElement + use<> {
-        let theme = theme(cx);
         let wrong_text = self.field.read(cx).wrong();
         let (row_sel, bar_sel, field_sel) =
             (self.row_selector, self.bar_selector, self.field_selector);
@@ -531,16 +530,11 @@ impl SpringPart {
             .debug_selector(move || row_sel.into())
             .role(Role::Group)
             .aria_label(t(self.name, cx))
-            .flex()
-            .flex_col()
-            .gap(px(4.))
-            .child(
-                div()
-                    .caption()
-                    .text_color(theme.dim)
-                    .child(t(self.name, cx)),
-            )
-            .child(control)
+            .child(line(
+                t(self.name, cx),
+                Side::Wide(control.into_any_element()),
+                format!("{row_sel} control"),
+            ))
             .children(wrong_text.map(|text| wrong(text, cx)))
     }
 }
@@ -945,7 +939,7 @@ impl Render for CurveEditor {
             .child(self.mode_bar(chosen, pale, is_locked, cx))
             .child(body);
         let parts = Parts {
-            beside: self.play_button(cx),
+            beside: self.play_button(cx).map(Side::Own),
             below: Some(below.into_any_element()),
             ..Default::default()
         };

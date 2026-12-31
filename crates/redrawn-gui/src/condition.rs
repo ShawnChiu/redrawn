@@ -2,7 +2,8 @@
 use crate::add::{describe_window_list, window_line};
 use crate::controls::choice::{Choices, Item, Menu, Reading as ChoiceReading};
 use crate::controls::field::{Entry, Field, Kind, Reading as FieldReading, finish_typing};
-use crate::controls::{Reveal, button, card, icon_button, link, segments, wrong};
+use crate::controls::row::{Side, line};
+use crate::controls::{Reveal, button, card, icon_button, link, rows, segments, wrong};
 use crate::model::{Form, Gesture, Match, Mistake, Refused, Scope, TitleOp};
 use crate::picture::Icon;
 use crate::state::{State, View};
@@ -266,6 +267,7 @@ impl Condition {
         let (chip, rim) = (theme.card.blend(theme.fill), theme.card.blend(theme.rim));
         let chips: AnyElement = if form.exe.is_empty() {
             div()
+                .caption()
                 .text_color(theme.dim)
                 .child(t(W::CondAnyProgram, cx))
                 .into_any_element()
@@ -348,33 +350,19 @@ impl Condition {
 
         // 2. Title operator + title text.
         let has_title = form.title.is_some();
+        let title_op = Side::Menu(self.title_op.clone().into_any_element());
         let title_row = div()
             .flex()
             .flex_col()
             .gap(px(4.))
-            .child(div().child(t(W::CondTitleRow, cx)))
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .gap(px(8.))
-                    .child(
-                        div()
-                            .debug_selector(|| "title op".into())
-                            .flex_1()
-                            .min_w(dip(110.))
-                            .child(self.title_op.clone()),
-                    )
-                    .when(has_title, |row| {
-                        row.child(
-                            div()
-                                .debug_selector(|| "title field".into())
-                                .flex_1()
-                                .min_w(dip(110.))
-                                .child(self.title_field.clone()),
-                        )
-                    }),
-            );
+            .child(line(t(W::CondTitleRow, cx), title_op, "title op".into()))
+            .when(has_title, |row| {
+                row.child(
+                    div()
+                        .debug_selector(|| "title field".into())
+                        .child(self.title_field.clone()),
+                )
+            });
 
         // 3. Focus (Any / With / Without).
         let focus_choices = [
@@ -397,7 +385,6 @@ impl Condition {
                     cx,
                 )
                 .debug_selector(move || sel.into())
-                .min_h(dip(28.))
                 .disabled(is_locked)
                 .set_position(i + 1, 3)
                 .on_change(move |_, _, _, cx| {
@@ -413,18 +400,13 @@ impl Condition {
                     });
                 })
             });
-        let focus_row = div()
-            .flex()
-            .flex_col()
-            .gap(px(4.))
-            .child(div().child(t(W::CondFocus, cx)))
-            .child(
-                segments::track("cond-focus", theme)
-                    .axis(Axis::Horizontal)
-                    .aria_label(t(W::CondFocus, cx))
-                    .when(is_locked, |all| all.opacity(0.45))
-                    .children(focus_items),
-            );
+        let focus_track = segments::track("cond-focus", theme)
+            .axis(Axis::Horizontal)
+            .aria_label(t(W::CondFocus, cx))
+            .when(is_locked, |all| all.opacity(0.45))
+            .children(focus_items);
+        let focus_side = Side::Own(focus_track.into_any_element());
+        let focus_row = line(t(W::CondFocus, cx), focus_side, "focus control".into());
 
         // 4. Window colour (Any / Dark / Light).
         let shade_choices = [
@@ -447,7 +429,6 @@ impl Condition {
                     cx,
                 )
                 .debug_selector(move || sel.into())
-                .min_h(dip(28.))
                 .disabled(is_locked)
                 .set_position(i + 1, 3)
                 .on_change(move |_, _, _, cx| {
@@ -463,18 +444,13 @@ impl Condition {
                     });
                 })
             });
-        let shade_row = div()
-            .flex()
-            .flex_col()
-            .gap(px(4.))
-            .child(div().child(t(W::CondShade, cx)))
-            .child(
-                segments::track("cond-shade", theme)
-                    .axis(Axis::Horizontal)
-                    .aria_label(t(W::CondShade, cx))
-                    .when(is_locked, |all| all.opacity(0.45))
-                    .children(shade_items),
-            );
+        let shade_track = segments::track("cond-shade", theme)
+            .axis(Axis::Horizontal)
+            .aria_label(t(W::CondShade, cx))
+            .when(is_locked, |all| all.opacity(0.45))
+            .children(shade_items);
+        let shade_side = Side::Own(shade_track.into_any_element());
+        let shade_row = line(t(W::CondShade, cx), shade_side, "shade control".into());
 
         // 5. Time of day (Any time / Only between + From/To hours).
         let has_hours = form.hours.is_some();
@@ -496,7 +472,6 @@ impl Condition {
                     cx,
                 )
                 .debug_selector(move || sel.into())
-                .min_h(dip(28.))
                 .disabled(is_locked)
                 .set_position(i + 1, 2)
                 .on_change(move |_, _, _, cx| {
@@ -558,27 +533,26 @@ impl Condition {
                 .debug_selector(|| "hour wrong".into())
                 .child(wrong(err, cx))
         });
+        let time_track = segments::track("cond-time", theme)
+            .axis(Axis::Horizontal)
+            .aria_label(t(W::CondTime, cx))
+            .when(is_locked, |all| all.opacity(0.45))
+            .children(time_items);
+        let time_side = Side::Own(time_track.into_any_element());
         let time_row = div()
             .flex()
             .flex_col()
-            .gap(px(6.))
-            .child(div().child(t(W::CondTime, cx)))
-            .child(
-                segments::track("cond-time", theme)
-                    .axis(Axis::Horizontal)
-                    .aria_label(t(W::CondTime, cx))
-                    .when(is_locked, |all| all.opacity(0.45))
-                    .children(time_items),
-            )
+            .gap(px(4.))
+            .child(line(t(W::CondTime, cx), time_side, "time control".into()))
             .children(hours_row)
             .children(hour_wrong);
 
-        card(cx)
-            .child(self.place(exe_row, &self.form_rows[0], window, cx))
-            .child(self.place(title_row, &self.form_rows[1], window, cx))
-            .child(self.place(focus_row, &self.form_rows[2], window, cx))
-            .child(self.place(shade_row, &self.form_rows[3], window, cx))
-            .child(self.place(time_row, &self.form_rows[4], window, cx))
+        let all = [exe_row, title_row, focus_row, shade_row, time_row].into_iter();
+        let all = all.zip(&self.form_rows);
+        rows(
+            all.map(|(row, focus)| self.place(row, focus, window, cx)),
+            cx,
+        )
     }
 
     fn text_card(&self, is_odd: bool, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
