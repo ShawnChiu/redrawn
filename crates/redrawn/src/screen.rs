@@ -239,16 +239,18 @@ impl Screen {
     /// Goes on showing or hiding both windows, once in every frame. They may be seen only if they have been drawn for it.
     pub fn show(&mut self) {
         let is_ready = std::mem::take(&mut self.is_ready);
-        match self.overlay.step(is_ready) {
+        let done = self.overlay.step(is_ready);
+        match &done {
             Ok(true) => {}
             Ok(false) => CHANGED.set(), // The rest in the next frame.
-            Err(e) => self.complain(&e),
+            Err(e) => self.complain(e),
         }
-        if is_ready {
-            self.trouble.end();
-        } else {
+        if !is_ready {
             // Windows that come back with the stage are where they are, and as they are.
             self.view = View::default();
+        } else if done.is_ok() {
+            // Over only then, or it would be said again in every frame that this fails.
+            self.trouble.end();
         }
     }
 
