@@ -297,20 +297,21 @@ impl Settings {
             .text_color(theme.dim)
             .child(redrawn_config::log::PLACE);
         let why = (!is_there).then(|| {
-            let why = div().caption().text_color(theme.dim);
-            why.child(t(W::NoLog, cx))
+            let why = div().debug_selector(|| "no log".into());
+            why.caption().text_color(theme.dim).child(t(W::NoLog, cx))
         });
+        // As in Windows' settings, all that is said stands below the name, also if the button has to go below that.
+        let about = div().child(name.clone()).child(place).children(why);
         let row = div()
             .id("log")
             .debug_selector(|| "log".into())
             .role(Role::Group)
-            .aria_label(name.clone())
+            .aria_label(name)
             .child(line(
-                div().child(name).child(place),
+                about,
                 Side::Own(open.into_any_element()),
                 "log control".into(),
-            ))
-            .children(why);
+            ));
         Some(row)
     }
 }

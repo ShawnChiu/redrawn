@@ -1344,7 +1344,22 @@ fn the_log_is_opened_from_the_settings(cx: &mut TestAppContext) {
         state.reach.log = Some(its);
         cx.notify();
     });
-    // redrawn has never been started, which is said below.
+    // redrawn has never been started, which is said beside the button, and above it if there is no room.
+    let (why, button) = (bench.place("no log"), bench.place("log control"));
+    assert!(why.right() <= button.left(), "{why:?} {button:?}");
+    let scale = |bench: &mut Bench, to| {
+        bench.cx.update(|_, cx| {
+            let mut theme = theme::theme(cx);
+            theme.text_scale = to;
+            theme::set(theme, cx);
+        });
+        bench.frames();
+    };
+    bench.cx.simulate_resize(size(px(360.), px(2400.)));
+    scale(&mut bench, 2.);
+    let (why, button) = (bench.place("no log"), bench.place("log control"));
+    assert!(why.bottom() <= button.top(), "{why:?} {button:?}");
+    scale(&mut bench, 1.);
     let height = bench.place("log").size.height;
     bench.click_on("log control");
     assert_eq!(bench.cx.opened_path(), None);
