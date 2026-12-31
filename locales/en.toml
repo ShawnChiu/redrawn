@@ -259,8 +259,6 @@ upper_left = "Top left"
 upper_right = "Top right"
 lower_right = "Bottom right"
 lower_left = "Bottom left"
-gap = "Corners may show gaps"
-hide_gap = "Set border to 3"
 
 # Glass page: opacity and backdrop blur.
 opacity = "Opacity"

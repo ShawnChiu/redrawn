@@ -1,6 +1,6 @@
 //! One setting on a page: its name, where its value is from or how to take it back, and what there is to say about it.
 use super::field::finish_typing;
-use super::{Read, Reveal, icon_button, link, wrong};
+use super::{Reveal, icon_button, link, wrong};
 use crate::model::{Gesture, Leaf, Op, Shown};
 use crate::names;
 use crate::picture::Icon;
@@ -18,14 +18,8 @@ type Notes = Rc<dyn Fn(&Entity<State>, &App) -> Option<Note>>;
 /// Something to say below a control, and what can be done about it.
 pub struct Note {
     pub text: Option<W>,
-    /// What to press, and what this does.
-    pub act: Option<(W, Then)>,
-}
-
-pub enum Then {
-    Change(Read<Op>),
-    /// Goes to where there is more to this setting.
-    Open(Leaf),
+    /// What to press to get to where there is more to a setting.
+    pub act: Option<(W, Leaf)>,
 }
 
 #[derive(Clone)]
@@ -206,21 +200,13 @@ impl Row {
         let mut all = vec![];
         let note = self.notes.as_ref().and_then(|notes| notes(&self.state, cx));
         if let Some(Note { text, act }) = note {
-            let act = act.map(|(name, then)| {
+            let act = act.map(|(name, leaf)| {
                 let state = self.state.clone();
                 link("act", t(name, cx), cx)
                     .debug_selector(move || format!("{name:?}"))
                     .disabled(self.is_locked(cx))
-                    .on_click(move |_, _, cx| match &then {
-                        Then::Change(op) => {
-                            let op = op(cx);
-                            state.update(cx, |state, cx| {
-                                let _ = state.change(op, Gesture::Once, cx);
-                            });
-                        }
-                        Then::Open(leaf) => {
-                            state.update(cx, |state, cx| state.open_advanced(*leaf, cx));
-                        }
+                    .on_click(move |_, _, cx| {
+                        state.update(cx, |state, cx| state.open_advanced(leaf, cx));
                     })
             });
             let line = div()

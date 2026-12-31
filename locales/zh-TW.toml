@@ -244,8 +244,6 @@ upper_left = "左上"
 upper_right = "右上"
 lower_right = "右下"
 lower_left = "左下"
-gap = "邊角可能露縫"
-hide_gap = "邊框設為 3"
 
 # 玻璃頁面。
 opacity = "不透明度"

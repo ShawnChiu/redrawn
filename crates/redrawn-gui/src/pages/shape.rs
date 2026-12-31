@@ -6,11 +6,11 @@ use crate::controls::colour::Colours;
 use crate::controls::drawing::{self, Drawing, Subject};
 use crate::controls::field::{Entry, Field, finish_typing};
 use crate::controls::number::{How, Range};
-use crate::controls::row::{Control, Note, Parts, Row, Then};
+use crate::controls::row::{Control, Note, Parts, Row};
 use crate::controls::segments::{segment, track};
 use crate::controls::switch::{Toggle, switch};
 use crate::line::Kind;
-use crate::model::{Gesture, Leaf, Op, Value};
+use crate::model::{Gesture, Leaf, Value};
 use crate::names;
 use crate::picture;
 use crate::state::State;
@@ -46,7 +46,7 @@ const CORNERS: [(&str, f64); 6] = [
 const SIDES: [W; 4] = [W::UpperLeft, W::UpperRight, W::LowerRight, W::LowerLeft];
 
 pub fn cards(make: &mut Maker) -> Vec<Card> {
-    let corner = make.row("corner", W::Corner).note(gap);
+    let corner = make.row("corner", W::Corner);
     let squareness = make.row("corner", W::Squareness).second().note(no_number);
     let radius = make.row("radius", W::Radius);
     let border = make.row("border", W::Border);
@@ -113,37 +113,6 @@ fn corners(row: &Row) -> Choices {
     Named::new(names).pictured(picture_of).custom().of(row)
 }
 
-/// How far a corner stays away from that of the frame, along the diagonal.
-fn away(radius: f64, power: f64) -> f64 {
-    radius * (1. - 0.5_f64.powf(1. / power))
-}
-
-/// Whether a corner is sharper than that of Windows, which has a radius of 8, and no border hides what is seen there.
-fn has_gap(radius: [f32; 4], corner: [Corner; 4], border: f32) -> bool {
-    let windows = away(8., 2.) - 0.01;
-    let is_sharp = |(radius, corner): (f32, Corner)| match corner {
-        Corner::Power(n) => away(radius.into(), n.into()) < windows,
-        _ => false,
-    };
-    border < 3. && radius.into_iter().zip(corner).any(is_sharp)
-}
-
-fn gap(state: &Entity<State>, cx: &App) -> Option<Note> {
-    let state = state.read(cx);
-    let (look, _) = state.model().picture(state.scope(), state.desk());
-    let is_seen = !look.plain && has_gap(look.radius, look.corner, look.border);
-    let scope = state.scope();
-    is_seen.then(|| Note {
-        text: Some(W::Gap),
-        act: Some((
-            W::HideGap,
-            Then::Change(Rc::new(move |_| {
-                Op::Set(scope, Leaf::of("border"), Value::Number(3.))
-            })),
-        )),
-    })
-}
-
 fn no_number(state: &Entity<State>, cx: &App) -> Option<Note> {
     let leaf = Leaf::of("corner");
     let shown = state.read(cx).shown(leaf);
@@ -154,7 +123,7 @@ fn no_number(state: &Entity<State>, cx: &App) -> Option<Note> {
     let is_drawn = !shown.values().into_iter().any(has_number);
     is_drawn.then_some(Note {
         text: None,
-        act: Some((W::EditCorner, Then::Open(leaf))),
+        act: Some((W::EditCorner, leaf)),
     })
 }
 
@@ -481,20 +450,6 @@ impl Render for Four {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_sharper_corner_than_that_of_windows_leaves_a_gap() {
-        let gap = |radius, n, border| has_gap([radius; 4], [n; 4].map(Corner::Power), border);
-        assert!(!gap(8., 2., 1.));
-        assert!(!gap(13., 2.618, 1.));
-        assert!(gap(5., 2., 1.));
-        assert!(gap(20., f32::INFINITY, 1.));
-        assert!(!gap(20., f32::INFINITY, 3.));
-        assert!(!gap(20., 0., 1.));
-        let mut one = [2.; 4].map(Corner::Power);
-        one[2] = Corner::Power(f32::INFINITY);
-        assert!(has_gap([12.; 4], one, 0.));
-    }
 
     #[test]
     fn corners_have_a_number_unless_they_are_drawn() {
