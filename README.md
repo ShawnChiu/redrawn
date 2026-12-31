@@ -82,6 +82,9 @@ and shows it again.
 To update, end redrawn and close the panel. Then run `git pull` and the build again in the same folder, and start
 redrawn from the panel.
 
+If redrawn does not start, or is suddenly gone, look into `%LOCALAPPDATA%\redrawn\redrawn.log`. It writes there what
+goes wrong.
+
 ## Settings
 
 redrawn begins with a look of its own. What you change in the panel is written to `%APPDATA%\redrawn\config.toml`. You
