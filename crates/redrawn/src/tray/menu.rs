@@ -111,7 +111,7 @@ mod tests {
         assert_eq!(LocaleId::EN.tray().tooltip(false, true), "redrawn (paused)");
         assert_eq!(
             zh.tray().tooltip(true, true),
-            "redrawn（已自動暫停，請以系統管理員身分執行）"
+            "redrawn（視窗效果受限，請以系統管理員身分執行）"
         );
         assert_eq!(
             LocaleId::EN.tray().tooltip(true, true),
