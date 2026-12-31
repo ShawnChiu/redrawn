@@ -167,7 +167,6 @@ join = " · "
 
 # Value provenance and reset controls.
 built_in = "Default"
-given = "Launch flag"
 from = "From {source}"
 nth = "Rule {index}"
 same_time = "Global duration"

@@ -1,7 +1,7 @@
 //! HLSL files in Tint (Colour) and Open, Close, Move, Resize, Transition (Motion).
 use super::*;
 use redrawn_config::look::Style;
-use redrawn_config::settings::{Given, parse};
+use redrawn_config::settings::parse;
 use std::path::Path;
 
 const BASE: &str = "[look]\nradius = 12\n";
@@ -49,7 +49,7 @@ impl Bench<'_> {
 
 /// Checks that redrawn-config parses `config.toml` and resolves the setting to `wanted`.
 fn resolved_path(folder: &Path, text: &str, leaf: &str) -> PathBuf {
-    let looks = parse(text, folder, &Given::default()).expect("redrawn-config reads it");
+    let looks = parse(text, folder).expect("redrawn-config reads it");
     let look = looks.look(&vec![true; looks.rules.len()]);
     match leaf {
         "shader" => look.shader.expect("shader file"),

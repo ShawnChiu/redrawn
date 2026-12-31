@@ -14,7 +14,7 @@ use gpui::{MouseButton, Pixels, Point, TestAppContext, VisualTestContext};
 use gpui::{point, px, size};
 use gpui_base::Root;
 use redrawn_config::look::Act;
-use redrawn_config::pipe::{Ask, Listed, Report, Said, Status};
+use redrawn_config::pipe::{Ask, Listed, Report, Status};
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -1198,30 +1198,6 @@ fn redrawn_is_started(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn what_redrawn_was_started_with_counts(cx: &mut TestAppContext) {
-    let mut bench = Bench::new("given", SAMPLE, cx);
-    let said = Said {
-        plain: true,
-        ..Default::default()
-    };
-    let status = Status {
-        on: true,
-        said,
-        ..Default::default()
-    };
-    bench.change(|state, cx| state.hear(News::Report(Report::Status(status)), cx));
-    assert!(bench.with(|state| state.is_plain()));
-    let from = bench.cx.update(|_, cx| {
-        let (state, leaf) = (bench.state.read(cx), Leaf::of("plain"));
-        let from = crate::names::from(leaf, &state.shown(leaf), state, cx);
-        from.unwrap().short.to_string()
-    });
-    assert_eq!(from, "Launch flag");
-    bench.change(|state, cx| state.hear(News::Gone(Why::NotRunning), cx));
-    assert!(!bench.with(|state| state.is_plain()));
-}
-
-#[gpui::test]
 fn in_a_low_panel_the_head_scrolls_away(cx: &mut TestAppContext) {
     let mut bench = Bench::new("low", SAMPLE, cx);
     bench.change(|state, cx| state.hear(News::Gone(Why::NotRunning), cx));
@@ -1349,7 +1325,7 @@ corner = { time = 0.3, curve = \"overshoot\" }
 curve = { stiffness = 800, damping = 0.8 }
 ";
     let check_kept = |text: &str| {
-        redrawn_config::settings::parse(text, std::path::Path::new(""), &Default::default())
+        redrawn_config::settings::parse(text, std::path::Path::new(""))
             .unwrap_or_else(|e| panic!("{e:?}\n{text}"));
         assert!(text.contains("# Kept subtables and comments"), "{text}");
         let doc: toml_edit::DocumentMut = text.parse().unwrap();

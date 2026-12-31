@@ -89,10 +89,8 @@ pub struct Painter {
     /// Without the InteropCompositor, windows that have no look stay as DWM pictures them.
     interop: bool,
     pub dresser: Dresser,
-    /// None without the InteropCompositor, or when windows are to have no look.
+    /// None without the InteropCompositor.
     pub glass: Option<Glass>,
-    /// Whether nothing is to be seen through windows, whatever they look like.
-    opaque: bool,
     /// Whether any window may let something through. If not, there need be no wallpaper on the stage.
     see_through: bool,
     /// Without ordinal 147, all windows go through one.
@@ -501,8 +499,7 @@ impl Painter {
             // Only the InteropCompositor's device is a `Compositor` as well.
             let compositor = dcomp.cast::<Compositor>().ok();
             let interop = compositor.is_some();
-            let glass = compositor.filter(|_| !args.plain);
-            let glass = glass.map(|c| Glass::new(c, device.clone()));
+            let glass = compositor.map(|c| Glass::new(c, device.clone()));
             let shadows = Shadows::new(dcomp.clone(), interop);
             let dresser = Dresser::new(dcomp.clone(), d2d);
 
@@ -521,8 +518,7 @@ impl Painter {
                 tree,
                 mark,
                 glass,
-                opaque: args.no_glass,
-                see_through: settings.see_through() && !args.no_glass,
+                see_through: settings.see_through(),
                 shaders: Shaders::new(settings.shaders(), settings.has_files(), &refresh),
                 refresh,
                 wallpaper: None,
@@ -548,7 +544,7 @@ impl Painter {
 
     /// For settings that have changed. What is on the stage stays until the next `draw`.
     pub fn renew_looks(&mut self, settings: &Settings) {
-        self.see_through = settings.see_through() && !self.opaque;
+        self.see_through = settings.see_through();
         self.shaders.load(settings.shaders(), settings.has_files());
         self.resizers.load(settings.resizers());
         self.actors.load(settings.actors());

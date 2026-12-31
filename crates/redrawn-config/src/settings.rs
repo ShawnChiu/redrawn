@@ -12,17 +12,6 @@ use std::sync::Arc;
 use toml::Spanned;
 use toml::de::{DeTable, DeValue};
 
-/// What is said about looks outside of the file, as by the arguments of redrawn. By default there is nothing.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct Given<'a> {
-    /// Draw every window as DWM does, unless the settings say otherwise.
-    pub plain: bool,
-    /// Let the windows in between through as well, unless the settings say otherwise.
-    pub no_xray: bool,
-    /// HLSL files that windows go through, each with the program that it is for, in small letters, or for all others.
-    pub shaders: &'a [(Option<String>, PathBuf)],
-}
-
 /// What the settings make of a window, as long as the same rules hold for it.
 #[derive(Debug)]
 pub struct Choice {
@@ -34,8 +23,6 @@ pub struct Choice {
 
 #[derive(Debug, PartialEq)]
 pub struct Looks {
-    /// What every look begins with.
-    start: Look,
     /// Each counts more than those before it.
     pub rules: Vec<Rule>,
     /// Whether there are any that may ask for the program, and one that asks for the title.
@@ -53,8 +40,6 @@ pub struct Rule {
     pub what: DeTable<'static>,
     /// Where the files are that they name.
     folder: PathBuf,
-    /// What an argument names as a shader, whose name may end in any way.
-    shader: Option<PathBuf>,
     /// What `what` says about how windows go from one look to another. Each counts more than those before it.
     pub said: Vec<Said>,
 }
@@ -129,16 +114,8 @@ impl PartialEq for Choice {
 
 impl Looks {
     /// The first ones of `rules` are built in, so many.
-    fn new(given: &Given, rules: Vec<Rule>, built_in: usize) -> Self {
-        let mut all = given.shaders.iter().rev();
-        let shader = all.find(|(program, _)| program.is_none());
-        let start = Look {
-            plain: given.plain,
-            xray: LOOK.xray && !given.no_xray,
-            shader: shader.map(|(_, file)| file.clone()),
-            ..LOOK.clone()
-        };
-        let mut parts = vec![start.clone()];
+    fn new(rules: Vec<Rule>, built_in: usize) -> Self {
+        let mut parts = vec![LOOK.clone()];
         for rule in &rules {
             if rule.when.is_some() {
                 let mut look = parts[0].clone();
@@ -156,7 +133,6 @@ impl Looks {
         Self {
             needs_exe: whens().count() > built_in,
             needs_title: whens().any(Condition::needs_title),
-            start,
             rules,
             parts,
         }
@@ -169,7 +145,7 @@ impl Looks {
     }
 
     pub fn look(&self, holding: &[bool]) -> Look {
-        let mut look = self.start.clone();
+        let mut look = LOOK.clone();
         for (rule, _) in self.rules.iter().zip(holding).filter(|(_, holds)| **holds) {
             rule.set(&mut look);
         }
@@ -256,7 +232,6 @@ impl Rule {
             when,
             what,
             folder: folder.into(),
-            shader: None,
             said,
         })
     }
@@ -280,21 +255,6 @@ impl Rule {
         })
     }
 
-    /// For the shader of one program that an argument names.
-    fn of_program(program: &str, file: &Path) -> Result<Self, Wrong> {
-        let table = |key: &'static str, value: &str| {
-            let value = DeValue::String(value.to_string().into());
-            let entry = (Spanned::new(0..0, key.into()), Spanned::new(0..0, value));
-            DeTable::from_iter([entry])
-        };
-        let program = DeValue::Table(table("exe", program));
-        let when = Condition::read(&Spanned::new(0..0, program))?;
-        Ok(Self {
-            shader: Some(file.into()),
-            ..Self::new(Some(when), table("shader", ""), Path::new(""))?
-        })
-    }
-
     /// What it says about how a setting changes, when it begins or when it ends.
     fn said<'a>(&'a self, setting: &'a str, begins: bool) -> impl Iterator<Item = &'a Said> {
         self.said.iter().filter(move |said| {
@@ -312,16 +272,13 @@ impl Rule {
 
     pub fn set(&self, look: &mut Look) {
         let _ = set_all(look, &self.folder, in_order(&self.what)); // See `new`.
-        if self.shader.is_some() {
-            look.shader = self.shader.clone();
-        }
     }
 }
 
 /// Another place in the file is no difference, nor is what stands beside it.
 impl PartialEq for Rule {
     fn eq(&self, other: &Self) -> bool {
-        (&self.when, &self.folder, &self.shader) == (&other.when, &other.folder, &other.shader)
+        (&self.when, &self.folder) == (&other.when, &other.folder)
             && are_same(&self.what, &other.what)
     }
 }
@@ -351,8 +308,8 @@ fn is_same(a: &Value, b: &Value) -> bool {
 }
 
 /// Without a file.
-pub fn built_in(given: &Given) -> Looks {
-    parse("", Path::new(""), given).expect("nothing that could be wrong")
+pub fn built_in() -> Looks {
+    parse("", Path::new("")).expect("nothing that could be wrong")
 }
 
 pub fn tell(text: &str, (at, what): Wrong) -> String {
@@ -362,18 +319,13 @@ pub fn tell(text: &str, (at, what): Wrong) -> String {
 }
 
 /// Files are looked for from `folder` on.
-pub fn parse(text: &str, folder: &Path, given: &Given) -> Result<Looks, Wrong> {
+pub fn parse(text: &str, folder: &Path) -> Result<Looks, Wrong> {
     let (look, own) = read_rules(text, folder)?;
     let (_, mut rules) = read_rules(RULES, Path::new(""))?;
     let built_in = rules.len();
     rules.extend(look);
-    for (program, file) in given.shaders {
-        if let Some(program) = program {
-            rules.push(Rule::of_program(program, file)?);
-        }
-    }
     rules.extend(own);
-    Ok(Looks::new(given, rules, built_in))
+    Ok(Looks::new(rules, built_in))
 }
 
 /// [look], if there is one, and every [[rule]].
@@ -855,7 +807,7 @@ mod tests {
     use super::*;
 
     fn parse(text: &str) -> Result<Looks, Wrong> {
-        super::parse(text, Path::new("c:/of"), &Given::default())
+        super::parse(text, Path::new("c:/of"))
     }
 
     /// Every setting there is.
@@ -976,7 +928,7 @@ mod tests {
 
     #[test]
     fn without_a_file_windows_look_as_their_frame_and_the_focus_say() {
-        let looks = built_in(&Given::default());
+        let looks = built_in();
         // The program need not be known for that.
         assert!(!looks.needs_exe && !looks.needs_title);
         let all = of_all_cases(&looks);
@@ -1453,7 +1405,7 @@ mod tests {
     fn a_file_draws_a_change_as_the_first_setting_that_has_one() {
         let own = |text: &str| {
             let text = format!("{text}{RULE}\nshader = 'look.hlsl'");
-            let looks = super::parse(&text, Path::new(""), &Given::default()).unwrap();
+            let looks = super::parse(&text, Path::new("")).unwrap();
             let looks = Arc::new(looks);
             let [from, to] = [true, false].map(|focused| {
                 let facts = Facts {
@@ -1581,7 +1533,7 @@ mod tests {
     #[test]
     fn the_example_says_what_is_built_in() {
         let text = include_str!("../../../docs/examples/config.toml");
-        let built_in = built_in(&Given::default());
+        let built_in = built_in();
         assert_eq!(of_all_cases(&parse(text).unwrap()), of_all_cases(&built_in));
         let is_name = |text: &str| {
             let mut all = text.bytes();
@@ -1631,37 +1583,6 @@ mod tests {
             parse(&format!("{below}\n{line}")).expect(line);
         }
         assert!(more.len() > 8);
-    }
-
-    #[test]
-    fn the_file_wins_over_the_arguments() {
-        let shaders = vec![(None, "1".into()), (Some("a.exe".into()), "2".into())];
-        let args = Given {
-            shaders: &shaders,
-            no_xray: true,
-            ..Given::default()
-        };
-        let text =
-            "[look]\nradius = 1\nshader = 'd:/3.hlsl'\n[[rule]]\nmatch.exe = 'b.exe'\nshader = ''";
-        for (text, wanted) in [("", ["1", "2"]), (text, ["d:/3.hlsl", "2"])] {
-            let looks = super::parse(text, Path::new("c:/of"), &args).unwrap();
-            let (all, own) = (look(&looks, &facts()), of_program(&looks, "a.exe"));
-            let shaders = [&all, &own].map(|l| l.shader.clone().unwrap());
-            assert_eq!(shaders, wanted.map(PathBuf::from));
-            assert_eq!((own.radius, own.xray), (all.radius, false));
-            let b = of_program(&looks, "b.exe");
-            assert_eq!(b.shader, all.shader.filter(|_| text.is_empty()));
-        }
-        // For everything that a program has to load.
-        let text = "[[rule]]\nmatch.exe = 'a.exe'\nshader = 'd:/3.hlsl'";
-        let looks = super::parse(text, Path::new(""), &args).unwrap();
-        let a = of_program(&looks, "a.exe");
-        assert_eq!(a.shader, Some("d:/3.hlsl".into()));
-        // A name takes the place of what an argument says, too.
-        let text = "[[rule]]\nmatch.exe = 'a.exe'\nshader = 'dim'";
-        let looks = super::parse(text, Path::new(""), &args).unwrap();
-        let a = of_program(&looks, "a.exe");
-        assert_eq!((a.shader, Some(a.mixture)), (None, Mixture::named("dim")));
     }
 
     #[test]
