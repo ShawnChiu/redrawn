@@ -19,7 +19,7 @@ use redrawn_config::look::Act;
 use redrawn_config::pipe::{Ask, Listed, Report, Status};
 use std::cell::{Cell, RefCell};
 use std::os::windows::process::ExitStatusExt as _;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitStatus;
 use std::rc::Rc;
 use std::time::Duration;
@@ -1426,6 +1426,37 @@ fn a_redrawn_that_ends_is_not_waited_for(cx: &mut TestAppContext) {
     bench.connected(vec![]);
     bench.wait(1_000);
     assert_eq!(now(&mut bench), (false, None));
+}
+
+#[gpui::test]
+fn why_redrawn_has_ended_is_in_the_log(cx: &mut TestAppContext) {
+    let mut bench = Bench::new("see-log", SAMPLE, cx);
+    let log = bench.folder.join("redrawn.log");
+    let its = log.clone();
+    bench.change(|state, cx| {
+        state.reach.outside = true;
+        state.reach.log = Some(its);
+        state.hear(News::Gone(Why::NotRunning), cx);
+    });
+    let sees_log = |bench: &mut Bench, start| {
+        bench.change(|state, _| state.reach.start = start);
+        bench.click_on("start");
+        bench.wait(200);
+        assert!(bench.with(|state| state.unstarted().is_some()));
+        bench.cx.debug_bounds("see log").is_some()
+    };
+    let ends = |_: Option<&Path>| Start::Started(Box::new(|| Some(ExitStatus::from_raw(1))));
+    // It ended before it could write anything.
+    assert!(!sees_log(&mut bench, ends));
+    fs::write(&log, "redrawn did not start").unwrap();
+    assert!(sees_log(&mut bench, ends));
+    bench.click_on("see log");
+    assert_eq!(bench.cx.opened_path(), Some(log));
+    // What is in the log is of another start if this one has not even run.
+    assert!(!sees_log(&mut bench, |_| Start::Missing));
+    assert!(!sees_log(&mut bench, |_| Start::Failed(io::Error::other(
+        "no"
+    ))));
 }
 
 #[gpui::test]
