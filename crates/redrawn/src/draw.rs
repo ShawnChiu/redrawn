@@ -28,7 +28,7 @@ use redrawn_config::mixture::Mixture;
 use std::cell::RefCell;
 use std::collections::HashSet;
 use std::ffi::c_void;
-use std::sync::Arc;
+use std::sync::{Arc, Once};
 use std::time::{Duration, Instant};
 use windows::System::DispatcherQueueController;
 use windows::UI::Composition::{Compositor, Visual};
@@ -478,9 +478,13 @@ impl Painter {
             if !args.documented_only {
                 interop = dispatcher_queue().and_then(|_| interop_compositor(&drawing));
                 if let Err(e) = &interop {
-                    log::say(&format!(
-                        "no InteropCompositor, using DirectComposition: {e}"
-                    ));
+                    // Once for all: each monitor has a painter of its own, and there is a new one after each failure.
+                    static SAID: Once = Once::new();
+                    SAID.call_once(|| {
+                        log::say(&format!(
+                            "no InteropCompositor, using DirectComposition: {e}"
+                        ));
+                    });
                 }
             }
             let dcomp = match interop {
@@ -493,7 +497,8 @@ impl Painter {
                 ordinal_147()
             };
             if create_visual.is_none() && !args.documented_only {
-                log::say("no dwmapi ordinal 147, using captured pictures");
+                static SAID: Once = Once::new();
+                SAID.call_once(|| log::say("no dwmapi ordinal 147, using captured pictures"));
             }
 
             // Only the InteropCompositor's device is a `Compositor` as well.
