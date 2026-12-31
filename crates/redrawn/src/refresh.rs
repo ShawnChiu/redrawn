@@ -34,9 +34,10 @@ pub fn seconds(ticks: u64) -> f64 {
     ticks as f64 / *A_SECOND
 }
 
-/// For files that go by the time. The same for all of them, or the two halves of a window on two monitors would not fit.
+/// For files that go by the time. The same for all of them, or the two halves of a window on two monitors would not fit. It
+/// begins again after each hour: after three days, a number of this kind could only tell every second frame from the last.
 pub fn since_start(time: f64) -> f32 {
-    (time - *START) as f32
+    ((time - *START) % 3600.0) as f32
 }
 
 /// Of one monitor.
@@ -153,6 +154,19 @@ mod tests {
             for at in refreshes.filter(|at| (100.1..101.0).contains(at)) {
                 let (_, drawn_for) = frames.iter().rfind(|(ready, _)| *ready <= at).unwrap();
                 assert!((drawn_for - at).abs() < 1e-6, "{rate} and {other}: {at}");
+            }
+        }
+    }
+
+    #[test]
+    fn files_are_told_every_frame_apart_after_a_month() {
+        let begin = *START + 30.0 * 24.0 * 3600.0 + 1800.0;
+        for rate in [60.0, 85.0, 240.0] {
+            let times = (0..1000).map(|i| since_start(begin + i as f64 / rate));
+            let times: Vec<_> = times.collect();
+            for pair in times.windows(2) {
+                let step = (pair[1] - pair[0]) as f64;
+                assert!((step - 1.0 / rate).abs() < 0.0003, "{rate}: {step}");
             }
         }
     }
