@@ -416,7 +416,7 @@ impl Add {
                 .gap(px(8.))
                 .child(window_line(current.dark, &label, cx).max_w_full())
                 .child(
-                    link("add-again", t(W::AddAgain, cx), cx)
+                    link("add-again", t(W::AddAgain, cx), theme.card, cx)
                         .debug_selector(|| "add again".into())
                         .min_h(dip(28.))
                         .flex()
@@ -437,7 +437,7 @@ impl Add {
                 .enumerate()
                 .map(|(pos, (rule_i, name))| {
                     div().max_w_full().flex().child(
-                        link(("matched-rule", pos), name, cx)
+                        link(("matched-rule", pos), name, theme.card, cx)
                             .debug_selector(move || format!("matched rule {pos}"))
                             .min_h(dip(28.))
                             .flex()

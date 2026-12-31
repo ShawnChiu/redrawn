@@ -183,15 +183,15 @@ pub fn icon_button_in(
         .child(icon(picture, color))
 }
 
-/// Within a text or below one.
-pub fn link(id: impl Into<ElementId>, text: SharedString, cx: &App) -> Button {
+/// Within a text or below one. It has no ground of its own, so with the focus all of it is painted in `on`.
+pub fn link(id: impl Into<ElementId>, text: SharedString, on: Hsla, cx: &App) -> Button {
     let theme = theme(cx);
     Button::new(id)
         .flex_none()
         .underline()
         .rounded(px(2.))
         .line_height(dip(16.))
-        .focus_visible(move |style| style.shadow(ring(theme.card, theme)))
+        .focus_visible(move |style| style.shadow(ring(on, theme)))
         .hover(move |style| style.text_color(theme.accent))
         .accessibility_label(text.clone())
         .child(div().min_w_0().child(text))
