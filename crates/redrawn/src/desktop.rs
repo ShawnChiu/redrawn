@@ -494,6 +494,23 @@ pub fn state(
     })
 }
 
+/// Left to itself, DWM gives them to tool windows with a system menu.
+fn has_small_corners(
+    corner: DWM_WINDOW_CORNER_PREFERENCE,
+    style: WINDOW_STYLE,
+    ex_style: WINDOW_EX_STYLE,
+) -> bool {
+    corner == DWMWCP_ROUNDSMALL
+        || corner == DWMWCP_DEFAULT
+            && ex_style.contains(WS_EX_TOOLWINDOW)
+            && style.contains(WS_CAPTION | WS_SYSMENU)
+}
+
+/// Maximized windows have square corners and no shadow. Snapped ones are taken to be the same.
+fn is_fixed(hwnd: HWND) -> bool {
+    unsafe { IsZoomed(hwnd).as_bool() || IsWindowArranged(hwnd).as_bool() }
+}
+
 /// Does a window count as active, and can its title bar be right if it says so? One that is slow to hear that it has lost the
 /// focus still looks active, but only those of one thread can do so together. During a change there is no window in `front`
 /// for a moment.
@@ -511,28 +528,20 @@ fn own_shadow(state: &State) -> Option<Kind> {
 /// has one: a shadow that is not on the real screen must never be added.
 fn shadow(hwnd: HWND) -> Option<DwmShadow> {
     // Windows 10 does not know this attribute, and its shadows are other ones.
-    let corner: i32 = dwm_attribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE)?;
-    // Maximized windows have none. Snapped ones are taken to be the same.
-    let fixed = unsafe { IsZoomed(hwnd).as_bool() || IsWindowArranged(hwnd).as_bool() };
-    if fixed || !shadows_wanted() {
+    let corner: DWM_WINDOW_CORNER_PREFERENCE = dwm_attribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE)?;
+    if is_fixed(hwnd) || !shadows_wanted() {
         return None;
     }
     let info = info(hwnd)?;
     let style = info.dwStyle;
-    let mut small = corner == DWMWCP_ROUNDSMALL.0;
     // Asking for round corners brings a shadow to any window. Without that, only the windows
-    // whose frame DWM draws have one.
-    if corner != DWMWCP_ROUND.0 && !small {
-        // A window that has taken all of its frame for itself has a shadow only if it has asked
-        // DWM to extend the frame into it, which cannot be seen from outside.
-        if info.rcClient == info.rcWindow || !dwm_draws_frame(hwnd, style) {
-            return None;
-        }
-        // Left to itself, DWM gives small corners to tool windows with a system menu.
-        small = corner == DWMWCP_DEFAULT.0
-            && ex_style(hwnd).contains(WS_EX_TOOLWINDOW)
-            && style.contains(WS_CAPTION | WS_SYSMENU);
+    // whose frame DWM draws have one. One that has taken all of its frame for itself has a shadow
+    // only if it has asked DWM to extend the frame into it, which cannot be seen from outside.
+    let asks = corner == DWMWCP_ROUND || corner == DWMWCP_ROUNDSMALL;
+    if !asks && (info.rcClient == info.rcWindow || !dwm_draws_frame(hwnd, style)) {
+        return None;
     }
+    let small = has_small_corners(corner, style, ex_style(hwnd));
     Some(DwmShadow {
         dark: !small && is_dark(hwnd),
         active: !small && looks_active(&info),
