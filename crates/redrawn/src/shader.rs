@@ -824,7 +824,13 @@ impl Job {
             capture.set_every(if is_out { RARELY } else { EVERY_FRAME });
             self.rests = is_out;
         }
-        if is_out || !again && self.drawn.as_ref() == Some(&now) {
+        // One that is out goes on with new contents, or it would come back with those of long ago, perhaps in another size.
+        let has_these = |d: &(Picture, Values, _)| d.0 == now.0 && d.2 == now.2;
+        let is_done = match is_out {
+            true => self.drawn.as_ref().is_some_and(has_these),
+            false => !again && self.drawn.as_ref() == Some(&now),
+        };
+        if is_done {
             return Ok(());
         }
         let lends = shared.lends.load(SeqCst);
