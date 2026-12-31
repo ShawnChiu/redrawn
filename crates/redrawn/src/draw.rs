@@ -1,11 +1,12 @@
 //! Draws windows into the stage with DWM's live pictures of them.
 use crate::act::{self, Acting, Doing, Scene, Suit, Worn};
 use crate::args::Args;
-use crate::capture::{Came, Capture, EVERY_FRAME, Picture, Seen};
+use crate::capture::{Came, Capture, EVERY_FRAME, Picture, Seen, Wanted};
 use crate::close::{self, Last, Lay};
 use crate::contents::{Contents, Lent};
 use crate::cover::{Covered, With};
-use crate::desktop::{self, Window, overlap};
+use crate::cut::Cuts;
+use crate::desktop::{self, Frame, Window, overlap};
 use crate::dress::{Dress, Dresser, Tint};
 use crate::events::CHANGED;
 use crate::files::{Files, Sheet, Tools, larger};
@@ -91,6 +92,7 @@ pub struct Painter {
     actors: Files,
     /// Of new windows that are not on the stage yet.
     coming: Vec<(Id, Capture)>,
+    cuts: Cuts<Capture>,
     /// Windows are opaque as long as there is none.
     pub wallpaper: Option<Behind>,
     /// The last try to draw it failed, which is said only once.
@@ -506,6 +508,7 @@ impl Painter {
                 resizers: Files::new(&resize::SORT, &device, settings.resizers()),
                 actors: Files::new(&act::SORT, &device, settings.actors()),
                 coming: vec![],
+                cuts: Cuts::new(),
                 device,
                 dcomp,
                 ordinal: Ordinal::new(create_visual),
@@ -694,6 +697,7 @@ impl Painter {
         let there = there.filter(|d| d.way() != Way::Shader && !d.window.kept);
         let there: Vec<Window> = there.map(|d| d.window.clone()).collect();
         let is_drawn = |window: &Window| there.iter().any(|t| same(t, window));
+        self.find_cuts(windows);
         let (shaders, dresser, interop) = (&mut self.shaders, &mut self.dresser, self.interop);
         // Otherwise it is done on the stage. Without a look, a window is to be as round as Windows has it.
         let gaps = |window: &Window| {
@@ -722,6 +726,20 @@ impl Painter {
             }
         }
         waiting
+    }
+
+    /// Finds out which of `windows` DWM has cut.
+    fn find_cuts(&mut self, windows: &mut [Window]) {
+        let (device, dresser) = (&self.device, &mut self.dresser);
+        let has_gaps = |look: &State, size| dresser.gaps(look, size).is_some();
+        let begin = |hwnd| {
+            let new = || Capture::new(device, hwnd, PICTURES, Wanted::Corners, || CHANGED.set());
+            (!desktop::is_secret(hwnd)).then(new)
+        };
+        self.cuts
+            .forget(|(hwnd, thread)| desktop::thread(HWND(hwnd as _)) != thread);
+        self.cuts
+            .correct(windows, has_gaps, Frame::of, begin, Capture::is_cut);
     }
 
     /// All that is on the stage, top to bottom, and then the others of `windows`. `place` tells where a window is or was.
@@ -806,7 +824,7 @@ impl Painter {
                     let (hwnd, tell) = (HWND(id.0 as _), || CHANGED.set());
                     (
                         id,
-                        Capture::new(&self.device, hwnd, EVERY_FRAME, true, tell),
+                        Capture::new(&self.device, hwnd, EVERY_FRAME, Wanted::Solid, tell),
                     )
                 }
             });
@@ -1390,7 +1408,13 @@ impl Painter {
         } else if drawn.capture.is_none() {
             let hwnd = drawn.window.hwnd;
             let tell = || CHANGED.set();
-            drawn.capture = Some(Capture::new(&self.device, hwnd, PICTURES, true, tell));
+            drawn.capture = Some(Capture::new(
+                &self.device,
+                hwnd,
+                PICTURES,
+                Wanted::Solid,
+                tell,
+            ));
         }
     }
 

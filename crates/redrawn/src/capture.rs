@@ -30,8 +30,23 @@ const MORE: i32 = 32;
 /// their window with the part of its frame that nobody sees.
 const BEYOND: i32 = 16;
 
+/// So many pixels of the upper edge tell whether the corner is cut. DWM never cuts more of it, at any scale.
+const CORNER: i32 = 64;
+/// With a lower alpha, there is nothing in them, or only a shadow.
+const FAINT: u8 = 16;
+
 /// The time between two pictures if none is to be missing.
 pub const EVERY_FRAME: Duration = Duration::from_millis(1);
+
+/// What is to be found out about each picture.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Wanted {
+    Nothing,
+    /// Where it is solid, and how much there is in it.
+    Solid,
+    /// Whether DWM has cut its corners.
+    Corners,
+}
 
 /// Ends soon after it is dropped.
 pub struct Capture(Arc<Mutex<State>>);
@@ -72,6 +87,8 @@ pub struct Picture {
     /// How many edges there are in these two, and where the last one is but for those of the window itself.
     edges: usize,
     last: (i32, i32),
+    /// Whether DWM has cut the corners. None if that cannot be seen, or nobody wanted to know.
+    is_cut: Option<bool>,
     /// When it came.
     pub at: Instant,
 }
@@ -165,13 +182,13 @@ impl Seen {
 }
 
 impl Capture {
-    /// With at most one picture in the time `every`. It takes 10 ms to begin, so that is done by another thread. With
-    /// `alpha` it finds out where they are solid. A thread of Windows does that, so `device` has to be protected.
+    /// With at most one picture in the time `every`. It takes 10 ms to begin, so that is done by another thread. A thread
+    /// of Windows finds out what is `wanted`, so `device` has to be protected.
     pub fn new(
         device: &ID3D11Device,
         hwnd: HWND,
         every: Duration,
-        alpha: bool,
+        wanted: Wanted,
         tell: impl Fn() + Send + Sync + 'static,
     ) -> Self {
         let new = Self(Arc::new(Mutex::new(State {
@@ -188,7 +205,7 @@ impl Capture {
                 let interop = factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()?;
                 let item: GraphicsCaptureItem =
                     unsafe { interop.CreateForWindow(HWND(hwnd as _))? };
-                start(&state, &device, &item, item.Size()?, alpha)
+                start(&state, &device, &item, item.Size()?, wanted)
             };
             let running = begin();
             let Some(state) = state.upgrade() else {
@@ -223,6 +240,11 @@ impl Capture {
     /// There will never be a picture.
     pub fn has_failed(&self) -> bool {
         self.0.lock().unwrap().failed
+    }
+
+    /// Whether DWM has cut the corners of the window, as soon as a picture has shown it.
+    pub fn is_cut(&self) -> Option<bool> {
+        self.0.lock().unwrap().newest.as_ref()?.is_cut
     }
 
     pub fn blank(&self) -> Blank {
@@ -325,6 +347,13 @@ impl Picture {
         Ok(())
     }
 
+    fn look_at_corner(&self, device: &ID3D11Device) -> Result<Option<bool>> {
+        let across = CORNER.min(self.size.0 / 2).max(1) as u32;
+        let edge = self.line(device, (0, 0), (across, 1))?;
+        let alphas: Vec<u8> = edge.iter().map(|pixel| pixel[3]).collect();
+        Ok(self::is_cut(&alphas))
+    }
+
     /// Finds out what the middle row and the middle column tell.
     fn look(&mut self, device: &ID3D11Device) -> Result<()> {
         let (w, h) = (self.size.0 as u32, self.size.1 as u32);
@@ -413,6 +442,13 @@ impl Picture {
     }
 }
 
+/// Whether DWM has cut the corner in which an edge with these alphas begins. There is only a shadow then. None if there is
+/// nothing beside it either.
+fn is_cut(edge: &[u8]) -> Option<bool> {
+    let most = edge.iter().copied().max()?;
+    (most >= FAINT).then(|| edge[0] < most / 2)
+}
+
 /// How large a buffer is for a window of this size. A little larger, so that one that the user pulls at rarely needs
 /// new ones.
 fn room(size: SizeInt32) -> SizeInt32 {
@@ -447,8 +483,9 @@ fn start(
     device: &ID3D11Device,
     item: &GraphicsCaptureItem,
     size: SizeInt32,
-    alpha: bool,
+    wanted: Wanted,
 ) -> Result<Running> {
+    let solid = wanted == Wanted::Solid;
     let every = state.upgrade().map(|s| s.lock().unwrap().every);
     let room = room(size);
     let format = DirectXPixelFormat::B8G8R8A8UIntNormalized;
@@ -472,7 +509,7 @@ fn start(
             // A window that has outgrown its buffers is cut off. What it had in them before is still whole, unless
             // there were other pictures since that are missing.
             let is_cut = all.0 > room.Width || all.1 > room.Height;
-            if !is_cut || !alpha {
+            if !is_cut || !solid {
                 let mut new = Picture {
                     frame,
                     size: if is_cut { filled } else { all },
@@ -482,15 +519,19 @@ fn start(
                     solid: RECT::default(),
                     edges: 0,
                     last: (0, 0),
+                    is_cut: None,
                     at: Instant::now(),
                 };
-                if alpha {
+                if wanted == Wanted::Corners {
+                    new.is_cut = new.look_at_corner(&device).unwrap_or_default();
+                }
+                if solid {
                     let _ = new.look(&device); // If that fails, it counts as one that is not solid.
                 }
                 let mut now = state.lock().unwrap();
-                let is_like = |p: &Picture| alpha && p.solid == new.solid;
+                let is_like = |p: &Picture| solid && p.solid == new.solid;
                 let is_news = !now.newest.as_ref().is_some_and(is_like);
-                if alpha {
+                if solid {
                     now.blank.note(&new.seen(), new.at);
                 }
                 now.newest = Some(new);
@@ -503,7 +544,7 @@ fn start(
             if self::room(size) != room {
                 // If the window stays as it is, there would be no other picture, not even after `Recreate`.
                 let state_for_it = Arc::downgrade(&state);
-                let new = start(&state_for_it, &device, &again, size, alpha)?;
+                let new = start(&state_for_it, &device, &again, size, wanted)?;
                 let old = state.lock().unwrap().running.replace(new);
                 drop(old); // The state is free by now. Another picture may be waiting for it.
                 keep_time(&state);
@@ -524,6 +565,24 @@ fn start(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What there was in the pictures of real windows at 125 %.
+    #[test]
+    fn a_cut_corner_is_seen_in_the_edge_beside_it() {
+        let begins = |begin: &[u8], rest| [begin, &[rest; 54]].concat();
+        let cut = [8, 9, 10, 10, 11, 12, 45, 75, 96, 106];
+        assert_eq!(is_cut(&begins(&cut, 112)), Some(true));
+        // With DWM's line along the edge, and without it.
+        let line = [108, 108, 109, 109, 109, 109, 109, 109, 109, 110];
+        assert_eq!(is_cut(&begins(&line, 110)), Some(false));
+        assert_eq!(is_cut(&[255; 64]), Some(false));
+        // One that lets much through is cut where there is less still.
+        assert_eq!(is_cut(&begins(&cut, 40)), Some(true));
+        assert_eq!(is_cut(&[40; 64]), Some(false));
+        // Nothing has been painted yet.
+        assert_eq!(is_cut(&[0; 64]), None);
+        assert_eq!(is_cut(&[12; 64]), None);
+    }
 
     #[test]
     fn a_window_is_painted_when_there_is_as_much_in_it() {

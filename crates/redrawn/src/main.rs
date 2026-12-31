@@ -10,6 +10,7 @@ mod command;
 mod contents;
 mod corner;
 mod cover;
+mod cut;
 mod desktop;
 mod draw;
 mod dress;
