@@ -472,7 +472,7 @@ impl Painter {
             let drawing = d2d.CreateDevice(&device.cast::<IDXGIDevice>()?)?;
 
             let mut interop = Err(Error::empty());
-            if !args.no_interop {
+            if !args.documented_only {
                 interop = dispatcher_queue().and_then(|_| interop_compositor(&drawing));
                 if let Err(e) = &interop {
                     eprintln!("no InteropCompositor, using DirectComposition: {e}");
@@ -482,8 +482,12 @@ impl Painter {
                 Ok(device) => device,
                 Err(_) => DCompositionCreateDevice3(&drawing)?,
             };
-            let create_visual = if args.no_147 { None } else { ordinal_147() };
-            if create_visual.is_none() && !args.no_147 {
+            let create_visual = if args.documented_only {
+                None
+            } else {
+                ordinal_147()
+            };
+            if create_visual.is_none() && !args.documented_only {
                 eprintln!("no dwmapi ordinal 147, using captured pictures");
             }
 

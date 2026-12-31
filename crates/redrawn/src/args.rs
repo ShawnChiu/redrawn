@@ -11,8 +11,9 @@ pub struct Args {
     pub cloak: bool,
     /// The settings, if not the user's own.
     pub config: Option<PathBuf>,
-    pub no_147: bool,
-    pub no_interop: bool,
+    /// Use nothing that Windows does not document. Ordinal 147 and the InteropCompositor are such, and whatever else
+    /// comes to use something undocumented has to go by this, too.
+    pub documented_only: bool,
     /// The name under which the settings panel finds this one, if not the usual.
     pub pipe: Option<String>,
 }
@@ -36,8 +37,7 @@ impl Args {
                 }
                 "--seconds" => args.seconds = Some(Duration::from_secs(number()?.into())),
                 "--cloak" => args.cloak = true,
-                "--no-147" => args.no_147 = true,
-                "--no-interop" => args.no_interop = true,
+                "--documented-only" => args.documented_only = true,
                 _ => return Err(format!("unknown argument {word}")),
             }
         }
@@ -61,13 +61,12 @@ mod tests {
 
     #[test]
     fn reads_every_argument() {
-        let all = parse("--seconds 5 --cloak --config e.toml --no-147 --no-interop --pipe p");
+        let all = parse("--seconds 5 --cloak --config e.toml --documented-only --pipe p");
         let expected = Args {
             seconds: Some(Duration::from_secs(5)),
             cloak: true,
             config: Some("e.toml".into()),
-            no_147: true,
-            no_interop: true,
+            documented_only: true,
             pipe: Some("p".into()),
         };
         assert_eq!(all, Ok(expected));
