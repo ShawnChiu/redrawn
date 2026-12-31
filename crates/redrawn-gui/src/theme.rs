@@ -38,6 +38,11 @@ pub struct Theme {
     pub accent: Hsla,
     pub on_accent: Hsla,
     pub bad: Hsla,
+    pub caution: Hsla,
+    /// Behind a notice: one that only tells something, one to be careful about, and one that something is wrong.
+    pub info_fill: Hsla,
+    pub caution_fill: Hsla,
+    pub bad_fill: Hsla,
     /// Around what has the focus.
     pub focus: Hsla,
     pub text_scale: f32,
@@ -95,8 +100,12 @@ impl Theme {
             knob: pick(0x454545ff, 0xffffffff),
             accent,
             on_accent,
-            // SystemFillColorCritical.
+            // SystemFillColorCritical and Caution, and the backgrounds of these and of Attention.
             bad: pick(0xff99a4ff, 0xc42b1cff),
+            caution: pick(0xfce100ff, 0x9d5d00ff),
+            info_fill: ground.blend(pick(0xffffff08, 0xf6f6f680)),
+            caution_fill: pick(0x433519ff, 0xfff4ceff),
+            bad_fill: pick(0x442726ff, 0xfde7e9ff),
             focus: text,
             text_scale: system.text_scale,
             dark: system.dark,
@@ -130,6 +139,10 @@ impl Theme {
             accent,
             on_accent,
             bad: text,
+            caution: text,
+            info_fill: ground,
+            caution_fill: ground,
+            bad_fill: ground,
             focus: accent,
             text_scale,
             dark: ground.l < 0.5,
@@ -362,6 +375,17 @@ mod tests {
             for below in below.chain(on_card.map(|it| theme.card.blend(it))) {
                 assert!(ratio(theme.dim, below) >= 4.5);
                 assert!(ratio(theme.bad, below) >= 4.5);
+            }
+            for below in [theme.info_fill, theme.caution_fill, theme.bad_fill] {
+                assert!(ratio(theme.text, below) >= 4.5);
+                assert!(ratio(theme.dim, below) >= 4.5);
+            }
+            // The dot of a notice, and the sign in it.
+            for (dot, below) in [
+                (theme.caution, theme.caution_fill),
+                (theme.bad, theme.bad_fill),
+            ] {
+                assert!(ratio(dot, below) >= 3. && ratio(theme.ground, dot) >= 3.);
             }
         }
     }

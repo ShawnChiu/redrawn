@@ -19,6 +19,9 @@ pub enum Icon {
     Down,
     Right,
     Alert,
+    /// The letter and the sign in the dot of a notice.
+    Tell,
+    Warn,
     Check,
     More,
     Play,
@@ -38,6 +41,8 @@ impl Icon {
             Icon::Down => "M4.5 7 9 11.5 13.5 7",
             Icon::Right => "M7 4.5 11.5 9 7 13.5",
             Icon::Alert => "M9 2.5 16.5 15.5H1.5zM9 7v4M9 13.2v.1",
+            Icon::Tell => "M9 8v6.5M9 3.6v.1",
+            Icon::Warn => "M9 3.5V10M9 14.4v.1",
             Icon::Check => "M3.5 9.5 7 13l7.5-8",
             Icon::More => "M4 9h.01M9 9h.01M14 9h.01",
             Icon::Play => "M6 4v10l8-5z",
@@ -53,7 +58,10 @@ impl Icon {
     }
 
     fn width(self) -> f32 {
-        if self == Icon::More { 2.6 } else { 1.5 }
+        match self {
+            Icon::More | Icon::Tell | Icon::Warn => 2.6,
+            _ => 1.5,
+        }
     }
 }
 
