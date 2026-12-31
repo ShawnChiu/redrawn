@@ -52,6 +52,10 @@ fn plain(id: impl Into<ElementId>, on: Hsla, cx: &App) -> Button {
     bare(id, on, cx).hover(move |style| marked(style.bg(hover), theme))
 }
 
+/// The corners of what has a line around it. Those of Windows are 4 inside of the line, and as this in all: so they are
+/// on the cards and buttons of its settings.
+pub const ROUND: Pixels = px(5.);
+
 /// What can be pressed or opened: a little lighter than `on`, which it lies on, with a faint line around it.
 pub fn raised<E>(element: E, on: Hsla, theme: Theme) -> E
 where
@@ -61,7 +65,7 @@ where
         [theme.fill, theme.fill_hover, theme.rim, theme.rim_strong].map(|it| on.blend(it));
     let element = element
         .relative()
-        .rounded(px(4.))
+        .rounded(ROUND)
         .bg(fill)
         .hover(move |style| marked(style.bg(hover), theme));
     match (theme.contrast, theme.dark) {
@@ -76,7 +80,7 @@ where
 pub fn frame(sides: Hsla, upper: Hsla, (lower, width): (Hsla, f32)) -> impl IntoElement {
     let line = move |widths: Edges<Pixels>, color: Hsla, bounds: Bounds<Pixels>| {
         let style = BorderStyle::default();
-        quad(bounds, px(4.), transparent_black(), widths, color, style)
+        quad(bounds, ROUND, transparent_black(), widths, color, style)
     };
     let paint = move |bounds, _, window: &mut Window, _: &mut App| {
         let (none, thin) = (Edges::default(), px(1.));
@@ -106,6 +110,7 @@ pub fn button(id: impl Into<ElementId>, text: SharedString, on: Hsla, cx: &App) 
 pub fn held_button(id: impl Into<ElementId>, text: SharedString, on: Hsla, cx: &App) -> Button {
     let theme = theme(cx);
     let button = bare(id, on, cx)
+        .rounded(ROUND)
         .bg(theme.accent)
         .text_color(theme.on_accent)
         .when(theme.contrast, |button| {
@@ -225,7 +230,7 @@ fn empty_card(theme: Theme) -> Div {
         .flex()
         .flex_col()
         .flex_none()
-        .rounded(px(4.))
+        .rounded(ROUND)
         .border_1()
         .border_color(theme.edge)
         .bg(theme.card)
@@ -325,7 +330,7 @@ impl gpui::Render for Tip {
             .caption()
             .px(px(8.))
             .py(px(4.))
-            .rounded(px(4.))
+            .rounded(ROUND)
             .bg(theme.card)
             .text_color(theme.text)
             .border_1()

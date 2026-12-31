@@ -268,7 +268,7 @@ impl Bar {
             .gap(px(14.))
             .px(px(15.))
             .py(px(13.))
-            .rounded(px(4.))
+            .rounded(crate::controls::ROUND)
             .border_1()
             .border_color(theme.edge)
             .bg(kind.fill(theme))
