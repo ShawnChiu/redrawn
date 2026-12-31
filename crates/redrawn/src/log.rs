@@ -1,5 +1,7 @@
 //! What redrawn says: on stderr, and into a file, for nobody sees stderr of one that was started from the panel or by
 //! Windows at sign-in.
+use crate::about;
+use crate::args::Args;
 use std::fmt::Display;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write as _};
@@ -13,8 +15,8 @@ const LARGE: u64 = 1 << 20;
 /// None until `start`, and nothing is written until then.
 static FILE: OnceLock<PathBuf> = OnceLock::new();
 
-/// From now on all that is said is written into the file as well, and every panic.
-pub fn start() {
+/// From now on all that is said is written into the file as well, and every panic. Before all that, what `about` says.
+pub fn start(args: &Args) {
     let Some(file) = redrawn_config::log::file() else {
         return;
     };
@@ -24,7 +26,7 @@ pub fn start() {
         panicked(file, std::thread::current().name(), panic);
         before(panic);
     }));
-    note(concat!("redrawn ", env!("REDRAWN_VERSION"), " starts"));
+    note(&about::start(args));
 }
 
 /// Like `eprintln!`, but never panics, and into the file too.
