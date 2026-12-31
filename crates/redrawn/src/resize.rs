@@ -3,6 +3,8 @@ use crate::contents::Contents;
 use crate::files::{Sheet, Sort, Tools, larger, seed, surface};
 use crate::look::State;
 use crate::shader::CORNERS;
+use crate::turn::Id;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Instant;
 use windows::Win32::Graphics::Direct3D11::ID3D11PixelShader;
@@ -36,7 +38,7 @@ float4 main(float4 at : SV_Position) : SV_Target { return Old[min(at.xy, OldSize
 /// A window on its way to another size.
 pub struct Resizing {
     tools: Arc<Tools>,
-    seed: f32,
+    seed: Rc<f32>,
     old: Sheet,
     /// Until there are new contents, the old ones.
     new: Sheet,
@@ -89,6 +91,7 @@ fn spread(tools: &Tools, from: &Sheet, size: (i32, i32)) -> Result<Sheet> {
 impl Resizing {
     /// From the size of its last contents to the size `to`.
     pub fn new(
+        window: Id,
         tools: Arc<Tools>,
         dcomp: &IDCompositionDesktopDevice,
         last: &Contents,
@@ -104,7 +107,8 @@ impl Resizing {
             at: None,
             drawn: Sheet::new(&tools.device, room)?,
             surface: surface(dcomp, room)?,
-            seed: seed(),
+            // The change before went to another size.
+            seed: seed((window, (to.0 as u64) << 32 | to.1 as u64)),
             cut,
             tools,
         })
@@ -144,7 +148,8 @@ impl Resizing {
         }
         let from = [&self.old, &self.new];
         let to = (&self.drawn, size);
-        draw(tools, &tools.shader, from, to, (progress, self.seed, state))?;
+        let numbers = (progress, *self.seed, state);
+        draw(tools, &tools.shader, from, to, numbers)?;
         self.drawn.show(&tools.context, &self.surface)?;
         Ok(is_too_small)
     }
