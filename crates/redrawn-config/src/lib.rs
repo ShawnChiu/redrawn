@@ -9,3 +9,7 @@ pub mod mixture;
 pub mod path;
 pub mod pipe;
 pub mod settings;
+
+/// What redrawn ends with when another one runs already. The panel takes that for no failure. 1 is any failure, 2 are
+/// wrong arguments, and 3 is the watchdog.
+pub const RUNS_ALREADY: i32 = 4;
