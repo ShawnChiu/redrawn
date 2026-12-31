@@ -25,22 +25,28 @@ pub struct Screen {
     is_ready: bool,
 }
 
-/// Makes sure that each of `monitors` has one of `screens`, and no other. `of` tells which one it has.
+/// Makes sure that each of `monitors` has one of `screens`, and no other. `of` tells which one it has. True if one that was
+/// known begins at another place now.
 pub fn follow<S>(
     screens: &mut Vec<S>,
     monitors: Vec<Monitor>,
     of: impl Fn(&mut S) -> &mut Monitor,
     mut make: impl FnMut(Monitor) -> Result<S>,
-) -> Result<()> {
+) -> Result<bool> {
+    let mut has_moved = false;
     screens.retain_mut(|screen| monitors.iter().any(|m| m.name == of(screen).name));
     for monitor in monitors {
         let mut all = screens.iter_mut().map(&of);
         match all.find(|known| known.name == monitor.name) {
-            Some(known) => *known = monitor,
+            Some(known) => {
+                let [old, new] = [&known.place, &monitor.place];
+                has_moved |= (old.left, old.top) != (new.left, new.top);
+                *known = monitor;
+            }
             None => screens.push(make(monitor)?),
         }
     }
-    Ok(())
+    Ok(has_moved)
 }
 
 /// See `Moment`.
@@ -290,17 +296,20 @@ mod tests {
                 made += 1;
                 Ok((monitor, made))
             };
-            follow(&mut screens, monitors.collect(), |(m, _)| m, make).unwrap();
+            let has_moved = follow(&mut screens, monitors.collect(), |(m, _)| m, make).unwrap();
             let all = screens.iter().map(|(m, n)| (m.name[0], m.place.left, *n));
-            all.collect::<Vec<_>>()
+            (has_moved, all.collect::<Vec<_>>())
         };
-        assert_eq!(now(&[(1, 0)]), [(1, 0, 1)]);
-        assert_eq!(now(&[(2, -1920), (1, 0)]), [(1, 0, 1), (2, -1920, 2)]);
+        assert_eq!(now(&[(1, 0)]), (false, vec![(1, 0, 1)]));
+        let both = vec![(1, 0, 1), (2, -1920, 2)];
+        assert_eq!(now(&[(2, -1920), (1, 0)]), (false, both));
         // The other one becomes the primary one, and all places count from there.
-        assert_eq!(now(&[(2, 0), (1, 1920)]), [(1, 1920, 1), (2, 0, 2)]);
-        assert_eq!(now(&[(2, 0)]), [(2, 0, 2)]);
-        assert_eq!(now(&[(3, 0)]), [(3, 0, 3)]);
+        let both = vec![(1, 1920, 1), (2, 0, 2)];
+        assert_eq!(now(&[(2, 0), (1, 1920)]), (true, both));
+        assert_eq!(now(&[(2, 0)]), (false, vec![(2, 0, 2)]));
+        assert_eq!(now(&[(3, 0)]), (false, vec![(3, 0, 3)]));
         // It is connected again.
-        assert_eq!(now(&[(3, 0), (2, 1920)]), [(3, 0, 3), (2, 1920, 4)]);
+        let both = vec![(3, 0, 3), (2, 1920, 4)];
+        assert_eq!(now(&[(3, 0), (2, 1920)]), (false, both));
     }
 }

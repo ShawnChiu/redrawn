@@ -47,6 +47,7 @@ use std::sync::LazyLock;
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 use tray::Tray;
+use view::View;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::DirectComposition::DCompositionWaitForCompositorClock;
 use windows::Win32::System::Threading::*;
@@ -329,7 +330,10 @@ impl App {
         let only_pid = self.args.only_pid;
         let monitors = desktop::monitors()?;
         let make = |monitor| Screen::new(monitor, &self.args);
-        screen::follow(screens, monitors, |screen| &mut screen.monitor, make)?;
+        if screen::follow(screens, monitors, |screen| &mut screen.monitor, make)? {
+            // Places may count from another point now, and windows go along with their monitor. None of them glides for that.
+            screens.iter_mut().for_each(|s| s.view = View::default());
+        }
         let Some(progman) = desktop::progman(only_pid) else {
             return screens.iter_mut().try_for_each(Screen::forget_wallpaper);
         };
