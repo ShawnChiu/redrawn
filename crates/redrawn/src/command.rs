@@ -4,6 +4,7 @@
 //! answers with `done`, `failed`, or `unknown` for a word that it does not know.
 use crate::App;
 use crate::events::CHANGED;
+use crate::log;
 use crate::pipe::open;
 use redrawn_config::pipe::{Failed as Closed, PATIENCE, Wire, open as connect, path};
 use std::fmt::{Display, Formatter};
@@ -88,7 +89,7 @@ impl Commands {
         let to_fill = queue.clone();
         std::thread::spawn(move || {
             if let Err(e) = open(&name).and_then(|wire| listen(&wire, &to_fill)) {
-                eprintln!("redrawn hears no commands: {e}");
+                log::say(&format!("redrawn hears no commands: {e}"));
             }
         });
         Self(queue)

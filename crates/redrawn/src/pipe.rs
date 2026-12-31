@@ -1,6 +1,7 @@
 //! The end of the pipe that belongs to redrawn. All of it happens on threads of its own, which sleep as long as there is no
 //! panel: one listens, one reads the settings that come, and one tells. The main loop only takes what they have finished.
 use crate::events::CHANGED;
+use crate::log;
 use crate::settings::Moment;
 use redrawn_config::pipe::{
     Ask, LONGEST, MOST_WAITING, Mistake, PATIENCE, Report, VERSION, Wire, add, hello, path, user,
@@ -85,7 +86,7 @@ impl Pipe {
         let (listener, reader) = (mail.clone(), mail.clone());
         std::thread::spawn(move || {
             if let Err(e) = open(&name).and_then(|wire| listen(&wire, &listener)) {
-                eprintln!("no settings panel can connect: {e}");
+                log::say(&format!("no settings panel can connect: {e}"));
             }
         });
         std::thread::spawn(move || {
