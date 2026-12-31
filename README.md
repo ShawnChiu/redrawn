@@ -6,6 +6,10 @@
 
 Your windows, redrawn.
 
+[![CI](https://img.shields.io/github/actions/workflow/status/ShawnChiu/redrawn/ci.yml?branch=main&label=CI&labelColor=1f2527)](https://github.com/ShawnChiu/redrawn/actions/workflows/ci.yml?query=branch%3Amain)
+[![Windows 11 24H2 or later](https://img.shields.io/badge/Windows_11-24H2%2B-5e696b?labelColor=1f2527)](#getting-started)
+[![License: GPL 3.0](https://img.shields.io/badge/license-GPL--3.0-5e696b?labelColor=1f2527)](LICENSE)
+
 </div>
 
 ![The same three windows, on the left as Windows draws them and on the right with redrawn](docs/comparison.png)
