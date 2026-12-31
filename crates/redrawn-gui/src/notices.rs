@@ -1,5 +1,5 @@
 //! What is to be known about the panel as a whole, above everything else.
-use crate::controls::{button, code, icon_button};
+use crate::controls::{button, code, icon_button, link};
 use crate::link::Why;
 use crate::model;
 use crate::picture::{Icon, icon};
@@ -88,13 +88,34 @@ impl Notices {
 
     fn stopped(&self, cx: &App) -> AnyElement {
         let state = self.state.clone();
-        let why = state.read(cx).unstarted().map(|why| match why {
+        let unstarted = state.read(cx).unstarted();
+        // Without having run, it has written nothing.
+        let has_run = matches!(unstarted, Some(Unstarted::Silent | Unstarted::Ended));
+        let has_log = has_run && state.read(cx).reach.written_log().is_some();
+        let its = state.clone();
+        let see_log = has_log.then(|| {
+            link("see log", t(W::SeeLog, cx), cx)
+                .debug_selector(|| "see log".into())
+                // That of the text beside it.
+                .line_height(dip(20.))
+                .on_click(move |_, _, cx| its.read(cx).reach.open_log(cx))
+        });
+        let why = unstarted.map(|why| match why {
             Unstarted::Missing => t(W::StartMissing, cx),
             Unstarted::Failed(why) => say(W::StartFailed, &[("error", why)], cx),
             Unstarted::Silent => t(W::StartSilent, cx),
             Unstarted::Ended => t(W::StartEnded, cx),
         });
         let kind = if why.is_some() { Kind::Bad } else { Kind::Info };
+        let why = why.map(|why| {
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap_x(px(6.))
+                .child(div().max_w_full().child(why))
+                .children(see_log)
+        });
         let start = button("start", t(W::Start, cx), kind.fill(theme(cx)), cx)
             .debug_selector(|| "start".into())
             .max_w_full()
