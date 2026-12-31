@@ -533,6 +533,7 @@ impl Painter {
     pub fn rest(&mut self) {
         self.shaders.end_all();
         self.coming.clear();
+        self.cuts.rest();
         for drawn in &mut self.drawn {
             let _ = unact(drawn).and_then(|_| uncover(drawn));
         }

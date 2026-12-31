@@ -79,6 +79,11 @@ impl<P> Cuts<P> {
         }
     }
 
+    /// Looks at no window until the next time. What is known stays.
+    pub fn rest(&mut self) {
+        self.0.values_mut().for_each(|cut| cut.pictures = None);
+    }
+
     pub fn forget(&mut self, has_gone: impl Fn(Id) -> bool) {
         self.0.retain(|id, _| !has_gone(*id));
     }
@@ -169,6 +174,17 @@ mod tests {
         desk.cuts
             .correct(&mut [], nothing, |_| None, |_| None, |_, _| None);
         assert_eq!((desk.round(8.0, true), desk.begun.get()), (0.0, 2));
+    }
+
+    #[test]
+    fn no_window_is_looked_at_during_a_rest() {
+        let mut desk = Desk::new();
+        assert_eq!((desk.round(8.0, true), desk.begun.get()), (0.0, 1));
+        desk.cuts.rest();
+        desk.shows = Some(true);
+        assert_eq!((desk.round(8.0, true), desk.begun.get()), (8.0, 2));
+        desk.cuts.rest();
+        assert_eq!((desk.round(8.0, true), desk.begun.get()), (8.0, 2));
     }
 
     #[test]
