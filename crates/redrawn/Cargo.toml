@@ -5,6 +5,7 @@ edition.workspace = true
 description = "Draws every window of the Windows desktop again, with a look of your own"
 license.workspace = true
 repository.workspace = true
+publish = false
 
 [dependencies]
 redrawn-config = { path = "../redrawn-config" }

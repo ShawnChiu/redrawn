@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The installer. .github/workflows/release.yml builds it, and test.ps1 beside this file tries it out. -->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs" xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
+  <!-- The UpgradeCode never changes: it is how Windows knows an older redrawn. -->
+  <Package
+      Name="redrawn"
+      Manufacturer="redrawn contributors"
+      Version="$(Version)"
+      UpgradeCode="BCDAD61F-B614-4F7B-876D-94CA672CB9AD"
+      Scope="perMachine">
+
+    <SummaryInformation Description="Installs redrawn" />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+
+    <Icon Id="redrawn.ico" SourceFile="redrawn.ico" />
+    <Property Id="ARPPRODUCTICON" Value="redrawn.ico" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/ShawnChiu/redrawn" />
+    <!-- There are no parts to choose from. -->
+    <Property Id="ARPNOMODIFY" Value="1" />
+
+    <!-- Windows Installer calls every Windows 10 and 11 the same, so the build comes from the registry. -->
+    <Property Id="OSBUILD" Secure="yes">
+      <RegistrySearch Id="OsBuild" Root="HKLM" Key="SOFTWARE\Microsoft\Windows NT\CurrentVersion"
+          Name="CurrentBuildNumber" Type="raw" Bitness="always64" />
+    </Property>
+    <Launch Condition="Installed OR OSBUILD &gt;= 26100" Message="redrawn needs Windows 11 24H2 or later." />
+
+    <!-- The old version goes first. Otherwise files with the same version number would stay, and those of a release candidate
+         have that of the release. For the same reason, the same version counts as an upgrade: a release replaces its
+         candidates. -->
+    <MajorUpgrade Schedule="afterInstallInitialize" AllowSameVersionUpgrades="yes"
+        DowngradeErrorMessage="A newer version of redrawn is already installed." />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="redrawn" />
+    </StandardDirectory>
+
+    <Component Directory="INSTALLFOLDER">
+      <File Id="redrawn.exe" Source="redrawn.exe" KeyPath="yes" />
+      <Environment Id="Path" Name="PATH" Value="[INSTALLFOLDER]" Action="set" Part="last" System="yes" />
+    </Component>
+    <Component Directory="INSTALLFOLDER">
+      <File Id="redrawn_gui.exe" Source="redrawn-gui.exe" KeyPath="yes">
+        <Shortcut Id="StartMenu" Directory="ProgramMenuFolder" Name="redrawn"
+            Description="Settings of redrawn" WorkingDirectory="INSTALLFOLDER" />
+      </File>
+    </Component>
+    <File Directory="INSTALLFOLDER" Source="LICENSE" />
+    <File Directory="INSTALLFOLDER" Source="THIRD-PARTY-LICENSES.txt" />
+
+    <!-- `quit` also reaches a redrawn that runs as administrator, which a message from here does not. It runs as the user, and
+         fails if there is nothing to end. -->
+    <CustomAction Id="QuitRedrawn" Directory="INSTALLFOLDER" ExeCommand="&quot;[INSTALLFOLDER]redrawn.exe&quot; quit"
+        Execute="immediate" Return="ignore" />
+    <!-- For the panel, and for a redrawn that did not hear that. With a reboot prompt or an end by force, there would be a
+         deferred action, and it is too early for one before InstallValidate. -->
+    <util:CloseApplication Id="ClosePanel" Target="redrawn-gui.exe" CloseMessage="yes" RebootPrompt="no" />
+    <util:CloseApplication Id="CloseRedrawn" Target="redrawn.exe" CloseMessage="yes" RebootPrompt="no" />
+
+    <!-- The panel writes this value when redrawn is to start with Windows. It may belong to a redrawn in another folder. -->
+    <Property Id="AUTOSTART" Secure="yes">
+      <RegistrySearch Id="Autostart" Root="HKCU" Key="Software\Microsoft\Windows\CurrentVersion\Run" Name="redrawn"
+          Type="raw" Bitness="always64" />
+    </Property>
+    <SetProperty Id="OurAutostart" Value="&quot;[INSTALLFOLDER]redrawn.exe&quot;" After="CostFinalize"
+        Sequence="execute" />
+    <SetProperty Id="RemoveAutostart" Before="RemoveAutostart" Sequence="execute"
+        Value="&quot;[System64Folder]reg.exe&quot; delete HKCU\Software\Microsoft\Windows\CurrentVersion\Run /v redrawn /f" />
+    <CustomAction Id="RemoveAutostart" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred"
+        Impersonate="yes" Return="ignore" />
+
+    <InstallExecuteSequence>
+      <!-- Before Windows looks for files in use. An upgrade runs the uninstall of the old version as well, and by then all
+           is closed. Whoever opens the installer of what is there already changes nothing, and keeps redrawn. -->
+      <Custom Action="QuitRedrawn" Before="Wix4CloseApplications_X64"
+          Condition="NOT UPGRADINGPRODUCTCODE AND (WIX_UPGRADE_DETECTED OR REINSTALL OR REMOVE)" />
+      <Custom Action="override Wix4CloseApplications_X64" Before="InstallValidate"
+          Condition="NOT UPGRADINGPRODUCTCODE AND (WIX_UPGRADE_DETECTED OR REINSTALL OR REMOVE)" />
+      <!-- Last, so that the value is still there if the uninstall fails. -->
+      <Custom Action="RemoveAutostart" Before="InstallFinalize"
+          Condition="REMOVE~=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE AND AUTOSTART~=OurAutostart" />
+    </InstallExecuteSequence>
+  </Package>
+</Wix>

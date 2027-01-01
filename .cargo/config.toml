@@ -1,0 +1,4 @@
+# The programs bring the C runtime of Visual C++ with them, for not every Windows has it. An environment variable RUSTFLAGS
+# would replace this.
+[target.'cfg(all(windows, target_env = "msvc"))']
+rustflags = ["-C", "target-feature=+crt-static"]
