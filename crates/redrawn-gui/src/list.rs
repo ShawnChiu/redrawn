@@ -1,6 +1,7 @@
 //! The windows that can be adjusted: all, and those of each rule. In a narrow panel it is behind a button.
 use crate::controls::choice::{Choices, Menu};
 use crate::controls::field::finish_typing;
+use crate::controls::mark::Mark;
 use crate::controls::{Reveal, code, has_ring, marked, raised, sheet, tip};
 use crate::model::{Name, Scope};
 use crate::picture::{self, Icon, icon};
@@ -84,6 +85,9 @@ pub struct List {
     reveal: Reveal,
     /// What was brought into sight last.
     seen: Scope,
+    /// How the user came to that.
+    came: Option<u64>,
+    mark: Mark,
     /// Whether it hides behind its button, and if so, whether that has opened it.
     pub is_narrow: bool,
     pub is_open: bool,
@@ -146,6 +150,8 @@ impl List {
             scroll: ScrollHandle::new(),
             reveal: Reveal::default(),
             seen: Scope::All,
+            came: None,
+            mark: Mark::default(),
             is_narrow: false,
             is_open: false,
             button_place: Rc::default(),
@@ -588,14 +594,6 @@ impl List {
                 .rounded(px(1.))
                 .bg(theme.accent)
         };
-        let bar = div()
-            .absolute()
-            .left_0()
-            .top(px(14.))
-            .bottom(px(14.))
-            .w(px(3.))
-            .rounded(px(2.))
-            .bg(theme.accent);
         let in_list = rule_index.zip(row).filter(|_| !self.is_narrow);
         let measure = in_list.map(|(_, row)| measure(self.rule_bounds.clone(), row));
         let is_free = drag.is_none() && !state.is_locked();
@@ -628,7 +626,7 @@ impl List {
             .hover(move |style| marked(style.bg(hover), theme))
             .when(is_chosen, |item| {
                 let item = marked(item.bg(hover), theme);
-                let item = item.aria_active_descendant().child(bar);
+                let item = item.aria_active_descendant().child(self.mark.target());
                 item.child(self.reveal.draw(&self.scroll))
                     .when(has_ring(&self.focus, window), |item| {
                         item.shadow(ring(theme.ground, theme)[..1].to_vec())
@@ -667,7 +665,7 @@ impl List {
             }))
     }
 
-    fn all(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn all(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = theme(cx);
         let count = self.state.read(cx).model().rule_count();
         if !self.is_narrow {
@@ -706,6 +704,7 @@ impl List {
                 .text_color(theme.dim)
                 .child(t(W::NoRules, cx))
         });
+        let mark = self.mark.draw(&self.scroll, window, cx);
         let list_ring = self.state.read(cx).view() == View::Add && has_ring(&self.focus, window);
         div()
             .id("list")
@@ -734,6 +733,7 @@ impl List {
                     .rev()
                     .map(|i| self.item(Scope::Rule(i), window, cx)),
             )
+            .child(mark)
     }
 
     /// Both ways to a new rule: by saying what it is for, and by a window that is open.
@@ -840,9 +840,11 @@ pub fn name(scope: Scope, state: &State, cx: &App) -> (SharedString, bool) {
 impl Render for List {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // Also when an undo has changed it.
-        let (scope, count, is_locked) = {
+        let (scope, came, count, is_locked) = {
             let state = self.state.read(cx);
-            (state.scope(), state.model().rule_count(), state.is_locked())
+            let came = state.came().map(|(seq, _)| seq);
+            let count = state.model().rule_count();
+            (state.scope(), came, count, state.is_locked())
         };
         if self
             .drag
@@ -854,7 +856,10 @@ impl Render for List {
         if scope != self.seen {
             self.seen = scope;
             self.reveal.ask();
+            // Not when a rule has only got another place, or after an undo.
+            self.mark.go_on(came != self.came && !self.is_narrow);
         }
+        self.came = came;
         if !self.is_narrow {
             let ground = theme(cx).ground;
             return div()
