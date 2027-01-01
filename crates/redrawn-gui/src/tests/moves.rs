@@ -101,3 +101,65 @@ fn what_is_scrolled_to_on_its_way_in_is_in_sight_later(cx: &mut TestAppContext) 
     let is_seen = it.top() > bar.bottom() && it.bottom() < px(300.);
     assert!(is_seen, "{bar:?} {it:?}");
 }
+
+#[gpui::test]
+fn the_bar_of_the_list_goes_to_what_is_chosen(cx: &mut TestAppContext) {
+    let mut bench = Bench::new("moves-bar", SAMPLE, cx);
+    let bar = |bench: &mut Bench| {
+        bench.frames();
+        let item = bench.place("scope 0");
+        bench.cx.update(|window, cx| {
+            let scale = window.scale_factor();
+            let accent = gpui::Background::from(theme::theme(cx).accent);
+            let left = item.left().scale(scale);
+            let quads = window.painted_quads();
+            let mut its = quads.iter().filter(|quad| {
+                let (at, is_narrow) = (quad.bounds.origin.x, quad.bounds.size.width.0 < 5. * scale);
+                quad.background == accent && is_narrow && (at - left).0.abs() < 1.
+            });
+            let it = its.next().expect("no bar").bounds;
+            // What is round is painted in several parts, each with the bounds of all of it.
+            assert!(its.all(|quad| quad.bounds == it), "two bars");
+            (px(it.top().0 / scale), px(it.bottom().0 / scale))
+        })
+    };
+    let beside = |item: Bounds<Pixels>| (item.top() + px(14.), item.bottom() - px(14.));
+    let (all, rule) = (bench.place("scope 0"), bench.place("scope 1"));
+    assert_eq!(bar(&mut bench), beside(all));
+    bench.with_motion();
+    let ways = [("scope 1", all, rule, true), ("scope 0", rule, all, false)];
+    for (item, from, to, goes_down) in ways {
+        let ((top, bottom), ends) = (beside(from), beside(to));
+        bench.click_on(item);
+        assert_eq!(bar(&mut bench), (top, bottom), "{item}");
+        // First it gets longer, and then it follows.
+        bench.wait(200);
+        let long = match goes_down {
+            true => (top, ends.1),
+            false => (ends.0, bottom),
+        };
+        assert_eq!(bar(&mut bench), long, "{item}");
+        bench.wait(400);
+        assert_eq!(bar(&mut bench), ends, "{item}");
+    }
+    // A rule takes it along.
+    bench.click_on("scope 1");
+    bench.wait(600);
+    bench.frames();
+    bench.keys("alt-up");
+    assert_eq!(bench.with(|state| state.scope()), Scope::Rule(1));
+    bench.frames();
+    let now = bench.place("scope 2");
+    assert_ne!(now, rule);
+    assert_eq!(bar(&mut bench), beside(now));
+    bench.click_on("scope 1");
+    bench.wait(600);
+    // An undo goes back to what it has changed, at once.
+    bench.keys("ctrl-z");
+    bench.frames();
+    let now = match bench.with(|state| state.scope()) {
+        Scope::Rule(0) => bench.place("scope 1"),
+        _ => bench.place("scope 2"),
+    };
+    assert_eq!(bar(&mut bench), beside(now));
+}
