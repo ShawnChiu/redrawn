@@ -266,8 +266,8 @@ windows_too = "Windows behind"
 
 # Colour page: saturation, tint presets, and colour matrix.
 saturation = "Saturation"
-# Colour filter / tint preset selector.
-tint = "Tint"
+# Selector of a colour filter, or of an HLSL shader file of one's own. It has to say that shaders are here.
+tint = "Tint and shader"
 as_they_are = "None"
 warm = "Warm"
 # Tint preset that darkens the window content.
@@ -375,8 +375,8 @@ crosses_itself = "Path must not self-intersect"
 no_colour = "Use #RRGGBB or #RRGGBBAA"
 
 # Custom HLSL shader file controls.
-from_file = "Choose file…"
-start_from_example = "New from example"
+from_file = "Choose HLSL file…"
+start_from_example = "New HLSL file from example"
 open_in_editor = "Open in editor"
 choose_another = "Change file…"
 not_hlsl = "File must end in .hlsl"

@@ -1903,7 +1903,7 @@ fn every_leaf_has_a_distinct_undo_name_in_both_languages(cx: &mut TestAppContext
     );
     assert_eq!(
         label_of(&mut bench, "transition.shader"),
-        "Transition, Tint"
+        "Transition, Tint and shader"
     );
 
     bench.cx.update(|_, cx| words::set_locale(zh_tw(), cx));
@@ -1921,7 +1921,10 @@ fn every_leaf_has_a_distinct_undo_name_in_both_languages(cx: &mut TestAppContext
         label_of(&mut bench, "transition.opacity"),
         "狀態過場，不透明度"
     );
-    assert_eq!(label_of(&mut bench, "transition.shader"), "狀態過場，色調");
+    assert_eq!(
+        label_of(&mut bench, "transition.shader"),
+        "狀態過場，色調與著色器"
+    );
 
     // Live edit on a leaf in a card populates model.undoes() with a named step.
     bench.click_on("tab 3");
