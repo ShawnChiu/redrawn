@@ -211,6 +211,9 @@ pub fn at_end() -> Div {
         .mr(px(AFTER - 1.))
 }
 
+/// Between cards: SettingsCardSpacing.
+pub const CARDS: f32 = 4.;
+
 /// So far is it from the edge of a card to what is in it, with the edge itself.
 pub const INSIDE: f32 = 16.;
 
@@ -233,20 +236,18 @@ pub fn empty_card(theme: Theme) -> Div {
         .bg(theme.card)
 }
 
-/// A card with settings below each other, and a line between them.
-pub fn rows<E: IntoElement>(all: impl IntoIterator<Item = E>, cx: &App) -> Div {
+/// Settings below each other, each on a card of its own, as SettingsCard: one with a name of two lines is 68 high.
+pub fn cards<E: IntoElement>(all: impl IntoIterator<Item = E>, cx: &App) -> Div {
     let theme = theme(cx);
-    let all = all.into_iter().enumerate().map(move |(i, row)| {
-        div()
-            .flex()
-            .flex_col()
-            .flex_none()
-            .px(px(INSIDE - 1.))
-            .py(px(8.))
-            .when(i > 0, |row| row.border_t_1().border_color(theme.edge))
-            .child(row)
-    });
-    empty_card(theme).children(all)
+    let all = all
+        .into_iter()
+        .map(|it| empty_card(theme).p(px(INSIDE - 1.)).child(it));
+    div()
+        .flex()
+        .flex_col()
+        .flex_none()
+        .gap(px(CARDS))
+        .children(all)
 }
 
 /// What pops up over the rest.

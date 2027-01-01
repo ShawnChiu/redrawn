@@ -495,8 +495,7 @@ impl Render for Sheet {
             .flex_none()
             .flex()
             .flex_col()
-            // SettingsCardSpacing.
-            .gap(px(4.))
+            .gap(px(crate::controls::CARDS))
             .pt(px(12.))
             .pl(px(14.))
             .pr(px(12.))

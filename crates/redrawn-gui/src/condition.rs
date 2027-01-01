@@ -3,8 +3,8 @@ use crate::add::{describe_window_list, window_line};
 use crate::controls::choice::{Choices, Item, Menu, Reading as ChoiceReading};
 use crate::controls::few::{Now, few};
 use crate::controls::field::{Entry, Field, Kind, Reading as FieldReading, finish_typing};
-use crate::controls::row::{Side, line};
-use crate::controls::{Reveal, button, card, icon_button, rows, wrong};
+use crate::controls::row::{LEAST, Side, line};
+use crate::controls::{Reveal, button, cards, icon_button, wrong};
 use crate::model::{Form, Gesture, Match, Mistake, Page, Refused, Scope, TitleOp};
 use crate::picture::Icon;
 use crate::state::State;
@@ -48,9 +48,9 @@ pub struct Condition {
     reveal: Reveal,
     focused: Option<FocusHandle>,
     form_rows: [FocusHandle; 5],
-    text_rows: [FocusHandle; 2],
+    text_focus: FocusHandle,
     matching_focus: FocusHandle,
-    as_text_focus: FocusHandle,
+    way_focus: FocusHandle,
     focus_menu: Entity<Menu>,
     shade_menu: Entity<Menu>,
     time_menu: Entity<Menu>,
@@ -130,9 +130,9 @@ impl Condition {
             reveal: Reveal::default(),
             focused: None,
             form_rows: [(); 5].map(|_| cx.focus_handle()),
-            text_rows: [(); 2].map(|_| cx.focus_handle()),
+            text_focus: cx.focus_handle(),
             matching_focus: cx.focus_handle(),
-            as_text_focus: cx.focus_handle(),
+            way_focus: cx.focus_handle(),
             focus_menu,
             shade_menu,
             time_menu,
@@ -247,7 +247,8 @@ impl Condition {
             div()
                 .flex()
                 .flex_wrap()
-                .gap(px(6.))
+                .gap(px(4.))
+                .pt(px(4.))
                 .children(tokens)
                 .into_any_element()
         };
@@ -257,33 +258,35 @@ impl Condition {
                 .debug_selector(|| "exe wrong".into())
                 .child(wrong(err, cx))
         });
+        let fields = div()
+            .flex()
+            .items_start()
+            .gap(px(8.))
+            .child(
+                div()
+                    .debug_selector(|| "exe field".into())
+                    .flex_1()
+                    .min_w_0()
+                    .child(self.exe_field.clone()),
+            )
+            .when(has_open_exes, |row| {
+                row.child(
+                    div()
+                        .debug_selector(|| "exe open".into())
+                        .flex_none()
+                        .child(self.exe_menu.clone()),
+                )
+            });
+        let name = div()
+            .flex()
+            .flex_col()
+            .child(t(W::CondProgram, cx))
+            .child(chips);
+        let fields = Side::Wide(fields.into_any_element());
         let exe_row = div()
             .flex()
             .flex_col()
-            .gap(px(6.))
-            .child(div().child(t(W::CondProgram, cx)))
-            .child(chips)
-            .child(
-                div()
-                    .flex()
-                    .items_start()
-                    .gap(px(8.))
-                    .child(
-                        div()
-                            .debug_selector(|| "exe field".into())
-                            .flex_1()
-                            .min_w_0()
-                            .child(self.exe_field.clone()),
-                    )
-                    .when(has_open_exes, |row| {
-                        row.child(
-                            div()
-                                .debug_selector(|| "exe open".into())
-                                .flex_none()
-                                .child(self.exe_menu.clone()),
-                        )
-                    }),
-            )
+            .child(line(name, fields, "exe control".into()))
             .children(exe_wrong);
 
         // 2. Title operator + title text.
@@ -365,7 +368,7 @@ impl Condition {
 
         let all = [exe_row, title_row, focus_row, shade_row, time_row].into_iter();
         let all = all.zip(&self.form_rows);
-        rows(
+        cards(
             all.map(|(row, focus)| self.place(row, focus, window, cx)),
             cx,
         )
@@ -387,24 +390,6 @@ impl Condition {
                 .debug_selector(|| "expr wrong".into())
                 .child(wrong(err, cx))
         });
-        let to_form = (!is_odd).then(|| {
-            button("cond-as-form", t(W::CondAsForm, cx), theme.card, cx)
-                .debug_selector(|| "cond as form".into())
-                .self_start()
-                .max_w_full()
-                .on_click(cx.listener(|this, _, window, cx| {
-                    if !finish_typing(cx) {
-                        return;
-                    }
-                    if this.current_form(cx).is_some() {
-                        this.as_text = false;
-                        this.hour_wrong = None;
-                        this.reset_fields(window, cx);
-                        this.exe_field.read(cx).focus(cx).focus(window, cx);
-                        cx.notify();
-                    }
-                }))
-        });
         let expr_row = div()
             .flex()
             .flex_col()
@@ -416,10 +401,13 @@ impl Condition {
                     .child(self.expr_field.clone()),
             )
             .children(expr_wrong);
-        card(cx)
+        let all = div()
+            .flex()
+            .flex_col()
+            .gap(px(12.))
             .children(odd_note)
-            .child(self.place(expr_row, &self.text_rows[0], window, cx))
-            .children(to_form.map(|btn| self.place(btn, &self.text_rows[1], window, cx)))
+            .child(expr_row);
+        cards([self.place(all, &self.text_focus, window, cx)], cx)
     }
 
     /// The windows this rule matches right now. Omitted when redrawn does not list windows, so nothing already in the
@@ -428,54 +416,38 @@ impl Condition {
         let theme = theme(cx);
         let state = self.state.read(cx);
         let all = state.windows_of(rule)?;
-        let count_text = match all.len() {
-            0 => t(W::NoWindow, cx),
+        let count = match all.len() {
+            0 => t(W::CondNone, cx),
             1 => t(W::OneWindow, cx),
             n => say(W::Windows, &[("count", &n.to_string())], cx),
         };
-        let body: AnyElement = if all.is_empty() {
-            div()
-                .max_w_full()
-                .caption()
-                .text_color(theme.dim)
-                .child(t(W::CondNone, cx))
-                .into_any_element()
-        } else {
-            let labels = describe_window_list(&all, cx);
-            let lines = all
-                .iter()
-                .zip(labels.iter())
-                .map(|(w, label)| window_line(w.dark, label, cx).min_h(dip(28.)));
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(4.))
-                .children(lines)
-                .into_any_element()
-        };
-        Some(
-            card(cx)
-                .debug_selector(|| "cond matching".into())
-                .gap(px(6.))
-                .child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .items_baseline()
-                        .justify_between()
-                        .gap_x(px(8.))
-                        .child(div().child(t(W::CondNow, cx)))
-                        .child(
-                            div()
-                                .debug_selector(|| "cond count".into())
-                                .caption()
-                                .text_color(theme.dim)
-                                .child(count_text),
-                        ),
-                )
-                .child(body)
-                .into_any_element(),
-        )
+        let name = div()
+            .flex()
+            .flex_col()
+            .min_h(dip(LEAST))
+            .justify_center()
+            .child(t(W::CondNow, cx))
+            .child(
+                div()
+                    .debug_selector(|| "cond count".into())
+                    .caption()
+                    .text_color(theme.dim)
+                    .child(count),
+            );
+        let labels = describe_window_list(&all, cx);
+        let lines = all
+            .iter()
+            .zip(labels.iter())
+            .map(|(w, label)| window_line(w.dark, label, cx));
+        let list = (!all.is_empty()).then(|| div().flex().flex_col().gap(px(8.)).children(lines));
+        let all = div()
+            .debug_selector(|| "cond matching".into())
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .child(name)
+            .children(list);
+        Some(cards([all], cx).into_any_element())
     }
 
     #[cfg(test)]
@@ -521,24 +493,37 @@ impl Render for Condition {
             _ => self.text_card(is_odd, window, cx).into_any_element(),
         };
         let matching = self.matching_card(rule, cx);
-        let as_text_btn = (!show_text).then(|| {
-            button("cond-as-text", t(W::CondAsText, cx), theme.ground, cx)
-                .debug_selector(|| "cond as text".into())
-                .self_start()
-                .max_w_full()
-                .on_click(cx.listener(|this, _, window, cx| {
-                    finish_typing(cx);
-                    this.as_text = true;
-                    this.hour_wrong = None;
-                    this.expr_field.update(cx, |f, cx| f.reset(window, cx));
-                    this.expr_field.read(cx).focus(cx).focus(window, cx);
-                    cx.notify();
-                }))
-                .into_any_element()
-        });
-
+        // To the other way of saying it. Not all that is an expression can be said with the form.
+        let other_way = match show_text {
+            true => (!is_odd).then(|| {
+                button("cond-as-form", t(W::CondAsForm, cx), theme.ground, cx)
+                    .debug_selector(|| "cond as form".into())
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        if finish_typing(cx) && this.current_form(cx).is_some() {
+                            this.as_text = false;
+                            this.hour_wrong = None;
+                            this.reset_fields(window, cx);
+                            this.exe_field.read(cx).focus(cx).focus(window, cx);
+                            cx.notify();
+                        }
+                    }))
+            }),
+            false => Some(
+                button("cond-as-text", t(W::CondAsText, cx), theme.ground, cx)
+                    .debug_selector(|| "cond as text".into())
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        finish_typing(cx);
+                        this.as_text = true;
+                        this.hour_wrong = None;
+                        this.expr_field.update(cx, |f, cx| f.reset(window, cx));
+                        this.expr_field.read(cx).focus(cx).focus(window, cx);
+                        cx.notify();
+                    })),
+            ),
+        };
+        let other_way = other_way.map(|it| it.self_start().max_w_full());
         let matching = matching.map(|card| self.place(card, &self.matching_focus, window, cx));
-        let as_text_btn = as_text_btn.map(|btn| self.place(btn, &self.as_text_focus, window, cx));
+        let other_way = other_way.map(|it| self.place(it, &self.way_focus, window, cx));
         let above = (!self.above.is_empty()).then(|| {
             div()
                 .flex()
@@ -555,13 +540,14 @@ impl Render for Condition {
             .flex()
             .flex_col()
             .gap(px(8.))
-            .pt(px(4.))
+            // As on the other pages.
+            .pt(px(12.))
             .pl(px(14.))
             .pr(px(12.))
             .pb(px(16.))
             .child(main_card)
             .children(matching)
-            .children(as_text_btn);
+            .children(other_way);
         let all = div()
             .id("cond-scroll")
             .size_full()

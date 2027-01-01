@@ -2,7 +2,7 @@
 use crate::controls::choice::{Choices, Item, Menu, Reading};
 use crate::controls::row::{Side, line};
 use crate::controls::switch::switch;
-use crate::controls::{Reveal, button, code, icon_button, rows, wrong};
+use crate::controls::{Reveal, button, cards, code, icon_button, wrong};
 use crate::model::{self, Language, LocaleId};
 use crate::notices::Notices;
 use crate::picture::Icon;
@@ -384,7 +384,7 @@ impl Render for Settings {
                     .child(notices)
             }))
             .child(self.place(head, &self.rows[0], window, cx))
-            .child(rows(
+            .child(cards(
                 [
                     self.place(language, &self.rows[1], window, cx),
                     self.place(on_top, &self.rows[2], window, cx),
