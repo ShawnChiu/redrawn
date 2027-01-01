@@ -10,7 +10,8 @@ pub enum Scope {
     Rule(usize),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// In the order of their tabs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Page {
     Shape,
     Glass,

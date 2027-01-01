@@ -1,6 +1,7 @@
 //! The panel as a whole: its title bar, the list, and the tabs with their pages.
 use crate::add::Add;
 use crate::condition::Condition;
+use crate::controls::arrival::Arrival;
 use crate::controls::field::finish_typing;
 use crate::controls::switch::switch;
 use crate::controls::{marked, silent_icon_button, tip_below};
@@ -11,7 +12,7 @@ use crate::notices::Notices;
 use crate::pages::Sheet;
 use crate::picture::{Icon, icon};
 use crate::settings::Settings;
-use crate::state::{Redrawn, State, View};
+use crate::state::{Came, Redrawn, State, View};
 use crate::theme::{Theme, TypeRamp as _, dip, theme, ui_font};
 use crate::words::{ActiveLocale, W, say, t};
 use crate::{names, window};
@@ -134,8 +135,10 @@ impl Panel {
         finish_typing(cx);
         let every = Match::Form(Form::default());
         if self.state.update(cx, |state, cx| state.add_rule(every, cx)) {
-            self.state
-                .update(cx, |state, cx| state.turn_to(Page::Condition, cx));
+            self.state.update(cx, |state, cx| {
+                state.turn_to(Page::Condition, cx);
+                state.come(Came::FromBelow);
+            });
             self.condition
                 .update(cx, |condition, cx| condition.begin(window, cx));
         }
@@ -238,9 +241,8 @@ impl Panel {
     /// The list and the page. In a low panel, what is above a page scrolls away with it.
     fn body(
         &mut self,
-        is_narrow: bool,
-        is_low: bool,
-        scrolls_all: bool,
+        (is_narrow, is_low, scrolls_all): (bool, bool, bool),
+        arrival: Arrival,
         notices: Option<AnyElement>,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
@@ -251,7 +253,9 @@ impl Panel {
                     true => vec![self.notices.clone().into(), self.list.clone().into()],
                     false => vec![],
                 };
-                self.add.update(cx, |add, _| add.above = above);
+                self.add.update(cx, |add, _| {
+                    (add.above, add.arrival) = (above, arrival);
+                });
                 div()
                     .flex()
                     .flex_col()
@@ -280,12 +284,14 @@ impl Panel {
                             if is_new && (is_low || scrolls_all) {
                                 sheet.to_top();
                             }
-                            sheet.above = above;
+                            (sheet.above, sheet.arrival) = (above, arrival);
                         });
                         sheet.into()
                     }
                     None => {
-                        self.condition.update(cx, |it, _| it.above = above);
+                        self.condition.update(cx, |it, _| {
+                            (it.above, it.arrival) = (above, arrival);
+                        });
                         self.condition.clone().into()
                     }
                 };
@@ -368,7 +374,11 @@ impl Render for Panel {
         let is_narrow = size.width < px(NARROW * (0.5 + 0.5 * theme.text_scale));
         let is_low = size.height < px(LOW * theme.text_scale);
         self.list.update(cx, |list, _| list.is_narrow = is_narrow);
-        self.head.update(cx, |head, _| head.is_narrow = is_narrow);
+        let arrival = Arrival::sample(self.state.read(cx).came(), window, cx);
+        self.head.update(cx, |head, _| {
+            head.is_narrow = is_narrow;
+            head.arrival = arrival.without_slide();
+        });
         // Never so much that nothing else has room.
         let notices = div()
             .id("notices")
@@ -388,6 +398,7 @@ impl Render for Panel {
         };
         self.settings.update(cx, |settings, _| {
             settings.notices = scrolls_all.then(|| self.notices.clone());
+            settings.arrival = arrival;
         });
         let live = self.state.read(cx).announcement().map(|(seq, text)| {
             div()
@@ -445,7 +456,7 @@ impl Render for Panel {
             .child(match is_settings {
                 true => self.settings.clone().into_any_element(),
                 false => self
-                    .body(is_narrow, is_low, scrolls_all, beside, cx)
+                    .body((is_narrow, is_low, scrolls_all), arrival, beside, cx)
                     .into_any_element(),
             })
             .children(live)

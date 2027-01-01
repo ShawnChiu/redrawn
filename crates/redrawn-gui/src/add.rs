@@ -1,4 +1,5 @@
 //! Adding a rule from an open window (chosen in the list or clicked on the desktop).
+use crate::controls::arrival::Arrival;
 use crate::controls::choice::Menu;
 use crate::controls::few::{Now, few};
 use crate::controls::row::{Side, line};
@@ -7,7 +8,7 @@ use crate::link::Why;
 use crate::model::{Form, Match, TitleOp, Window as DeskWindow};
 use crate::names;
 use crate::picture::{Icon, icon};
-use crate::state::{Redrawn, State, View};
+use crate::state::{Came, Redrawn, State, View};
 use crate::theme::{Theme, TypeRamp as _, dip, ring, theme};
 use crate::words::{W, say, t};
 use gpui::{
@@ -74,6 +75,7 @@ pub struct Add {
     state: Entity<State>,
     /// What scrolls away with the page when the panel is narrow and tight.
     pub above: Vec<AnyView>,
+    pub arrival: Arrival,
     picked: Option<DeskWindow>,
     by: Target,
     when: When,
@@ -132,6 +134,7 @@ impl Add {
         Self {
             state: state.clone(),
             above: vec![],
+            arrival: Arrival::default(),
             picked: None,
             by: Target::Exe,
             when: When::Always,
@@ -188,6 +191,8 @@ impl Add {
         self.watching = None;
         self.scroll.set_offset(Default::default());
         self.by_exe.focus(window, cx);
+        self.state
+            .update(cx, |state, _| state.come(Came::FromBelow));
         cx.notify();
     }
 
@@ -202,6 +207,7 @@ impl Add {
             self.prior_focused = self.external_focused(state);
             state.ask_list();
         }
+        self.state.update(cx, |state, _| state.come(Came::Back));
         self.back.focus(window, cx);
         cx.notify();
     }
@@ -671,7 +677,7 @@ impl Render for Add {
             .flex()
             .flex_col()
             .children(above)
-            .child(page);
+            .child(self.arrival.draw(page, Some(&self.reveal)));
         let handle = Rc::new(self.scroll.clone());
         let around = div().relative().flex_1().min_h_0();
         Scrollbar::bind_scroll_parent(around, handle, ScrollbarAxis::Vertical)
