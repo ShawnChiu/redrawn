@@ -1,9 +1,7 @@
 # How redrawn draws windows. Copy this file to %APPDATA%\redrawn\config.toml, or name another one with
-# --config. Windows change as soon as it is saved. What is not mentioned is as here: these are the built-in values.
-#
-# Settings that stand behind a # are not the same for all windows, for they go by the focus or by whether the window is
-# dark. Here they are as for a dark window with the focus, and at the end of this file are the rules for the others.
-# Without the # such a setting is for all windows.
+# --config. Windows change as soon as it is saved. This one says just what redrawn does without any file. What your own
+# does not mention below [look] is as here, but it has only the rules that you write into it, so keep those at the end of
+# this file if you want them.
 
 # For all windows.
 [look]
@@ -21,14 +19,14 @@ corner = 2.618
 
 border = 1                          # how wide; 0 for none
 # Its colour, with the last two digits for the opacity: one, or two for the top and the bottom.
-# border_color = ["#ffffff25", "#ffffff0e"]
+border_color = ["#ffffff25", "#ffffff0e"]
 
 shadow = true                       # false for none
-# shadow_size = 11.3
-# shadow_y = 3.3                    # how far down it is
+shadow_size = 11.3
+shadow_y = 3.3                      # how far down it is
 shadow_opacity = 0.62               # how dark it is, from 0 to 1
 
-# opacity = 0.92                    # how opaque windows are; with 1, something shows through only where a window is
+opacity = 0.92                      # how opaque windows are; with 1, something shows through only where a window is
                                     # transparent itself
 blur = 20                           # of what shows through; 0 for none
 blur_saturation = 1.8               # how strong its colours are; 1 leaves them as they are
@@ -36,7 +34,7 @@ xray = true                         # only the wallpaper shows through, blurred 
                                     # windows in between do as well, which is three to seven times the work for the
                                     # graphics card when ten windows overlap
 
-# saturation = 1                    # how much colour windows keep, from 0 for none to 1 for all of it
+saturation = 1                      # how much colour windows keep, from 0 for none to 1 for all of it
 
 # How everything moves: how long it takes, in seconds, 0 for no time, and how it goes on. That can be
 # - a name: "smooth", "linear", "ease", "ease-in", "ease-out", "ease-in-out", "overshoot", "bounce" or "spring";
@@ -168,20 +166,22 @@ plain = false                       # true for windows as Windows draws them, wi
 # match = { exe = "zen.exe" }
 # transition = "none"
 
-# And these are built in. They count before [look] and before all rules of yours.
+# These are the rules that there are without a file. The first is for windows without the focus:
 
-# [[rule]]
-# match = { focused = false }
-# saturation = 0.5
-# border_color = ["#ffffff17", "#ffffff05"]
-# shadow_size = 5.7
-# shadow_y = 1.7
+[[rule]]
+match = { focused = false }
+saturation = 0.5
+border_color = ["#ffffff17", "#ffffff05"]
+shadow_size = 5.7
+shadow_y = 1.7
 
-# [[rule]]
-# match = { dark = false }
-# opacity = 0.95
-# border_color = ["#00000033", "#0000001a"]
+# And these are for light windows, with the focus and without it:
 
-# [[rule]]
-# match = { dark = false, focused = false }
-# border_color = ["#00000014", "#00000008"]
+[[rule]]
+match = { dark = false }
+opacity = 0.95
+border_color = ["#00000033", "#0000001a"]
+
+[[rule]]
+match = { dark = false, focused = false }
+border_color = ["#00000014", "#00000008"]

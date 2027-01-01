@@ -424,7 +424,7 @@ pub const THERE: Far = Far {
     ..FADE
 };
 
-/// Of a dark window that has the focus.
+/// Of every window, as long as no setting says otherwise.
 pub static LOOK: Look = Look {
     plain: false,
     radius: [13.0; 4],
@@ -452,9 +452,9 @@ pub static LOOK: Look = Look {
     mixture: Mixture::SAME,
 };
 
-/// In what the others differ from it, as in a file of settings.
-pub(crate) const RULES: &str = r##"
-[[rule]]
+/// The settings as long as there is no file. Its rules are like any others: the panel lists them, and writes them into the
+/// file with the first change. Nothing of this counts once there is a file.
+pub const WITHOUT_FILE: &str = r##"[[rule]]
 match = { focused = false }
 saturation = 0.5
 border_color = ["#ffffff17", "#ffffff05"]

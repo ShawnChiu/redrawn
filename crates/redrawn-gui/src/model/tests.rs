@@ -651,7 +651,7 @@ fn the_values_of_a_scope_are_those_that_redrawn_gives_its_windows() {
                 // Without what the scope says, as redrawn would read that.
                 let without = text::remove(&settings, &leaf_path(scope, leaf), len);
                 let without = read_text(&without, &folder.0).unwrap();
-                let places = Places::new(&without, model.built_in);
+                let places = Places::new(&without);
                 let upto = Model::upto(places, scope);
                 let wanted = distinct(
                     kinds
@@ -763,17 +763,7 @@ fn begin_and_end_go_their_own_times_as_redrawn_has_them() {
                     transition = { time = 0.3, out = 0.1 }\n";
     let model = folder.model(settings);
     let looks = Arc::new(read_text(settings, &folder.0).unwrap());
-    let [off, on] = [
-        vec![true, true, true, true, false],
-        vec![true, true, true, true, true],
-    ];
-    let holding = |mut h: Vec<bool>| {
-        // Only the windows without the focus, dark ones.
-        h[1] = false;
-        h[2] = false;
-        h
-    };
-    let (off, on) = (looks.choice(holding(off)), looks.choice(holding(on)));
+    let [off, on] = [false, true].map(|holds| looks.choice(vec![true, holds]));
     assert_eq!(off.change(&on, "opacity").time, 0.3);
     assert_eq!(on.change(&off, "opacity").time, 0.1);
     let shown = |leaf| model.shown(rule(0), Leaf::of(leaf), &desk());
@@ -796,26 +786,13 @@ fn a_value_is_shown_with_whose_it_is() {
     );
     let desk = desk();
     let shown = |scope, leaf| model.shown(scope, Leaf::of(leaf), &desk);
-    // Built in, some of them differ by the window: from small to large.
     let saturation = shown(ALL, "saturation");
     assert_eq!(saturation.own, None);
-    assert_eq!(
-        saturation.inherited,
-        [
-            (number(0.5), Source::BuiltIn),
-            (number(1.0), Source::BuiltIn)
-        ]
-    );
-    assert_eq!(
-        shown(ALL, "shadow_size").inherited.len(),
-        2,
-        "with and without the focus"
-    );
+    assert_eq!(saturation.inherited, [(number(1.0), Source::BuiltIn)]);
     let opacity = shown(ALL, "opacity");
     assert_eq!(opacity.own, Some(number(0.7)));
     assert_eq!(opacity.later, [0]);
-    let values: Vec<_> = opacity.inherited.iter().map(|(v, _)| v.clone()).collect();
-    assert_eq!(values, [number(0.92), number(0.95)]);
+    assert_eq!(opacity.inherited, [(number(0.92), Source::BuiltIn)]);
     assert_eq!(
         shown(rule(0), "opacity").inherited,
         [(number(0.7), Source::All)]
@@ -868,6 +845,25 @@ fn a_value_is_shown_with_whose_it_is() {
 }
 
 #[test]
+fn the_rules_there_are_without_a_file_can_be_changed_and_removed() {
+    let folder = Folder::new("default-rules");
+    let mut model = Model::open(folder.join("config.toml"));
+    assert_eq!(model.rule_count(), 3);
+    let opacity = |model: &Model| model.shown(ALL, Leaf::of("opacity"), &desk());
+    assert_eq!(opacity(&model).later, [1]);
+    let pale = Leaf::of("saturation");
+    assert_eq!(model.shown(rule(0), pale, &desk()).own, Some(number(0.5)));
+    // All three are gone for good, and not there again because the file says nothing.
+    for _ in 0..3 {
+        done(&mut model, Op::Remove(0));
+    }
+    assert!(opacity(&model).later.is_empty());
+    model.save().1.unwrap();
+    assert_eq!(fs::read_to_string(model.path()).unwrap(), "");
+    assert_eq!(Model::open(model.path()).rule_count(), 0);
+}
+
+#[test]
 fn a_rule_for_programs_that_are_not_open_is_for_all_their_windows() {
     let folder = Folder::new("kinds");
     let model = folder.model(
@@ -886,13 +882,8 @@ fn a_rule_for_programs_that_are_not_open_is_for_all_their_windows() {
     assert!(model.kinds(rule(2), &desk).iter().all(|f| f.hour == 0));
     // And any window for one that is for none.
     assert!(model.kinds(rule(3), &desk).is_empty());
-    assert_eq!(
-        model
-            .shown(rule(3), Leaf::of("opacity"), &desk)
-            .inherited
-            .len(),
-        2
-    );
+    let opacity = model.shown(rule(3), Leaf::of("opacity"), &desk);
+    assert_eq!(opacity.inherited, [(number(0.92), Source::BuiltIn)]);
     let (look, window) = model.picture(rule(3), &desk);
     assert_eq!(window, None);
     assert_eq!(look.opacity, LOOK.opacity);
@@ -912,8 +903,8 @@ fn a_small_picture_is_of_the_rule_and_those_before_it() {
     assert_eq!(look.corner, [const { Corner::Power(f32::INFINITY) }; 4]);
     assert_eq!(look.radius, LOOK.radius);
     assert_eq!(model.picture(rule(1), &desk).0.radius, [3.0; 4]);
-    // For all windows, too, a window that no rule is for is preferred: here a light one.
-    assert_eq!(model.picture(ALL, &desk).0.opacity, 0.95);
+    // That of all windows is without any of them.
+    assert_eq!(model.picture(ALL, &desk), (LOOK.clone(), None));
 }
 
 // Conditions.
@@ -1390,7 +1381,7 @@ fn a_file_is_made_at_the_first_real_change_with_its_folder() {
     model.save().1.unwrap();
     assert_eq!(
         fs::read_to_string(&file).unwrap(),
-        "[look]\nopacity = 0.5\n"
+        format!("[look]\nopacity = 0.5\n\n{WITHOUT_FILE}")
     );
     assert_eq!(fs::read_dir(file.parent().unwrap()).unwrap().count(), 1);
     assert_eq!(model.check(), Outside::default());
@@ -1465,10 +1456,10 @@ fn a_change_from_outside_is_read_and_ours_is_put_on_top() {
     assert_eq!(model.text(), "[look]\nradius = 9\n");
     assert!(model.undoes().is_none());
 
-    // A deleted file is one with nothing in it.
+    // Once the file is deleted, all is as before there was one.
     fs::remove_file(model.path()).unwrap();
     assert!(model.check().changed);
-    assert_eq!(model.text(), "");
+    assert_eq!(model.text(), WITHOUT_FILE);
     model.save().1.unwrap();
     assert!(!model.path().exists());
 }
@@ -1599,7 +1590,8 @@ fn settings_that_are_a_link_are_written_where_it_points() {
     set(&mut model, ALL, "radius", number(7.0));
     model.save().1.unwrap();
     assert!(fs::symlink_metadata(&link).unwrap().is_symlink());
-    assert_eq!(fs::read_to_string(&target).unwrap(), "[look]\nradius = 7\n");
+    let wanted = format!("[look]\nradius = 7\n\n{WITHOUT_FILE}");
+    assert_eq!(fs::read_to_string(&target).unwrap(), wanted);
 }
 
 // The settings of the panel.

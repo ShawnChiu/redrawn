@@ -341,6 +341,7 @@ mod tests {
         [[rule]]
         match.focused = false
         opacity = 0.12
+        saturation = 0.5
         radius = [3, 13, 13, 13]
         shadow = false
         transition.blur = 2

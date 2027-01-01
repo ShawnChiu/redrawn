@@ -2,7 +2,8 @@
 use crate::condition::{Condition, Facts};
 use crate::curve::Curve;
 use crate::look::{
-    self, CHANGE, Change, Color, Corner, Far, LOOK, Look, Numbers, RULES, SETTINGS, Setting, Style,
+    self, CHANGE, Change, Color, Corner, Far, LOOK, Look, Numbers, SETTINGS, Setting, Style,
+    WITHOUT_FILE,
 };
 use crate::mixture::Mixture;
 use crate::path;
@@ -306,9 +307,8 @@ fn is_same(a: &Value, b: &Value) -> bool {
     }
 }
 
-/// Without a file.
-pub fn built_in() -> Looks {
-    parse("", Path::new("")).expect("nothing that could be wrong")
+pub fn without_file() -> Looks {
+    parse(WITHOUT_FILE, Path::new("")).expect("nothing that could be wrong")
 }
 
 pub fn tell(text: &str, (at, what): Wrong) -> String {
@@ -319,15 +319,6 @@ pub fn tell(text: &str, (at, what): Wrong) -> String {
 
 /// Files are looked for from `folder` on.
 pub fn parse(text: &str, folder: &Path) -> Result<Looks, Wrong> {
-    let (look, own) = read_rules(text, folder)?;
-    let (_, mut rules) = read_rules(RULES, Path::new(""))?;
-    rules.extend(look);
-    rules.extend(own);
-    Ok(Looks::new(rules))
-}
-
-/// [look], if there is one, and every [[rule]].
-fn read_rules(text: &str, folder: &Path) -> Result<(Option<Rule>, Vec<Rule>), Wrong> {
     let file = DeTable::parse(text).map_err(|e| {
         let at = e.span().map_or(0, |span| span.start);
         let what = match e.message() {
@@ -362,7 +353,8 @@ fn read_rules(text: &str, folder: &Path) -> Result<(Option<Rule>, Vec<Rule>), Wr
         return Err((key.span().start, what));
     }
     let rules = entries.map(|entry| Rule::read(entry, folder));
-    Ok((look, rules.collect::<Result<_, _>>()?))
+    let all = look.into_iter().map(Ok).chain(rules);
+    Ok(Looks::new(all.collect::<Result<_, _>>()?))
 }
 
 /// The same with all of its text copied, so that nothing has to be kept of what it was read from.
@@ -835,7 +827,6 @@ mod tests {
         shader = "some/a.hlsl"
     "##;
 
-    /// That of a window for which no rule is built in.
     fn facts() -> Facts {
         Facts {
             focused: true,
@@ -926,7 +917,7 @@ mod tests {
 
     #[test]
     fn without_a_file_windows_look_as_their_frame_and_the_focus_say() {
-        let looks = built_in();
+        let looks = without_file();
         // The program need not be known for that.
         assert!(!looks.needs_exe && !looks.needs_title);
         let all = of_all_cases(&looks);
@@ -951,18 +942,18 @@ mod tests {
     }
 
     #[test]
-    fn a_file_counts_more_than_what_is_built_in() {
-        let text = "[look]\nopacity = 0.5\nborder_color = '#ff0000'\nshadow_size = 9\n\
+    fn with_a_file_windows_differ_only_by_its_rules() {
+        for text in ["", "[look]\n", "[look]\nradius = 13"] {
+            let looks = parse(text).unwrap();
+            assert!(looks.rules.iter().all(|rule| rule.when.is_none()));
+            assert_eq!(of_all_cases(&looks), [const { &LOOK }; 4].map(Look::clone));
+        }
+        let text = "[look]\nopacity = 0.5\nshadow_size = 9\n\
                     [[rule]]\nmatch.focused = false\nshadow_size = 3";
         let all = of_all_cases(&parse(text).unwrap());
         assert!(all.iter().all(|look| look.opacity == 0.5));
-        assert!(
-            all.iter()
-                .all(|look| look.border_color == [[255, 0, 0, 255]; 2])
-        );
         assert_eq!(all.each_ref().map(|l| l.shadow_size), [9.0, 3.0, 9.0, 3.0]);
-        // What it does not name is as before.
-        assert_eq!(all.map(|look| look.saturation), [1.0, 0.5, 1.0, 0.5]);
+        assert!(all.iter().all(|look| look.saturation == LOOK.saturation));
     }
 
     #[test]
@@ -1275,6 +1266,9 @@ mod tests {
             transition.out.blur = 0.75
             [[rule]]
             match.focused = false
+            border_color = '#ffffff17'
+            [[rule]]
+            match.focused = false
             radius = 1
             opacity = 0.5
             blur = 1
@@ -1284,7 +1278,7 @@ mod tests {
         let all = ["radius", "opacity", "blur"];
         assert_eq!(times(text, &LOSES, all), [5.0, 7.0, 5.0]);
         assert_eq!(times(text, &GETS, all), [6.0; 3]);
-        // The border changes by a rule that is built in and says nothing about it, so [look] does.
+        // The border changes by a rule that says nothing about it, so [look] does.
         assert_eq!(times(text, &LOSES, ["border_color"]), [0.25]);
         let text = "[look]\ntransition.radius = 0\n[[rule]]\nmatch = 'title == \"a\"'\nradius = 3\ntransition.time = 5";
         let title = Facts {
@@ -1297,6 +1291,9 @@ mod tests {
     #[test]
     fn of_several_rules_that_one_counts_which_the_value_comes_from() {
         let text = "
+            [[rule]]
+            match = { focused = false }
+            border_color = '#ffffff17'
             [[rule]]
             match = { focused = false }
             opacity = 0.5
@@ -1345,6 +1342,11 @@ mod tests {
 
     #[test]
     fn a_rule_that_changes_nothing_itself_is_for_all_changes_while_it_holds() {
+        /// The border changes by a rule of its own, which comes first and says nothing about how.
+        fn times<const N: usize>(text: &str, facts: &[Facts; 2], all: [&str; N]) -> [f32; N] {
+            let border = "[[rule]]\nmatch.focused = false\nborder_color = '#ffffff17'\n";
+            self::times(&format!("{border}{text}"), facts, all)
+        }
         let rule = "[[rule]]\nmatch.focused = false\nopacity = 0.5\n";
         let of = |exe: &str, focused| Facts {
             exe: exe.into(),
@@ -1540,13 +1542,23 @@ mod tests {
         assert_eq!(of("{ damping = 0.6, stiffness = 300 }"), spring);
     }
 
-    /// It has every setting with its built-in value. Those that are not the same for all windows are commented out, and so
-    /// are all rules.
+    /// It has every setting as it is without a file, and the rules that there are then. Other rules are commented out.
     #[test]
-    fn the_example_says_what_is_built_in() {
+    fn the_example_says_what_there_is_without_a_file() {
         let text = include_str!("../../../docs/examples/config.toml");
-        let built_in = built_in();
-        assert_eq!(of_all_cases(&parse(text).unwrap()), of_all_cases(&built_in));
+        let known = without_file().rules;
+        let looks = parse(text).unwrap();
+        let (all_windows, rules) = looks.rules.split_first().unwrap();
+        let mut look = LOOK.clone();
+        all_windows.set(&mut look);
+        assert!(all_windows.when.is_none() && look == LOOK);
+        assert_eq!(rules.len(), known.len());
+        for (rule, known) in rules.iter().zip(&known) {
+            assert!(rule.when == known.when && are_same(&rule.what, &known.what));
+        }
+        for (name, begins) in drawn().flat_map(|name| [(name, true), (name, false)]) {
+            assert_eq!(changed(all_windows.said(name, begins)), CHANGE, "{name}");
+        }
         let is_name = |text: &str| {
             let mut all = text.bytes();
             all.all(|b| b.is_ascii_lowercase() || b"_.".contains(&b))
@@ -1560,22 +1572,8 @@ mod tests {
             _ => line,
         });
         let all = all.collect::<Vec<_>>().join("\n");
-        let looks = parse(&all).unwrap();
-        let (known, own) = looks.rules.split_at(built_in.rules.len());
-        assert_eq!(known, built_in.rules);
-        let mut all_windows = LOOK.clone();
-        own[0].set(&mut all_windows);
-        assert!(own[0].when.is_none() && all_windows == LOOK);
-        assert!(!own[0].said.is_empty());
-        for (name, begins) in drawn().flat_map(|name| [(name, true), (name, false)]) {
-            assert_eq!(changed(own[0].said(name, begins)), CHANGE, "{name}");
-        }
-        // The built-in ones are the last ones, after some that are only examples.
-        let (examples, last) = own[1..].split_at(own.len() - 1 - known.len());
-        assert!(examples.len() > 2);
-        for (rule, known) in last.iter().zip(known) {
-            assert!(rule.when == known.when && are_same(&rule.what, &known.what));
-        }
+        // Before those are some that are only examples.
+        assert!(parse(&all).unwrap().rules.len() > looks.rules.len() + 2);
         let settings = |text: &str| {
             let file = DeTable::parse(text).unwrap();
             let look = file.get_ref()["look"].get_ref().as_table().unwrap().keys();
