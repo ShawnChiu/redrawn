@@ -37,8 +37,9 @@ pub struct Theme {
     pub rim_strong: Hsla,
     /// In a switch that is off.
     pub well: Hsla,
-    /// What has no fill of its own, when it is under the mouse or chosen.
+    /// What has no fill of its own, when it is under the mouse or chosen, and held down.
     pub hover: Hsla,
+    pub hover_down: Hsla,
     /// Around the dot of a slider.
     pub knob: Hsla,
     pub accent: Hsla,
@@ -118,8 +119,9 @@ impl Theme {
             rim_strong: pick(0xffffff18, 0x00000029),
             // ControlAltFillColorSecondary.
             well: pick(0x00000019, 0x00000006),
-            // SubtleFillColorSecondary.
+            // SubtleFillColorSecondary and SubtleFillColorTertiary.
             hover: pick(0xffffff0f, 0x00000009),
+            hover_down: pick(0xffffff0a, 0x00000006),
             // ControlSolidFillColorDefault.
             knob: pick(0x454545ff, 0xffffffff),
             accent,
@@ -164,6 +166,7 @@ impl Theme {
             rim_strong: text,
             well: ground,
             hover: ground,
+            hover_down: ground,
             knob: ground,
             accent,
             on_accent,

@@ -261,3 +261,74 @@ fn a_menu_comes_out_of_its_button(cx: &mut TestAppContext) {
     bench.click_on("choice 4");
     assert_eq!(bench.with(|state| state.model().rule_count()), 1);
 }
+
+/// What is painted below a button, if anything is.
+fn ground(bench: &mut Bench, what: &'static str) -> Option<gpui::Hsla> {
+    bench.frames();
+    let at = bench.place(what);
+    bench.cx.update(|window, _| {
+        let at = at.scale(window.scale_factor());
+        let quads = window.painted_quads();
+        let is_it = |quad: &&gpui::Quad| quad.bounds == at && !quad.background.is_transparent();
+        let it = quads.iter().rfind(is_it)?;
+        it.background.as_solid()
+    })
+}
+
+#[gpui::test]
+fn a_button_gets_lighter_bit_by_bit(cx: &mut TestAppContext) {
+    let mut bench = Bench::new("moves-button", SAMPLE, cx);
+    let (left, none) = (MouseButton::Left, Modifiers::default());
+    let (gear, undo) = (bench.place("gear").center(), bench.place("undo").center());
+    bench.click_on("scope 2");
+    bench.click_on("tab 4");
+    let still = ground(&mut bench, "cond as text").expect("it has a ground");
+    bench.with_motion();
+    // One that has no ground of its own gets one.
+    assert_eq!(ground(&mut bench, "gear"), None);
+    bench.cx.simulate_mouse_move(gear, None, none);
+    bench.frames();
+    bench.wait(40);
+    let half = ground(&mut bench, "gear").unwrap();
+    assert!(half.a > 0.3 && half.a < 0.7, "{half:?}");
+    bench.wait(50);
+    let over = ground(&mut bench, "gear").unwrap();
+    assert_eq!(over.a, 1.);
+    bench.cx.simulate_mouse_down(gear, left, none);
+    bench.frames();
+    bench.wait(90);
+    let down = ground(&mut bench, "gear").unwrap();
+    assert!(down.l < over.l, "{down:?} {over:?}");
+    // And one that can not be pressed stays as it is.
+    bench.cx.simulate_mouse_move(undo, left, none);
+    bench.cx.simulate_mouse_up(undo, left, none);
+    bench.frames();
+    bench.wait(90);
+    assert_eq!(ground(&mut bench, "gear"), None);
+    assert_eq!(ground(&mut bench, "undo"), None);
+    let reset = bench.place("cond as text").center();
+    bench.cx.simulate_mouse_move(reset, None, none);
+    bench.frames();
+    bench.wait(90);
+    let lit = ground(&mut bench, "cond as text").unwrap();
+    assert!(lit.l > still.l, "{still:?} {lit:?}");
+}
+
+#[gpui::test]
+fn a_button_that_was_off_for_a_while_forgets_the_mouse(cx: &mut TestAppContext) {
+    let mut bench = Bench::new("moves-off", SAMPLE, cx);
+    bench.click_field("Radius");
+    bench.keys("ctrl-a 9 enter");
+    // There is nothing more to undo, and so it is off below the mouse.
+    bench.click_on("undo");
+    assert_eq!(ground(&mut bench, "undo"), None);
+    let away = bench.place("head").center();
+    let none = Modifiers::default();
+    bench.cx.simulate_mouse_move(away, None, none);
+    bench.frames();
+    bench.change(|state, cx| state.redo(cx));
+    assert_eq!(ground(&mut bench, "undo"), None);
+    let undo = bench.place("undo").center();
+    bench.cx.simulate_mouse_move(undo, None, none);
+    assert!(ground(&mut bench, "undo").is_some());
+}
