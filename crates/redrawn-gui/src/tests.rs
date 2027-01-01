@@ -1228,17 +1228,14 @@ fn an_animation_plays_on_the_front_window_that_has_it(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn what_is_chosen_keeps_the_accent_under_the_mouse(cx: &mut TestAppContext) {
-    let mut bench = Bench::new("under-mouse", SAMPLE, cx);
+fn only_the_window_that_is_chosen_has_the_accent(cx: &mut TestAppContext) {
+    let mut bench = Bench::new("by-what", SAMPLE, cx);
     bench.connected(vec![listed("zen.exe", "Zen", false)]);
-    let accent = bench.cx.update(|_, cx| theme::theme(cx).accent.into());
     bench.click_on("add from window");
     bench.click_on("pick window 0");
-    assert_eq!(bench.under_mouse("by exe"), accent);
-    assert_ne!(bench.under_mouse("by title"), accent);
+    assert!(has_accent(&mut bench, "by exe") && !has_accent(&mut bench, "by title"));
     bench.click_on("by title");
-    assert_eq!(bench.under_mouse("by title"), accent);
-    assert_ne!(bench.under_mouse("by exe"), accent);
+    assert!(has_accent(&mut bench, "by title") && !has_accent(&mut bench, "by exe"));
 }
 
 /// Whether something in there is painted with the accent of Windows.

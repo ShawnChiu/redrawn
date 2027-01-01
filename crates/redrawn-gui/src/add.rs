@@ -8,10 +8,10 @@ use crate::model::{Form, Match, TitleOp, Window as DeskWindow};
 use crate::names;
 use crate::picture::{Icon, icon};
 use crate::state::{Redrawn, State, View};
-use crate::theme::{TypeRamp as _, dip, ring, theme};
+use crate::theme::{Theme, TypeRamp as _, dip, ring, theme};
 use crate::words::{W, say, t};
 use gpui::{
-    AnyElement, AnyView, App, AppContext as _, Axis, Context, Entity, FocusHandle, FontWeight,
+    AnyElement, AnyView, App, AppContext as _, Axis, Context, Div, Entity, FocusHandle, FontWeight,
 };
 use gpui::{InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Render};
 use gpui::{Role, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, Task};
@@ -503,23 +503,16 @@ impl Add {
                 .accessibility_label(text.clone())
                 .set_position(i + 1, total)
                 .flex()
-                .items_center()
+                .items_start()
                 .justify_start()
-                .w_full()
-                .min_h(dip(28.))
-                .px(px(8.))
-                .py(px(4.))
-                .rounded(px(3.))
+                .max_w_full()
+                .min_h(dip(32.))
+                .gap(px(8.))
+                .rounded(px(4.))
                 .focus_visible(move |style| style.shadow(ring(theme.card, theme)))
-                // On the grey of the mouse, the text of the chosen one could not be read.
-                .map(|it| match is_chosen {
-                    true => it
-                        .bg(theme.accent)
-                        .text_color(theme.on_accent)
-                        .font_weight(FontWeight::SEMIBOLD),
-                    false => it.hover(move |style| style.bg(theme.card.blend(theme.hover))),
-                })
-                .child(div().flex_1().min_w_0().text_left().child(text))
+                .hover(move |style| marked(style, theme))
+                .child(ball(is_chosen, theme).mt(dip(6.)))
+                .child(div().flex_1().min_w_0().py(dip(6.)).text_left().child(text))
                 .on_change(move |_, _, _, cx| {
                     let _ = weak.update(cx, |this, cx| {
                         this.by = target;
@@ -533,12 +526,9 @@ impl Add {
             .aria_label(t(W::AddFor, cx))
             .flex()
             .flex_col()
-            .gap(px(2.))
-            .p(px(2.))
-            .rounded(px(5.))
-            .border_1()
-            .border_color(theme.card.blend(theme.rim))
-            .bg(theme.card.blend(theme.well))
+            .items_start()
+            // RadioButtonsRowSpacing.
+            .gap(px(8.))
             .when(is_locked, |all| all.opacity(0.45))
             .child(by_option(
                 0,
@@ -840,4 +830,24 @@ pub(crate) fn describe_window_list(windows: &[&DeskWindow], cx: &App) -> Vec<Win
         });
     }
     out
+}
+
+/// What is seen of a RadioButton beside its words.
+fn ball(is_chosen: bool, theme: Theme) -> Div {
+    let (rim, fill) = match is_chosen {
+        true => (theme.accent, theme.accent),
+        false => (theme.outline, theme.card.blend(theme.well)),
+    };
+    let dot = div().size(dip(12.)).rounded_full().bg(theme.on_accent);
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(dip(20.))
+        .rounded_full()
+        .border_1()
+        .border_color(rim)
+        .bg(fill)
+        .when(is_chosen, |ball| ball.child(dot))
 }
