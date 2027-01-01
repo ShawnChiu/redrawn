@@ -287,9 +287,39 @@ mod tests {
         );
     }
 
+    /// Made up, so that a new file in `locales` changes nothing here.
+    const EN_AND_ZH_TW: [Locale; 2] = [
+        Locale {
+            code: "en",
+            name: "English",
+            matches: &["en"],
+        },
+        Locale {
+            code: "zh-TW",
+            name: "繁體中文",
+            matches: &["zh-TW", "zh-HK", "zh-MO", "zh-Hant"],
+        },
+    ];
+
+    #[test]
+    fn resolve_takes_the_choice_before_the_system() {
+        let zh = zh_tw();
+        let none: [&str; 0] = [];
+        assert_eq!(Language::System.resolve(&["zh-TW"]), zh);
+        assert_eq!(Language::System.resolve(&["en"]), LocaleId::EN);
+        assert_eq!(Language::System.resolve(&none), LocaleId::EN);
+        for id in [LocaleId::EN, zh] {
+            let chosen = Language::Locale(id);
+            assert_eq!(chosen.resolve(&["en"]), id);
+            assert_eq!(chosen.resolve(&["zh-TW"]), id);
+            assert_eq!(chosen.resolve(&["qaa-ZZ"]), id);
+            assert_eq!(chosen.resolve(&none), id);
+        }
+    }
+
     #[test]
     fn resolve_matches_preferred_bcp47_tags() {
-        let zh = zh_tw();
+        let resolve = |preferred: &[&str]| EN_AND_ZH_TW[resolve_in(&EN_AND_ZH_TW, preferred)].code;
         // Direct and script/region variants of Traditional Chinese.
         for tag in [
             "zh-TW",
@@ -300,60 +330,40 @@ mod tests {
             "zh-Hant-TW",
             "zh-Hant-HK",
         ] {
-            assert_eq!(Language::System.resolve(&[tag]), zh, "{tag}");
-            assert_eq!(Language::Locale(LocaleId::EN).resolve(&[tag]), LocaleId::EN);
+            assert_eq!(resolve(&[tag]), "zh-TW", "{tag}");
         }
 
-        // English and unsupported private-use tags fall back to EN.
-        for tag in ["en-US", "en-GB", "en_GB", "qaa", "qaa-ZZ", ""] {
-            assert_eq!(Language::System.resolve(&[tag]), LocaleId::EN, "{tag}");
-            assert_eq!(Language::Locale(zh).resolve(&[tag]), zh, "{tag}");
+        // English, and what there is no locale for. Simplified Chinese is never shown as Traditional.
+        for tag in [
+            "en-US",
+            "en-GB",
+            "en_GB",
+            "qaa",
+            "qaa-ZZ",
+            "",
+            "zh-CN",
+            "zh-Hans-SG",
+            "ja-JP",
+        ] {
+            assert_eq!(resolve(&[tag]), "en", "{tag}");
         }
+        assert_eq!(resolve(&[]), "en");
 
-        // Empty preference list falls back to EN.
-        let empty: [&str; 0] = [];
-        assert_eq!(Language::System.resolve(&empty), LocaleId::EN);
-        assert_eq!(Language::Locale(zh).resolve(&empty), zh);
-
-        // Falls through unmatched tags to the 2nd preferred language.
-        assert_eq!(Language::System.resolve(&["qaa-ZZ", "zh-TW"]), zh);
-        assert_eq!(
-            Language::System.resolve(&["qaa-Latn", "zh-Hant-HK", "en-US"]),
-            zh
-        );
-        assert_eq!(Language::System.resolve(&["", "  ", "zh-HK"]), zh);
+        // Falls through unmatched tags to the next preferred language.
+        assert_eq!(resolve(&["qaa-ZZ", "zh-TW"]), "zh-TW");
+        assert_eq!(resolve(&["qaa-Latn", "zh-Hant-HK", "en-US"]), "zh-TW");
+        assert_eq!(resolve(&["zh-CN", "zh-Hant-HK", "en-US"]), "zh-TW");
+        assert_eq!(resolve(&["", "  ", "zh-HK"]), "zh-TW");
         // First matching preferred tag wins over later ones.
-        assert_eq!(Language::System.resolve(&["en-GB", "zh-TW"]), LocaleId::EN);
-        assert_eq!(Language::System.resolve(&["zh-TW", "en-US"]), zh);
-
-        // Synthetic two-locale table: zh-CN / zh-Hans / ja-JP fall back to EN, never zh-TW.
-        let only_en_and_zh_tw = [
-            Locale {
-                code: "en",
-                name: "English",
-                matches: &["en"],
-            },
-            Locale {
-                code: "zh-TW",
-                name: "繁體中文",
-                matches: &["zh-TW", "zh-HK", "zh-MO", "zh-Hant"],
-            },
-        ];
-        for tag in ["zh-CN", "zh-Hans-SG", "ja-JP"] {
-            assert_eq!(resolve_in(&only_en_and_zh_tw, &[tag]), 0, "{tag}");
-        }
-        assert_eq!(
-            resolve_in(&only_en_and_zh_tw, &["zh-CN", "zh-Hant-HK", "en-US"]),
-            1
-        );
+        assert_eq!(resolve(&["en-GB", "zh-TW"]), "en");
+        assert_eq!(resolve(&["zh-TW", "en-US"]), "zh-TW");
     }
 
     #[test]
     fn resolve_respects_bcp47_boundaries_and_longest_match() {
         // "en" must not match "eng" or "enigma", so falls back to EN only after checking later tags.
-        let zh = zh_tw();
-        assert_eq!(Language::System.resolve(&["eng", "zh-TW"]), zh);
-        assert_eq!(Language::System.resolve(&["enigma", "zh-Hant"]), zh);
+        assert_eq!(resolve_in(&EN_AND_ZH_TW, &["eng", "zh-TW"]), 1);
+        assert_eq!(resolve_in(&EN_AND_ZH_TW, &["enigma", "zh-Hant"]), 1);
 
         // Longest matching pattern wins when multiple locales match the same tag.
         let synthetic = [
