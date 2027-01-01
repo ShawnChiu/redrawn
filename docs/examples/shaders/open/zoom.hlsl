@@ -26,6 +26,9 @@
 // All names that redrawn gives to a file begin with redrawn_, also those that later versions add, and _redrawn_ is for its
 // own use. A name of yours that begins with neither never clashes with them.
 //
+// Numbers of your own that are outside of functions need `static const` in front, as in
+// `static const float Speed = 0.4;`. Without it they do not get their values, and the file is not used.
+//
 // A colour has red, green, blue and alpha from 0 to 1. Red, green and blue are multiplied by alpha already, so half of a
 // window is redrawn_window(uv) * 0.5, and light that is added to what is behind has an alpha of 0. What is blurred behind
 // the window is seen wherever the window is.

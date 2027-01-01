@@ -13,6 +13,9 @@
 //
 // All names that redrawn gives to a file begin with redrawn_, also those that later versions add, and _redrawn_ is for its
 // own use. A name of yours that begins with neither never clashes with them.
+//
+// Numbers of your own that are outside of functions need `static const` in front, as in
+// `static const float Speed = 0.4;`. Without it they do not get their values, and the file is not used.
 
 float4 main(float4 at : SV_Position, float2 uv : TEXCOORD) : SV_Target
 {
