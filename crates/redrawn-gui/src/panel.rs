@@ -1,9 +1,9 @@
-//! The panel as a whole: its title bar, the list, the tabs with their pages, and the buttons at the bottom.
+//! The panel as a whole: its title bar, the list, and the tabs with their pages.
 use crate::add::Add;
 use crate::condition::Condition;
 use crate::controls::field::finish_typing;
 use crate::controls::switch::switch;
-use crate::controls::{icon_button, marked, silent_icon_button, tip_below};
+use crate::controls::{marked, silent_icon_button, tip_below};
 use crate::head::{Head, PAGES};
 use crate::list::List;
 use crate::model::{Form, Match, Page};
@@ -17,7 +17,7 @@ use crate::words::{ActiveLocale, W, say, t};
 use crate::{names, window};
 use gpui::{AnyElement, AnyView, App, AppContext as _, Context, Entity, FocusHandle, IntoElement};
 use gpui::{InteractiveElement as _, KeyBinding, KeyDownEvent, ParentElement as _, Render, Role};
-use gpui::{StatefulInteractiveElement as _, Styled as _, Window, WindowControlArea};
+use gpui::{SharedString, StatefulInteractiveElement as _, Styled as _, Window, WindowControlArea};
 use gpui::{div, prelude::FluentBuilder as _, px};
 use gpui_base::Button;
 use gpui_base::input::{Redo, Undo};
@@ -26,6 +26,8 @@ use gpui_base::input::{Redo, Undo};
 const NARROW: f32 = 480.;
 /// One that is not so high has little for what does not scroll.
 const LOW: f32 = 500.;
+/// The title bar, in DIP. That of WinUI is 32 high, or 48 with something in it to press.
+const TITLE: f32 = 48.;
 
 pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
@@ -202,18 +204,16 @@ impl Panel {
                 None => state.update(cx, |state, cx| state.start(cx)),
             });
         let is_open = self.state.read(cx).view() == View::Settings;
-        let gear = silent_icon_button("gear", Icon::Gear, t(W::Settings, cx), theme.ground, cx)
+        let gear = title_button("gear", Icon::Gear, t(W::Settings, cx), cx)
             .debug_selector(|| "gear".into())
-            // Below the 40 DIP title bar so it does not cover the word beside the switch.
-            .tooltip(tip_below(t(W::Settings, cx), 42.))
             .track_focus(&self.gear)
             .aria_expanded(is_open)
             .when(is_open, |gear| {
                 marked(gear.bg(theme.ground.blend(theme.hover)), theme)
             })
-            .mr(px(10.))
             .on_click(cx.listener(|this, _, window, cx| this.toggle_settings(window, cx)));
         let close = Button::new("close")
+            .debug_selector(|| "close".into())
             .window_control_area(WindowControlArea::Close)
             .accessibility_label(t(W::Close, cx))
             .flex_none()
@@ -228,18 +228,26 @@ impl Panel {
             .flex()
             .flex_none()
             .items_center()
-            .h(dip(40.))
+            .h(dip(TITLE))
             .child(
                 div()
                     .window_control_area(WindowControlArea::Drag)
                     .flex()
-                    .flex_1()
                     .min_w_0()
                     .h_full()
                     .items_center()
                     .pl(px(16.))
+                    .pr(px(8.))
                     .caption()
                     .child(div().min_w_0().truncate().child(t(W::Redrawn, cx))),
+            )
+            .child(self.step_button(true, cx))
+            .child(self.step_button(false, cx))
+            .child(
+                div()
+                    .window_control_area(WindowControlArea::Drag)
+                    .flex_1()
+                    .h_full(),
             )
             .child(gear)
             .child(power)
@@ -356,7 +364,7 @@ impl Panel {
             None => t(name, cx),
         };
         let id = if is_undo { "undo" } else { "redo" };
-        icon_button(id, picture, label, theme(cx).ground, cx)
+        title_button(id, picture, label, cx)
             .debug_selector(move || id.into())
             .disabled(next.is_none())
             .when(next.is_none(), |button| button.opacity(0.4))
@@ -364,22 +372,18 @@ impl Panel {
                 this.travel(if is_undo { State::undo } else { State::redo }, cx);
             }))
     }
+}
 
-    fn footer(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap(px(4.))
-            .min_h(px(44.))
-            .pl(px(8.))
-            .pr(px(12.))
-            .py(px(6.))
-            .border_t_1()
-            .border_color(theme(cx).line)
-            .child(self.step_button(true, cx))
-            .child(self.step_button(false, cx))
-    }
+/// One of the buttons in the title bar, in the size of those in the one of WinUI: 40 wide, and as high as it but for 2 on
+/// each side.
+fn title_button(id: &'static str, picture: Icon, text: SharedString, cx: &App) -> Button {
+    // Below the title bar, or it would cover what stands beside the button.
+    let tip = tip_below(text.clone(), TITLE + 2.);
+    silent_icon_button(id, picture, text, theme(cx).ground, cx)
+        .w(px(40.))
+        .h(dip(TITLE - 4.))
+        .mx(px(2.))
+        .tooltip(tip)
 }
 
 impl Render for Panel {
@@ -475,7 +479,6 @@ impl Render for Panel {
                     .body(is_narrow, is_low, scrolls_all, beside, cx)
                     .into_any_element(),
             })
-            .child(self.footer(cx))
             .children(live)
     }
 }
