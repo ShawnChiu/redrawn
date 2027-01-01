@@ -670,15 +670,15 @@ fn dot(bench: &mut Bench, what: &'static str) -> Bounds<ScaledPixels> {
 #[gpui::test]
 fn the_dot_of_a_switch_moves(cx: &mut TestAppContext) {
     let mut bench = Bench::new("switch-moves", "[look]\nshadow = true\n", cx);
-    let on = dot(&mut bench, "toggle shadow").left();
+    let on = dot(&mut bench, "toggle shadow").center().x;
     bench.with_motion();
     bench.click_on("toggle shadow");
     bench.wait(50);
     bench.frames();
-    let between = dot(&mut bench, "toggle shadow").left();
+    let between = dot(&mut bench, "toggle shadow").center().x;
     bench.wait(400);
     bench.frames();
-    let off = dot(&mut bench, "toggle shadow").left();
+    let off = dot(&mut bench, "toggle shadow").center().x;
     assert_eq!(
         (on - off).0,
         20. * bench.cx.update(|window, _| window.scale_factor())
@@ -701,6 +701,53 @@ fn a_dot_is_in_the_middle_at_every_scale(cx: &mut TestAppContext) {
             let (above, below) = (dot.top() - track.top(), track.bottom() - dot.bottom());
             assert_eq!(above, below, "{what} at {scale}: {track:?} {dot:?}");
         }
+    }
+}
+
+#[gpui::test]
+fn dots_grow_under_the_mouse_and_stay_in_the_middle(cx: &mut TestAppContext) {
+    let mut bench = Bench::new("dots-grow", "[look]\nradius = 20\n", cx);
+    bench.connected(vec![listed("zen.exe", "Zen", false)]);
+    let (left, none) = (MouseButton::Left, Modifiers::default());
+    // How wide and how high a dot is with the mouse beside it, on it, and held down on it.
+    let knob = ([10., 10.], [14., 14.], [9., 9.]);
+    for (what, away, [still, over, down]) in [
+        (
+            "toggle shadow",
+            "head shadow",
+            [[12.; 2], [14.; 2], [17., 14.]],
+        ),
+        ("radius control", "head shadow", [knob.0, knob.1, knob.2]),
+        ("by exe", "add confirm", [[12.; 2], [14.; 2], [10.; 2]]),
+    ] {
+        if what == "by exe" {
+            bench.click_on("add from window");
+            bench.click_on("pick window 0");
+        }
+        let scale = bench.cx.update(|window, _| window.scale_factor());
+        let away = bench.place(away).origin + point(px(4.), px(4.));
+        let on = |bench: &mut Bench| dot(bench, what).center().map(|it| px(it.0 / scale));
+        let expect = |bench: &mut Bench, size: [f32; 2], why: &str| {
+            bench.frames();
+            let all = round(bench, what);
+            let it = all[all.len() - 1];
+            let now = [it.size.width, it.size.height].map(|it| it.0 / scale);
+            assert_eq!(now, size, "{what} {why}");
+            let around = all.iter().rfind(|all| all.size.height > it.size.height);
+            let around = around.expect("it is in something");
+            let (above, below) = (it.top() - around.top(), around.bottom() - it.bottom());
+            assert_eq!(above, below, "{what} {why}: {around:?} {it:?}");
+        };
+        bench.cx.simulate_mouse_move(away, None, none);
+        expect(&mut bench, still, "beside");
+        let at = on(&mut bench);
+        bench.cx.simulate_mouse_move(at, None, none);
+        expect(&mut bench, over, "over");
+        bench.cx.simulate_mouse_down(at, left, none);
+        expect(&mut bench, down, "down");
+        bench.cx.simulate_mouse_move(away, left, none);
+        bench.cx.simulate_mouse_up(away, left, none);
+        expect(&mut bench, still, "beside again");
     }
 }
 

@@ -29,8 +29,8 @@ pub struct Track {
     pub fill: Hsla,
     pub line: Hsla,
     pub dot: Hsla,
-    /// How large the dot is, in DIP.
-    pub large: f32,
+    /// How wide and how high the dot is, in DIP.
+    pub large: [f32; 2],
     /// How far it is on its way from the left end to the right one.
     pub at: f32,
 }
@@ -40,10 +40,15 @@ impl Track {
         let paint = move |all, _, window: &mut Window, _: &mut App| {
             let all = window.pixel_snap_bounds(all);
             window.paint_quad(round(all, self.fill, px(1.), self.line));
-            let (away, large) = middle(all.size.height, dip(self.large, window), window);
-            let way = all.size.width - away * 2. - large;
+            let [wide, high] = self.large;
+            let (away, high) = middle(all.size.height, dip(high, window), window);
+            // What is wider only than high is so to the middle.
+            let scale = window.scale_factor();
+            let more = (dip(wide - self.large[1], window) * scale).round() / scale;
+            let wide = high + more;
+            let way = all.size.width - away * 2. - wide;
             let at = all.origin + point(away + way * self.at, away);
-            let dot = Bounds::new(at, size(large, large));
+            let dot = Bounds::new(at, size(wide, high));
             window.paint_quad(round(dot, self.dot, px(0.), self.dot));
         };
         canvas(|_, _, _| (), paint).absolute().inset_0()
@@ -56,8 +61,9 @@ pub struct Knob {
     /// Around that.
     pub knob: Hsla,
     pub rim: Hsla,
-    /// How large it is, in DIP.
+    /// How large it is, and how large what is in it, in DIP.
     pub large: f32,
+    pub dot: f32,
     /// How far along the rail its middle is.
     pub at: f32,
 }
@@ -70,7 +76,10 @@ impl Knob {
             let at = point(rail.size.width * self.at - large / 2., away);
             let all = Bounds::new(rail.origin + at, size(large, large));
             window.paint_drop_shadows(all, (large / 2.).into(), &[halo(self.rim, 1.)]);
-            window.paint_quad(round(all, self.fill, px(3.), self.knob));
+            window.paint_quad(round(all, self.knob, px(0.), self.knob));
+            let (away, large) = middle(all.size.height, dip(self.dot, window), window);
+            let dot = Bounds::new(all.origin + point(away, away), size(large, large));
+            window.paint_quad(round(dot, self.fill, px(0.), self.fill));
         };
         canvas(|_, _, _| (), paint).absolute().inset_0()
     }

@@ -1,7 +1,8 @@
 //! A number: a slider with a field beside it.
 use super::field::{Entry, Field, Kind};
 use super::row::{Parts, Row, Side};
-use super::{Read, dot, has_ring, ringed};
+use super::touch::{Touch, Touched};
+use super::{Read, dot, has_ring, ringed, way};
 use crate::model::{Gesture, Refused, Shown, Value};
 use crate::names;
 use crate::state::State;
@@ -9,9 +10,10 @@ use crate::theme::{TypeRamp as _, dip, halo, theme};
 use crate::words::{W, or, say, t};
 use gpui::{App, AppContext as _, Context, Entity, FocusHandle, Hsla, InteractiveElement as _};
 use gpui::{IntoElement, KeyDownEvent, ParentElement as _, Render, SharedString, Styled};
+use gpui::{RenderOnce, prelude::FluentBuilder as _, px, relative, rgb};
 use gpui::{Subscription, Window, checkerboard, div, linear_color_stop, linear_gradient};
-use gpui::{prelude::FluentBuilder as _, px, relative, rgb};
 use gpui_base::input::InputMode;
+use gpui_base::motion::transition;
 use gpui_base::slider::{SliderEvent, SliderState};
 use gpui_base::{Slider, SliderIndicator, SliderTrack, ValueMapping};
 use std::rc::Rc;
@@ -209,6 +211,7 @@ impl Bar {
         let is_filled = painted.is_none() && parts.len() == 1;
         let filled = is_filled.then(|| relative(parts[0]));
         let is_painted = painted.is_some();
+        let (is_held, is_off) = (self.drag.is_some(), now.disabled);
         SliderIndicator::new(&self.slider)
             .absolute()
             .left(dip(HALF))
@@ -222,22 +225,66 @@ impl Bar {
                 let fill = div().h_full().w(width).rounded_full();
                 fill.bg(theme.accent)
             }))
-            .children(painted.map(|colors| way(&colors, theme.outline)))
-            .children(parts.into_iter().map(move |part| {
-                let knob = dot::Knob {
-                    fill: if is_painted { theme.text } else { theme.accent },
-                    knob: theme.knob,
-                    rim: theme.card.blend(theme.rim),
-                    large: 2. * HALF,
-                    at: part,
+            .children(painted.map(|colors| colors_along(&colors, theme.outline)))
+            .children(parts.into_iter().enumerate().map(move |(i, at)| {
+                let fill = if is_painted { theme.text } else { theme.accent };
+                let knob = Knob {
+                    fill,
+                    at,
+                    is_held,
+                    is_off,
                 };
-                knob.draw()
+                div().id(("knob", i)).absolute().inset_0().child(knob)
             }))
     }
 }
 
+/// The knob of a slider, as SliderThumbStyle.
+#[derive(IntoElement)]
+struct Knob {
+    fill: Hsla,
+    at: f32,
+    is_held: bool,
+    is_off: bool,
+}
+
+impl RenderOnce for Knob {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let theme = theme(cx);
+        let touched = Touched::new("knob", window, cx);
+        // What SliderInnerThumb is scaled by, which is 12 wide, and in how many ms.
+        let (by, ms) = match touched.now(cx) {
+            _ if self.is_off => (1.167, 167),
+            _ if self.is_held => (0.71, 250),
+            Touch::None => (0.86, 167),
+            Touch::Over => (1.167, 250),
+            Touch::Down => (0.71, 250),
+        };
+        let dot = transition("dot", 12. * by, way(ms, [0., 0., 0., 1.]), window, cx);
+        let knob = dot::Knob {
+            fill: self.fill,
+            knob: theme.knob,
+            rim: theme.card.blend(theme.rim),
+            large: 2. * HALF,
+            dot,
+            at: self.at,
+        };
+        let place = div()
+            .absolute()
+            .left(relative(self.at))
+            .top(relative(0.5))
+            .size(dip(2. * HALF))
+            .ml(dip(-HALF))
+            .mt(dip(-HALF));
+        div()
+            .size_full()
+            .child(knob.draw())
+            .child(place.child(touched.feel()))
+    }
+}
+
 /// Colours beside each other that go over into the next one, on squares that show how much is seen through them.
-fn way(colors: &[Hsla], outline: Hsla) -> impl IntoElement + use<> {
+fn colors_along(colors: &[Hsla], outline: Hsla) -> impl IntoElement + use<> {
     let count = colors.len() - 1;
     let pairs: Vec<_> = colors.windows(2).map(|pair| [pair[0], pair[1]]).collect();
     let round = px(6.);
