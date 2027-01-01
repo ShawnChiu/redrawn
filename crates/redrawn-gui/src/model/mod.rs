@@ -20,8 +20,8 @@ pub use value::{Leaf, Value};
 
 use history::History;
 use redrawn_config::condition::Facts;
-use redrawn_config::look::Look;
-use redrawn_config::settings::{Looks, Rule, built_in, parse};
+use redrawn_config::look::{Look, WITHOUT_FILE};
+use redrawn_config::settings::{Looks, Rule, parse, without_file};
 use source::{Places, facts};
 use std::cell::{OnceCell, RefCell};
 use std::collections::HashMap;
@@ -192,9 +192,7 @@ fn match_of(text: &str, rule: usize) -> Option<Value> {
 pub fn look_of(leaf: Leaf, value: &Value) -> Option<Look> {
     let text = set_leaf("", Scope::All, leaf, value);
     let looks = parse(&text, Path::new("")).ok()?;
-    // Those that are built in are for some windows only.
-    let holding: Vec<_> = looks.rules.iter().map(|r| r.when.is_none()).collect();
-    Some(looks.look(&holding))
+    Some(looks.look(&vec![true; looks.rules.len()]))
 }
 
 fn read_text(text: &str, folder: &Path) -> Result<Looks, Mistake> {
@@ -239,7 +237,8 @@ pub struct Model {
     folder: PathBuf,
     /// The bytes of the file as last read or written. None if there was none.
     disk: Option<Vec<u8>>,
-    /// The settings as they are now, without a byte order mark. The last good ones if the file has a mistake.
+    /// The settings as they are now, without a byte order mark. The last good ones if the file has a mistake, and those
+    /// that count without a file if there is none or there were no good ones.
     text: String,
     bom: bool,
     read: Read,
@@ -249,7 +248,6 @@ pub struct Model {
     pending: Vec<Pending>,
     /// Where the last replayed pending change ended up on the most recent load, if it was not lost.
     replayed: Option<Scope>,
-    built_in: usize,
     /// The settings without one value of a scope, for what would be there instead.
     without: RefCell<HashMap<(Scope, Leaf), Rc<Read>>>,
 }
@@ -259,15 +257,13 @@ impl Model {
     pub fn open(path: impl Into<PathBuf>) -> Self {
         let path: PathBuf = path.into();
         let folder = path.parent().unwrap_or(Path::new("")).to_path_buf();
-        let built_in = built_in();
         let mut model = Self {
             path,
             folder,
             disk: None,
-            text: String::new(),
+            text: WITHOUT_FILE.into(),
             bom: false,
-            built_in: built_in.rules.len(),
-            read: Read::new(built_in),
+            read: Read::new(without_file()),
             broken: None,
             history: History::default(),
             pending: vec![],
@@ -302,11 +298,7 @@ impl Model {
     }
 
     fn places(&self) -> Places {
-        self.places_in(&self.read.looks)
-    }
-
-    fn places_in(&self, looks: &Looks) -> Places {
-        Places::new(looks, self.built_in)
+        Places::new(&self.read.looks)
     }
 
     fn parsed(&self, text: &str) -> Result<Looks, Mistake> {
@@ -474,7 +466,7 @@ impl Model {
     /// The rule that a scope is, if the file has it.
     fn own_rule(places: Places, scope: Scope) -> Option<usize> {
         match scope {
-            Scope::All => places.has_look.then_some(places.built_in),
+            Scope::All => places.has_look.then_some(0),
             Scope::Rule(i) => Some(places.first_rule() + i),
         }
     }
@@ -490,7 +482,7 @@ impl Model {
             .filter(|rule| own.is_some() && source::reaches(rule, leaf))
             .and_then(|_| self.reduced(scope, leaf));
         let (read, places, skip) = match &reduced {
-            Some(read) => (&**read, self.places_in(&read.looks), None),
+            Some(read) => (&**read, Places::new(&read.looks), None),
             None => (&self.read, places, own_rule.filter(|_| own.is_some())),
         };
         let looks = &read.looks;
@@ -827,7 +819,7 @@ impl Model {
         self.disk = disk;
         self.history.clear();
         self.replayed = None;
-        let bytes = self.disk.as_deref().unwrap_or_default();
+        let bytes = self.disk.as_deref().unwrap_or(WITHOUT_FILE.as_bytes());
         let (bom, bytes) = file::split_bom(bytes);
         let text = match std::str::from_utf8(bytes) {
             Ok(text) => text,
@@ -911,7 +903,7 @@ impl Model {
         let bytes = self.bytes();
         let same = match &self.disk {
             Some(disk) => *disk == bytes,
-            None => self.text.is_empty(),
+            None => self.text == WITHOUT_FILE,
         };
         if !same {
             if file::write(&self.path, &bytes).is_err() {

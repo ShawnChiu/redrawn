@@ -10,7 +10,7 @@ use crate::shader::Use;
 use redrawn_config::condition::Facts;
 use redrawn_config::pipe::Mistake;
 pub use redrawn_config::settings::Choice;
-use redrawn_config::settings::{Looks, built_in, parse, tell};
+use redrawn_config::settings::{Looks, parse, tell, without_file};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -83,10 +83,10 @@ impl Default for Moment {
 }
 
 impl Settings {
-    /// Without a file, or with one that is no good, all is as built in.
+    /// With a file that is no good, all is as without one.
     pub fn new(args: &Args) -> Self {
         let file = args.config.clone().or_else(own_file);
-        let mut new = Self::with(file, built_in());
+        let mut new = Self::with(file, without_file());
         if let Some(file) = args.config.as_ref().filter(|file| !file.exists()) {
             complain(&format!("there is no {}", file.display()));
         }
@@ -370,7 +370,6 @@ mod tests {
     use crate::memory::held;
     use crate::turn::Turns;
 
-    /// That of a window for which no rule is built in.
     fn facts() -> Facts {
         Facts {
             focused: true,
@@ -425,7 +424,6 @@ mod tests {
         let text =
             "[look]\ntransition = 'a.hlsl'\n[[rule]]\nmatch = 'dark'\ntransition.out = 'b.hlsl'";
         assert_eq!(brings(text), of("a.hlsl b.hlsl", true));
-        // What holds for all takes the place of what is built in.
         assert_eq!(brings("[look]\nopacity = 1"), of("", true));
         let one = "[look]\nopacity = 1\n[[rule]]\nmatch = 'dark'\nopacity = 0.5";
         assert_eq!(brings(one), of("", true));

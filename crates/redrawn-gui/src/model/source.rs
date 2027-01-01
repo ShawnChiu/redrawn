@@ -10,6 +10,7 @@ use toml::de::{DeTable, DeValue};
 /// Whose value it is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Source {
+    /// Nothing in the file says it.
     BuiltIn,
     /// [look]
     All,
@@ -22,28 +23,23 @@ pub enum Source {
 /// Where the rules of the file are among those of redrawn-config.
 #[derive(Clone, Copy, Debug)]
 pub struct Places {
-    /// Those that are built in come first, so many.
-    pub built_in: usize,
+    /// [look] comes first, if there is one.
     pub has_look: bool,
 }
 
 impl Places {
-    pub fn new(looks: &Looks, built_in: usize) -> Self {
-        let has_look = looks
-            .rules
-            .get(built_in)
-            .is_some_and(|rule| rule.when.is_none());
-        Self { built_in, has_look }
+    pub fn new(looks: &Looks) -> Self {
+        let has_look = looks.rules.first().is_some_and(|rule| rule.when.is_none());
+        Self { has_look }
     }
 
     pub fn first_rule(&self) -> usize {
-        self.built_in + usize::from(self.has_look)
+        usize::from(self.has_look)
     }
 
     pub fn source(&self, i: usize) -> Source {
         match i {
-            i if i < self.built_in => Source::BuiltIn,
-            i if self.has_look && i == self.built_in => Source::All,
+            0 if self.has_look => Source::All,
             i => Source::Rule(i - self.first_rule()),
         }
     }
@@ -164,7 +160,7 @@ fn curve_name(curve: &Curve) -> Value {
     Value::text(name.unwrap_or(NAMES[0]))
 }
 
-/// What a look has, as it would be written, for what no file says: what is built in, and what follows from a style.
+/// What a look has, as it would be written, for what no file says: the defaults, and what follows from a style.
 fn of_look(look: &Look, leaf: Leaf) -> Value {
     let four = |all: [Value; 4]| match all.iter().all(|v| *v == all[0]) {
         true => all[0].clone(),
