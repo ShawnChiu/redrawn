@@ -9,6 +9,12 @@ members = [
 # So that a plain `cargo build` or `cargo test` needs nothing of what the panel is built with.
 default-members = ["crates/redrawn"]
 
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+repository = "https://github.com/ShawnChiu/redrawn"
+
 # The tests compare whole screens of pixels.
 [profile.dev]
 opt-level = 1
