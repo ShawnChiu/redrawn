@@ -1,6 +1,7 @@
 //! The pieces that pages are made of. What a control is about, and its name, source and notes, is in `row`.
 pub mod choice;
 pub mod colour;
+pub mod dot;
 pub mod drawing;
 pub mod expander;
 pub mod few;

@@ -1,7 +1,7 @@
 //! A number: a slider with a field beside it.
 use super::field::{Entry, Field, Kind};
 use super::row::{Parts, Row, Side};
-use super::{Read, has_ring, ringed};
+use super::{Read, dot, has_ring, ringed};
 use crate::model::{Gesture, Refused, Shown, Value};
 use crate::names;
 use crate::state::State;
@@ -224,18 +224,14 @@ impl Bar {
             }))
             .children(painted.map(|colors| way(&colors, theme.outline)))
             .children(parts.into_iter().map(move |part| {
-                let dot = div()
-                    .absolute()
-                    .left(relative(part))
-                    .top(relative(0.5))
-                    .size(dip(2. * HALF))
-                    .ml(dip(-HALF))
-                    .mt(dip(-HALF))
-                    .rounded_full();
-                dot.bg(if is_painted { theme.text } else { theme.accent })
-                    .border_3()
-                    .border_color(theme.knob)
-                    .shadow(vec![halo(theme.card.blend(theme.rim), 1.)])
+                let knob = dot::Knob {
+                    fill: if is_painted { theme.text } else { theme.accent },
+                    knob: theme.knob,
+                    rim: theme.card.blend(theme.rim),
+                    large: 2. * HALF,
+                    at: part,
+                };
+                knob.draw()
             }))
     }
 }

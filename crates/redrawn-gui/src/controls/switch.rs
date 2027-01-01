@@ -1,16 +1,15 @@
 //! On or off.
 use super::row::{Control, Parts, Row, Side};
-use super::way;
-use super::{has_ring, marked, ringed};
+use super::{dot, has_ring, marked, ringed, way};
 use crate::model::{Gesture, Value};
 use crate::picture::{Icon, icon};
 use crate::theme::{dip, halo, theme};
 use crate::words::{W, t};
 use gpui::{App, Context, FocusHandle, Hsla, InteractiveElement as _, IntoElement, Render};
 use gpui::{ParentElement as _, SharedString, Styled as _, Window, div};
-use gpui::{RenderOnce, prelude::FluentBuilder as _, px, relative};
+use gpui::{RenderOnce, prelude::FluentBuilder as _, px};
 use gpui_base::motion::transition;
-use gpui_base::{Checkbox, Switch, SwitchThumb, SwitchTrack};
+use gpui_base::{Checkbox, Switch};
 
 /// `on` is what lies around it.
 pub fn switch(
@@ -54,35 +53,19 @@ impl RenderOnce for Track {
         let at = transition("moved", to, move_it, window, cx);
         let lit = transition("lit", to, fade, window, cx);
         let mixed = |off: Hsla, on: Hsla| off.blend(on.opacity(lit));
-        let ground = mixed(self.on.blend(theme.well), theme.accent);
-        // So far is the dot from both ends, and so large is it, in DIP.
-        let (away, large) = (3., 12.);
-        SwitchTrack::new("track")
-            .checked(is_on)
+        let track = dot::Track {
+            fill: mixed(self.on.blend(theme.well), theme.accent),
+            line: mixed(theme.outline, theme.accent),
+            dot: mixed(theme.dim, theme.on_accent),
+            large: 12.,
+            at,
+        };
+        div()
             .relative()
             .flex_none()
             .w(dip(40.))
             .h(dip(20.))
-            .rounded_full()
-            .bg(ground)
-            .border_1()
-            .border_color(mixed(theme.outline, theme.accent))
-            .child(
-                div()
-                    .debug_selector(|| "thumb".into())
-                    .absolute()
-                    .top(relative(0.5))
-                    .mt(dip(-large / 2.))
-                    .left(relative(at))
-                    .ml(dip(away - (2. * away + large) * at))
-                    .size(dip(large))
-                    .child(
-                        SwitchThumb::new(is_on)
-                            .size_full()
-                            .rounded_full()
-                            .bg(mixed(theme.dim, theme.on_accent)),
-                    ),
-            )
+            .child(track.draw())
     }
 }
 
