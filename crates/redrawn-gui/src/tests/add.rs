@@ -91,7 +91,7 @@ fn add_button_stays_in_sight_with_many_rules_empty_list_and_narrow_menu(cx: &mut
     bench.frames();
     let add_before = bench.place("add from window");
     assert!(
-        add_before.top() >= px(40.) && add_before.bottom() <= px(420. - 44.),
+        add_before.top() >= px(48.) && add_before.bottom() <= px(420.),
         "{add_before:?}"
     );
     // Scrolling the rule list does not move the Add button out of sight.
@@ -111,7 +111,7 @@ fn add_button_stays_in_sight_with_many_rules_empty_list_and_narrow_menu(cx: &mut
     let new_item = bench.place("scope 17");
     let add_now = bench.place("add rule");
     assert!(
-        new_item.top() >= px(40.) && new_item.bottom() <= add_now.top() + px(2.),
+        new_item.top() >= px(48.) && new_item.bottom() <= add_now.top() + px(2.),
         "{new_item:?} {add_now:?}"
     );
 
@@ -121,7 +121,7 @@ fn add_button_stays_in_sight_with_many_rules_empty_list_and_narrow_menu(cx: &mut
     bench.cx.simulate_resize(size(px(540.), px(500.)));
     bench.frames();
     let add = bench.place("add from window");
-    assert!(add.bottom() <= px(500. - 44.), "{add:?}");
+    assert!(add.bottom() <= px(500.), "{add:?}");
 
     // 3. In a narrow panel, the button is at the end of the narrow list menu.
     bench.cx.simulate_resize(size(px(440.), px(720.)));

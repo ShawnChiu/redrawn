@@ -251,8 +251,8 @@ fn dragging_near_the_edge_of_a_long_list_scrolls_it(cx: &mut TestAppContext) {
 
     let first = bench.place("scope 14");
     let top_before = first.top();
-    // Near the bottom of the list, just above the 44 DIP footer.
-    let near_bottom = point(first.center().x, px(420. - 44. - 16.));
+    // Near the bottom of the panel.
+    let near_bottom = point(first.center().x, px(420. - 16.));
     bench.drag_rule_to(first.center(), near_bottom);
     bench.wait(250);
     bench.frames();

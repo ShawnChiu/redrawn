@@ -1062,16 +1062,16 @@ fn tabbing_down_a_tall_condition_form_scrolls_each_row_into_sight(cx: &mut TestA
     let mut bench = Bench::new("cond-tall-reveal", SAMPLE, cx);
     bench.click_on("scope 1");
     bench.click_on("edit condition");
-    bench.cx.simulate_resize(size(px(540.), px(420.)));
+    bench.cx.simulate_resize(size(px(540.), px(380.)));
     bench.frames();
-    assert!(bench.place("time any").bottom() > px(420. - 44.));
+    assert!(bench.place("time any").bottom() > px(380.));
 
     // From Back: exe -> title op -> focus -> shade -> time.
     bench.keys("tab tab tab tab tab");
     bench.frames();
     let time = bench.place("time any");
     assert!(
-        time.top() >= px(40.) && time.bottom() <= px(420. - 44.),
+        time.top() >= px(48.) && time.bottom() <= px(380.),
         "{time:?}"
     );
 }

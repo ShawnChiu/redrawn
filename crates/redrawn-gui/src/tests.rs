@@ -258,10 +258,7 @@ impl<'a> Bench<'a> {
     fn expect_seen(&mut self, row: &'static str) {
         self.frames();
         let row = self.place(row);
-        assert!(
-            row.top() > px(100.) && row.bottom() < px(500. - 44.),
-            "{row:?}"
-        );
+        assert!(row.top() > px(100.) && row.bottom() < px(500.), "{row:?}");
     }
 
     /// What is painted behind something with the mouse on it.
@@ -1701,7 +1698,7 @@ fn more_has_room_for_its_focus_ring_and_gear_tip_sits_below_the_title_bar(cx: &m
     let power = bench.place("power");
     let tip = bench.place("tip");
     assert!(
-        tip.top() >= power.bottom() && tip.top() >= px(40.),
+        tip.top() >= power.bottom() && tip.top() >= px(48.),
         "{tip:?} {power:?}"
     );
 }
@@ -2014,6 +2011,24 @@ fn the_button_of_the_narrow_list_closes_it_again(cx: &mut TestAppContext) {
     bench.place("scope 1");
     bench.click_on("scope");
     assert!(bench.cx.debug_bounds("scope 1").is_none());
+}
+
+#[gpui::test]
+fn the_title_bar_has_room_for_all_its_buttons_in_the_smallest_panel(cx: &mut TestAppContext) {
+    let mut bench = Bench::new("title-bar", SAMPLE, cx);
+    bench.cx.update(|_, cx| {
+        let mut theme = theme::theme(cx);
+        theme.text_scale = 2.;
+        theme::set(theme, cx);
+    });
+    bench.cx.simulate_resize(size(px(360.), px(420.)));
+    bench.frames();
+    let all = ["undo", "redo", "gear", "power", "close"].map(|name| bench.place(name));
+    for pair in all.windows(2) {
+        assert!(pair[0].right() <= pair[1].left(), "{all:?}");
+    }
+    assert!(all[0].left() > px(0.), "{all:?}");
+    assert!(all[4].right() <= px(360.), "{all:?}");
 }
 
 #[gpui::test]
