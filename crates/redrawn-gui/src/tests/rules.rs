@@ -497,8 +497,8 @@ fn everything_in_the_rule_list_works_with_keys_only(cx: &mut TestAppContext) {
     assert_eq!(bench.with(|s| s.scope()), Scope::Rule(0));
     assert_eq!(bench.file(), RULES);
 
-    // Tab to More (past both ways to add and Edit condition), duplicate (choice 2), move the copy down, then delete it — all with keys.
-    bench.keys("tab tab tab tab enter down down enter");
+    // Tab to More (past both ways to add), duplicate (choice 2), move the copy down, then delete it — all with keys.
+    bench.keys("tab tab tab enter down down enter");
     assert_eq!(bench.with(|s| s.model().rule_count()), 4);
     assert_eq!(bench.with(|s| s.scope()), Scope::Rule(1));
 
@@ -516,8 +516,8 @@ fn everything_in_the_rule_list_works_with_keys_only(cx: &mut TestAppContext) {
     bench.keys("enter end enter");
     assert_eq!(bench.with(|s| s.model().rule_count()), 3);
 
-    // Back to the list with Shift+Tab (past Edit condition and both ways to add), delete rule 0, then undo.
-    bench.keys("shift-tab shift-tab shift-tab shift-tab delete");
+    // Back to the list with Shift+Tab (past both ways to add), delete rule 0, then undo.
+    bench.keys("shift-tab shift-tab shift-tab delete");
     assert_eq!(bench.with(|s| s.model().rule_count()), 2);
     bench.keys("ctrl-z");
     assert_eq!(bench.with(|s| s.model().rule_count()), 3);
