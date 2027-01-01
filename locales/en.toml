@@ -34,7 +34,6 @@ redo = "Redo"
 undo_what = "Undo: {action} (Ctrl+Z)"
 redo_what = "Redo: {action} (Ctrl+Y)"
 back = "Back"
-peek = "Hold to compare"
 
 # Connection, daemon, and config file status notices.
 paused = "Redrawing paused"

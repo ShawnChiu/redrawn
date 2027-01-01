@@ -137,7 +137,7 @@ impl App {
     pub fn hear_tray(&mut self) {
         for chosen in self.tray.as_ref().map(Tray::take).into_iter().flatten() {
             match chosen {
-                Chosen::On(on) => self.switch(|app| app.on = on),
+                Chosen::On(on) => self.turn(on),
                 Chosen::Quit => self.quit(),
             }
         }

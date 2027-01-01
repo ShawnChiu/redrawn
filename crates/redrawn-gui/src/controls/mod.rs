@@ -106,19 +106,6 @@ pub fn button(id: impl Into<ElementId>, text: SharedString, on: Hsla, cx: &App) 
     worded(raised(bare(id, on, cx), on, theme(cx)), text)
 }
 
-/// The same while it is held down. The mouse on it changes nothing: on the grey of that, its text could not be read.
-pub fn held_button(id: impl Into<ElementId>, text: SharedString, on: Hsla, cx: &App) -> Button {
-    let theme = theme(cx);
-    let button = bare(id, on, cx)
-        .rounded(ROUND)
-        .bg(theme.accent)
-        .text_color(theme.on_accent)
-        .when(theme.contrast, |button| {
-            button.border_1().border_color(theme.accent)
-        });
-    worded(button, text)
-}
-
 /// Of a button, a menu and a field, in DIP, as in WinUI.
 pub const HEIGHT: f32 = 32.;
 
