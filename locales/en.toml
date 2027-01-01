@@ -192,7 +192,6 @@ squareness = "Squareness"
 inward = "Inward"
 # High end of the squareness slider (sharper, more rectangular corner).
 squarer = "Square"
-edit_corner = "Edit path"
 radius = "Corner radius"
 round = "Round"
 squircle = "Squircle"
@@ -291,7 +290,6 @@ file_in_use = "Using shader file"
 
 # Motion page: window animation timing, easing, and styles.
 time = "Duration (s)"
-edit_curve = "Edit curve"
 # Animation easing curve selector.
 pace = "Easing"
 smooth = "Smooth"

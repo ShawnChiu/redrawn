@@ -7,7 +7,7 @@ use crate::controls::drawing::{self, Drawing, Subject};
 use crate::controls::few::{Now, few};
 use crate::controls::field::finish_typing;
 use crate::controls::number::{self, How, Number, Range, Slide};
-use crate::controls::row::{Control, Note, Parts, Row, Side};
+use crate::controls::row::{Control, Parts, Row, Side};
 use crate::controls::switch::Toggle;
 use crate::line::Kind;
 use crate::model::{Gesture, Leaf, Value};
@@ -49,7 +49,7 @@ pub fn cards(make: &mut Maker) -> Vec<Card> {
             "corner",
             W::Corner,
             |make| {
-                let corner = make.row("corner", W::Corner).note(own_corner);
+                let corner = make.row("corner", W::Corner);
                 make.choice(corner, corners)
             },
             |make| {
@@ -141,20 +141,6 @@ fn picture_of(value: &Value, state: &State) -> Option<Picture> {
 fn corners(row: &Row) -> Choices {
     let names = CORNERS.iter().map(|(name, _)| *name).collect();
     Named::new(names).pictured(picture_of).custom().of(row)
-}
-
-fn own_corner(state: &Entity<State>, cx: &App) -> Option<Note> {
-    let leaf = Leaf::of("corner");
-    let shown = state.read(cx).shown(leaf);
-    let has_number = |value: &Value| match value {
-        Value::List(all) => all.iter().any(|one| power(one).is_some()),
-        one => power(one).is_some(),
-    };
-    let is_drawn = !has_number(shown.value());
-    is_drawn.then_some(Note {
-        text: None,
-        act: Some((W::EditCorner, leaf)),
-    })
 }
 
 /// The corner that the user draws: all four at once, or one of them.

@@ -673,8 +673,7 @@ fn squareness_is_the_number_of_the_corner(cx: &mut TestAppContext) {
     bench.click(at);
     bench.keys("right");
     assert_eq!(bench.own("corner"), number(4.1));
-    // A drawn corner has none, and there is a link to where it is drawn.
-    assert!(bench.cx.debug_bounds("EditCorner").is_none());
+    // A drawn corner has none.
     let drawn = Value::text("M0,1 L1,0");
     bench
         .change(|state, cx| {
@@ -682,7 +681,6 @@ fn squareness_is_the_number_of_the_corner(cx: &mut TestAppContext) {
             state.set(Leaf::of("corner"), drawn.clone(), gesture, cx)
         })
         .unwrap();
-    bench.place("EditCorner");
     bench.drag("Squareness", 0.1, 0.9);
     bench.drop_at("Squareness", 0.9);
     assert_eq!(bench.own("corner"), Some(drawn));

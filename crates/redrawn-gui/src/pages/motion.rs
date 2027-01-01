@@ -8,7 +8,7 @@ use crate::controls::few::{Now, few};
 use crate::controls::field::{self, Entry, Field, Kind as FieldKind, finish_typing};
 use crate::controls::file::Kind as FileKind;
 use crate::controls::number::{Bar, Number, Range, Reading, entry};
-use crate::controls::row::{Control, Note, Parts, Row, Side, line};
+use crate::controls::row::{Control, Parts, Row, Side, line};
 use crate::controls::switch::Toggle;
 use crate::controls::{Reveal, icon_button, raised_icon_button, wrong};
 use crate::line::{Kind, Line};
@@ -67,7 +67,7 @@ pub fn cards(make: &mut Maker) -> Vec<Card> {
         "pace",
         W::Pace,
         |make| {
-            let curve = make.row("curve", W::Pace).note(own_curve);
+            let curve = make.row("curve", W::Pace);
             let curves = Named::new(CURVES.into()).pictured(picture_of).custom();
             make.choice(curve, |row| curves.of(row))
         },
@@ -181,19 +181,6 @@ fn picture_of(value: &Value, _: &State) -> Option<Picture> {
     }))
 }
 
-fn own_curve(state: &Entity<State>, cx: &App) -> Option<Note> {
-    let leaf = Leaf::of("curve");
-    let shown = state.read(cx).shown(leaf);
-    let is_own = match shown.value() {
-        Value::Text(name) => !CURVES.contains(&name.as_str()),
-        _ => true,
-    };
-    is_own.then_some(Note {
-        text: None,
-        act: Some((W::EditCurve, leaf)),
-    })
-}
-
 fn act_of(leaf: &str) -> Act {
     match leaf {
         "open.style" => Act::Open,
@@ -229,13 +216,10 @@ fn styles(act: Act) -> Vec<&'static str> {
     }
 }
 
-fn unplayed(act: Act) -> impl Fn(&Entity<State>, &App) -> Option<Note> {
+fn unplayed(act: Act) -> impl Fn(&Entity<State>, &App) -> Option<W> {
     move |state, cx| {
         let is_so = state.read(cx).unplayed() == Some(act);
-        is_so.then_some(Note {
-            text: Some(W::NotPlayed),
-            act: None,
-        })
+        is_so.then_some(W::NotPlayed)
     }
 }
 
@@ -276,14 +260,11 @@ const TARGETS: [(&str, W); 6] = [
     ("transition.curve", W::Transition),
 ];
 
-fn unplayed_curve(state: &Entity<State>, cx: &App) -> Option<Note> {
+fn unplayed_curve(state: &Entity<State>, cx: &App) -> Option<W> {
     let state = state.read(cx);
     let act = curve_play_act(state)?;
     let is_so = state.unplayed() == Some(act);
-    is_so.then_some(Note {
-        text: Some(W::NotPlayed),
-        act: None,
-    })
+    is_so.then_some(W::NotPlayed)
 }
 
 /// The ▶ button beside an animation's menu, which plays it on a window.

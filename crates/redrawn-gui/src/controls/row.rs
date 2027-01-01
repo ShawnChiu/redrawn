@@ -1,6 +1,6 @@
 //! One setting on a page: its name, where its value is from or how to take it back, and what there is to say about it.
 use super::field::finish_typing;
-use super::{Reveal, icon_button_in, link, tip, wrong};
+use super::{Reveal, icon_button_in, tip, wrong};
 use crate::model::{Gesture, Leaf, Op, Shown};
 use crate::names;
 use crate::picture::Icon;
@@ -19,14 +19,8 @@ use std::rc::Rc;
 /// So high is a name, in DIP: with 8 above and below it, that is a row of Windows' settings.
 const LEAST: f32 = 36.;
 
-type Notes = Rc<dyn Fn(&Entity<State>, &App) -> Option<Note>>;
-
-/// Something to say below a control, and what can be done about it.
-pub struct Note {
-    pub text: Option<W>,
-    /// What to press to get to where there is more to a setting.
-    pub act: Option<(W, Leaf)>,
-}
+/// Something to say below a control.
+type Said = Rc<dyn Fn(&Entity<State>, &App) -> Option<W>>;
 
 #[derive(Clone)]
 pub struct Row {
@@ -39,7 +33,7 @@ pub struct Row {
     pub is_second: bool,
     /// Whether a click beside its control opens the card that it is on.
     pub is_head: bool,
-    notes: Option<Notes>,
+    note: Option<Said>,
     reveal: Reveal,
     framed: Rc<Cell<u64>>,
 }
@@ -104,7 +98,7 @@ impl Row {
             page: page.clone(),
             is_second: false,
             is_head: false,
-            notes: None,
+            note: None,
             reveal: Reveal::default(),
             framed: Rc::default(),
         }
@@ -117,9 +111,9 @@ impl Row {
         }
     }
 
-    pub fn note(self, notes: impl Fn(&Entity<State>, &App) -> Option<Note> + 'static) -> Self {
+    pub fn note(self, note: impl Fn(&Entity<State>, &App) -> Option<W> + 'static) -> Self {
         Self {
-            notes: Some(Rc::new(notes)),
+            note: Some(Rc::new(note)),
             ..self
         }
     }
@@ -187,7 +181,7 @@ impl Row {
             }
             None => name.min_h(dip(LEAST)),
         };
-        let notes = self.notes(cx);
+        let said = self.said(cx);
         div()
             .id(id)
             .debug_selector(|| format!("{:?}", self.name))
@@ -214,18 +208,10 @@ impl Row {
                     .debug_selector(move || format!("{leaf} wrong"))
                     .child(wrong(text, cx))
             }))
-            .when(!notes.is_empty(), |row| {
-                row.child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(4.))
-                        .pt(px(4.))
-                        .caption()
-                        .text_color(theme.dim)
-                        .children(notes),
-                )
-            })
+            .children(said.map(|said| {
+                let said = div().caption().text_color(theme.dim).child(said);
+                said.pt(px(4.))
+            }))
             .into_any_element()
     }
 
@@ -260,31 +246,9 @@ impl Row {
         reset.into_any_element()
     }
 
-    fn notes(&self, cx: &App) -> Vec<AnyElement> {
-        let mut all = vec![];
-        let note = self.notes.as_ref().and_then(|notes| notes(&self.state, cx));
-        if let Some(Note { text, act }) = note {
-            let act = act.map(|(name, leaf)| {
-                let state = self.state.clone();
-                let link = link("act", t(name, cx), theme(cx).card, cx)
-                    .debug_selector(move || format!("{name:?}"))
-                    .disabled(self.is_locked(cx))
-                    .on_click(move |_, _, cx| {
-                        state.update(cx, |state, cx| state.go_on(leaf, cx));
-                    });
-                self.apart(link.into_any_element())
-            });
-            let line = div()
-                .flex()
-                .flex_wrap()
-                .gap_x(px(6.))
-                .when(act.is_some(), |line| line.text_color(theme(cx).text))
-                // Without a limit it does not break into lines there.
-                .children(text.map(|text| div().max_w_full().child(t(text, cx))))
-                .children(act);
-            all.push(line.into_any_element());
-        }
-        all
+    fn said(&self, cx: &App) -> Option<SharedString> {
+        let note = self.note.as_ref()?;
+        note(&self.state, cx).map(|note| t(note, cx))
     }
 }
 
