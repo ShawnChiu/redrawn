@@ -98,14 +98,17 @@ pub fn cards(make: &mut Maker) -> Vec<Card> {
                 let opacity = make.row("shadow_opacity", W::ShadowOpacity);
                 let size = make.row("shadow_size", W::ShadowSize);
                 let down = make.row("shadow_y", W::ShadowY);
-                vec![
-                    make.slide(opacity, PART),
-                    make.slide(size, SOFTNESS),
-                    make.slide(down, DOWN),
-                ]
+                [(opacity, PART), (size, SOFTNESS), (down, DOWN)]
+                    .map(|(row, range)| make.slide_disabled_when(row, range, has_no_shadow))
+                    .into()
             },
         ),
     ]
+}
+
+fn has_no_shadow(state: &Entity<State>, cx: &App) -> bool {
+    let shown = state.read(cx).shown(Leaf::of("shadow"));
+    *shown.value() == Value::Bool(false)
 }
 
 /// The number of a corner. None if it is drawn.
