@@ -1,5 +1,5 @@
 //! Choosing and opening HLSL files for Tint and animations, and starting from a built-in example.
-use super::choice::{Menu, Named};
+use super::choice::{self, Menu, Named};
 use super::row::{Parts, Row, Side};
 use super::{button, code, wrong};
 use crate::model::{Gesture, Refused, Scope, Shown, Value};
@@ -343,19 +343,14 @@ impl Render for FileChoice {
             self.seen = now;
             self.wrong = None;
         }
-        let menu_line = match &self.beside {
-            Some(beside) => div()
-                .flex()
-                .gap(px(8.))
-                .child(div().flex_1().min_w_0().child(self.menu.clone()))
-                .child(beside(cx))
-                .into_any_element(),
-            None => self.menu.clone().into_any_element(),
+        let menu = match &self.beside {
+            Some(what) => choice::with(&self.menu, what(cx)),
+            None => Side::Menu(self.menu.clone().into_any_element()),
         };
         let file = current_file(&self.seen.1);
         let below = file.map(|name| self.file_strip(name, cx).into_any_element());
         let parts = Parts {
-            beside: Some(Side::Menu(menu_line)),
+            beside: Some(menu),
             below,
             wrong: self.wrong.map(|word| t(word, cx)),
         };

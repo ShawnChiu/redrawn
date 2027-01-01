@@ -170,6 +170,12 @@ impl<'a> Bench<'a> {
         self.click(at);
     }
 
+    /// Chooses in a menu, by the place of the entry.
+    fn pick(&mut self, menu: &'static str, i: usize) {
+        self.click_on(menu);
+        self.click_on(["choice 0", "choice 1", "choice 2"][i]);
+    }
+
     /// What stands at the right of the name in a row, or below it.
     fn control(&mut self, row: &'static str) -> Bounds<Pixels> {
         let leaf = match row {
@@ -986,11 +992,11 @@ fn glass_controls_update_settings(cx: &mut TestAppContext) {
     bench.keys("1 . 5 enter");
     assert_eq!(bench.own("blur"), number(80.));
     assert_eq!(bench.own("blur_saturation"), number(1.5));
-    let cheap = bench.control("ShowsThrough");
-    // The second is below the first in the wide letters of a test.
-    bench.click(point(cheap.right() - px(40.), cheap.bottom() - px(14.)));
+    let menu = bench.control("ShowsThrough").center();
+    bench.click(menu);
+    bench.click_on("choice 1");
     assert_eq!(bench.own("xray"), Some(Value::Bool(false)));
-    bench.keys("left");
+    bench.keys("enter up enter");
     assert_eq!(bench.own("xray"), Some(Value::Bool(true)));
     assert!(bench.file().contains("xray = true"));
 }
@@ -1187,7 +1193,7 @@ fn a_default_looks_like_any_other_value(cx: &mut TestAppContext) {
     let mut bench = Bench::new("default-look", "", cx);
     for (page, rows) in [
         (Page::Shape, ["Radius", "Shadow"]),
-        (Page::Glass, ["Blur", "ShowsThrough"]),
+        (Page::Glass, ["Blur", "Opacity"]),
     ] {
         bench.change(|state, cx| state.turn_to(page, cx));
         bench.frames();
@@ -2177,12 +2183,12 @@ fn accessibility_tree_and_keyboard_gaps_are_fixed(cx: &mut TestAppContext) {
     assert!(tree.contains("\"label\": \"Shape\""), "{tree}");
     assert!(tree.contains("\"Click\""), "{tree}");
 
-    // Segments radio group is horizontal and named.
+    // A menu of few choices is named, and says what is chosen.
     bench.click_on("tab 1");
     bench.frames();
     let glass = bench.cx.update(|w, _| w.debug_a11y_tree_json()).unwrap();
-    assert!(glass.contains("\"role\": \"RadioGroup\""), "{glass}");
-    assert!(glass.contains("\"orientation\": \"Horizontal\""), "{glass}");
+    assert!(glass.contains("\"role\": \"ComboBox\""), "{glass}");
+    assert!(glass.contains("Wallpaper only"), "{glass}");
     assert!(glass.contains("\"label\": \"Backdrop source\""), "{glass}");
 
     // Settings has Region role, ignores Ctrl+Escape, and closes on plain Escape even from outside its body.

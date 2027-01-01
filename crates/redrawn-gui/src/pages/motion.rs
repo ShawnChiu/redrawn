@@ -1,14 +1,14 @@
 //! How windows open, close, move and change their size, and how they go from one look to another.
 use super::{Card, Maker, Setting};
 use crate::controls::choice::{
-    Choice, Choices, Item, Menu, Named, Picture, Reading as ChoiceReading,
+    self, Choice, Choices, Item, Menu, Named, Picture, Reading as ChoiceReading,
 };
 use crate::controls::drawing::{self, Drawing, Subject};
+use crate::controls::few::{Now, few};
 use crate::controls::field::{self, Entry, Field, Kind as FieldKind, finish_typing};
 use crate::controls::file::Kind as FileKind;
 use crate::controls::number::{Bar, Number, Range, Reading, entry};
 use crate::controls::row::{Control, Note, Parts, Row, Side, line};
-use crate::controls::segments::{segment, track};
 use crate::controls::switch::Toggle;
 use crate::controls::{Reveal, icon_button, link, raised_icon_button, wrong};
 use crate::line::{Kind, Line};
@@ -19,8 +19,7 @@ use crate::state::State;
 use crate::theme::{TypeRamp as _, dip, halo, theme};
 use crate::words::{W, say, t};
 use gpui::{
-    AnyElement, App, AppContext as _, Axis, Context, Entity, FocusHandle, InteractiveElement as _,
-    IntoElement,
+    AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
 };
 use gpui::{
     ParentElement as _, PathBuilder, Render, Role, ScrollHandle, SharedString,
@@ -603,7 +602,7 @@ fn curve_plot(
 struct CurveEditor {
     row: Row,
     drawing: Entity<Drawing>,
-    modes: [FocusHandle; 2],
+    kind: Entity<Menu>,
     stiffness: SpringPart,
     damping: SpringPart,
     /// Remembered for switching between own curve and spring within one visit to a scope and target.
@@ -671,7 +670,7 @@ impl CurveEditor {
                 .drawing
                 .update(cx, |drawing, cx| drawing.enter(window, cx)),
             Current::Spring(_) => self.stiffness.bar.read(cx).focus.clone().focus(window, cx),
-            Current::Undrawable(_) => self.modes[0].focus(window, cx),
+            Current::Undrawable(_) => self.kind.read(cx).focus.clone().focus(window, cx),
         }
     }
 
@@ -722,33 +721,6 @@ impl CurveEditor {
             let _ = state.change(op, Gesture::Once, cx);
         });
         cx.notify();
-    }
-
-    fn mode_bar(
-        &self,
-        chosen: Option<usize>,
-        is_locked: bool,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let theme = theme(cx);
-        let this = cx.entity();
-        let names = [W::OwnCurveChoice, W::Spring];
-        let items = names.into_iter().enumerate().map(|(i, name)| {
-            let its = this.clone();
-            let is_chosen = chosen == Some(i);
-            segment(i, t(name, cx), is_chosen, &self.modes[i], cx)
-                .debug_selector(move || format!("mode {i}"))
-                .disabled(is_locked)
-                .set_position(i + 1, 2)
-                .on_change(move |_, _, window, cx| {
-                    its.update(cx, |this, cx| this.switch(i == 1, window, cx));
-                })
-        });
-        track("curve-mode", theme)
-            .axis(Axis::Horizontal)
-            .aria_label(t(W::OwnCurve, cx))
-            .when(is_locked, |all| all.opacity(0.45))
-            .children(items)
     }
 
     fn play_button(&self, cx: &App) -> Option<AnyElement> {
@@ -857,10 +829,26 @@ impl Control for CurveEditor {
             let state = row.state.read(cx);
             (state.scope(), state.curve)
         };
+        let (its, this) = (row.clone(), cx.weak_entity());
+        let now = move |cx: &App| {
+            let state = its.state.read(cx);
+            let at = match classify(&state.shown(state.curve)) {
+                Current::Line(_) => Some(0),
+                Current::Spring(_) => Some(1),
+                Current::Undrawable(_) => None,
+            };
+            let is_locked = its.is_locked(cx);
+            Now { at, is_locked }
+        };
+        let kinds = [W::OwnCurveChoice, W::Spring];
+        let kinds = few(W::OwnCurve, &kinds, now, move |i, window, cx| {
+            let _ = this.update(cx, |this, cx| this.switch(i == 1, window, cx));
+        });
+        let kind = cx.new(|cx| Menu::new(kinds, window, cx));
         Self {
             row,
             drawing,
-            modes: [cx.focus_handle(), cx.focus_handle()],
+            kind,
             stiffness,
             damping,
             scope,
@@ -885,11 +873,6 @@ impl Render for CurveEditor {
         let shown = self.shown(cx);
         let is_locked = self.row.is_locked(cx);
         let current = classify(&shown);
-        let chosen = match &current {
-            Current::Line(_) => Some(0),
-            Current::Spring(_) => Some(1),
-            Current::Undrawable(_) => None,
-        };
         let body = match &current {
             Current::Line(_) => self.drawing.clone().into_any_element(),
             Current::Spring(value) => self.spring_body(value, is_locked, cx).into_any_element(),
@@ -901,15 +884,18 @@ impl Render for CurveEditor {
             .flex()
             .flex_col()
             .gap(px(8.))
+            .pt(px(4.))
             .children(self.target_strip(cx))
-            .child(self.mode_bar(chosen, is_locked, cx))
             .child(body);
         let parts = Parts {
-            beside: self.play_button(cx).map(Side::Own),
+            beside: Some(match self.play_button(cx) {
+                Some(play) => choice::with(&self.kind, play),
+                None => Side::Menu(self.kind.clone().into_any_element()),
+            }),
             below: Some(below.into_any_element()),
             ..Default::default()
         };
-        self.row.draw(parts, &self.modes[0], cx)
+        self.row.draw(parts, &self.kind.read(cx).focus, cx)
     }
 }
 

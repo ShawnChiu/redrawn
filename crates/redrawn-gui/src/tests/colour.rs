@@ -151,7 +151,7 @@ fn chosen_hlsl_file_is_never_replaced_without_a_click(cx: &mut TestAppContext) {
     assert!(bench.cx.debug_bounds("tint matrix").is_none());
 
     // Only an explicit click on Amounts replaces the file, and Ctrl+Z brings it back.
-    bench.click_on("tint mode 0");
+    bench.pick("KindOfTint control", 0);
     bench.frames();
     assert_eq!(bench.own("shader"), amounts(1., 1., 1.));
     parse_look(&bench.file());
@@ -169,7 +169,7 @@ fn chosen_hlsl_file_is_never_replaced_without_a_click(cx: &mut TestAppContext) {
     assert!(bench.cx.debug_bounds("tint preview").is_none());
 
     // Only an explicit click on Mixture replaces the file, and Ctrl+Z brings it back.
-    bench.click_on("tint mode 1");
+    bench.pick("KindOfTint control", 1);
     bench.frames();
     assert_eq!(
         bench.own("shader"),
@@ -232,7 +232,7 @@ fn amounts_drag_and_fields_save_validate_and_undo(cx: &mut TestAppContext) {
     assert_eq!(bench.place("tint red").size.height, red_h);
 
     // Switching to Mixture carries the three amounts onto the diagonal.
-    bench.click_on("tint mode 1");
+    bench.pick("KindOfTint control", 1);
     bench.frames();
     assert_eq!(
         bench.own("shader"),
@@ -292,7 +292,7 @@ fn mixture_cells_validate_convert_and_keep_three_by_three_until_edited(cx: &mut 
     );
 
     // Converting to Amounts takes the diagonal, and Ctrl+Z restores the 3×4 mixture.
-    bench.click_on("tint mode 0");
+    bench.pick("KindOfTint control", 0);
     bench.frames();
     assert_eq!(bench.own("shader"), amounts(1., 0.8, 0.6));
     bench.keys("ctrl-z");
@@ -320,9 +320,9 @@ fn tint_works_with_keys_only_and_both_languages(cx: &mut TestAppContext) {
     bench.keys("left left");
     bench.wait(900);
     assert_eq!(bench.own("shader"), amounts(0.98, 1., 1.));
-    // Shift+Tab to the mode bar and press Right to switch to Mixture.
+    // Shift+Tab to the menu, and Down to Mixture.
     bench.keys("shift-tab");
-    bench.keys("right");
+    bench.keys("enter down enter");
     bench.frames();
     assert_eq!(
         bench.own("shader"),
@@ -335,13 +335,13 @@ fn tint_works_with_keys_only_and_both_languages(cx: &mut TestAppContext) {
         bench.own("shader"),
         matrix([[0.98, 0.2, 0., 0.], [0., 1., 0., 0.], [0., 0., 1., 0.]])
     );
-    // Shift+Tab back to the mode bar and press Left to return to Amounts.
+    // Shift+Tab back to the menu, and up to return to Amounts.
     bench.keys("shift-tab shift-tab");
-    bench.keys("left");
+    bench.keys("enter up enter");
     bench.frames();
     assert_eq!(bench.own("shader"), amounts(0.98, 1., 1.));
     // The mixture is there again with the other choice.
-    bench.keys("right");
+    bench.keys("enter down enter");
     bench.frames();
     assert_eq!(
         bench.own("shader"),
@@ -401,7 +401,7 @@ fn tint_works_with_keys_only_and_both_languages(cx: &mut TestAppContext) {
         }
 
         // Mixture grid cells do not overlap horizontally or vertically and stay within 360 DIP.
-        bench.click_on("tint mode 1");
+        bench.pick("KindOfTint control", 1);
         bench.frames();
         let cells: [[Bounds<Pixels>; 4]; 3] = [
             [

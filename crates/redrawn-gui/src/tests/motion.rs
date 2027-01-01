@@ -194,7 +194,7 @@ fn dragging_a_curve_saves_once_per_drag_and_undoes_in_one_step(cx: &mut TestAppC
     bench.keys("ctrl-z");
     assert_eq!(bench.own("curve"), Some(dragged));
     // Dragging the logarithmic stiffness slider saves once and lands near the geometric middle.
-    bench.click_on("mode 1");
+    bench.pick("OwnCurve control", 1);
     bench.frames();
     let before_spring = bench.file();
     let before_previews = bench.previews();
@@ -219,7 +219,7 @@ fn dragging_a_curve_saves_once_per_drag_and_undoes_in_one_step(cx: &mut TestAppC
 fn spring_numbers_are_written_in_range_and_refused_with_a_reason(cx: &mut TestAppContext) {
     let mut bench = Bench::new("motion-spring", EASE, cx);
     bench.open_curve();
-    bench.click_on("mode 1");
+    bench.pick("OwnCurve control", 1);
     bench.frames();
     // Begins with { stiffness = 800, damping = 0.7 } and shows its duration.
     assert_eq!(bench.spring_values(), (800., Some(0.7)));
@@ -288,15 +288,15 @@ fn switching_between_own_curve_and_spring_brings_back_what_was_there(cx: &mut Te
     let mut bench = Bench::new("motion-switch-list", list_text, cx);
     bench.open_curve();
     let original = bench.own("curve").unwrap();
-    bench.click_on("mode 1");
+    bench.pick("OwnCurve control", 1);
     bench.frames();
     bench.click_on("stiffness field");
     bench.keys("1 2 0 0 enter");
     assert_eq!(bench.spring_values(), (1200., Some(0.7)));
-    bench.click_on("mode 0");
+    bench.pick("OwnCurve control", 0);
     bench.frames();
     assert_eq!(bench.own("curve"), Some(original));
-    bench.click_on("mode 1");
+    bench.pick("OwnCurve control", 1);
     bench.frames();
     assert_eq!(bench.spring_values(), (1200., Some(0.7)));
     // 2. User-written SVG path -> spring -> back brings back the exact path.
@@ -304,10 +304,10 @@ fn switching_between_own_curve_and_spring_brings_back_what_was_there(cx: &mut Te
     let path_text = "[look]\ncurve = \"M0,100 L30,70 L100,0\"\n";
     let mut bench = Bench::new("motion-switch-path", path_text, cx);
     bench.open_curve();
-    bench.click_on("mode 1");
+    bench.pick("OwnCurve control", 1);
     bench.frames();
     assert_eq!(bench.spring_values(), (800., Some(0.7)));
-    bench.click_on("mode 0");
+    bench.pick("OwnCurve control", 0);
     bench.frames();
     assert_eq!(
         bench.own("curve"),
@@ -319,10 +319,10 @@ fn switching_between_own_curve_and_spring_brings_back_what_was_there(cx: &mut Te
     let mut bench = Bench::new("motion-switch-inherited", empty, cx);
     bench.open_curve();
     assert_eq!(bench.own("curve"), None);
-    bench.click_on("mode 1");
+    bench.pick("OwnCurve control", 1);
     bench.frames();
     assert!(bench.own("curve").is_some());
-    bench.click_on("mode 0");
+    bench.pick("OwnCurve control", 0);
     bench.frames();
     assert_eq!(bench.own("curve"), None);
     // 4. Starting from a spring with other numbers -> own curve -> back brings back those numbers.
@@ -330,10 +330,10 @@ fn switching_between_own_curve_and_spring_brings_back_what_was_there(cx: &mut Te
     let spring_text = "[look]\ncurve = { stiffness = 450, damping = 1.3 }\n";
     let mut bench = Bench::new("motion-switch-spring", spring_text, cx);
     bench.open_curve();
-    bench.click_on("mode 0");
+    bench.pick("OwnCurve control", 0);
     bench.frames();
     assert!(matches!(bench.own("curve"), Some(Value::List(_))));
-    bench.click_on("mode 1");
+    bench.pick("OwnCurve control", 1);
     bench.frames();
     assert_eq!(bench.spring_values(), (450., Some(1.3)));
 }
@@ -349,10 +349,10 @@ fn what_cannot_be_drawn_is_kept_and_said(cx: &mut TestAppContext) {
     bench.place("not drawn");
     assert!(bench.cx.debug_bounds("picture").is_none());
     // Switching to Spring and back brings back "spring".
-    bench.click_on("mode 1");
+    bench.pick("OwnCurve control", 1);
     bench.frames();
     assert_eq!(bench.spring_values(), (800., Some(0.7)));
-    bench.click_on("mode 0");
+    bench.pick("OwnCurve control", 0);
     bench.frames();
     assert_eq!(bench.own("curve"), Some(Value::text("spring")));
     // 2. A valid SVG path with > 19 sharp segments cannot be drawn, is kept and said.
@@ -367,9 +367,9 @@ fn what_cannot_be_drawn_is_kept_and_said(cx: &mut TestAppContext) {
     bench.place("curve plot");
     bench.place("not drawn");
     assert!(bench.cx.debug_bounds("picture").is_none());
-    bench.click_on("mode 1");
+    bench.pick("OwnCurve control", 1);
     bench.frames();
-    bench.click_on("mode 0");
+    bench.pick("OwnCurve control", 0);
     bench.frames();
     assert_eq!(bench.own("curve"), Some(Value::text(zigzag)));
 }
@@ -393,13 +393,13 @@ fn the_curve_editor_works_with_keys_only(cx: &mut TestAppContext) {
     assert!(near(line.points[0].after, [0.27, 0.2]), "{line:?}");
     bench.keys("ctrl-z");
     assert_eq!(bench.file(), EASE);
-    // Shift+Tab back to "Own curve | Spring", switch to Spring with Right.
-    bench.keys("shift-tab");
-    bench.keys("right");
+    // Shift+Tab over the play button to the menu, and down to Spring.
+    bench.keys("shift-tab shift-tab");
+    bench.keys("enter down enter");
     bench.frames();
     assert_eq!(bench.spring_values(), (800., Some(0.7)));
-    // Tab through Stiffness bar, Stiffness field, Damping bar, Damping field.
-    bench.keys("tab right right");
+    // Tab over the play button through Stiffness bar, Stiffness field, Damping bar, Damping field.
+    bench.keys("tab tab right right");
     bench.wait(900);
     assert_eq!(bench.spring_values(), (820., Some(0.7)));
     bench.keys("tab ctrl-a 1 0 0 0 enter");
@@ -409,14 +409,14 @@ fn the_curve_editor_works_with_keys_only(cx: &mut TestAppContext) {
     assert_eq!(bench.spring_values(), (1000., Some(0.75)));
     bench.keys("tab ctrl-a 0 . 5 enter");
     assert_eq!(bench.spring_values(), (1000., Some(0.5)));
-    // Shift+Tab back to the Spring segment and press Left to restore "ease".
-    bench.keys("shift-tab shift-tab shift-tab shift-tab");
-    bench.keys("left");
+    // Shift+Tab back to the menu, and up to get "ease" again.
+    bench.keys("shift-tab shift-tab shift-tab shift-tab shift-tab");
+    bench.keys("enter up enter");
     bench.frames();
     assert_eq!(bench.own("curve"), Some(Value::text("ease")));
-    // Shift+Tab to the play button and activate it with Space.
+    // Tab to the play button and activate it with Space.
     bench.asked.borrow_mut().clear();
-    bench.keys("shift-tab");
+    bench.keys("tab");
     bench.press("space");
     assert_eq!(
         bench.asked.borrow().last(),
@@ -447,11 +447,10 @@ fn both_languages_work_for_the_curve_editor(cx: &mut TestAppContext) {
         bench.open_curve();
         bench.place("OwnCurve");
         bench.place("play curve");
-        bench.place("mode 0");
-        bench.place("mode 1");
+        bench.place("OwnCurve control");
         bench.place("picture");
         // Switch to Spring and check layout (including at narrow width + 200% text).
-        bench.click_on("mode 1");
+        bench.pick("OwnCurve control", 1);
         bench.frames();
         bench.place("spring plot");
         bench.place("spring time");
@@ -643,7 +642,7 @@ fn time_beside_a_spring_is_disabled_and_says_why(cx: &mut TestAppContext) {
     bench.click_menu("row open.curve");
     bench.keys("end enter");
     bench.frames();
-    bench.click_on("mode 1");
+    bench.pick("OwnCurve control", 1);
     bench.frames();
     assert!(matches!(bench.own("open.curve"), Some(Value::Table(_))));
     assert_eq!(bench.own("open.time"), None);
@@ -986,7 +985,7 @@ fn an_undo_opens_its_card_again_and_restores_a_replaced_time(cx: &mut TestAppCon
     bench.click_menu("row open.curve");
     bench.keys("end enter");
     bench.frames();
-    bench.click_on("mode 1");
+    bench.pick("OwnCurve control", 1);
     bench.frames();
     assert_eq!(bench.own("open.time"), None);
     bench.keys("ctrl-z");

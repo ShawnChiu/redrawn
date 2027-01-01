@@ -184,20 +184,20 @@ fn each_part_of_the_form_writes_what_redrawn_reads_and_shows_again_after_reopeni
     assert_eq!(bench.with(|s| s.windows_of(0).unwrap().len()), 0);
 
     // 2. Focus: switch to With -> matches code.exe (1 window).
-    bench.click_on("focus with");
+    bench.pick("focus control", 1);
     assert_redrawn_reads(&bench.file());
     assert_eq!(bench.form_of(0).unwrap().focused, Some(true));
     assert_eq!(bench.with(|s| s.windows_of(0).unwrap().len()), 1);
     // Switch to Any.
-    bench.click_on("focus any");
+    bench.pick("focus control", 0);
     assert_redrawn_reads(&bench.file());
     assert_eq!(bench.form_of(0).unwrap().focused, None);
 
     // 3. Window colour (shade): Dark -> Light -> Dark.
-    bench.click_on("shade light");
+    bench.pick("shade control", 2);
     assert_redrawn_reads(&bench.file());
     assert_eq!(bench.form_of(0).unwrap().dark, Some(false));
-    bench.click_on("shade dark");
+    bench.pick("shade control", 1);
     assert_redrawn_reads(&bench.file());
     assert_eq!(bench.form_of(0).unwrap().dark, Some(true));
 
@@ -228,7 +228,7 @@ fn each_part_of_the_form_writes_what_redrawn_reads_and_shows_again_after_reopeni
     );
 
     // 5. Time of day: Only between (defaults to 21..6), then change to 9..17.
-    bench.click_on("time between");
+    bench.pick("time control", 1);
     bench.frames();
     assert_redrawn_reads(&bench.file());
     assert_eq!(bench.form_of(0).unwrap().hours, Some((21, 6)));
@@ -430,7 +430,7 @@ fn hours_over_midnight_and_same_hour_twice(cx: &mut TestAppContext) {
     bench.click_on("edit condition");
 
     // Turn on Only between -> defaults to 21:00 to 6:00 over midnight alongside !focused.
-    bench.click_on("time between");
+    bench.pick("time control", 1);
     bench.frames();
     assert_redrawn_reads(&bench.file());
     assert_eq!(bench.form_of(0).unwrap().hours, Some((21, 6)));
@@ -613,7 +613,7 @@ fn array_rules_allow_editing_conditions_in_place(cx: &mut TestAppContext) {
     assert_eq!(bench.reopen_form_from_disk(0).unwrap().exe, vec!["zen.exe"]);
 
     // Edit into an expression (hours over midnight) inside rule = [...].
-    bench.click_on("time between");
+    bench.pick("time control", 1);
     bench.frames();
     assert_redrawn_reads(&bench.file());
     assert_eq!(bench.reopen_form_from_disk(0).unwrap().hours, Some((21, 6)));
@@ -648,9 +648,10 @@ fn locked_panel_cannot_open_or_edit_conditions(cx: &mut TestAppContext) {
     bench.wait(600);
     assert!(bench.with(|s| s.is_locked()));
 
-    bench.click_on("focus with");
-    bench.click_on("shade dark");
-    bench.click_on("time between");
+    for menu in ["focus control", "shade control", "time control"] {
+        bench.click_on(menu);
+        assert!(bench.cx.debug_bounds("choice 1").is_none(), "{menu}");
+    }
     bench.click_on("remove exe 0");
     assert_eq!(bench.text(), SAMPLE);
     assert_eq!(bench.file(), broken);
@@ -668,8 +669,8 @@ fn undo_goes_back_to_the_condition_page(cx: &mut TestAppContext) {
     bench.click_on("edit condition");
 
     // Make two condition edits (each one undo step).
-    bench.click_on("focus without");
-    bench.click_on("shade dark");
+    bench.pick("focus control", 2);
+    bench.pick("shade control", 1);
     assert_eq!(bench.form_of(1).unwrap().focused, Some(false));
     assert_eq!(bench.form_of(1).unwrap().dark, Some(true));
 
@@ -751,16 +752,16 @@ fn condition_page_works_with_keys_only(cx: &mut TestAppContext) {
         Some((TitleOp::Contains, "hello".into()))
     );
 
-    // Tab to Focus group -> Left from Without to With.
-    bench.keys("tab left");
+    // Tab to Focus -> up from Without to With.
+    bench.keys("tab enter up enter");
     assert_eq!(bench.form_of(0).unwrap().focused, Some(true));
 
-    // Tab to Shade group -> Right from Any to Dark.
-    bench.keys("tab right");
+    // Tab to Shade -> down from Any to Dark.
+    bench.keys("tab enter down enter");
     assert_eq!(bench.form_of(0).unwrap().dark, Some(true));
 
-    // Tab to Time group -> Right from Any time to Only between.
-    bench.keys("tab right");
+    // Tab to Time -> down from Any time to Only between.
+    bench.keys("tab enter down enter");
     bench.frames();
     assert_eq!(bench.form_of(0).unwrap().hours, Some((21, 6)));
 
@@ -855,7 +856,7 @@ fn condition_and_other_file_speak_both_languages(cx: &mut TestAppContext) {
         Some("請輸入執行檔名稱，例如 zen.exe")
     );
 
-    bench.click_on("time between");
+    bench.pick("time control", 1);
     bench.frames();
     bench.click_on("hour to");
     choose_hour(&mut bench, "choice 21");
@@ -938,7 +939,7 @@ fn narrow_panel_with_200_percent_text_lays_out_condition_and_other_file_cleanly(
     bench.click_on("title op");
     bench.click_on("choice 2");
     bench.frames();
-    bench.click_on("time between");
+    bench.pick("time control", 1);
     bench.frames();
     bench.cx.simulate_resize(size(px(360.), px(720.)));
     bench.frames();
@@ -1064,12 +1065,12 @@ fn tabbing_down_a_tall_condition_form_scrolls_each_row_into_sight(cx: &mut TestA
     bench.click_on("edit condition");
     bench.cx.simulate_resize(size(px(540.), px(380.)));
     bench.frames();
-    assert!(bench.place("time any").bottom() > px(380.));
+    assert!(bench.place("time control").bottom() > px(380.));
 
     // From Back: exe -> title op -> focus -> shade -> time.
     bench.keys("tab tab tab tab tab");
     bench.frames();
-    let time = bench.place("time any");
+    let time = bench.place("time control");
     assert!(
         time.top() >= px(48.) && time.bottom() <= px(380.),
         "{time:?}"
@@ -1077,15 +1078,15 @@ fn tabbing_down_a_tall_condition_form_scrolls_each_row_into_sight(cx: &mut TestA
 }
 
 #[gpui::test]
-fn clicking_condition_segment_keeps_typed_program_and_title(cx: &mut TestAppContext) {
-    let mut bench = Bench::new("cond-segment-keeps-typing", SAMPLE, cx);
+fn opening_a_menu_keeps_typed_program_and_title(cx: &mut TestAppContext) {
+    let mut bench = Bench::new("cond-menu-keeps-typing", SAMPLE, cx);
     bench.click_on("scope 1");
     bench.click_on("edit condition");
-    // Type a program name without pressing Enter, then click a Focus segment within one frame
+    // Type a program name without pressing Enter, then click the menu for Focus within one frame
     // (as with a fast click or touchpad tap where MouseDown and MouseUp arrive before redraw).
     bench.click_on("exe field");
     bench.cx.simulate_input("code.exe");
-    let at = bench.place("focus with").center();
+    let at = bench.place("focus control").center();
     bench.cx.update(|window, cx| {
         window.dispatch_event(
             gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
@@ -1107,6 +1108,7 @@ fn clicking_condition_segment_keeps_typed_program_and_title(cx: &mut TestAppCont
         );
     });
     bench.frames();
+    bench.click_on("choice 1");
     let form = bench.form_of(0).unwrap();
     assert_eq!(form.exe, vec!["code.exe".to_string()]);
     assert_eq!(form.focused, Some(true));
