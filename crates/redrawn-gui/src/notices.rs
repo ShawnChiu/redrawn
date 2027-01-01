@@ -101,8 +101,6 @@ impl Notices {
         let see_log = has_log.then(|| {
             link("see log", t(W::SeeLog, cx), fill, cx)
                 .debug_selector(|| "see log".into())
-                // That of the text beside it.
-                .line_height(dip(20.))
                 .on_click(move |_, _, cx| its.read(cx).reach.open_log(cx))
         });
         let why = unstarted.map(|why| match why {
@@ -116,7 +114,7 @@ impl Notices {
                 .flex()
                 .flex_wrap()
                 .items_center()
-                .gap_x(px(6.))
+                .gap_x(px(12.))
                 .child(div().max_w_full().child(why))
                 .children(see_log)
         });

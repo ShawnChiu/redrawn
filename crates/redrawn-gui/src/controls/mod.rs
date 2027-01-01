@@ -118,10 +118,13 @@ pub fn button(id: impl Into<ElementId>, text: SharedString, on: Hsla, cx: &App) 
 /// Of a button, a menu and a field, in DIP, as in WinUI.
 pub const HEIGHT: f32 = 32.;
 
+/// Beside the words of a button.
+const BESIDE: f32 = 13.;
+
 fn worded(button: Button, text: SharedString) -> Button {
     button
         .min_h(dip(HEIGHT))
-        .px(px(13.))
+        .px(px(BESIDE))
         .py(px(4.))
         .accessibility_label(text.clone())
         .child(div().min_w_0().child(text))
@@ -179,18 +182,15 @@ pub fn icon_button_in(
         .child(icon(picture, color))
 }
 
-/// Within a text or below one. It has no ground of its own, so with the focus all of it is painted in `on`.
+/// Leads somewhere else, as HyperlinkButton, and is for nothing else: what does something is a button. Windows has a
+/// colour for links in a contrast theme, which is not known here, so they have a line below them there.
 pub fn link(id: impl Into<ElementId>, text: SharedString, on: Hsla, cx: &App) -> Button {
     let theme = theme(cx);
-    Button::new(id)
-        .flex_none()
-        .underline()
-        .rounded(px(2.))
-        .line_height(dip(16.))
-        .focus_visible(move |style| style.shadow(ring(on, theme)))
-        .hover(move |style| style.text_color(theme.accent))
-        .accessibility_label(text.clone())
-        .child(div().min_w_0().child(text))
+    worded(plain(id, on, cx), text)
+        .text_color(theme.accent_text)
+        .when(theme.contrast, |link| link.underline())
+        // So that its words begin where the text around it does.
+        .ml(px(-BESIDE))
 }
 
 /// A card that leads to another page, as SettingsCard with IsClickEnabled.

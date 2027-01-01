@@ -2,7 +2,7 @@
 use crate::controls::choice::{Choices, Item, Menu, Reading};
 use crate::controls::row::{Side, line};
 use crate::controls::switch::switch;
-use crate::controls::{Reveal, button, code, icon_button, link, rows, wrong};
+use crate::controls::{Reveal, button, code, icon_button, rows, wrong};
 use crate::model::{self, Language, LocaleId};
 use crate::notices::Notices;
 use crate::picture::Icon;
@@ -247,16 +247,21 @@ impl Settings {
         .on_change(move |on, _, _, cx| {
             let _ = its.update(cx, |this, cx| this.start_with_windows(on, cx));
         });
-        let this_one = link("this one", t(W::StartThisOne, cx), theme.card, cx)
+        let this_one = button("this one", t(W::StartThisOne, cx), theme.card, cx)
             .on_click(cx.listener(|this, _, _, cx| this.start_with_windows(true, cx)));
-        let note = |text| div().max_w_full().child(t(text, cx));
+        let note = |text| {
+            let note = div().max_w_full().caption().text_color(theme.dim);
+            note.child(t(text, cx))
+        };
         let note = match () {
-            _ if off_in_windows => Some(div().child(note(W::OffInWindows))),
+            _ if off_in_windows => Some(note(W::OffInWindows)),
             _ if elsewhere => Some(
                 div()
                     .flex()
                     .flex_wrap()
-                    .gap_x(px(6.))
+                    .items_center()
+                    .gap_x(px(12.))
+                    .gap_y(px(4.))
                     .child(note(W::Elsewhere))
                     .child(this_one),
             ),
@@ -274,7 +279,7 @@ impl Settings {
                 Side::Own(switch.into_any_element()),
                 "with windows control".into(),
             ))
-            .children(note.map(|note| note.caption().text_color(theme.dim)))
+            .children(note)
             .children(refused)
     }
 
