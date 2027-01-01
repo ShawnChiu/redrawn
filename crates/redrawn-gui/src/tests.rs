@@ -53,6 +53,8 @@ match = { exe = ["zen.exe", "photos.exe"] }
 radius = 12
 "##;
 
+const CORNER_OF_ALL: &str = "[look]\ncorner = \"bevel\"\n";
+
 struct Bench<'a> {
     folder: PathBuf,
     state: Entity<State>,
@@ -245,6 +247,14 @@ impl<'a> Bench<'a> {
             state.unfolded = CARDS.into();
             cx.notify();
         });
+    }
+
+    fn unfold_only(&mut self, card: &'static str) {
+        self.change(|state, cx| {
+            state.unfolded = [card].into();
+            cx.notify();
+        });
+        self.frames();
     }
 
     fn fold(&mut self) {
@@ -700,27 +710,67 @@ fn a_path_that_is_none_is_said(cx: &mut TestAppContext) {
 #[gpui::test]
 fn each_corner_can_be_on_its_own(cx: &mut TestAppContext) {
     let mut bench = Bench::new("four", SAMPLE, cx);
-    bench.unfold();
-    let row = bench.control("Four");
-    let switch = point(row.right() - px(20.), row.center().y);
-    bench.click(switch);
-    let twenty = Value::Number(20.);
-    assert_eq!(
-        bench.own("radius"),
-        Some(Value::List(vec![twenty.clone(); 4]))
-    );
-    // The field at the lower left is the last one.
-    let row = bench.place("Four");
-    bench.click(point(row.left() + px(40.), row.bottom() - px(14.)));
+    bench.unfold_only("radius");
+    let radii = |all: [f64; 4]| Some(Value::List(all.map(Value::Number).into()));
+    bench.click_field("LowerLeft");
     bench.keys("5 enter");
-    let mut wanted = vec![twenty; 4];
-    wanted[3] = Value::Number(5.);
-    assert_eq!(bench.own("radius"), Some(Value::List(wanted)));
-    // It has moved, because the sharp corner has a note now.
-    let row = bench.control("Four");
-    bench.click(point(row.right() - px(20.), row.center().y));
+    assert_eq!(bench.own("radius"), radii([20., 20., 20., 5.]));
+    // Four that are the same are one in the file.
+    bench.click_field("LowerLeft");
+    bench.keys("ctrl-a 2 0 enter");
     assert_eq!(bench.own("radius"), number(20.));
-    assert_eq!(bench.own("corner"), Some(Value::text("squircle")));
+    assert!(bench.file().contains("radius = 20 # large"));
+    bench.unfold_only("corner");
+    bench.click_menu("UpperRight");
+    bench.click_on("choice 3");
+    let [round, bevel] = ["squircle", "bevel"].map(Value::text);
+    let all = vec![round.clone(), bevel, round.clone(), round];
+    assert_eq!(bench.own("corner"), Some(Value::List(all)));
+    // The first row is for all of them. Its menu begins with what they are now.
+    bench.click_menu("Corner");
+    bench.click_on("choice 1");
+    assert_eq!(bench.own("corner"), Some(Value::text("round")));
+}
+
+#[gpui::test]
+fn one_corner_or_all_are_drawn_as_the_menu_says(cx: &mut TestAppContext) {
+    let mut bench = Bench::new("which-corner", CORNER_OF_ALL, cx);
+    bench.change(|state, cx| state.go_on(Leaf::of("corner"), cx));
+    bench.frames();
+    let is_path = |value: &Value| matches!(value, Value::Text(path) if path.starts_with('M'));
+    // The lower right one, which is the last one in the menu.
+    bench.click_menu("OwnCorner");
+    bench.click_on("choice 4");
+    assert_eq!(bench.own("corner"), Some(Value::text("bevel")));
+    bench.click_on("picture");
+    bench.keys("up");
+    let Some(Value::List(all)) = bench.own("corner") else {
+        panic!()
+    };
+    assert!(is_path(&all[2]), "{all:?}");
+    assert!([0, 1, 3].iter().all(|i| all[*i] == Value::text("bevel")));
+    // All are as that one from then on.
+    bench.click_menu("OwnCorner");
+    bench.click_on("choice 0");
+    assert_eq!(bench.own("corner"), Some(all[2].clone()));
+}
+
+#[gpui::test]
+fn one_corner_stays_the_one_that_is_drawn_while_all_are_the_same(cx: &mut TestAppContext) {
+    let text = "[look]\ncorner = [\"round\", \"M0,1 L1,0\", \"M0,1 L1,0\", \"M0,1 L1,0\"]\n";
+    let mut bench = Bench::new("same-corner", text, cx);
+    bench.type_path();
+    bench.keys("ctrl-a");
+    bench.cx.simulate_input("M0,1 L1,0");
+    bench.keys("enter");
+    let line = Value::text("M0,1 L1,0");
+    assert_eq!(bench.own("corner"), Some(line.clone()));
+    bench.keys("ctrl-a");
+    bench.cx.simulate_input("M0,1 L0.5,0.5 L1,0");
+    bench.keys("enter");
+    let first = Value::text("M0,1 L0.5,0.5 L1,0");
+    let all = vec![first, line.clone(), line.clone(), line];
+    assert_eq!(bench.own("corner"), Some(Value::List(all)));
 }
 
 #[gpui::test]
@@ -2224,78 +2274,27 @@ fn accessibility_tree_and_keyboard_gaps_are_fixed(cx: &mut TestAppContext) {
         }
         stops += 1;
     }
-    // The numbers can still be read, so their six fields stay, and the four cards can be opened.
-    assert!(stops <= 16, "disabled controls remained tab stops: {stops}");
+    // The numbers can still be read, so their ten fields stay, and the four cards can be opened.
+    assert!(stops <= 20, "disabled controls remained tab stops: {stops}");
 }
 
 #[gpui::test]
-fn turning_off_four_corners_with_uncommitted_edit_keeps_it_off(cx: &mut TestAppContext) {
+fn what_is_typed_for_one_corner_does_not_come_back_after_all_are_set(cx: &mut TestAppContext) {
     let text = "[look]\nradius = [10, 20, 10, 20]\n";
-    let mut bench = Bench::new("four-off-blur", text, cx);
-    bench.unfold();
-    bench.frames();
-    let row = bench.place("Four");
-    // Upper-left radius field; its value becomes the single radius when per-corner is turned off.
-    bench.click(point(row.left() + px(40.), row.center().y));
-    bench.cx.simulate_input("15");
-    let row = bench.control("Four");
-    let at = point(row.right() - px(20.), row.center().y);
-    bench.cx.update(|window, cx| {
-        window.dispatch_event(
-            gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
-                position: at,
-                button: MouseButton::Left,
-                click_count: 1,
-                ..Default::default()
-            }),
-            cx,
-        );
-        window.dispatch_event(
-            gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
-                position: at,
-                button: MouseButton::Left,
-                click_count: 1,
-                ..Default::default()
-            }),
-            cx,
-        );
-    });
-    bench.frames();
-    assert_eq!(bench.own("radius"), number(15.));
-
-    // An invalid uncommitted edit is discarded, leaving 10 and no list.
-    drop(bench);
-    let mut bench = Bench::new("four-off-wrong", text, cx);
-    bench.unfold();
-    bench.frames();
-    let row = bench.place("Four");
-    bench.click(point(row.left() + px(40.), row.center().y));
-    bench.cx.simulate_input("abc");
-    let row = bench.control("Four");
-    let at = point(row.right() - px(20.), row.center().y);
-    bench.cx.update(|window, cx| {
-        window.dispatch_event(
-            gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
-                position: at,
-                button: MouseButton::Left,
-                click_count: 1,
-                ..Default::default()
-            }),
-            cx,
-        );
-        window.dispatch_event(
-            gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
-                position: at,
-                button: MouseButton::Left,
-                click_count: 1,
-                ..Default::default()
-            }),
-            cx,
-        );
-    });
-    bench.frames();
-    assert_eq!(bench.own("radius"), number(10.));
-    assert!(bench.file().contains("radius = 10\n"), "{}", bench.file());
+    for typed in ["15", "abc"] {
+        let mut bench = Bench::new("four-typed", text, cx);
+        bench.unfold_only("radius");
+        bench.click_field("UpperLeft");
+        bench.cx.simulate_input(typed);
+        let at = bench.rail("Radius", 0.5);
+        bench.click(at);
+        bench.frames();
+        bench.wait(900);
+        let Some(Value::Number(all)) = bench.own("radius") else {
+            panic!("{typed}: {:?}", bench.own("radius"))
+        };
+        assert!(all > 20., "{typed}: {all}");
+    }
 }
 
 #[gpui::test]

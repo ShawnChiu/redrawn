@@ -1,24 +1,22 @@
 //! The shape of windows: corners, border and shadow.
-use super::{Card, Maker};
+use super::{Card, Maker, Setting};
 use crate::controls::Read;
 use crate::controls::choice::{Choices, Item, Menu, Named, Picture, Reading};
 use crate::controls::colour::Colours;
 use crate::controls::drawing::{self, Drawing, Subject};
 use crate::controls::few::{Now, few};
-use crate::controls::field::{Entry, Field, finish_typing};
-use crate::controls::number::{How, Range};
-use crate::controls::row::{Control, Note, Parts, Row, Side, line};
-use crate::controls::switch::{Toggle, switch};
+use crate::controls::field::finish_typing;
+use crate::controls::number::{self, How, Number, Range, Slide};
+use crate::controls::row::{Control, Note, Parts, Row, Side};
+use crate::controls::switch::Toggle;
 use crate::line::Kind;
 use crate::model::{Gesture, Leaf, Value};
 use crate::names;
 use crate::picture;
 use crate::state::State;
-use crate::theme::{TypeRamp as _, theme};
 use crate::words::{W, say, t};
-use gpui::{App, AppContext as _, Context, Entity, FocusHandle, IntoElement, ParentElement as _};
-use gpui::{Render, SharedString, Styled as _, Window, div, prelude::FluentBuilder as _, px};
-use gpui_base::input::InputMode;
+use gpui::{App, AppContext as _, Context, Entity, IntoElement, ParentElement as _};
+use gpui::{Render, SharedString, Styled as _, Window, div, px};
 use redrawn_config::look::Corner;
 use std::rc::Rc;
 
@@ -42,6 +40,9 @@ const CORNERS: [(&str, f64); 6] = [
 /// The four corners, in the order that the file has them in.
 const SIDES: [W; 4] = [W::UpperLeft, W::UpperRight, W::LowerRight, W::LowerLeft];
 
+/// The same as they are read at a window, line by line.
+const AS_SEEN: [usize; 4] = [0, 1, 3, 2];
+
 pub fn cards(make: &mut Maker) -> Vec<Card> {
     vec![
         make.card(
@@ -59,10 +60,10 @@ pub fn cards(make: &mut Maker) -> Vec<Card> {
                 };
                 let ends = Some([W::Inward, W::Squarer]);
                 let own = make.row("corner", W::OwnCorner).second();
-                vec![
-                    make.slide_with(squareness, SQUARENESS, how, ends),
-                    make.make::<Drawn>(own),
-                ]
+                let mut all = vec![make.slide_with(squareness, SQUARENESS, how, ends)];
+                all.extend(AS_SEEN.map(|i| one_corner(make, i)));
+                all.push(make.make::<Drawn>(own));
+                all
             },
         ),
         make.card(
@@ -72,10 +73,7 @@ pub fn cards(make: &mut Maker) -> Vec<Card> {
                 let radius = make.row("radius", W::Radius);
                 make.slide(radius, RADIUS)
             },
-            |make| {
-                let four = make.row("radius", W::Four).second();
-                vec![make.make::<Four>(four)]
-            },
+            |make| AS_SEEN.map(|i| one_radius(make, i)).into(),
         ),
         make.card(
             "border",
@@ -156,11 +154,11 @@ fn own_corner(state: &Entity<State>, cx: &App) -> Option<Note> {
     })
 }
 
-/// The corner that the user draws. If the four are different, one of them.
+/// The corner that the user draws: all four at once, or one of them.
 struct Drawn {
     row: Row,
     drawing: Entity<Drawing>,
-    /// The name of the four to choose from.
+    /// Whether it is for all of them or for one.
     which: Entity<Menu>,
 }
 
@@ -172,50 +170,61 @@ impl Drawn {
             name: Rc::new(move |cx| t(name, cx)),
             read: Rc::new(move |cx| {
                 let state = its.state.read(cx);
-                let value = match its.shown(cx).value() {
-                    Value::List(all) => all.get(state.corner).or(all.first()).cloned(),
-                    one => Some(one.clone()),
-                };
+                let i = drawn(state, leaf).unwrap_or(0);
                 drawing::Reading {
-                    value,
+                    value: Some(of_four(state, leaf, i)),
                     disabled: its.is_locked(cx),
                 }
             }),
             write: Rc::new(move |value, gesture, cx| {
                 state.update(cx, |state, cx| {
-                    let mut all = all_four(state, leaf);
-                    let is_one = !is_list(state, leaf);
-                    all[state.corner] = value.clone();
-                    let value = if is_one { value } else { Value::List(all) };
+                    // It stays with that one, also if it makes them the same for a moment.
+                    state.corner = drawn(state, leaf);
+                    let value = match state.corner {
+                        Some(i) => with_one(state, leaf, i, value),
+                        None => value,
+                    };
                     state.set(leaf, value, gesture, cx)
                 })
             }),
         }
     }
-
-    /// Which one is drawn, if the four are not the same.
-    fn which(&self, cx: &App) -> impl IntoElement + use<> {
-        let menu = Side::Menu(self.which.clone().into_any_element());
-        line(t(W::WhichCorner, cx), menu, "which corner".into()).pb(px(8.))
-    }
 }
 
-fn is_list(state: &State, leaf: Leaf) -> bool {
-    matches!(state.shown(leaf).value(), Value::List(_))
+/// Which one is drawn, unless it is all of them. If they differ, it is always one.
+fn drawn(state: &State, leaf: Leaf) -> Option<usize> {
+    match state.shown(leaf).value() {
+        Value::List(_) => Some(state.corner.unwrap_or(0)),
+        _ => state.corner,
+    }
 }
 
 impl Control for Drawn {
     fn make(row: Row, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let subject = Self::subject(&row);
         let drawing = cx.new(|cx| Drawing::new(&row.state, subject, &row.page, window, cx));
-        let (read, state) = (row.state.clone(), row.state.clone());
-        let now = move |cx: &App| Now {
-            at: Some(read.read(cx).corner),
-            is_locked: false,
+        let (read, state, leaf) = (row.state.clone(), row.state.clone(), row.leaf);
+        let now = move |cx: &App| {
+            let state = read.read(cx);
+            let place = |one| AS_SEEN.iter().position(|i| *i == one).map(|at| at + 1);
+            Now {
+                at: drawn(state, leaf).map_or(Some(0), place),
+                is_locked: state.is_locked(),
+            }
         };
-        let which = few(W::WhichCorner, &SIDES, now, move |i, _, cx| {
+        let [a, b, c, d] = AS_SEEN.map(|i| SIDES[i]);
+        let words = [W::AllCorners, a, b, c, d];
+        let which = few(W::WhichCorner, &words, now, move |at, _, cx| {
+            finish_typing(cx);
             state.update(cx, |state, cx| {
-                state.corner = i;
+                let before = drawn(state, leaf);
+                state.corner = at.checked_sub(1).map(|at| AS_SEEN[at]);
+                // From now on all are as the one that was drawn.
+                if let (None, Some(i), Value::List(all)) =
+                    (state.corner, before, state.shown(leaf).value().clone())
+                {
+                    let _ = state.set(leaf, all[i].clone(), Gesture::Once, cx);
+                }
                 cx.notify();
             });
         });
@@ -238,29 +247,18 @@ impl Render for Drawn {
                 drawing.update(cx, |drawing, cx| drawing.enter(window, cx));
             });
         }
-        let is_list = is_list(self.row.state.read(cx), self.row.leaf);
-        let below = div()
-            .children(is_list.then(|| self.which(cx)))
-            .child(self.drawing.clone());
         let parts = Parts {
-            below: Some(below.into_any_element()),
+            beside: Some(Side::Menu(self.which.clone().into_any_element())),
+            below: Some(
+                div()
+                    .pt(px(4.))
+                    .child(self.drawing.clone())
+                    .into_any_element(),
+            ),
             ..Default::default()
         };
         self.row.draw(parts, &self.which.read(cx).focus, cx)
     }
-}
-
-/// Each corner on its own.
-struct Four {
-    row: Row,
-    focus: FocusHandle,
-    cells: Vec<Cell>,
-}
-
-struct Cell {
-    name: W,
-    menu: Entity<Menu>,
-    field: Entity<Field<InputMode>>,
 }
 
 /// The value of one corner, clockwise from the upper left one.
@@ -275,6 +273,16 @@ fn all_four(state: &State, leaf: Leaf) -> Vec<Value> {
     }
 }
 
+/// All four with another value for one of them. If that makes them the same, the file needs only one.
+fn with_one(state: &State, leaf: Leaf, i: usize, value: Value) -> Value {
+    let mut all = all_four(state, leaf);
+    all[i] = value;
+    match all.iter().all(|one| *one == all[0]) {
+        true => all.swap_remove(0),
+        false => Value::List(all),
+    }
+}
+
 fn set_one(
     state: &Entity<State>,
     leaf: Leaf,
@@ -284,185 +292,100 @@ fn set_one(
     cx: &mut App,
 ) {
     state.update(cx, |state, cx| {
-        let mut all = all_four(state, leaf);
-        all[i] = value;
-        let _ = state.set(leaf, Value::List(all), gesture, cx);
+        let value = with_one(state, leaf, i, value);
+        let _ = state.set(leaf, value, gesture, cx);
     });
 }
 
-impl Four {
-    fn is_on(&self, cx: &App) -> bool {
-        let state = self.row.state.read(cx);
-        ["radius", "corner"].iter().any(|leaf| {
-            let shown = state.shown(Leaf::of(leaf));
-            matches!(shown.own, Some(Value::List(_)))
-        })
-    }
-
-    fn cell(state: &Entity<State>, i: usize, window: &mut Window, cx: &mut Context<Self>) -> Cell {
-        let name = SIDES[i];
-        let called = |what: W| -> Read<SharedString> {
-            Rc::new(move |cx| {
-                say(
-                    W::Part,
-                    &[("first", &t(name, cx)), ("second", &t(what, cx))],
-                    cx,
-                )
-            })
-        };
-        let menu = Self::menu(state.clone(), i, called(W::Corner));
-        let entry = Self::entry(state.clone(), i, called(W::Radius));
-        Cell {
-            name,
-            menu: cx.new(|cx| Menu::new(menu, window, cx)),
-            field: cx.new(|cx| Field::new(state, entry, window, cx)),
-        }
-    }
-
-    fn menu(state: Entity<State>, i: usize, name: Read<SharedString>) -> Choices {
-        let leaf = Leaf::of("corner");
-        let (its, list) = (state.clone(), state.clone());
-        let named = |cx: &App, value: &Value, state: &State| Item {
-            name: names::corner(value, cx),
-            picture: picture_of(value, state),
-            is_chosen: false,
-            has_line: false,
-            disabled: false,
-        };
-        Choices {
-            name,
-            read: Rc::new(move |cx| {
-                let state = its.read(cx);
-                let now = of_four(state, leaf, i);
-                Reading {
-                    name: names::corner(&now, cx),
-                    picture: picture_of(&now, state),
-                    disabled: state.is_locked(),
-                }
-            }),
-            items: Rc::new(move |cx| {
-                let state = list.read(cx);
-                let now = of_four(state, leaf, i);
-                let all = CORNERS.iter().map(|(name, _)| Value::text(*name));
-                let all = all.map(|value| Item {
-                    is_chosen: value == now,
-                    ..named(cx, &value, state)
-                });
-                let custom = Item {
-                    name: t(W::Custom, cx),
-                    picture: None,
-                    is_chosen: false,
-                    has_line: true,
-                    disabled: false,
-                };
-                all.chain([custom]).collect()
-            }),
-            choose: Rc::new(move |at, _, cx| {
-                let Some((name, _)) = CORNERS.get(at) else {
-                    return state.update(cx, |state, cx| {
-                        state.corner = i;
-                        state.go_on(leaf, cx);
-                    });
-                };
-                set_one(&state, leaf, i, Value::text(*name), Gesture::Once, cx);
-            }),
-        }
-    }
-
-    fn entry(state: Entity<State>, i: usize, name: Read<SharedString>) -> Entry {
-        use crate::controls::number::{Number, Reading, entry};
-        let leaf = Leaf::of("radius");
-        let its = state.clone();
-        entry(&Number {
-            name,
-            range: RADIUS,
-            read: Rc::new(move |cx| {
-                let state = its.read(cx);
-                let value = match of_four(state, leaf, i) {
-                    Value::Number(n) => vec![n],
-                    _ => vec![],
-                };
-                Reading {
-                    values: value,
-                    disabled: state.is_locked(),
-                }
-            }),
-            write: Rc::new(move |value, gesture, cx| {
-                set_one(&state, leaf, i, Value::Number(value), gesture, cx);
-            }),
-        })
-    }
-
-    fn draw_cell(&self, i: usize, cx: &App) -> impl IntoElement + use<> {
-        let cell = &self.cells[i];
-        let wrong = cell.field.read(cx).wrong();
-        div()
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_w_0()
-            .gap(px(4.))
-            .child(
-                div()
-                    .caption()
-                    .text_color(theme(cx).dim)
-                    .child(t(cell.name, cx)),
-            )
-            .child(cell.menu.clone())
-            .child(cell.field.clone())
-            .children(wrong.map(|text| crate::controls::wrong(text, cx)))
-    }
+/// For screen readers, which do not see what it is below.
+fn of_side(i: usize, what: W) -> Read<SharedString> {
+    Rc::new(move |cx| {
+        let (first, second) = (t(SIDES[i], cx), t(what, cx));
+        say(W::Part, &[("first", &first), ("second", &second)], cx)
+    })
 }
 
-impl Control for Four {
-    fn make(row: Row, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let state = row.state.clone();
-        Self {
-            row,
-            focus: cx.focus_handle(),
-            cells: (0..4).map(|i| Self::cell(&state, i, window, cx)).collect(),
-        }
-    }
+fn one_corner(make: &mut Maker, i: usize) -> Setting {
+    let row = make.row("corner", SIDES[i]).second();
+    make.choice(row, |row| corner_choices(row.state.clone(), i))
 }
 
-impl Render for Four {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let is_on = self.is_on(cx);
-        let state = self.row.state.clone();
-        let is_locked = self.row.is_locked(cx);
-        let (name, card) = (t(self.row.name, cx), theme(cx).card);
-        let fields: Vec<_> = self.cells.iter().map(|cell| cell.field.clone()).collect();
-        let switch = switch(name, is_on, card, &self.focus, window, cx)
-            .disabled(is_locked)
-            .when(is_locked, |all| all.opacity(0.45))
-            .on_change(move |on, _, window, cx| {
-                finish_typing(cx);
-                if !on {
-                    for field in &fields {
-                        field.update(cx, |field, cx| field.reset(window, cx));
-                    }
-                }
-                state.update(cx, |state, cx| {
-                    let op = state.model().four(state.scope(), on, state.desk());
-                    let _ = state.change(op, Gesture::Once, cx);
-                });
+fn one_radius(make: &mut Maker, i: usize) -> Setting {
+    let row = make.row("radius", SIDES[i]).second();
+    let number = radius_number(row.state.clone(), i);
+    make.item(row.leaf, |window, cx| Slide::of(row, number, window, cx))
+}
+
+fn corner_choices(state: Entity<State>, i: usize) -> Choices {
+    let leaf = Leaf::of("corner");
+    let (its, list) = (state.clone(), state.clone());
+    let named = |cx: &App, value: &Value, state: &State| Item {
+        name: names::corner(value, cx),
+        picture: picture_of(value, state),
+        is_chosen: false,
+        has_line: false,
+        disabled: false,
+    };
+    Choices {
+        name: of_side(i, W::Corner),
+        read: Rc::new(move |cx| {
+            let state = its.read(cx);
+            let now = of_four(state, leaf, i);
+            Reading {
+                name: names::corner(&now, cx),
+                picture: picture_of(&now, state),
+                disabled: state.is_locked(),
+            }
+        }),
+        items: Rc::new(move |cx| {
+            let state = list.read(cx);
+            let now = of_four(state, leaf, i);
+            let all = CORNERS.iter().map(|(name, _)| Value::text(*name));
+            let all = all.map(|value| Item {
+                is_chosen: value == now,
+                ..named(cx, &value, state)
             });
-        let cells = is_on.then(|| {
-            // As they are at a window: the left ones on the left.
-            let line = |pair: [usize; 2]| {
-                let cells = pair.map(|i| self.draw_cell(i, cx));
-                div().flex().gap(px(10.)).children(cells)
+            let custom = Item {
+                name: t(W::Custom, cx),
+                picture: None,
+                is_chosen: false,
+                has_line: true,
+                disabled: false,
             };
-            let all = [[0, 1], [3, 2]].map(line);
-            let below = div().flex().flex_col().gap(px(10.)).mt(px(4.));
-            below.children(all).into_any_element()
-        });
-        let parts = Parts {
-            beside: Some(Side::Own(switch.into_any_element())),
-            below: cells,
-            ..Default::default()
-        };
-        self.row.draw(parts, &self.focus, cx)
+            all.chain([custom]).collect()
+        }),
+        choose: Rc::new(move |at, _, cx| {
+            let Some((name, _)) = CORNERS.get(at) else {
+                return state.update(cx, |state, cx| {
+                    state.go_on(leaf, cx);
+                    state.corner = Some(i);
+                });
+            };
+            set_one(&state, leaf, i, Value::text(*name), Gesture::Once, cx);
+        }),
+    }
+}
+
+fn radius_number(state: Entity<State>, i: usize) -> Number {
+    let leaf = Leaf::of("radius");
+    let its = state.clone();
+    Number {
+        name: of_side(i, W::Radius),
+        range: RADIUS,
+        read: Rc::new(move |cx| {
+            let state = its.read(cx);
+            let values = match of_four(state, leaf, i) {
+                Value::Number(n) => vec![n],
+                _ => vec![],
+            };
+            number::Reading {
+                values,
+                disabled: state.is_locked(),
+            }
+        }),
+        write: Rc::new(move |value, gesture, cx| {
+            set_one(&state, leaf, i, Value::Number(value), gesture, cx);
+        }),
     }
 }
 

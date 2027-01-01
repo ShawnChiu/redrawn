@@ -83,7 +83,6 @@ pub enum Op {
     Set(Scope, Leaf, Value),
     /// Takes away what the scope says itself.
     Reset(Scope, Leaf),
-    Several(Vec<Op>),
     /// A new rule with nothing but its condition, after all others.
     Add(Match),
     Copy(usize),
@@ -597,23 +596,6 @@ impl Model {
         (look.clone(), window)
     }
 
-    /// The change that sets each corner by itself, or all as one again with the values of the upper left one.
-    pub fn four(&self, scope: Scope, on: bool, desk: &Desk) -> Op {
-        let all = ["radius", "corner"].map(|name| {
-            let leaf = Leaf::of(name);
-            let shown = self.shown(scope, leaf, desk);
-            let now = shown.value().clone();
-            let value = match (on, now) {
-                (true, Value::List(all)) => Value::List(all),
-                (true, one) => Value::List(vec![one; 4]),
-                (false, Value::List(all)) if !all.is_empty() => all[0].clone(),
-                (false, one) => one,
-            };
-            Op::Set(scope, leaf, value)
-        });
-        Op::Several(all.into())
-    }
-
     fn check_scope(text: &str, scope: Scope) -> Result<(), Refused> {
         match scope {
             Scope::Rule(i) if match_of(text, i).is_none() => Err(Refused::NoRule),
@@ -632,13 +614,6 @@ impl Model {
             Op::Reset(scope, leaf) => {
                 Self::check_scope(old, *scope)?;
                 text::remove(old, &leaf_path(*scope, *leaf), scope_path(*scope).len())
-            }
-            Op::Several(all) => {
-                let mut text = old.to_string();
-                for op in all {
-                    text = self.run(&text, op)?;
-                }
-                text
             }
             Op::Add(condition) => {
                 let line = format!("match = {}", match_value(condition).toml());
@@ -947,11 +922,6 @@ fn whereabouts(op: &Op, from: Scope, count: usize) -> (Scope, Scope, What) {
     let rule = Scope::Rule;
     match op {
         Op::Set(scope, leaf, _) | Op::Reset(scope, leaf) => (*scope, *scope, What::Setting(*leaf)),
-        Op::Several(all) => all
-            .first()
-            .map_or((Scope::All, Scope::All, What::Condition), |first| {
-                whereabouts(first, from, count)
-            }),
         Op::Add(_) => (from, rule(count), What::Added),
         Op::Copy(i) => (rule(*i), rule(i + 1), What::Copied),
         Op::Remove(i) => {
@@ -972,7 +942,6 @@ fn rule_of(op: &Op) -> Option<usize> {
     match op {
         Op::Set(Scope::Rule(i), ..) | Op::Reset(Scope::Rule(i), _) => Some(*i),
         Op::Copy(i) | Op::Remove(i) | Op::Move(i, _) | Op::Condition(i, _) => Some(*i),
-        Op::Several(all) => all.first().and_then(rule_of),
         _ => None,
     }
 }
@@ -1007,7 +976,6 @@ fn about(op: Op, rule: usize) -> Op {
         Op::Remove(_) => Op::Remove(rule),
         Op::Move(_, to) => Op::Move(rule, to),
         Op::Condition(_, condition) => Op::Condition(rule, condition),
-        Op::Several(all) => Op::Several(all.into_iter().map(|op| about(op, rule)).collect()),
         other => other,
     }
 }

@@ -207,7 +207,7 @@ fn one_of_four_corners_is_drawn(cx: &mut TestAppContext) {
     let mut bench = Bench::new("one", text, cx);
     bench.draw();
     bench.change(|state, cx| {
-        state.corner = 2;
+        state.corner = Some(2);
         cx.notify();
     });
     bench.click_on("picture");

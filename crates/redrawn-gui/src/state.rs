@@ -175,8 +175,8 @@ pub struct State {
     flash: Option<(u64, Leaf)>,
     /// The setting that the user is to go on with, where there is more to it.
     pub wanted: Option<Leaf>,
-    /// The corner that is drawn by hand, if the four are not the same.
-    pub corner: usize,
+    /// The corner that is drawn by hand, if it is not all of them.
+    pub corner: Option<usize>,
     /// The curve that the curve editor on Motion is about (`curve` or `<act>.curve`).
     pub curve: Leaf,
     trouble: Option<Trouble>,
@@ -227,7 +227,7 @@ impl State {
             flashes: 0,
             flash: None,
             wanted: None,
-            corner: 0,
+            corner: None,
             curve: Leaf::of("curve"),
             trouble: None,
             rule_form_refused: false,
@@ -427,6 +427,7 @@ impl State {
         if leaf.name().rsplit('.').next() == Some("curve") {
             self.curve = leaf;
         }
+        self.corner = None;
         self.wanted = Some(leaf);
         cx.notify();
     }
@@ -458,6 +459,7 @@ impl State {
         };
         if scope != self.scope || self.view != View::Pages {
             (self.scope, self.view, self.flash, self.unplayed) = (scope, View::Pages, None, None);
+            self.corner = None;
             cx.notify();
         }
     }
