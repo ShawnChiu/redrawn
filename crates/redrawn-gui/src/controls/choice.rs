@@ -1,4 +1,5 @@
 //! A choice out of a list that drops down.
+use super::pop::{From, Popping};
 use super::row::{Parts, Row, Side};
 use super::{HEIGHT, Read, Reveal, beside, has_ring, marked, raised, ringed, sheet, tip};
 use crate::model::{Gesture, Value};
@@ -24,6 +25,7 @@ use std::rc::Rc;
 type Choose = dyn Fn(usize, &mut Window, &mut App);
 pub type Picture = Rc<dyn Fn(Hsla) -> AnyElement>;
 
+#[derive(Clone)]
 pub struct Item {
     pub name: SharedString,
     pub picture: Option<Picture>,
@@ -280,6 +282,9 @@ pub struct Menu {
     list: ScrollHandle,
     reveal: Reveal,
     place: Rc<Cell<Bounds<Pixels>>>,
+    popping: Popping,
+    /// What its list shows, also while that goes away.
+    items: Vec<Item>,
     _leaving: Subscription,
 }
 
@@ -303,6 +308,8 @@ impl Menu {
             list: ScrollHandle::new(),
             reveal: Reveal::default(),
             place: Rc::default(),
+            popping: Popping::default(),
+            items: vec![],
             _leaving: leaving,
         }
     }
@@ -457,8 +464,8 @@ impl Menu {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let theme = theme(cx);
-        let place = self.place.get();
-        let items = (self.choices.items)(cx);
+        let (place, is_open) = (self.place.get(), self.is_open);
+        let items = self.items.clone();
         let count = items.len();
         let at = self.at.min(count.saturating_sub(1));
         let has_pictures = items.iter().any(|item| item.picture.is_some());
@@ -525,13 +532,13 @@ impl Menu {
                     row.child(div().size(dip(20.)).flex_none().children(picture))
                 })
                 .child(div().min_w_0().child(item.name))
-                .on_mouse_move(cx.listener(move |this, _, _, cx| {
-                    if !disabled && this.at != i {
-                        this.at = i;
-                        cx.notify();
-                    }
-                }))
-                .when(!disabled, |row| {
+                .when(!disabled && is_open, |row| {
+                    let row = row.on_mouse_move(cx.listener(move |this, _, _, cx| {
+                        if this.at != i {
+                            this.at = i;
+                            cx.notify();
+                        }
+                    }));
                     row.on_click(cx.listener(move |this, _, window, cx| this.choose(i, window, cx)))
                 });
             let line = div().h(px(1.)).my(px(1.)).flex_none().bg(theme.line);
@@ -547,9 +554,9 @@ impl Menu {
             .debug_selector(|| "list".into())
             .role(Role::ListBox)
             .aria_label((self.choices.name)(cx))
-            .track_focus(&self.inside)
             .track_scroll(&self.list)
-            .occlude()
+            // What is below it can be used again while it goes away.
+            .when(is_open, |list| list.track_focus(&self.inside).occlude())
             .flex()
             .flex_col()
             .py(px(4.))
@@ -576,7 +583,29 @@ impl Render for Menu {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (theme, now) = (theme(cx), (self.choices.read)(cx));
         let given = self.back.as_ref().map(|_| self.place.get());
-        if given.is_some() && !self.is_open {
+        let is_open = self.is_open && !now.disabled;
+        if is_open {
+            self.items = (self.choices.items)(cx);
+        }
+        let (items, button_place) = (&self.items, self.place.get());
+        let (from, anchor, away, height) = match self.icon {
+            Some(_) => {
+                let wanted = whole(items, window) * (16. / f32::from(window.rem_size()));
+                let (anchor, height) = beside(button_place, wanted.into(), window);
+                let from = match anchor {
+                    Anchor::BottomLeft => From::Below,
+                    _ => From::Above,
+                };
+                (from, anchor, px(4.), height)
+            }
+            None => {
+                let place = Place::over(button_place, items, window);
+                let from = From::Chosen(button_place.center().y);
+                (from, Anchor::TopLeft, place.away, place.height)
+            }
+        };
+        let popped = self.popping.sample(is_open, from, window, cx);
+        if given.is_some() && popped.is_none() {
             return div().into_any_element();
         }
         let place = self.place.clone();
@@ -605,7 +634,8 @@ impl Render for Menu {
             .map(|button| match self.icon {
                 // What it opens at is drawn by somebody else, and lies below this.
                 _ if let Some(given) = given => {
-                    button.w(given.size.width).h(given.size.height).occlude()
+                    let button = button.w(given.size.width).h(given.size.height);
+                    button.when(is_open, |button| button.occlude())
                 }
                 Some(picture) => button
                     .debug_selector(move || format!("{picture:?}"))
@@ -640,20 +670,9 @@ impl Render for Menu {
                     this.open(!this.is_open, window, cx);
                 }))
             });
-        let list = (self.is_open && !now.disabled).then(|| {
-            let (items, button) = ((self.choices.items)(cx), self.place.get());
-            let (anchor, away, height) = match self.icon {
-                Some(_) => {
-                    let wanted = whole(&items, window) * (16. / f32::from(window.rem_size()));
-                    let (anchor, height) = beside(button, wanted.into(), window);
-                    (anchor, px(4.), height)
-                }
-                None => {
-                    let place = Place::over(button, &items, window);
-                    (Anchor::TopLeft, place.away, place.height)
-                }
-            };
-            (anchor, away, self.drop_down(height, window, cx))
+        let list = popped.map(|popped| {
+            let list = self.drop_down(height, window, cx);
+            (anchor, away, popped.draw(list))
         });
         let all = match given {
             None => {
