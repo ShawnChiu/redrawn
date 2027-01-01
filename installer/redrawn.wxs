@@ -71,11 +71,11 @@
 
     <InstallExecuteSequence>
       <!-- Before Windows looks for files in use. An upgrade runs the uninstall of the old version as well, and by then all
-           is closed. -->
+           is closed. Whoever opens the installer of what is there already changes nothing, and keeps redrawn. -->
       <Custom Action="QuitRedrawn" Before="Wix4CloseApplications_X64"
-          Condition="WIX_UPGRADE_DETECTED OR (Installed AND NOT UPGRADINGPRODUCTCODE)" />
+          Condition="NOT UPGRADINGPRODUCTCODE AND (WIX_UPGRADE_DETECTED OR REINSTALL OR REMOVE)" />
       <Custom Action="override Wix4CloseApplications_X64" Before="InstallValidate"
-          Condition="WIX_UPGRADE_DETECTED OR (Installed AND NOT UPGRADINGPRODUCTCODE)" />
+          Condition="NOT UPGRADINGPRODUCTCODE AND (WIX_UPGRADE_DETECTED OR REINSTALL OR REMOVE)" />
       <!-- Last, so that the value is still there if the uninstall fails. -->
       <Custom Action="RemoveAutostart" Before="InstallFinalize"
           Condition="REMOVE~=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE AND AUTOSTART~=OurAutostart" />
