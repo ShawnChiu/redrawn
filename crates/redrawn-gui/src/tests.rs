@@ -13,7 +13,7 @@ use crate::theme::{self, Theme};
 use crate::window;
 use crate::words::{self, W};
 use gpui::{AppContext as _, Bounds, Entity, KeyUpEvent, Keystroke, Modifiers};
-use gpui::{MouseButton, Pixels, Point, TestAppContext, VisualTestContext};
+use gpui::{MouseButton, Pixels, Point, ScaledPixels, TestAppContext, VisualTestContext};
 use gpui::{point, px, size};
 use gpui_base::Root;
 use redrawn_config::RUNS_ALREADY;
@@ -649,20 +649,58 @@ fn a_corner_is_chosen_with_keys(cx: &mut TestAppContext) {
     assert_eq!(bench.own("corner"), Some(Value::text(path)));
 }
 
+/// What is round in there, in pixels of the screen: from the first thing painted to the last.
+fn round(bench: &mut Bench, what: &'static str) -> Vec<Bounds<ScaledPixels>> {
+    let all = bench.place(what);
+    bench.cx.update(|window, _| {
+        let all = all.scale(window.scale_factor());
+        let quads = window.painted_quads().into_iter().filter(|quad| {
+            let half = quad.bounds.size.height / 2.;
+            quad.corner_radii.top_left == half && all.contains(&quad.bounds.center())
+        });
+        quads.map(|quad| quad.bounds).collect()
+    })
+}
+
+fn dot(bench: &mut Bench, what: &'static str) -> Bounds<ScaledPixels> {
+    *round(bench, what).last().expect("nothing round is there")
+}
+
 #[gpui::test]
 fn the_dot_of_a_switch_moves(cx: &mut TestAppContext) {
     let mut bench = Bench::new("switch-moves", "[look]\nshadow = true\n", cx);
-    let on = bench.place("thumb").left();
+    let on = dot(&mut bench, "toggle shadow").left();
     bench.with_motion();
     bench.click_on("toggle shadow");
     bench.wait(50);
     bench.frames();
-    let between = bench.place("thumb").left();
+    let between = dot(&mut bench, "toggle shadow").left();
     bench.wait(400);
     bench.frames();
-    let off = bench.place("thumb").left();
-    assert_eq!(on - off, px(20.));
+    let off = dot(&mut bench, "toggle shadow").left();
+    assert_eq!(
+        (on - off).0,
+        20. * bench.cx.update(|window, _| window.scale_factor())
+    );
     assert!(between < on && between > off, "{between:?}");
+}
+
+#[gpui::test]
+fn a_dot_is_in_the_middle_at_every_scale(cx: &mut TestAppContext) {
+    let mut bench = Bench::new("dots", "", cx);
+    bench.connected(vec![listed("zen.exe", "Zen", false)]);
+    bench.click_on("add from window");
+    bench.click_on("pick window 0");
+    for scale in [1., 1.25, 1.5, 1.75, 2., 2.25] {
+        bench.cx.update(|window, _| window.set_scale_factor(scale));
+        bench.frames();
+        for what in ["power", "by exe"] {
+            let all = round(&mut bench, what);
+            let (track, dot) = (all[0], all[all.len() - 1]);
+            let (above, below) = (dot.top() - track.top(), track.bottom() - dot.bottom());
+            assert_eq!(above, below, "{what} at {scale}: {track:?} {dot:?}");
+        }
+    }
 }
 
 #[gpui::test]

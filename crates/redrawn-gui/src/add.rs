@@ -2,7 +2,7 @@
 use crate::controls::choice::Menu;
 use crate::controls::few::{Now, few};
 use crate::controls::row::{Side, line};
-use crate::controls::{Reveal, button, card, icon_button, link, marked};
+use crate::controls::{Reveal, button, card, dot, icon_button, link, marked};
 use crate::link::Why;
 use crate::model::{Form, Match, TitleOp, Window as DeskWindow};
 use crate::names;
@@ -15,7 +15,7 @@ use gpui::{
 };
 use gpui::{InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Render};
 use gpui::{Role, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, Task};
-use gpui::{div, prelude::FluentBuilder as _, px};
+use gpui::{div, prelude::FluentBuilder as _, px, transparent_black};
 use gpui_base::{Button, Radio, RadioGroup, Scrollbar, ScrollbarAxis};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use std::rc::Rc;
@@ -834,20 +834,24 @@ pub(crate) fn describe_window_list(windows: &[&DeskWindow], cx: &App) -> Vec<Win
 
 /// What is seen of a RadioButton beside its words.
 fn ball(is_chosen: bool, theme: Theme) -> Div {
-    let (rim, fill) = match is_chosen {
-        true => (theme.accent, theme.accent),
-        false => (theme.outline, theme.card.blend(theme.well)),
+    let (line, fill, dot) = match is_chosen {
+        true => (theme.accent, theme.accent, theme.on_accent),
+        false => (
+            theme.outline,
+            theme.card.blend(theme.well),
+            transparent_black(),
+        ),
     };
-    let dot = div().size(dip(12.)).rounded_full().bg(theme.on_accent);
+    let ball = dot::Track {
+        fill,
+        line,
+        dot,
+        large: 12.,
+        at: 0.,
+    };
     div()
-        .flex()
+        .relative()
         .flex_none()
-        .items_center()
-        .justify_center()
         .size(dip(20.))
-        .rounded_full()
-        .border_1()
-        .border_color(rim)
-        .bg(fill)
-        .when(is_chosen, |ball| ball.child(dot))
+        .child(ball.draw())
 }
