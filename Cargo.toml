@@ -18,3 +18,9 @@ repository = "https://github.com/ShawnChiu/redrawn"
 # The tests compare whole screens of pixels.
 [profile.dev]
 opt-level = 1
+
+# Smaller programs, for a build that takes longer.
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "debuginfo"
