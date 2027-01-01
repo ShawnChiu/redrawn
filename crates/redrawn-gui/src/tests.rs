@@ -594,6 +594,25 @@ fn tabs_turn_the_page_with_arrows(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_line_below_a_tab_grows_from_its_middle(cx: &mut TestAppContext) {
+    let mut bench = Bench::new("tab-line", SAMPLE, cx);
+    bench.with_motion();
+    bench.click_on("tab 1");
+    bench.wait(30);
+    bench.frames();
+    let (between, tab) = (bench.place("line"), bench.place("tab 1"));
+    bench.wait(200);
+    bench.frames();
+    let line = bench.place("line");
+    assert_eq!((line.size.width, line.size.height), (px(16.), px(3.)));
+    assert!(between.size.width > px(4.) && between.size.width < px(16.));
+    for line in [between, line] {
+        assert!((line.center().x - tab.center().x).abs() <= px(1.));
+        assert_eq!(line.bottom(), tab.bottom());
+    }
+}
+
+#[gpui::test]
 fn a_corner_is_chosen_with_keys(cx: &mut TestAppContext) {
     let mut bench = Bench::new("choice", SAMPLE, cx);
     let menu = bench.control("Corner").center();
