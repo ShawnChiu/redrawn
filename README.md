@@ -12,7 +12,7 @@ Your windows, redrawn.
 
 </div>
 
-![The same three windows, on the left as Windows draws them and on the right with redrawn](docs/comparison.png)
+![The same three windows, on the left as Windows draws them and on the right with redrawn](https://github.com/user-attachments/assets/427332d7-c60b-44f8-9cdd-bbfbfb379df5)
 
 redrawn draws every window on the Windows desktop again, on all your screens, the way you like it. Windows can have
 other corners, borders and shadows, blur behind them, other colours, and animations of your own. The real windows stay
@@ -27,7 +27,7 @@ set all this in a small panel, and your real windows change while you move a sli
 one button you see the windows as Windows draws them. Whoever would rather write settings can do so, too, and windows
 change as soon as the file is saved.
 
-![Sliders in the panel change the borders, corners and opacity of all windows, until all is undone](docs/look.webp)
+![Sliders in the panel change the borders, corners and opacity of all windows, until all is undone](https://github.com/user-attachments/assets/1476f931-b4af-4ec7-8d10-023df770439e)
 
 ### Choose how they move
 
@@ -39,7 +39,7 @@ redrawn does not arrange windows, but it works together with tiling window manag
 [LeopardWM](https://github.com/jcardama/LeopardWM), and others should work, too. In this film, GlazeWM puts the windows
 in their places.
 
-![New windows come from below, and all of them swing to their places](docs/motion.webp)
+![New windows come from below, and all of them swing to their places](https://github.com/user-attachments/assets/1f4dd558-854f-49f9-bf25-04ea57faa730)
 
 ### Make rules
 
@@ -47,7 +47,7 @@ Any setting can be for some windows only. Choose them by program or title, by wh
 whether they have the focus. A rule can also be for a time of day. For a new rule, say in the panel which windows it is
 for, or just click one of them. Going from one look to the next can take as long as you like.
 
-![A slider in the panel turns windows without the focus pale, but the favourites keep their colours](docs/rules.webp)
+![A slider in the panel turns windows without the focus pale, but the favourites keep their colours](https://github.com/user-attachments/assets/7b1e4118-3cf3-466d-81d0-f31b70d19b20)
 
 ### Draw the rest yourself
 
@@ -55,7 +55,7 @@ For everything else there are HLSL files. They can change the whole picture of a
 opens, closes, moves or changes. The folder [docs/examples/shaders](docs/examples/shaders) has some to begin with, such
 as [burn.hlsl](docs/examples/shaders/open/burn.hlsl) below. The panel can also start a new file for you from an example.
 
-![Windows burn away when they close, and come back the same way](docs/shaders.webp)
+![Windows burn away when they close, and come back the same way](https://github.com/user-attachments/assets/20e3a815-17ab-4d36-8c6e-260a11a48c93)
 
 Every part of all this can be switched off.
 
