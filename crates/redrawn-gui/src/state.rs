@@ -842,15 +842,14 @@ impl State {
 
     /// Whether the windows of the scope are left as Windows draws them.
     pub fn is_plain(&self) -> bool {
-        let shown = self.shown(Leaf::of("plain"));
-        shown.values().iter().all(|v| **v == Value::Bool(true))
+        *self.shown(Leaf::of("plain")).value() == Value::Bool(true)
     }
 
     pub fn set_plain(&mut self, on: bool, cx: &mut Context<Self>) {
         let leaf = Leaf::of("plain");
-        let inherited = &self.shown(leaf).inherited;
+        let (inherited, _) = self.shown(leaf).inherited;
         // As little as that takes.
-        let op = match inherited.iter().all(|(v, _)| *v == Value::Bool(on)) {
+        let op = match inherited == Value::Bool(on) {
             true => Op::Reset(self.scope, leaf),
             false => Op::Set(self.scope, leaf, Value::Bool(on)),
         };

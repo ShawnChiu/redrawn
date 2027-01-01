@@ -272,19 +272,18 @@ fn is_about(said: &Said, part: &str) -> bool {
     )
 }
 
-/// What the rules that hold make of a leaf that is no `transition`, up to the rule `upto`, without `skip`.
+/// What the rules that hold make of a leaf that is no `transition`, without `skip`.
 pub fn of_holding(
     looks: &Looks,
     places: Places,
     effects: &[[Look; 2]],
     holding: &[bool],
-    upto: usize,
     skip: Option<usize>,
     leaf: Leaf,
 ) -> (Value, Source) {
     let mut found = (of_look(&LOOK, leaf), Source::BuiltIn);
     let parts = leaf.parts();
-    for (i, rule) in looks.rules.iter().enumerate().take(upto) {
+    for (i, rule) in looks.rules.iter().enumerate() {
         if !holding[i] || Some(i) == skip {
             continue;
         }
@@ -315,7 +314,6 @@ pub fn of_transition(
     looks: &Looks,
     places: Places,
     holding: &[bool],
-    upto: usize,
     skip: Option<usize>,
     own: Option<usize>,
     leaf: Leaf,
@@ -351,7 +349,7 @@ pub fn of_transition(
     let mut source = Source::BuiltIn;
     let mut said_here = false;
     let mut name = None;
-    for (i, rule) in looks.rules.iter().enumerate().take(upto) {
+    for (i, rule) in looks.rules.iter().enumerate() {
         let counts = rule.is_general() || Some(i) == own;
         if !holding[i] || Some(i) == skip || !counts {
             continue;

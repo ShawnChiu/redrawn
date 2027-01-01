@@ -56,24 +56,17 @@ pub struct Desk {
 pub struct Shown {
     /// What this scope says itself.
     pub own: Option<Value>,
-    /// What it would be without that, and whose. More than one if it depends on the window; numbers from small to large.
-    pub inherited: Vec<(Value, Source)>,
+    /// What it would be without that, and whose: that of all windows, unless another setting of this scope brings it along.
+    /// Other rules do not count, for that would depend on the window.
+    pub inherited: (Value, Source),
     /// The rules after this one that set it as well for some of the same windows.
     pub later: Vec<usize>,
 }
 
 impl Shown {
     /// What the control shows.
-    pub fn values(&self) -> Vec<&Value> {
-        match &self.own {
-            Some(own) => vec![own],
-            None => self.inherited.iter().map(|(v, _)| v).collect(),
-        }
-    }
-
-    /// Whether it depends on the window, so that no single value can be shown.
-    pub fn is_mixed(&self) -> bool {
-        self.values().len() > 1
+    pub fn value(&self) -> &Value {
+        self.own.as_ref().unwrap_or(&self.inherited.0)
     }
 }
 
@@ -486,33 +479,18 @@ impl Model {
             None => (&self.read, places, own_rule.filter(|_| own.is_some())),
         };
         let looks = &read.looks;
-        let upto = Self::upto(places, scope);
-        let mut inherited: Vec<(Value, Source)> = vec![];
-        for facts in self.some_kinds(scope, desk) {
-            let holding = looks.holding(&facts);
-            let found = match leaf.kind() {
-                Kind::Top(_) | Kind::Act(..) => {
-                    let effects = read.effects();
-                    source::of_holding(looks, places, effects, &holding, upto, skip, leaf)
-                }
-                Kind::Fade(..) | Kind::Single(_) => {
-                    let mine = match scope {
-                        Scope::All => None,
-                        Scope::Rule(_) => Self::own_rule(places, scope),
-                    };
-                    source::of_transition(looks, places, &holding, upto, skip, mine, leaf)
-                }
-            };
-            if !inherited.iter().any(|(value, _)| *value == found.0) {
-                inherited.push(found);
+        let mine = Self::own_rule(places, scope);
+        // As for a window that no other rule is for.
+        let counts = |i| Some(i) == mine || places.source(i) == Source::All;
+        let holding: Vec<_> = (0..looks.rules.len()).map(counts).collect();
+        let inherited = match leaf.kind() {
+            Kind::Top(_) | Kind::Act(..) => {
+                source::of_holding(looks, places, read.effects(), &holding, skip, leaf)
             }
-        }
-        if inherited.iter().all(|(v, _)| matches!(v, Value::Number(_))) {
-            inherited.sort_by(|(a, _), (b, _)| match (a, b) {
-                (Value::Number(a), Value::Number(b)) => a.total_cmp(b),
-                _ => std::cmp::Ordering::Equal,
-            });
-        }
+            Kind::Fade(..) | Kind::Single(_) => {
+                source::of_transition(looks, places, &holding, skip, mine, leaf)
+            }
+        };
         let later = self.later(scope, leaf, desk);
         Shown {
             own,
@@ -624,7 +602,7 @@ impl Model {
         let all = ["radius", "corner"].map(|name| {
             let leaf = Leaf::of(name);
             let shown = self.shown(scope, leaf, desk);
-            let now = shown.values()[0].clone();
+            let now = shown.value().clone();
             let value = match (on, now) {
                 (true, Value::List(all)) => Value::List(all),
                 (true, one) => Value::List(vec![one; 4]),

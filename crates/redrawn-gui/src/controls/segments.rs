@@ -81,10 +81,8 @@ impl Segments {
 impl Render for Segments {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (theme, shown) = (theme(cx), self.row.shown(cx));
-        let chosen = match shown.values()[..] {
-            [one] => self.choices.iter().position(|(value, _)| value == one),
-            _ => None,
-        };
+        let now = shown.value();
+        let chosen = self.choices.iter().position(|(value, _)| value == now);
         let is_locked = self.row.is_locked(cx);
         let all = self.choices.iter().enumerate().map(|(i, (value, name))| {
             let is_chosen = chosen == Some(i);

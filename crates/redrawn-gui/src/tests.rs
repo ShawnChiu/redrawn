@@ -452,11 +452,14 @@ fn a_value_goes_back_to_where_it_is_from(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn several_values_become_one(cx: &mut TestAppContext) {
-    let mut bench = Bench::new("several", SAMPLE, cx);
+fn a_rule_shows_what_all_windows_have_until_it_has_its_own(cx: &mut TestAppContext) {
+    let mut bench = Bench::new("until-own", SAMPLE, cx);
     bench.click_on("scope 2");
-    let inherited = bench.with(|state| state.shown(Leaf::of("border")).inherited.len());
-    assert_eq!(inherited, 2);
+    // The rule before it has another one, and is for some of the same windows.
+    let shown = bench.with(|state| state.shown(Leaf::of("border")).value().clone());
+    assert_eq!(shown, Value::Number(2.));
+    bench.frames();
+    assert!(has_accent(&mut bench, "Border"));
     bench.drag("Border", 0.2, 0.6);
     bench.drop_at("Border", 0.6);
     assert_eq!(bench.own("border"), number(6.));
@@ -754,7 +757,7 @@ fn sources_are_named(cx: &mut TestAppContext) {
         bench.cx.update(|_, cx| {
             let state = bench.state.read(cx);
             let leaf = Leaf::of(leaf);
-            let from = crate::names::from(leaf, &state.shown(leaf), state, cx).unwrap();
+            let from = crate::names::from(leaf, &state.shown(leaf), state.scope(), cx);
             [from.short, from.long].map(String::from)
         })
     };
@@ -765,18 +768,19 @@ fn sources_are_named(cx: &mut TestAppContext) {
     );
     let all = ["From “All windows”", "From “All windows”: Squircle"];
     assert_eq!(from(&mut bench, two, "corner"), all);
-    let both = "Varies: 1 / 2";
-    assert_eq!(from(&mut bench, two, "border"), [both, both]);
+    // The rule before it does not count.
+    let all = ["From “All windows”", "From “All windows”: 2"];
+    assert_eq!(from(&mut bench, two, "border"), all);
+    // Nor do the rules that there are without a file.
     let text = format!("{WITHOUT_FILE}\n[[rule]]\nmatch = {{ exe = 'zen.exe' }}\n");
     fs::write(bench.folder.join("config.toml"), text).unwrap();
     bench.wait(600);
     let corner = ["Default", "Default: Superellipse 2.618"];
     assert_eq!(from(&mut bench, Scope::All, "corner"), corner);
     let colours = ["Default", "Default: #ffffff25 / #ffffff0e"];
-    assert_eq!(from(&mut bench, Scope::All, "border_color"), colours);
-    // By the focus and by how dark the window is there are a few, too many to name.
-    let colours = ["Varies"; 2];
-    assert_eq!(from(&mut bench, Scope::Rule(3), "border_color"), colours);
+    for scope in [Scope::All, Scope::Rule(3)] {
+        assert_eq!(from(&mut bench, scope, "border_color"), colours);
+    }
 }
 
 #[gpui::test]
@@ -1036,7 +1040,7 @@ fn motion_is_chosen_by_name(cx: &mut TestAppContext) {
             }
             bench.keys("enter");
             // What is chosen already need not be written.
-            let now = bench.with(|state| state.shown(Leaf::of(leaf)).values()[0].clone());
+            let now = bench.with(|state| state.shown(Leaf::of(leaf)).value().clone());
             assert_eq!(now, Value::text(*name), "{leaf}");
         }
     }
@@ -1147,20 +1151,6 @@ fn a_default_looks_like_any_other_value(cx: &mut TestAppContext) {
             assert!(has_accent(&mut bench, row), "{row}");
         }
     }
-}
-
-#[gpui::test]
-fn what_depends_on_the_window_has_no_accent(cx: &mut TestAppContext) {
-    // The rule for programs takes the border of the one before it, but only without the focus.
-    let mut bench = Bench::new("mixed-look", SAMPLE, cx);
-    bench.click_on("scope 2");
-    bench.frames();
-    assert!(!has_accent(&mut bench, "Border"));
-    bench.change(|state, cx| {
-        let _ = state.set(Leaf::of("border"), Value::Number(3.), Gesture::Once, cx);
-    });
-    bench.frames();
-    assert!(has_accent(&mut bench, "Border"));
 }
 
 #[gpui::test]

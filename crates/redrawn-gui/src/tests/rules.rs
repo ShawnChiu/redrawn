@@ -87,15 +87,6 @@ fn the_rule_that_wins_is_on_top(cx: &mut TestAppContext) {
     };
     assert!(tops(&mut bench, &["scope 0", "scope 2", "scope 1"]).is_sorted());
 
-    // Without a name of its own, a rule is called by its place in the list.
-    let called = |bench: &mut Bench, i| {
-        let state = bench.state.clone();
-        let cx = &mut bench.cx;
-        cx.update(|_, cx| crate::names::called(i, state.read(cx), cx))
-    };
-    assert_eq!(called(&mut bench, 1), "Rule 1");
-    assert_eq!(called(&mut bench, 0), "Rule 2");
-
     // A new one wins over all others: it comes last in the file, and is on top here.
     bench.click_on("add rule");
     bench.frames();

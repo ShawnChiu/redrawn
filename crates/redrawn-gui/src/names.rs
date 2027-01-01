@@ -1,6 +1,5 @@
 //! How rules and values are called.
 use crate::model::{Leaf, Name, NamePart, Scope, Shown, Source, Value, What};
-use crate::state::State;
 use crate::words::{W, or, say, t};
 use gpui::{App, SharedString};
 
@@ -48,19 +47,6 @@ pub fn rule(name: &Name, cx: &App) -> SharedString {
             all.join(&t(W::Join, cx)).into()
         }
         Name::Text(text) => text.into(),
-    }
-}
-
-/// In a sentence. An expression is too long for that.
-pub fn called(i: usize, state: &State, cx: &App) -> SharedString {
-    let rules = state.model().rules();
-    match rules.get(i).map(|rule| &rule.name) {
-        // Counted from the top of the list, where the last one of the file is.
-        Some(Name::Text(_)) | None => {
-            let place = rules.len().saturating_sub(i);
-            say(W::Nth, &[("index", &place.to_string())], cx)
-        }
-        Some(name) => say(W::Quoted, &[("text", &rule(name, cx))], cx),
     }
 }
 
@@ -257,48 +243,22 @@ fn of_the_scope(leaf: Leaf) -> W {
     }
 }
 
-/// None if that cannot be told without knowing which windows there are.
-pub fn from(leaf: Leaf, shown: &Shown, state: &State, cx: &App) -> Option<From> {
-    if let Scope::Rule(i) = state.scope()
-        && state.windows_of(i).is_none()
-        && state.model().rules().get(i)?.form.is_none()
-    {
-        return None;
-    }
-    let short = |v: &Value| Some(value(leaf, v, cx)).filter(|v| v.chars().count() <= LONGEST);
-    let both = |text: SharedString| From {
-        short: text.clone(),
-        long: text,
+pub fn from(leaf: Leaf, shown: &Shown, scope: Scope, cx: &App) -> From {
+    let (inherited, source) = &shown.inherited;
+    let from = match source {
+        Source::SameTime => t(W::SameTime, cx),
+        Source::BuiltIn => t(W::BuiltIn, cx),
+        Source::All if scope != Scope::All => {
+            let all = say(W::Quoted, &[("text", &t(W::All, cx))], cx);
+            say(W::From, &[("source", &all)], cx)
+        }
+        Source::All | Source::Rule(_) => t(of_the_scope(leaf), cx),
     };
-    Some(match &shown.inherited[..] {
-        [(value, source)] => {
-            let from = match source {
-                Source::SameTime => return Some(both(t(W::SameTime, cx))),
-                Source::BuiltIn => t(W::BuiltIn, cx),
-                Source::All if state.scope() == Scope::All => t(of_the_scope(leaf), cx),
-                Source::All => say(
-                    W::From,
-                    &[("source", &say(W::Quoted, &[("text", &t(W::All, cx))], cx))],
-                    cx,
-                ),
-                Source::Rule(i) if state.scope() == Scope::Rule(*i) => t(of_the_scope(leaf), cx),
-                Source::Rule(i) => say(W::From, &[("source", &called(*i, state, cx))], cx),
-            };
-            From {
-                long: match short(value) {
-                    Some(value) => say(W::Says, &[("label", &from), ("value", &value)], cx),
-                    None => from.clone(),
-                },
-                short: from,
-            }
-        }
-        all => {
-            let values: Vec<_> = all.iter().map(|(v, _)| value(leaf, v, cx)).collect();
-            let values = or(&values, cx);
-            both(match values.chars().count() <= LONGEST {
-                true => say(W::Varies, &[("values", &values)], cx),
-                false => t(W::VariesOnly, cx),
-            })
-        }
-    })
+    let text = value(leaf, inherited, cx);
+    let long = match source {
+        Source::SameTime => from.clone(),
+        _ if text.chars().count() > LONGEST => from.clone(),
+        _ => say(W::Says, &[("label", &from), ("value", &text)], cx),
+    };
+    From { short: from, long }
 }
