@@ -8,6 +8,8 @@ accepted = [
   "Unicode-3.0",
   "Zlib",
 ]
+# Those of redrawn itself.
+private = { ignore = true }
 targets = ["x86_64-pc-windows-msvc"]
 ignore-build-dependencies = true
 ignore-dev-dependencies = true
