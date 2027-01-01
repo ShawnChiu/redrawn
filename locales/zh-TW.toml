@@ -30,7 +30,6 @@ redo = "重做"
 undo_what = "復原：{action}（Ctrl+Z）"
 redo_what = "重做：{action}（Ctrl+Y）"
 back = "返回"
-peek = "按住檢視原樣"
 
 # 連線、背景服務與設定檔狀態。
 paused = "已暫停重繪"

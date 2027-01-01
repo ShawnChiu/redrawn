@@ -835,11 +835,6 @@ impl State {
         (self.reach.ask)(Ask::On(on));
     }
 
-    /// Whether windows are to be seen as they are, for as long as a button is held.
-    pub fn peek(&self, on: bool) {
-        (self.reach.ask)(Ask::Hold(on));
-    }
-
     /// Whether the windows of the scope are left as Windows draws them.
     pub fn is_plain(&self) -> bool {
         *self.shown(Leaf::of("plain")).value() == Value::Bool(true)

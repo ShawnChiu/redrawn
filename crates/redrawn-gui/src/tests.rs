@@ -709,8 +709,8 @@ fn everything_is_reached_with_tab(cx: &mut TestAppContext) {
     }
     // The list, both ways to add a rule, what else there is for it and the tabs; two for the corner and its reset, two
     // for its number, three for its size, three for the border, three for its colours, the shadow, two for its strength;
-    // Advanced; and undo is off: peek, the settings, power, close.
-    assert_eq!(seen.len(), 5 + 2 + 2 + 3 + 3 + 3 + 1 + 2 + 1 + 4);
+    // Advanced; and undo is off: the settings, power, close.
+    assert_eq!(seen.len(), 5 + 2 + 2 + 3 + 3 + 3 + 1 + 2 + 1 + 3);
     for i in (0..seen.len()).rev() {
         bench.keys("shift-tab");
         assert_eq!(focused(&mut bench), seen[i]);
@@ -798,14 +798,6 @@ fn redrawn_is_asked_only_what_it_has_to_know(cx: &mut TestAppContext) {
     bench.connected(vec![]);
     // It has read the file by itself.
     assert_eq!(*bench.asked.borrow(), [Ask::List]);
-    bench.asked.borrow_mut().clear();
-    let peek = bench.place("peek").center();
-    let (left, none) = (MouseButton::Left, Modifiers::default());
-    bench.cx.simulate_mouse_down(peek, left, none);
-    bench
-        .cx
-        .simulate_mouse_up(point(px(5.), px(5.)), left, none);
-    assert_eq!(*bench.asked.borrow(), [Ask::Hold(true), Ask::Hold(false)]);
     bench.asked.borrow_mut().clear();
     // What it has not seen yet, because it has just begun.
     bench.drag("Radius", 0.4, 0.75);
@@ -1110,13 +1102,6 @@ fn what_is_chosen_keeps_the_accent_under_the_mouse(cx: &mut TestAppContext) {
     let mut bench = Bench::new("under-mouse", SAMPLE, cx);
     bench.connected(vec![listed("zen.exe", "Zen", false)]);
     let accent = bench.cx.update(|_, cx| theme::theme(cx).accent.into());
-    assert_ne!(bench.under_mouse("peek"), accent);
-    let (at, none) = (bench.place("peek").center(), Modifiers::default());
-    bench.cx.simulate_mouse_down(at, MouseButton::Left, none);
-    assert_eq!(bench.under_mouse("peek"), accent);
-    bench.cx.simulate_mouse_up(at, MouseButton::Left, none);
-    assert_ne!(bench.under_mouse("peek"), accent);
-
     bench.click_on("add from window");
     bench.click_on("pick window 0");
     assert_eq!(bench.under_mouse("by exe"), accent);
@@ -2029,25 +2014,6 @@ fn the_button_of_the_narrow_list_closes_it_again(cx: &mut TestAppContext) {
     bench.place("scope 1");
     bench.click_on("scope");
     assert!(bench.cx.debug_bounds("scope 1").is_none());
-}
-
-#[gpui::test]
-fn the_original_can_be_seen_again_after_redrawn_was_gone(cx: &mut TestAppContext) {
-    let mut bench = Bench::new("peek-gone", SAMPLE, cx);
-    bench.connected(vec![]);
-    let peek = bench.place("peek").center();
-    let (left, none) = (MouseButton::Left, Modifiers::default());
-    bench.cx.simulate_mouse_down(peek, left, none);
-    bench.cx.run_until_parked();
-    bench.change(|s, cx| s.hear(News::Gone(Why::NotRunning), cx));
-    bench.cx.simulate_mouse_up(peek, left, none);
-    bench.cx.run_until_parked();
-    bench.connected(vec![]);
-    bench.asked.borrow_mut().clear();
-    bench.cx.simulate_mouse_down(peek, left, none);
-    bench.cx.run_until_parked();
-    assert!(bench.asked.borrow().contains(&Ask::Hold(true)));
-    bench.cx.simulate_mouse_up(peek, left, none);
 }
 
 #[gpui::test]

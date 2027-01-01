@@ -315,12 +315,12 @@ impl App {
     }
 
     fn toggle(&mut self) {
-        self.switch(|app| app.on = !app.on);
+        self.turn(!self.on);
     }
 
-    /// After a change of `is_on`.
+    /// After a change of `on`.
     fn go_or_rest(&mut self) {
-        self.ears = self.is_on().then(Ears::new);
+        self.ears = self.on.then(Ears::new);
         self.screens.iter_mut().for_each(Screen::rest);
     }
 
@@ -332,7 +332,7 @@ impl App {
 
     /// Whether anything can change without anybody telling. The panel wants to know of the file also during a pause.
     fn looks_again(&self) -> bool {
-        self.is_on() || self.panel.is_some()
+        self.on || self.panel.is_some()
     }
 
     fn pause(&self) -> Duration {
@@ -372,12 +372,8 @@ impl App {
         let start = Instant::now();
         let since = self.last.replace(start).unwrap_or(start);
         let mut screens = std::mem::take(&mut self.screens);
-        let blocked = self.blocked.clone();
-        // While the panel holds redrawn back, nobody looks, and it is as it was.
-        if self.is_on() || !self.on {
-            self.blocked = None;
-        }
-        if self.is_on() {
+        let blocked = self.blocked.take();
+        if self.on {
             if let Err(e) = self.draw(&mut screens, start, since) {
                 screens.iter_mut().for_each(|screen| screen.fail(&e, start));
             }

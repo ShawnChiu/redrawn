@@ -13,8 +13,6 @@ use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, PostQuitMessa
 /// A panel that is connected, and what it wants for as long as it is.
 pub struct Panel {
     guest: Guest,
-    /// While its button is held, the desktop is as it is without redrawn.
-    pub holds: bool,
     /// What it was told last.
     status: Option<Status>,
     /// It is waiting for a list of the windows.
@@ -27,7 +25,6 @@ impl Panel {
     fn new(guest: Guest) -> Self {
         Self {
             guest,
-            holds: false,
             status: None,
             lists: false,
             plays: vec![],
@@ -133,12 +130,7 @@ impl App {
             return;
         };
         match ask {
-            Ask::On(on) => self.switch(|app| app.on = on),
-            Ask::Hold(on) => self.switch(|app| {
-                if let Some(panel) = &mut app.panel {
-                    panel.holds = on;
-                }
-            }),
+            Ask::On(on) => self.turn(on),
             Ask::Quit => self.quit(),
             Ask::List => panel.lists = true,
             Ask::Play { window, act } => {
@@ -151,10 +143,11 @@ impl App {
 
     /// Undoes all that hangs on the panel.
     fn let_go(&mut self) {
-        self.switch(|app| app.panel = None);
+        self.panel = None;
         self.settings.end_preview();
         let screens = self.screens.iter_mut();
         screens.for_each(|screen| screen.view.plays = Default::default());
+        CHANGED.set();
     }
 
     fn tell(&mut self, report: Report) {
@@ -248,23 +241,17 @@ impl App {
         listed.take(MOST_WINDOWS).collect()
     }
 
-    /// Is redrawn to draw?
-    pub fn is_on(&self) -> bool {
-        self.on && !self.panel.as_ref().is_some_and(|panel| panel.holds)
-    }
-
-    /// Changes something that this depends on.
-    pub fn switch(&mut self, change: impl FnOnce(&mut Self)) {
-        let before = self.is_on();
-        change(self);
-        if self.is_on() != before {
+    /// Goes on or pauses.
+    pub fn turn(&mut self, on: bool) {
+        if self.on != on {
+            self.on = on;
             self.go_or_rest();
         }
         self.tell_tray();
         CHANGED.set();
     }
 
-    /// Lets the icon say how it stands. A hold is no pause, so it hears nothing of that.
+    /// Lets the icon say how it stands.
     pub fn tell_tray(&self) {
         if let Some(tray) = &self.tray {
             tray.show(self.on, self.blocked.is_some());

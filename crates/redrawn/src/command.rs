@@ -122,8 +122,8 @@ impl App {
         let all = self.commands.as_ref().map(Commands::take);
         for asked in all.unwrap_or_default() {
             match asked.command {
-                Command::Pause => self.switch(|app| app.on = false),
-                Command::Resume => self.switch(|app| app.on = true),
+                Command::Pause => self.turn(false),
+                Command::Resume => self.turn(true),
                 Command::Toggle => self.toggle(),
                 Command::Quit => self.quit(),
             }

@@ -12,7 +12,7 @@ use std::time::Duration;
 pub use wire::{Wire, name, path, user};
 
 /// To be raised with every change of what is said here. Only the same versions talk to each other.
-pub const VERSION: u32 = 3;
+pub const VERSION: u32 = 4;
 /// In bytes. No message is longer, and none with settings either.
 pub const LONGEST: usize = 1 << 20;
 pub const LONGEST_TEXT: usize = 256 << 10;
@@ -35,8 +35,6 @@ pub enum Ask {
     },
     /// Go on or pause, as with the hot key. It stays so without the panel.
     On(bool),
-    /// Pause until this is taken back, or the panel is gone.
-    Hold(bool),
     Quit,
     /// Which windows are there?
     List,
@@ -139,10 +137,9 @@ impl Ask {
         match self {
             Self::Preview { number, text } => to.kind(0).number(*number).text(text),
             Self::On(on) => to.kind(1).flag(*on),
-            Self::Hold(on) => to.kind(2).flag(*on),
-            Self::Quit => to.kind(3),
-            Self::List => to.kind(4),
-            Self::Play { window, act } => to.kind(5).handle(*window).act(*act),
+            Self::Quit => to.kind(2),
+            Self::List => to.kind(3),
+            Self::Play { window, act } => to.kind(4).handle(*window).act(*act),
         };
         to.0
     }
@@ -156,10 +153,9 @@ impl Ask {
                 text: from.text().filter(|text| text.len() <= LONGEST_TEXT)?,
             },
             1 => Self::On(from.flag()?),
-            2 => Self::Hold(from.flag()?),
-            3 => Self::Quit,
-            4 => Self::List,
-            5 => Self::Play {
+            2 => Self::Quit,
+            3 => Self::List,
+            4 => Self::Play {
                 window: from.handle()?,
                 act: from.act()?,
             },
@@ -378,13 +374,7 @@ mod tests {
 
     fn asks() -> Vec<Ask> {
         let plays = ACTS.map(|act| Ask::Play { window: -7, act });
-        let others = [
-            preview(3),
-            Ask::On(true),
-            Ask::Hold(false),
-            Ask::Quit,
-            Ask::List,
-        ];
+        let others = [preview(3), Ask::On(true), Ask::Quit, Ask::List];
         others.into_iter().chain(plays).collect()
     }
 

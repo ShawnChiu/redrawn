@@ -3,7 +3,7 @@ use crate::add::Add;
 use crate::condition::Condition;
 use crate::controls::field::finish_typing;
 use crate::controls::switch::switch;
-use crate::controls::{button, held_button, icon_button, marked, silent_icon_button, tip_below};
+use crate::controls::{icon_button, marked, silent_icon_button, tip_below};
 use crate::head::{Head, PAGES};
 use crate::list::List;
 use crate::model::{Form, Match, Page};
@@ -16,8 +16,8 @@ use crate::theme::{Theme, TypeRamp as _, dip, theme, ui_font};
 use crate::words::{ActiveLocale, W, say, t};
 use crate::{names, window};
 use gpui::{AnyElement, AnyView, App, AppContext as _, Context, Entity, FocusHandle, IntoElement};
-use gpui::{InteractiveElement as _, KeyBinding, KeyDownEvent, MouseButton, ParentElement as _};
-use gpui::{Render, Role, StatefulInteractiveElement as _, Styled as _, Window, WindowControlArea};
+use gpui::{InteractiveElement as _, KeyBinding, KeyDownEvent, ParentElement as _, Render, Role};
+use gpui::{StatefulInteractiveElement as _, Styled as _, Window, WindowControlArea};
 use gpui::{div, prelude::FluentBuilder as _, px};
 use gpui_base::Button;
 use gpui_base::input::{Redo, Undo};
@@ -48,8 +48,6 @@ pub struct Panel {
     focus: FocusHandle,
     power: FocusHandle,
     gear: FocusHandle,
-    peek: FocusHandle,
-    is_peeking: bool,
     /// The page that was shown last.
     seen: Page,
 }
@@ -66,7 +64,7 @@ impl Panel {
         };
         let list = cx.new(|cx| List::new(&state, on_add, on_pick, window, cx));
         let sheets = PAGES.map(|(page, _)| cx.new(|cx| Sheet::new(&state, page, window, cx)));
-        let (focus, peek, gear) = (cx.focus_handle(), cx.focus_handle(), cx.focus_handle());
+        let (focus, gear) = (cx.focus_handle(), cx.focus_handle());
         let weak_cond = cx.weak_entity();
         let on_condition = move |from_more: bool, window: &mut Window, cx: &mut App| {
             let _ = weak_cond.update(cx, |panel, cx| panel.edit_condition(from_more, window, cx));
@@ -100,22 +98,11 @@ impl Panel {
             )
         });
         list.read(cx).focus.clone().focus(window, cx);
-        cx.observe(&state, |this, _, cx| {
-            if this.status(cx).is_none() {
-                this.is_peeking = false;
-            }
-            cx.notify();
-        })
-        .detach();
+        cx.observe(&state, |_, _, cx| cx.notify()).detach();
         cx.observe_global::<Theme>(|_, cx| cx.notify()).detach();
         cx.observe_global::<ActiveLocale>(|_, cx| cx.notify())
             .detach();
         cx.on_focus_lost(window, |this, window, cx| this.focus.focus(window, cx))
-            .detach();
-        // A key that comes up elsewhere is not heard.
-        cx.on_blur(&peek, window, |this, _, cx| this.hold(false, cx))
-            .detach();
-        cx.observe_window_activation(window, |this, _, cx| this.hold(false, cx))
             .detach();
         let (its, saves) = (state.clone(), state.clone());
         window.on_window_should_close(cx, move |_, cx| {
@@ -135,8 +122,6 @@ impl Panel {
             focus,
             power: cx.focus_handle(),
             gear,
-            peek,
-            is_peeking: false,
             seen: Page::Shape,
         }
     }
@@ -154,14 +139,6 @@ impl Panel {
         if finish_typing(cx) {
             cx.stop_propagation();
             self.state.update(cx, go);
-        }
-    }
-
-    fn hold(&mut self, on: bool, cx: &mut Context<Self>) {
-        if self.is_peeking != on {
-            self.is_peeking = on;
-            self.state.read(cx).peek(on);
-            cx.notify();
         }
     }
 
@@ -388,39 +365,6 @@ impl Panel {
             }))
     }
 
-    fn peek_button(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let theme = theme(cx);
-        let is_there = self.status(cx).is_some();
-        let hold = |on: bool| {
-            cx.listener(move |this: &mut Self, _: &gpui::MouseUpEvent, _, cx| this.hold(on, cx))
-        };
-        let (up, up_outside) = (hold(false), hold(false));
-        let button = if self.is_peeking { held_button } else { button };
-        button("peek", t(W::Peek, cx), theme.ground, cx)
-            .debug_selector(|| "peek".into())
-            // With large text it takes two lines.
-            .flex_initial()
-            .min_w_0()
-            .track_focus(&self.peek)
-            .disabled(!is_there)
-            .when(!is_there, |button| button.opacity(0.4))
-            .when(is_there, |button| {
-                button
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, _, _, cx| this.hold(true, cx)),
-                    )
-                    .on_mouse_up(MouseButton::Left, up)
-                    .on_mouse_up_out(MouseButton::Left, up_outside)
-                    .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                        if matches!(event.keystroke.key.as_str(), "space" | "enter") {
-                            this.hold(true, cx);
-                        }
-                    }))
-                    .on_key_up(cx.listener(|this, _, _, cx| this.hold(false, cx)))
-            })
-    }
-
     fn footer(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         div()
             .flex()
@@ -435,8 +379,6 @@ impl Panel {
             .border_color(theme(cx).line)
             .child(self.step_button(true, cx))
             .child(self.step_button(false, cx))
-            .child(div().flex_1())
-            .child(self.peek_button(cx))
     }
 }
 
