@@ -183,9 +183,9 @@ impl Condition {
         self.0.holds(facts)
     }
 
-    /// Whether it asks for the title, which has to be fetched for each window every time.
-    pub(crate) fn needs_title(&self) -> bool {
-        self.1.iter().any(|name| NAMES[*name].0 == "title")
+    /// Whether it asks for this, such as the title, which has to be fetched for each window every time.
+    pub(crate) fn asks_for(&self, what: &str) -> bool {
+        self.1.iter().any(|name| NAMES[*name].0 == what)
     }
 
     /// Whether it can begin or cease to hold for a window that is there.
@@ -915,11 +915,12 @@ mod tests {
 
     #[test]
     fn knows_whether_it_asks_for_the_title() {
-        assert!(read("focused || title == ''").needs_title());
-        assert!(read("exe.contains(title)").needs_title());
-        assert!(of("match = { title = 'a' }").unwrap().needs_title());
-        assert!(!read("exe == 'title.exe'").needs_title());
-        assert!(!of("match = { exe = 'title.exe' }").unwrap().needs_title());
+        assert!(read("focused || title == ''").asks_for("title"));
+        assert!(read("exe.contains(title)").asks_for("title"));
+        assert!(of("match = { title = 'a' }").unwrap().asks_for("title"));
+        assert!(!read("exe == 'title.exe'").asks_for("title"));
+        let program = of("match = { exe = 'title.exe' }").unwrap();
+        assert!(!program.asks_for("title") && program.asks_for("exe"));
     }
 
     /// What random expressions are made of.
