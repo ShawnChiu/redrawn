@@ -12,7 +12,7 @@ Your windows, redrawn.
 
 </div>
 
-![The same three windows, on the left as Windows draws them and on the right with redrawn](https://github.com/user-attachments/assets/427332d7-c60b-44f8-9cdd-bbfbfb379df5)
+![Three windows, on the left as Windows draws them and on the right with redrawn](https://github.com/user-attachments/assets/427332d7-c60b-44f8-9cdd-bbfbfb379df5)
 
 redrawn draws every window on the Windows desktop again, on all your screens, the way you like it. Windows can have
 other corners, borders and shadows, blur behind them, other colours, and animations of your own. The real windows stay
@@ -144,6 +144,10 @@ way it draws windows.
 
 To [ADeltaX](https://blog.adeltax.com/dwm-thumbnails-but-with-idcompositionvisual/), whose article shows how to get live
 pictures of other windows.
+
+The paintings in the pictures are by Johan Christian Dahl and in the public domain. The wallpaper is his
+[View of Dresden by Moonlight](https://commons.wikimedia.org/wiki/File:Johan_Christian_Dahl_-_View_of_Dresden_by_Moonlight_-_Google_Art_Project.jpg)
+from 1839.
 
 ## License
 
