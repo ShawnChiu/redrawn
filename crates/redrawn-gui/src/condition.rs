@@ -4,7 +4,7 @@ use crate::controls::choice::{Choices, Item, Menu, Reading as ChoiceReading};
 use crate::controls::few::{Now, few};
 use crate::controls::field::{Entry, Field, Kind, Reading as FieldReading, finish_typing};
 use crate::controls::row::{Side, line};
-use crate::controls::{Reveal, button, card, icon_button, link, rows, wrong};
+use crate::controls::{Reveal, button, card, icon_button, rows, wrong};
 use crate::model::{Form, Gesture, Match, Mistake, Refused, Scope, TitleOp};
 use crate::picture::Icon;
 use crate::state::{State, View};
@@ -605,13 +605,10 @@ impl Render for Condition {
         };
         let matching = self.matching_card(rule, cx);
         let as_text_btn = (!show_text).then(|| {
-            link("cond-as-text", t(W::CondAsText, cx), theme.ground, cx)
+            button("cond-as-text", t(W::CondAsText, cx), theme.ground, cx)
                 .debug_selector(|| "cond as text".into())
                 .self_start()
-                .min_h(dip(28.))
-                .px(px(2.))
-                .flex()
-                .items_center()
+                .max_w_full()
                 .on_click(cx.listener(|this, _, window, cx| {
                     finish_typing(cx);
                     this.as_text = true;

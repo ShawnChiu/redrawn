@@ -43,6 +43,8 @@ pub struct Theme {
     pub knob: Hsla,
     pub accent: Hsla,
     pub on_accent: Hsla,
+    /// Of words that lead somewhere.
+    pub accent_text: Hsla,
     pub bad: Hsla,
     pub caution: Hsla,
     /// Behind a notice: one that only tells something, one to be careful about, and one that something is wrong.
@@ -82,6 +84,16 @@ impl Theme {
             true => white(),
             false => black(),
         };
+        // SystemFillColorAttentionBackground and SystemFillColorCriticalBackground.
+        let info_fill = ground.blend(pick(0xffffff08, 0xf6f6f680));
+        let bad_fill = pick(0x442726ff, 0xfde7e9ff);
+        // AccentTextFillColorPrimary is the second one. It has to be read on all that links lie on.
+        let can_be_read = |accent: &Hsla| {
+            let on = [ground, card, info_fill, bad_fill];
+            on.iter().all(|on| ratio(*accent, *on) >= 4.5)
+        };
+        let read = system.accents.into_iter().skip(1).find(can_be_read);
+        let accent_text = read.unwrap_or(text);
         Self {
             ground,
             card,
@@ -112,12 +124,13 @@ impl Theme {
             knob: pick(0x454545ff, 0xffffffff),
             accent,
             on_accent,
-            // SystemFillColorCritical and Caution, and the backgrounds of these and of Attention.
+            accent_text,
+            // SystemFillColorCritical and Caution, and the background of the latter.
             bad: pick(0xff99a4ff, 0xc42b1cff),
             caution: pick(0xfce100ff, 0x9d5d00ff),
-            info_fill: ground.blend(pick(0xffffff08, 0xf6f6f680)),
+            info_fill,
             caution_fill: pick(0x433519ff, 0xfff4ceff),
-            bad_fill: pick(0x442726ff, 0xfde7e9ff),
+            bad_fill,
             focus: text,
             text_scale: system.text_scale,
             dark: system.dark,
@@ -154,6 +167,7 @@ impl Theme {
             knob: ground,
             accent,
             on_accent,
+            accent_text: text,
             bad: text,
             caution: text,
             info_fill: ground,
@@ -369,6 +383,9 @@ mod tests {
                 assert!(ratio(theme.accent, theme.ground) >= 3.);
                 assert!(ratio(theme.accent, theme.card) >= 3.);
                 assert!(ratio(theme.on_accent, theme.accent) >= 4.5);
+                for on in [theme.ground, theme.card, theme.info_fill, theme.bad_fill] {
+                    assert!(ratio(theme.accent_text, on) >= 4.5);
+                }
             }
         }
     }

@@ -2,7 +2,7 @@
 use crate::controls::choice::Menu;
 use crate::controls::few::{Now, few};
 use crate::controls::row::{Side, line};
-use crate::controls::{Reveal, card, icon_button, link, marked};
+use crate::controls::{Reveal, button, card, icon_button, link, marked};
 use crate::link::Why;
 use crate::model::{Form, Match, TitleOp, Window as DeskWindow};
 use crate::names;
@@ -442,11 +442,8 @@ impl Add {
                 .gap(px(8.))
                 .child(window_line(current.dark, &label, cx).max_w_full())
                 .child(
-                    link("add-again", t(W::AddAgain, cx), theme.card, cx)
+                    button("add-again", t(W::AddAgain, cx), theme.card, cx)
                         .debug_selector(|| "add again".into())
-                        .min_h(dip(28.))
-                        .flex()
-                        .items_center()
                         .on_click(cx.listener(|this, _, window, cx| this.another(window, cx))),
                 ),
         );
@@ -465,9 +462,7 @@ impl Add {
                     div().max_w_full().flex().child(
                         link(("matched-rule", pos), name, theme.card, cx)
                             .debug_selector(move || format!("matched rule {pos}"))
-                            .min_h(dip(28.))
-                            .flex()
-                            .items_center()
+                            .max_w_full()
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.picked = None;
                                 this.watching = None;
