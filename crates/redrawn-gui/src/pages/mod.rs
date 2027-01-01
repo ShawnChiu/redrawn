@@ -5,27 +5,61 @@ mod motion;
 mod shape;
 
 use crate::controls::choice::{Choice, Choices, Named};
+use crate::controls::expander::{Expander, Sliding};
 use crate::controls::file::{FileChoice, Kind as FileKind};
 use crate::controls::number::{How, Range, Slide};
 use crate::controls::row::{Control, Row};
 use crate::controls::segments::Segments;
-use crate::controls::{Reveal, fold, rows};
+use crate::controls::{INSIDE, ROUND, Reveal, empty_card, marked, tip};
 use crate::model::{Leaf, Page, Value};
+use crate::picture::{Icon, icon};
 use crate::state::State;
-use crate::theme::theme;
-use crate::words::{W, t};
+use crate::theme::{Theme, dip, ring, theme};
+use crate::words::{W, say, t};
 use gpui::{AnyElement, AnyView, App, AppContext as _, Context, Div, Entity, FocusHandle};
 use gpui::{InteractiveElement as _, IntoElement};
 use gpui::{ParentElement as _, Render, Role, ScrollHandle, StatefulInteractiveElement as _};
-use gpui::{Styled as _, Subscription, Window, div, prelude::FluentBuilder as _, px};
-use gpui_base::{Scrollbar, ScrollbarAxis};
+use gpui::{SharedString, Styled as _, Subscription, Transformation, Window, div, percentage};
+use gpui::{prelude::FluentBuilder as _, px};
+use gpui_base::{Button, Scrollbar, ScrollbarAxis};
 use std::rc::Rc;
 
-/// Rows that belong together.
-type Card = Vec<AnyView>;
+/// All cards that open, by the names that they have in `State::unfolded`.
+pub const CARDS: [&str; 12] = [
+    "corner",
+    "radius",
+    "border",
+    "shadow",
+    "blur",
+    "tint",
+    "pace",
+    "open",
+    "close",
+    "move",
+    "resize",
+    "transition",
+];
 
-/// The same, each with a focus around it that only tells whether the user is in there.
-type Placed = Vec<(AnyView, FocusHandle)>;
+/// One setting on a page.
+pub struct Setting {
+    leaf: Leaf,
+    view: AnyView,
+}
+
+/// A setting, and those that go with it, which are there when the card is open.
+pub struct Card {
+    head: Setting,
+    more: Option<More>,
+}
+
+struct More {
+    /// Of `CARDS`.
+    id: &'static str,
+    /// That of the first setting.
+    name: W,
+    items: Vec<Setting>,
+    leaves: Vec<Leaf>,
+}
 
 /// Makes the rows of one page.
 pub struct Maker<'a, 'b> {
@@ -34,34 +68,49 @@ pub struct Maker<'a, 'b> {
     window: &'a mut Window,
     cx: &'a mut Context<'b, Sheet>,
     leaves: Vec<Leaf>,
+    is_head: bool,
 }
 
-impl Maker<'_, '_> {
+impl<'b> Maker<'_, 'b> {
+    /// A card with nothing but this.
+    pub fn single(&mut self, head: impl FnOnce(&mut Self) -> Setting) -> Card {
+        let head = head(self);
+        Card { head, more: None }
+    }
+
+    /// One that opens, with one of `CARDS`.
+    pub fn card(
+        &mut self,
+        id: &'static str,
+        name: W,
+        head: impl FnOnce(&mut Self) -> Setting,
+        items: impl FnOnce(&mut Self) -> Vec<Setting>,
+    ) -> Card {
+        debug_assert!(CARDS.contains(&id), "{id} is not in the list");
+        self.is_head = true;
+        let head = head(self);
+        self.is_head = false;
+        self.leaves.clear();
+        let items = items(self);
+        let leaves = std::mem::take(&mut self.leaves);
+        let more = Some(More {
+            id,
+            name,
+            items,
+            leaves,
+        });
+        Card { head, more }
+    }
+
     /// `leaf` is the name of the setting in the file, and `name` what the panel calls it.
     pub fn row(&mut self, leaf: &str, name: W) -> Row {
-        let row = Row::new(self.state, leaf, name, &self.scroll);
+        let mut row = Row::new(self.state, leaf, name, &self.scroll);
+        row.is_head = self.is_head;
         self.leaves.push(row.leaf);
         row
     }
 
-    pub fn slide(&mut self, row: Row, range: Range) -> AnyView {
-        let window = &mut *self.window;
-        self.cx.new(|cx| Slide::new(row, range, window, cx)).into()
-    }
-
-    pub fn slide_disabled_when(
-        &mut self,
-        row: Row,
-        range: Range,
-        when: impl Fn(&Entity<State>, &App) -> bool + 'static,
-    ) -> AnyView {
-        let window = &mut *self.window;
-        self.cx
-            .new(|cx| Slide::disabled_when(row, range, when, window, cx))
-            .into()
-    }
-
-    /// Registers a leaf owned by a composite control so undo opens Advanced for it.
+    /// For a control that is about more settings than the one of its row, so that an undo of them opens its card.
     pub fn owns(&mut self, leaf: Leaf) {
         self.leaves.push(leaf);
     }
@@ -74,12 +123,29 @@ impl Maker<'_, '_> {
         self.scroll.clone()
     }
 
-    pub fn view<V: Render>(
+    pub fn item<V: Render>(
         &mut self,
+        leaf: Leaf,
         build: impl FnOnce(&mut Window, &mut Context<V>) -> V,
-    ) -> AnyView {
+    ) -> Setting {
         let window = &mut *self.window;
-        self.cx.new(|cx| build(window, cx)).into()
+        let view = self.cx.new(|cx| build(window, cx)).into();
+        Setting { leaf, view }
+    }
+
+    pub fn slide(&mut self, row: Row, range: Range) -> Setting {
+        self.item(row.leaf, |window, cx| Slide::new(row, range, window, cx))
+    }
+
+    pub fn slide_disabled_when(
+        &mut self,
+        row: Row,
+        range: Range,
+        when: impl Fn(&Entity<State>, &App) -> bool + 'static,
+    ) -> Setting {
+        self.item(row.leaf, |window, cx| {
+            Slide::disabled_when(row, range, when, window, cx)
+        })
     }
 
     /// For what is a number only in some way.
@@ -89,32 +155,25 @@ impl Maker<'_, '_> {
         range: Range,
         how: How,
         ends: Option<[W; 2]>,
-    ) -> AnyView {
-        let window = &mut *self.window;
-        self.cx
-            .new(|cx| {
-                let slide = Slide::with(row, range, how, window, cx);
-                match ends {
-                    Some([from, to]) => slide.between(from, to),
-                    None => slide,
-                }
-            })
-            .into()
+    ) -> Setting {
+        self.item(row.leaf, |window, cx| {
+            let slide = Slide::with(row, range, how, window, cx);
+            match ends {
+                Some([from, to]) => slide.between(from, to),
+                None => slide,
+            }
+        })
     }
 
-    pub fn choice(&mut self, row: Row, choices: impl FnOnce(&Row) -> Choices) -> AnyView {
-        let window = &mut *self.window;
-        self.cx
-            .new(|cx| Choice::new(row, choices, window, cx))
-            .into()
+    pub fn choice(&mut self, row: Row, choices: impl FnOnce(&Row) -> Choices) -> Setting {
+        self.item(row.leaf, |window, cx| Choice::new(row, choices, window, cx))
     }
 
     /// A choice row that also accepts HLSL files and built-in examples.
-    pub fn file_choice(&mut self, row: Row, kind: FileKind, named: Named) -> AnyView {
-        let window = &mut *self.window;
-        self.cx
-            .new(|cx| FileChoice::new(row, kind, named, window, cx))
-            .into()
+    pub fn file_choice(&mut self, row: Row, kind: FileKind, named: Named) -> Setting {
+        self.item(row.leaf, |window, cx| {
+            FileChoice::new(row, kind, named, window, cx)
+        })
     }
 
     /// The same, with an extra control (such as ▶) right beside the menu button.
@@ -124,23 +183,44 @@ impl Maker<'_, '_> {
         kind: FileKind,
         named: Named,
         beside: impl Fn(&App) -> AnyElement + 'static,
-    ) -> AnyView {
-        let window = &mut *self.window;
-        self.cx
-            .new(|cx| FileChoice::new(row, kind, named, window, cx).beside(beside))
-            .into()
+    ) -> Setting {
+        self.item(row.leaf, |window, cx| {
+            FileChoice::new(row, kind, named, window, cx).beside(beside)
+        })
     }
 
     /// For a setting with few values, each with its name.
-    pub fn segments(&mut self, row: Row, choices: Vec<(Value, W)>) -> AnyView {
-        self.cx.new(|cx| Segments::new(row, choices, cx)).into()
+    pub fn segments(&mut self, row: Row, choices: Vec<(Value, W)>) -> Setting {
+        self.item(row.leaf, |_, cx| Segments::new(row, choices, cx))
     }
 
     /// Any other control, by its type.
-    pub fn make<C: Control>(&mut self, row: Row) -> AnyView {
-        let window = &mut *self.window;
-        self.cx.new(|cx| C::make(row, window, cx)).into()
+    pub fn make<C: Control>(&mut self, row: Row) -> Setting {
+        self.item(row.leaf, |window, cx| C::make(row, window, cx))
     }
+}
+
+/// An item with a focus around it that only tells whether the user is in there.
+struct Placed {
+    item: Setting,
+    focus: FocusHandle,
+}
+
+struct Block {
+    head: Placed,
+    more: Option<Folded>,
+}
+
+/// What there is to see when a card is open.
+struct Folded {
+    id: &'static str,
+    name: W,
+    items: Vec<Placed>,
+    /// The settings in there.
+    leaves: Vec<Leaf>,
+    /// Those of them that are to be seen nowhere else on the page.
+    hidden: Vec<Leaf>,
+    expander: Expander,
 }
 
 /// One page.
@@ -150,15 +230,10 @@ pub struct Sheet {
     /// What scrolls away with the page, as there is no room for it otherwise.
     pub above: Vec<AnyView>,
     top: FocusHandle,
-    cards: Vec<Placed>,
-    /// What is opened with a button of that name.
-    advanced: Vec<Placed>,
-    fold: FocusHandle,
-    /// The settings that only are in there.
-    hidden: Vec<Leaf>,
+    cards: Vec<Block>,
     scroll: ScrollHandle,
     reveal: Reveal,
-    /// Whether something under Advanced was asked for and is about to take the focus.
+    /// Whether something in a card was asked for and is about to take the focus.
     wanting: bool,
     /// What had the focus in the last frame.
     focused: Option<FocusHandle>,
@@ -179,6 +254,7 @@ impl Sheet {
             window,
             cx,
             leaves: vec![],
+            is_head: false,
         };
         let cards = match page {
             Page::Shape => shape::cards(&mut make),
@@ -187,41 +263,34 @@ impl Sheet {
             Page::Motion => motion::cards(&mut make),
             Page::Condition => vec![],
         };
-        let seen = std::mem::take(&mut make.leaves);
-        let advanced = match page {
-            Page::Shape => shape::advanced(&mut make),
-            Page::Colour => colour::advanced(&mut make),
-            Page::Motion => motion::advanced(&mut make),
-            _ => vec![],
+        let seen: Vec<Leaf> = cards.iter().map(|card| card.head.leaf).collect();
+        let placed = |item| Placed {
+            item,
+            focus: cx.focus_handle(),
         };
-        let mut hidden = make.leaves;
-        hidden.retain(|leaf| !seen.contains(leaf));
-        // An undo may have changed one that is not seen.
-        let changes = cx.observe(state, |this, state, cx| {
-            let state = state.read(cx);
-            let framed = state.framed().filter(|_| state.page() == this.page);
-            if framed.is_some_and(|leaf| this.hidden.contains(&leaf)) && !state.advanced {
-                this.state.update(cx, |state, cx| {
-                    state.advanced = true;
-                    cx.notify();
-                });
+        let folded = |more: More| {
+            let hidden = more.leaves.iter().filter(|leaf| !seen.contains(leaf));
+            Folded {
+                id: more.id,
+                name: more.name,
+                hidden: hidden.copied().collect(),
+                leaves: more.leaves,
+                items: more.items.into_iter().map(placed).collect(),
+                expander: Expander::default(),
             }
-        });
-        let placed = |cards: Vec<Card>| -> Vec<Placed> {
-            let row = |row| (row, cx.focus_handle());
-            let one = |card: Card| card.into_iter().map(row).collect();
-            cards.into_iter().map(one).collect()
         };
-        let (cards, advanced) = (placed(cards), placed(advanced));
+        let cards = cards.into_iter().map(|card| Block {
+            head: placed(card.head),
+            more: card.more.map(folded),
+        });
+        let cards = cards.collect();
+        let changes = cx.observe(state, |this, _, cx| this.open_for_user(cx));
         Self {
             state: state.clone(),
             page,
             above: vec![],
             top: cx.focus_handle(),
             cards,
-            advanced,
-            fold: cx.focus_handle(),
-            hidden,
             scroll,
             reveal: Reveal::default(),
             wanting: false,
@@ -229,21 +298,56 @@ impl Sheet {
             _changes: changes,
         }
     }
-}
 
-impl Sheet {
     pub fn to_top(&self) {
         self.scroll.set_offset(Default::default());
     }
 
-    fn drawn(&self, cards: &[Placed], window: &Window, cx: &App) -> Vec<AnyElement> {
-        let one = |all: &Placed| {
-            let all = all
-                .iter()
-                .map(|(row, focus)| self.place(row.clone(), focus, window, cx));
-            rows(all, cx).into_any_element()
+    /// Opens the card with what an undo has just changed, or what the user wants to go on with.
+    fn open_for_user(&mut self, cx: &mut Context<Self>) {
+        let state = self.state.read(cx);
+        if state.page() != self.page {
+            return;
+        }
+        let framed = state.framed();
+        // There is one editor for all curves.
+        let wanted = state
+            .wanted
+            .map(|leaf| match leaf.name().ends_with(".curve") {
+                true => Leaf::of("curve"),
+                false => leaf,
+            });
+        let all = self.cards.iter_mut().filter_map(|card| card.more.as_mut());
+        let closed = all.filter(|more| !state.unfolded.contains(more.id));
+        let asked = closed.filter(|more| {
+            framed.is_some_and(|leaf| more.hidden.contains(&leaf))
+                || wanted.is_some_and(|leaf| more.leaves.contains(&leaf))
+        });
+        let asked = asked.map(|more| {
+            more.expander.moves = false;
+            more.id
+        });
+        let asked: Vec<_> = asked.collect();
+        if !asked.is_empty() {
+            self.state.update(cx, |state, cx| {
+                state.unfolded.extend(asked);
+                cx.notify();
+            });
+        }
+    }
+
+    fn turn(&mut self, i: usize, cx: &mut Context<Self>) {
+        let Some(more) = &mut self.cards[i].more else {
+            return;
         };
-        cards.iter().map(one).collect()
+        more.expander.moves = true;
+        let id = more.id;
+        self.state.update(cx, |state, cx| {
+            if !state.unfolded.remove(id) {
+                state.unfolded.insert(id);
+            }
+            cx.notify();
+        });
     }
 
     /// Something that comes into sight when a key brings the focus into it.
@@ -256,6 +360,119 @@ impl Sheet {
             .track_focus(focus)
             .child(what);
         all.when(is_here, |all| all.child(self.reveal.draw(&self.scroll)))
+    }
+
+    fn draw_card(&self, i: usize, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        // From the edge of a card, with that, as in SettingsCard: with a name of two lines it is 68 high.
+        let inside = px(INSIDE - 1.);
+        let (card, theme) = (&self.cards[i], theme(cx));
+        let head = div().flex_1().min_w_0().py(inside).pl(inside);
+        let head = head.child(card.head.item.view.clone());
+        let Some(more) = &card.more else {
+            let head = self.place(head.pr(inside), &card.head.focus, window, cx);
+            return card_of(&card.head, theme).child(head);
+        };
+        let is_open = self.state.read(cx).unfolded.contains(more.id);
+        let opened = more.expander.sample(is_open, window, cx);
+        let is_seen = is_open || opened.height > 0.;
+        let head = div()
+            .relative()
+            .flex()
+            .items_center()
+            .child(self.opener(i, more, is_open, is_seen, cx))
+            .child(head)
+            .child(arrow(more, opened.arrow, cx));
+        let head = self.place(head, &card.head.focus, window, cx);
+        let items = is_seen.then(|| {
+            let items = more.items.iter().map(|one| {
+                let leaf = one.item.leaf.name();
+                let item = self.place(one.item.view.clone(), &one.focus, window, cx);
+                div()
+                    .border_t_1()
+                    .border_color(theme.edge)
+                    // SettingsExpanderItemStyle.
+                    .min_h(px(52.))
+                    .flex()
+                    .flex_col()
+                    .justify_center()
+                    .py(px(8.))
+                    .pl(inside)
+                    // So they end below the control of the first one.
+                    .pr(px(ARROW + AFTER + BEFORE - 1.))
+                    .child(item.debug_selector(move || format!("row {leaf}")))
+            });
+            let id = more.id;
+            let items = div()
+                .debug_selector(move || format!("body {id}"))
+                .flex()
+                .flex_col()
+                .children(items);
+            Sliding::new(SharedString::from(id), opened.height, items)
+        });
+        card_of(&card.head, theme).child(head).children(items)
+    }
+
+    /// What is pressed to open a card. It lies below all else in its upper part.
+    fn opener(
+        &self,
+        i: usize,
+        more: &Folded,
+        is_open: bool,
+        is_seen: bool,
+        cx: &mut Context<Self>,
+    ) -> Button {
+        let theme = theme(cx);
+        let on = |fill| theme.ground.blend(fill);
+        let (hover, down) = (on(theme.fill_hover), on(theme.fill_down));
+        let round = ROUND - px(1.);
+        let id = more.id;
+        Button::new(("more", i))
+            .debug_selector(move || format!("head {id}"))
+            .absolute()
+            .inset_0()
+            .rounded_t(round)
+            .when(!is_seen, |all| all.rounded_b(round))
+            .aria_expanded(is_open)
+            .accessibility_label(more.label(cx))
+            .hover(move |style| marked(style.bg(hover), theme))
+            .active(move |style| style.bg(down))
+            .focus_visible(move |style| style.shadow(ring(theme.ground, theme)))
+            .on_click(cx.listener(move |this, _, _, cx| this.turn(i, cx)))
+    }
+}
+
+fn card_of(head: &Placed, theme: Theme) -> Div {
+    let leaf = head.item.leaf.name();
+    empty_card(theme).debug_selector(move || format!("card {leaf}"))
+}
+
+/// How wide the place of the arrow is, in DIP, and what is after and before it, as in SettingsExpander. The arrow grows
+/// with the text and still has room there.
+const ARROW: f32 = 32.;
+const AFTER: f32 = 8.;
+const BEFORE: f32 = 4.;
+
+fn arrow(more: &Folded, turned: f32, cx: &App) -> impl IntoElement + use<> {
+    let (id, half) = (more.id, percentage(turned / 2.));
+    let picture = icon(Icon::Down, theme(cx).text).size(dip(16.));
+    div()
+        .id("arrow")
+        .debug_selector(move || format!("fold {id}"))
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(px(ARROW))
+        .ml(px(BEFORE))
+        // With the edge of the card.
+        .mr(px(AFTER - 1.))
+        .tooltip(tip(more.label(cx)))
+        .child(picture.with_transformation(Transformation::rotate(half)))
+}
+
+impl Folded {
+    fn label(&self, cx: &App) -> SharedString {
+        say(W::MoreOf, &[("setting", &t(self.name, cx))], cx)
     }
 }
 
@@ -275,23 +492,13 @@ impl Render for Sheet {
                 self.reveal.ask();
             }
         }
-        let is_open = self.state.read(cx).advanced;
-        let advanced = (!self.advanced.is_empty()).then(|| {
-            let ground = theme(cx).ground;
-            let fold = fold("advanced", W::Advanced, is_open, ground, cx).on_click(cx.listener(
-                |this, _, _, cx| {
-                    this.state.update(cx, |state, cx| {
-                        state.advanced = !state.advanced;
-                        cx.notify();
-                    });
-                },
-            ));
-            self.place(fold, &self.fold, window, cx)
-        });
         let above = (!self.above.is_empty()).then(|| {
             let above = div().flex().flex_col().children(self.above.iter().cloned());
             self.place(above, &self.top, window, cx).flex_none()
         });
+        let cards: Vec<_> = (0..self.cards.len())
+            .map(|i| self.draw_card(i, window, cx))
+            .collect();
         let page_name = match self.page {
             Page::Shape => W::Shape,
             Page::Glass => W::Glass,
@@ -306,16 +513,13 @@ impl Render for Sheet {
             .flex_none()
             .flex()
             .flex_col()
-            .gap(px(8.))
+            // SettingsCardSpacing.
+            .gap(px(4.))
             .pt(px(12.))
             .pl(px(14.))
             .pr(px(12.))
             .pb(px(16.))
-            .children(self.drawn(&self.cards, window, cx))
-            .children(advanced)
-            .when(is_open, |page| {
-                page.children(self.drawn(&self.advanced, window, cx))
-            });
+            .children(cards);
         let all = div()
             .id("all")
             .debug_selector(|| "scroll".into())

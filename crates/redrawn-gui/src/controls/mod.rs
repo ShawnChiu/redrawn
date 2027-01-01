@@ -2,6 +2,7 @@
 pub mod choice;
 pub mod colour;
 pub mod drawing;
+pub mod expander;
 pub mod field;
 pub mod file;
 pub mod number;
@@ -11,7 +12,6 @@ pub mod switch;
 
 use crate::picture::{Icon, icon};
 use crate::theme::{Theme, TypeRamp as _, code_font, dip, ring, shadow, theme};
-use crate::words::{W, t};
 use gpui::{Anchor, App, Bounds, Div, ElementId, Hsla, IntoElement, Pixels};
 use gpui::{BorderStyle, Edges, InteractiveElement, ParentElement, transparent_black};
 use gpui::{FocusHandle, ScrollHandle, SharedString, Stateful, StatefulInteractiveElement as _};
@@ -192,25 +192,8 @@ pub fn link(id: impl Into<ElementId>, text: SharedString, on: Hsla, cx: &App) ->
         .child(div().min_w_0().child(text))
 }
 
-/// Opens and closes what is less often needed.
-pub fn fold(id: impl Into<ElementId>, name: W, open: bool, on: Hsla, cx: &App) -> Button {
-    let theme = theme(cx);
-    let picture = if open { Icon::Down } else { Icon::Right };
-    plain(id, on, cx)
-        .self_start()
-        .justify_start()
-        .gap(px(6.))
-        .min_h(dip(32.))
-        .pl(px(6.))
-        .pr(px(8.))
-        .aria_expanded(open)
-        .accessibility_label(t(name, cx))
-        .child(icon(picture, theme.text))
-        .child(t(name, cx))
-}
-
 /// So far is it from the edge of a card to what is in it, with the edge itself.
-const INSIDE: f32 = 16.;
+pub const INSIDE: f32 = 16.;
 
 pub fn card(cx: &App) -> Div {
     empty_card(theme(cx))
@@ -220,7 +203,7 @@ pub fn card(cx: &App) -> Div {
         .pb(px(12.))
 }
 
-fn empty_card(theme: Theme) -> Div {
+pub fn empty_card(theme: Theme) -> Div {
     div()
         .flex()
         .flex_col()

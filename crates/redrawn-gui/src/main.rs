@@ -62,7 +62,8 @@ pub struct Args {
     /// Which windows and page to begin with.
     rule: Option<usize>,
     page: Option<Page>,
-    advanced: bool,
+    /// The cards that are open, of `pages::CARDS`.
+    unfold: Vec<&'static str>,
 }
 
 impl Args {
@@ -105,7 +106,11 @@ impl Args {
                         _ => return None,
                     })
                 }
-                "--advanced" => new.advanced = true,
+                "--unfold" => {
+                    let id = args.next()?;
+                    new.unfold
+                        .push(pages::CARDS.into_iter().find(|card| *card == id)?)
+                }
                 _ => return None,
             }
         }
@@ -258,7 +263,7 @@ fn connected(args: &Args, settings: PathBuf, cx: &mut App) -> Entity<State> {
         reach.config = args.config.clone();
         reach.log = redrawn_config::log::file();
         let mut state = State::new(model, reach, cx);
-        state.advanced = args.advanced;
+        state.unfolded.extend(args.unfold.iter().copied());
         if let Some(i) = args.rule.filter(|i| *i < state.model().rule_count()) {
             state.select(Scope::Rule(i), cx);
         }

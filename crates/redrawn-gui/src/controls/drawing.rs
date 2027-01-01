@@ -2,7 +2,7 @@
 //! come out of an SVG picture, and innermost, it can be typed.
 use super::field::{self, Entry, Field, Kind as Text};
 use super::switch::check;
-use super::{Read, button, fold, has_ring, ringed, wrong};
+use super::{Read, button, has_ring, ringed, wrong};
 use crate::line::svg::{self, Useless};
 use crate::line::{Kind, Line, Part, Place};
 use crate::model::{Gesture, Leaf, Refused, Scope, Value, look_of};
@@ -90,7 +90,6 @@ pub struct Drawing {
     found: Vec<Line>,
     said: Option<Said>,
     reading: Option<Task<()>>,
-    is_svg: bool,
     field: Entity<Field<TextareaMode>>,
 }
 
@@ -217,7 +216,6 @@ impl Drawing {
             found: vec![],
             said: None,
             reading: None,
-            is_svg: false,
             field: cx.new(|cx| Field::new(state, entry, window, cx)),
         }
     }
@@ -921,12 +919,6 @@ impl Drawing {
     fn svg(&self, is_disabled: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let card = theme(cx).card;
         let faint = if is_disabled { 0.45 } else { 1. };
-        let fold = fold("svg", W::Svg, self.is_svg, card, cx)
-            .debug_selector(|| "svg".into())
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.is_svg = !this.is_svg;
-                cx.notify();
-            }));
         let one = |id: &'static str, name: W, cx: &App| {
             button(id, t(name, cx), card, cx).debug_selector(move || id.into())
         };
@@ -980,11 +972,10 @@ impl Drawing {
             .flex()
             .flex_col()
             .gap(px(8.))
-            .child(fold)
-            .when(self.is_svg, |all| all.child(buttons))
+            .child(buttons)
             .children(said)
             .when(!self.found.is_empty(), |all| all.child(self.choices(cx)))
-            .when(self.is_svg, |all| all.child(typed))
+            .child(typed)
     }
 
     /// The lines of a picture that has several, to choose one.

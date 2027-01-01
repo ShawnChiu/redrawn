@@ -4,6 +4,7 @@ use crate::controls::AWAY;
 use crate::controls::field::{carets, compose, put_caret};
 use crate::link::{News, Why};
 use crate::model::{Gesture, Language, Leaf, LocaleId, Model, Page, Scope, Value};
+use crate::pages::CARDS;
 use crate::panel::{Panel, bind_keys};
 use crate::start::{Start, Startup};
 use crate::state::{Reach, Redrawn, State, Trouble, Unstarted, View};
@@ -27,6 +28,7 @@ use std::time::Duration;
 use std::{fs, io};
 
 mod add;
+mod cards;
 mod colour;
 mod condition;
 mod drawing;
@@ -228,9 +230,26 @@ impl<'a> Bench<'a> {
 
     /// To the field for the path of a corner.
     fn type_path(&mut self) {
-        self.change(|state, cx| state.open_advanced(Leaf::of("corner"), cx));
-        self.click_on("svg");
+        self.change(|state, cx| state.go_on(Leaf::of("corner"), cx));
         self.click_on("path");
+    }
+
+    fn unfold(&mut self) {
+        self.change(|state, cx| {
+            state.unfolded = CARDS.into();
+            cx.notify();
+        });
+    }
+
+    fn fold(&mut self) {
+        self.change(|state, cx| {
+            state.unfolded.clear();
+            cx.notify();
+        });
+    }
+
+    fn is_open(&mut self, card: &str) -> bool {
+        self.with(|state| state.unfolded.contains(card))
     }
 
     fn keys(&mut self, keys: &str) {
@@ -270,9 +289,14 @@ impl<'a> Bench<'a> {
 
     /// What is painted behind something with the mouse on it.
     fn under_mouse(&mut self, what: &'static str) -> gpui::Background {
-        let at = self.place(what);
+        self.behind(what, what)
+    }
+
+    /// The same with the mouse on something else.
+    fn behind(&mut self, what: &'static str, mouse: &'static str) -> gpui::Background {
+        let (at, mouse) = (self.place(what), self.place(mouse).center());
         let none = Modifiers::default();
-        self.cx.simulate_mouse_move(at.center(), None, none);
+        self.cx.simulate_mouse_move(mouse, None, none);
         self.frames();
         self.cx.update(|window, _| {
             let at = at.scale(window.scale_factor());
@@ -467,23 +491,21 @@ fn a_rule_shows_what_all_windows_have_until_it_has_its_own(cx: &mut TestAppConte
 fn an_undo_goes_to_what_it_changes(cx: &mut TestAppContext) {
     let mut bench = Bench::new("goes", SAMPLE, cx);
     bench.click_on("scope 1");
-    bench.change(|state, cx| state.open_advanced(Leaf::of("shadow_y"), cx));
+    bench.change(|state, cx| state.go_on(Leaf::of("shadow_y"), cx));
     bench.drag("ShadowY", 0.1, 0.5);
     bench.drop_at("ShadowY", 0.5);
     let changed = bench.own("shadow_y");
     assert_eq!(changed, number(15.));
     bench.click_on("scope 0");
     bench.click_on("tab 3");
-    bench.change(|state, cx| {
-        state.advanced = false;
-        cx.notify();
-    });
+    bench.fold();
     assert_eq!(bench.with(|state| state.page()), Page::Motion);
     // From the list, where the focus is now.
     bench.keys("ctrl-z");
-    let at = bench.with(|state| (state.scope(), state.page(), state.framed(), state.advanced));
+    let at = bench.with(|state| (state.scope(), state.page(), state.framed()));
     let leaf = Some(Leaf::of("shadow_y"));
-    assert_eq!(at, (Scope::Rule(0), Page::Shape, leaf, true));
+    assert_eq!(at, (Scope::Rule(0), Page::Shape, leaf));
+    assert!(bench.is_open("shadow"));
     assert_eq!(bench.own("shadow_y"), None);
     bench.place("ShadowY");
     bench.wait(1300);
@@ -498,7 +520,7 @@ fn an_undo_goes_to_what_it_changes(cx: &mut TestAppContext) {
 #[gpui::test]
 fn an_undo_brings_its_row_into_sight(cx: &mut TestAppContext) {
     let mut bench = Bench::new("sight", SAMPLE, cx);
-    bench.change(|state, cx| state.open_advanced(Leaf::of("shadow_y"), cx));
+    bench.change(|state, cx| state.go_on(Leaf::of("shadow_y"), cx));
     bench.drag("ShadowY", 0.1, 0.5);
     bench.drop_at("ShadowY", 0.5);
     bench.cx.simulate_resize(size(px(540.), px(500.)));
@@ -510,15 +532,12 @@ fn an_undo_brings_its_row_into_sight(cx: &mut TestAppContext) {
 #[gpui::test]
 fn what_a_key_goes_to_comes_into_sight(cx: &mut TestAppContext) {
     let mut bench = Bench::new("key", SAMPLE, cx);
-    bench.change(|state, cx| {
-        state.advanced = true;
-        cx.notify();
-    });
+    bench.unfold();
     bench.cx.simulate_resize(size(px(540.), px(500.)));
     // From the list to the end of the page, over the buttons at the top.
     bench.keys("shift-tab shift-tab shift-tab");
     bench.expect_seen("ShadowY");
-    // And around again: the settings, close, list, both ways to add a rule, more, tabs, reset.
+    // And around again: the settings, close, list, both ways to add a rule, more, tabs, the first card.
     bench.keys("tab tab tab tab tab tab tab tab");
     bench.expect_seen("Corner");
     // It stays away when the user has scrolled it there.
@@ -588,7 +607,7 @@ fn a_corner_is_chosen_with_keys(cx: &mut TestAppContext) {
     assert_eq!(bench.own("corner"), Some(Value::text("notch")));
     // What is still another corner is drawn, and goes on from this one.
     bench.keys("enter end enter");
-    assert!(bench.with(|state| state.advanced));
+    assert!(bench.is_open("corner"));
     bench.keys("up");
     bench.wait(900);
     let path = "M0,1 C0.333,0.99 0.667,1 1,1 C1,0.667 0.99,0.333 1,0";
@@ -614,12 +633,13 @@ fn the_dot_of_a_switch_moves(cx: &mut TestAppContext) {
 #[gpui::test]
 fn squareness_is_the_number_of_the_corner(cx: &mut TestAppContext) {
     let mut bench = Bench::new("squareness", SAMPLE, cx);
+    bench.unfold();
     let at = bench.rail("Squareness", 0.5);
     bench.click(at);
     bench.keys("right");
     assert_eq!(bench.own("corner"), number(4.1));
-    // A drawn corner has none, and says so.
-    let height = bench.place("Squareness").size.height;
+    // A drawn corner has none, and there is a link to where it is drawn.
+    assert!(bench.cx.debug_bounds("EditCorner").is_none());
     let drawn = Value::text("M0,1 L1,0");
     bench
         .change(|state, cx| {
@@ -627,7 +647,7 @@ fn squareness_is_the_number_of_the_corner(cx: &mut TestAppContext) {
             state.set(Leaf::of("corner"), drawn.clone(), gesture, cx)
         })
         .unwrap();
-    assert!(bench.place("Squareness").size.height > height);
+    bench.place("EditCorner");
     bench.drag("Squareness", 0.1, 0.9);
     bench.drop_at("Squareness", 0.9);
     assert_eq!(bench.own("corner"), Some(drawn));
@@ -655,10 +675,7 @@ fn a_path_that_is_none_is_said(cx: &mut TestAppContext) {
 #[gpui::test]
 fn each_corner_can_be_on_its_own(cx: &mut TestAppContext) {
     let mut bench = Bench::new("four", SAMPLE, cx);
-    bench.change(|state, cx| {
-        state.advanced = true;
-        cx.notify();
-    });
+    bench.unfold();
     let row = bench.control("Four");
     let switch = point(row.right() - px(20.), row.center().y);
     bench.click(switch);
@@ -684,6 +701,7 @@ fn each_corner_can_be_on_its_own(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_colour_is_picked(cx: &mut TestAppContext) {
     let mut bench = Bench::new("colour", SAMPLE, cx);
+    bench.unfold();
     bench.click_menu("BorderColour");
     // White has no hue, but the slider for it moves, and what comes next goes by it.
     bench.keys("pageup tab end");
@@ -727,10 +745,9 @@ fn everything_is_reached_with_tab(cx: &mut TestAppContext) {
         assert!(!seen.contains(&now), "a circle without the beginning");
         seen.push(now);
     }
-    // The list, both ways to add a rule, what else there is for it and the tabs; two for the corner and its reset, two
-    // for its number, three for its size, three for the border, three for its colours, the shadow, two for its strength;
-    // Advanced; and undo is off: the settings, power, close.
-    assert_eq!(seen.len(), 5 + 2 + 2 + 3 + 3 + 3 + 1 + 2 + 1 + 3);
+    // The list, both ways to add a rule, what else there is for it and the tabs; each card, and in it two for the corner
+    // and its reset, three for its size, three for the border and the shadow; and undo is off: the settings, power, close.
+    assert_eq!(seen.len(), 5 + 4 + 2 + 3 + 3 + 1 + 3);
     for i in (0..seen.len()).rev() {
         bench.keys("shift-tab");
         assert_eq!(focused(&mut bench), seen[i]);
@@ -939,6 +956,7 @@ fn the_caret_moves_in_a_composition(cx: &mut TestAppContext) {
 fn glass_controls_update_settings(cx: &mut TestAppContext) {
     let mut bench = Bench::new("glass", SAMPLE, cx);
     bench.click_on("tab 1");
+    bench.unfold();
     bench.drag("Opacity", 0.9, 0.5);
     bench.drop_at("Opacity", 0.5);
     assert_eq!(bench.own("opacity"), number(0.5));
@@ -961,6 +979,7 @@ fn glass_controls_update_settings(cx: &mut TestAppContext) {
 #[gpui::test]
 fn colours_open_where_there_is_room_for_all_of_them(cx: &mut TestAppContext) {
     let mut bench = Bench::new("colours-room", "", cx);
+    bench.unfold();
     let mut opened = |height: Pixels| {
         let width = px(window::SIZE.0 as f32);
         bench.cx.simulate_resize(size(width, height));
@@ -1585,6 +1604,7 @@ fn narrow_panel_with_large_text_scrolls_without_overlapping(cx: &mut TestAppCont
 #[gpui::test]
 fn controls_stand_at_the_right_of_their_names_if_there_is_room(cx: &mut TestAppContext) {
     let mut bench = Bench::new("beside", SAMPLE, cx);
+    bench.unfold();
     let mut is_beside = |width: f32, row: &'static str| {
         bench.cx.simulate_resize(size(px(width), px(2400.)));
         bench.frames();
@@ -1601,7 +1621,7 @@ fn controls_stand_at_the_right_of_their_names_if_there_is_room(cx: &mut TestAppC
         assert!(is_beside(window::SIZE.0 as f32, row), "{row}");
     }
     assert!(!is_beside(540., "Radius"));
-    assert!(is_beside(540., "Corner"));
+    assert!(is_beside(570., "Corner"));
     let [radius, colour] = ["Radius", "BorderColour"].map(|row| {
         let width = px(window::SIZE.0 as f32);
         bench.cx.simulate_resize(size(width, px(2400.)));
@@ -1683,12 +1703,12 @@ fn a_notice_is_above_the_page_and_not_above_the_list(cx: &mut TestAppContext) {
     bench.cx.simulate_resize(size(px(702.), px(766.)));
     bench.frames();
     let (notice, list) = (bench.place("notice"), bench.place("scope 0"));
-    let (card, tab) = (bench.place("Corner"), bench.place("tab 0"));
+    let (card, tab) = (bench.place("card corner"), bench.place("tab 0"));
     assert!(notice.left() >= list.right(), "{notice:?} {list:?}");
     assert!(notice.bottom() <= tab.top(), "{notice:?} {tab:?}");
-    // It ends where the cards do, which have 16 around what is in them.
-    assert_eq!(notice.left(), card.left() - px(16.));
-    assert_eq!(notice.right(), card.right() + px(16.));
+    // It ends where the cards do.
+    assert_eq!(notice.left(), card.left());
+    assert_eq!(notice.right(), card.right());
     // The button is beside the text.
     let (start, text) = (bench.place("start"), bench.place("notice text"));
     assert!(start.left() >= text.right() && start.bottom() <= notice.bottom());
@@ -1778,13 +1798,8 @@ curve = { stiffness = 800, damping = 0.8 }
     bench.keys("ctrl-a 1 6 enter");
     check_kept(&bench.file());
 
-    // Edit Motion -> Advanced -> Change of look beside them.
+    // Edit Motion -> Change of look beside them.
     bench.click_on("tab 3");
-    bench.change(|state, cx| {
-        state.advanced = true;
-        cx.notify();
-    });
-    bench.frames();
     bench.click_on("fold transition");
     bench.frames();
 
@@ -1860,7 +1875,7 @@ fn every_leaf_has_a_distinct_undo_name_in_both_languages(cx: &mut TestAppContext
         }
     }
 
-    // Spot-check compound names in both languages, and live undo state after editing an advanced leaf.
+    // Spot-check compound names in both languages, and live undo state after editing a leaf in a card.
     bench.cx.update(|_, cx| words::set_locale(LocaleId::EN, cx));
     let label_of = |bench: &mut Bench, leaf: &str| {
         bench
@@ -1908,13 +1923,8 @@ fn every_leaf_has_a_distinct_undo_name_in_both_languages(cx: &mut TestAppContext
     );
     assert_eq!(label_of(&mut bench, "transition.shader"), "狀態過場，色調");
 
-    // Live edit on an advanced leaf populates model.undoes() with a named step.
+    // Live edit on a leaf in a card populates model.undoes() with a named step.
     bench.click_on("tab 3");
-    bench.change(|state, cx| {
-        state.advanced = true;
-        cx.notify();
-    });
-    bench.frames();
     bench.click_on("fold resize");
     bench.frames();
     bench.click_on("toggle resize.snapshot");
@@ -1986,6 +1996,7 @@ fn external_change_reconciles_preview_and_replayed_edits_save_once_fixed(cx: &mu
 #[gpui::test]
 fn closing_picker_and_losing_activation_save_dragged_values(cx: &mut TestAppContext) {
     let mut bench = Bench::new("settle-drag", SAMPLE, cx);
+    bench.unfold();
 
     // Drag a slider inside the colour picker and press Escape before releasing the mouse.
     bench.click_menu("BorderColour");
@@ -2057,7 +2068,7 @@ fn the_title_bar_has_room_for_all_its_buttons_in_the_smallest_panel(cx: &mut Tes
 #[gpui::test]
 fn undo_frame_reveals_once_and_allows_scrolling_away(cx: &mut TestAppContext) {
     let mut bench = Bench::new("undo-scroll-away", SAMPLE, cx);
-    bench.change(|state, cx| state.open_advanced(Leaf::of("shadow_y"), cx));
+    bench.change(|state, cx| state.go_on(Leaf::of("shadow_y"), cx));
     bench.drag("ShadowY", 0.1, 0.5);
     bench.drop_at("ShadowY", 0.5);
     bench.cx.simulate_resize(size(px(540.), px(500.)));
@@ -2165,10 +2176,7 @@ fn accessibility_tree_and_keyboard_gaps_are_fixed(cx: &mut TestAppContext) {
 
     // Disabled sliders and drawing dots are skipped by Tab when locked.
     bench.click_on("tab 0");
-    bench.change(|s, cx| {
-        s.advanced = true;
-        cx.notify();
-    });
+    bench.unfold();
     bench.frames();
     fs::write(bench.folder.join("config.toml"), "[look]\nradius = nope\n").unwrap();
     bench.wait(600);
@@ -2188,18 +2196,15 @@ fn accessibility_tree_and_keyboard_gaps_are_fixed(cx: &mut TestAppContext) {
         }
         stops += 1;
     }
-    // The numbers can still be read, so their six fields stay.
-    assert!(stops <= 12, "disabled controls remained tab stops: {stops}");
+    // The numbers can still be read, so their six fields stay, and the four cards can be opened.
+    assert!(stops <= 16, "disabled controls remained tab stops: {stops}");
 }
 
 #[gpui::test]
 fn turning_off_four_corners_with_uncommitted_edit_keeps_it_off(cx: &mut TestAppContext) {
     let text = "[look]\nradius = [10, 20, 10, 20]\n";
     let mut bench = Bench::new("four-off-blur", text, cx);
-    bench.change(|state, cx| {
-        state.advanced = true;
-        cx.notify();
-    });
+    bench.unfold();
     bench.frames();
     let row = bench.place("Four");
     // Upper-left radius field; its value becomes the single radius when per-corner is turned off.
@@ -2233,10 +2238,7 @@ fn turning_off_four_corners_with_uncommitted_edit_keeps_it_off(cx: &mut TestAppC
     // An invalid uncommitted edit is discarded, leaving 10 and no list.
     drop(bench);
     let mut bench = Bench::new("four-off-wrong", text, cx);
-    bench.change(|state, cx| {
-        state.advanced = true;
-        cx.notify();
-    });
+    bench.unfold();
     bench.frames();
     let row = bench.place("Four");
     bench.click(point(row.left() + px(40.), row.center().y));

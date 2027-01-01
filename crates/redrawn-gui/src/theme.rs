@@ -25,9 +25,10 @@ pub struct Theme {
     pub flyout_edge: Hsla,
     /// Between parts of the panel, which nobody has to see to use it. To be laid over them, as all of these.
     pub line: Hsla,
-    /// What is pressed, opened or typed in, and the same under the mouse and with the focus.
+    /// What is pressed, opened or typed in, and the same under the mouse, held down and with the focus.
     pub fill: Hsla,
     pub fill_hover: Hsla,
+    pub fill_down: Hsla,
     pub fill_typed: Hsla,
     /// Around that, and on its one side that is seen better: the upper one if it is dark, or else the lower one.
     pub rim: Hsla,
@@ -91,9 +92,10 @@ impl Theme {
             flyout_edge: ground.blend(pick(0x00000033, 0x0000000f)),
             // DividerStrokeColorDefault.
             line: pick(0xffffff15, 0x0000000f),
-            // ControlFillColorDefault, Secondary and InputActive.
+            // ControlFillColorDefault, Secondary, Tertiary and InputActive.
             fill: pick(0xffffff0f, 0xffffffb3),
             fill_hover: pick(0xffffff15, 0xf9f9f980),
+            fill_down: pick(0xffffff08, 0xf9f9f94d),
             fill_typed: pick(0x1e1e1eb3, 0xffffffff),
             // ControlStrokeColorDefault and Secondary.
             rim: pick(0xffffff12, 0x0000000f),
@@ -138,6 +140,7 @@ impl Theme {
             line: text,
             fill: ground,
             fill_hover: ground,
+            fill_down: ground,
             fill_typed: ground,
             rim: text,
             rim_strong: text,

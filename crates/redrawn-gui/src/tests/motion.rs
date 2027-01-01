@@ -9,7 +9,7 @@ impl Bench<'_> {
         self.click_on("tab 3");
         self.change(|state, cx| {
             state.reach.outside = true;
-            state.open_advanced(Leaf::of("curve"), cx);
+            state.go_on(Leaf::of("curve"), cx);
         });
         self.frames();
     }
@@ -382,8 +382,8 @@ fn the_curve_editor_works_with_keys_only(cx: &mut TestAppContext) {
     bench.keys("tab tab tab tab right right right");
     bench.frames();
     assert_eq!(bench.with(|state| state.page()), Page::Motion);
-    // Time bar, Time field, Pace reset, Pace menu.
-    bench.keys("tab tab tab tab");
+    // Time bar, Time field, the card of Pace, its reset, its menu.
+    bench.keys("tab tab tab tab tab");
     bench.keys("enter end enter");
     bench.frames();
     // Move the first handle with arrow keys and undo it.
@@ -496,12 +496,8 @@ impl Bench<'_> {
         self.click(point(row.right() - px(28.), row.bottom() - px(14.)));
     }
 
-    fn open_motion_advanced(&mut self) {
+    fn open_motion(&mut self) {
         self.click_on("tab 3");
-        self.change(|state, cx| {
-            state.advanced = true;
-            cx.notify();
-        });
         self.frames();
     }
 }
@@ -510,8 +506,8 @@ impl Bench<'_> {
 fn open_close_move_and_resize_have_their_own_time_and_pace(cx: &mut TestAppContext) {
     let mut bench = Bench::new("motion-per-action", PLAIN_LOOK, cx);
     bench.connected(vec![listed("a.exe", "A", true)]);
-    bench.open_motion_advanced();
-    // All five action folds start closed.
+    bench.open_motion();
+    // All five cards of actions start closed.
     for fold in ["open", "close", "move", "resize", "transition"] {
         bench.place(match fold {
             "open" => "fold open",
@@ -638,7 +634,7 @@ fn open_close_move_and_resize_have_their_own_time_and_pace(cx: &mut TestAppConte
 fn time_beside_a_spring_is_disabled_and_says_why(cx: &mut TestAppContext) {
     let start = "[look]\nopen = { time = 0.5 }\n";
     let mut bench = Bench::new("motion-spring-time", start, cx);
-    bench.open_motion_advanced();
+    bench.open_motion();
     bench.click_on("fold open");
     bench.frames();
     let normal_h = bench.place("row open.time").size.height;
@@ -676,7 +672,7 @@ fn time_beside_a_spring_is_disabled_and_says_why(cx: &mut TestAppContext) {
     let trans_spring = "[look]\ntransition = { curve = { stiffness = 800, damping = 0.7 }, in = { curve = { stiffness = 600 } }, opacity = { curve = { stiffness = 500 } } }\n";
     let mut bench = Bench::new("motion-trans-spring", trans_spring, cx);
     parse_look(trans_spring);
-    bench.open_motion_advanced();
+    bench.open_motion();
     bench.click_on("fold transition");
     bench.frames();
     // Disabled fields ignore typing while transition.out.time (no spring) still works.
@@ -696,7 +692,7 @@ fn time_beside_a_spring_is_disabled_and_says_why(cx: &mut TestAppContext) {
 #[gpui::test]
 fn open_and_close_numbers_and_resize_snapshot(cx: &mut TestAppContext) {
     let mut bench = Bench::new("motion-numbers", PLAIN_LOOK, cx);
-    bench.open_motion_advanced();
+    bench.open_motion();
     // Open numbers (including values beyond the slider).
     bench.click_on("fold open");
     bench.frames();
@@ -784,7 +780,7 @@ fn open_and_close_numbers_and_resize_snapshot(cx: &mut TestAppContext) {
 #[gpui::test]
 fn transition_in_out_and_single_settings_with_zero_as_none(cx: &mut TestAppContext) {
     let mut bench = Bench::new("motion-transition", PLAIN_LOOK, cx);
-    bench.open_motion_advanced();
+    bench.open_motion();
     bench.click_on("fold transition");
     bench.frames();
 
@@ -895,7 +891,7 @@ transition = { style = \"fade\", in = { style = \"fade\", curve = \"ease-out\", 
 
     let mut bench = Bench::new("motion-survive", start, cx);
     check_kept(&bench.file());
-    bench.open_motion_advanced();
+    bench.open_motion();
     bench.click_on("fold transition");
     bench.frames();
 
@@ -956,7 +952,7 @@ transition = { style = \"fade\", in = { style = \"fade\", curve = \"ease-out\", 
     drop(bench);
     let short_in = "[look]\ntransition = { in = \"fade\" }\n";
     let mut bench = Bench::new("motion-short-in", short_in, cx);
-    bench.open_motion_advanced();
+    bench.open_motion();
     bench.click_on("fold transition");
     bench.frames();
     bench.click_low_field("row transition.in.time");
@@ -977,9 +973,9 @@ transition = { style = \"fade\", in = { style = \"fade\", curve = \"ease-out\", 
 }
 
 #[gpui::test]
-fn motion_advanced_undo_reopens_folds_and_restores_replaced_time(cx: &mut TestAppContext) {
+fn an_undo_opens_its_card_again_and_restores_a_replaced_time(cx: &mut TestAppContext) {
     let mut bench = Bench::new("motion-adv-undo", PLAIN_LOOK, cx);
-    bench.open_motion_advanced();
+    bench.open_motion();
 
     // 1. Set open.time, then switch open.curve to Spring (removing open.time): undo brings open.time back.
     bench.click_on("fold open");
@@ -996,10 +992,9 @@ fn motion_advanced_undo_reopens_folds_and_restores_replaced_time(cx: &mut TestAp
     bench.keys("ctrl-z");
     assert_eq!(bench.file(), with_open_time);
     assert_eq!(bench.own("open.time"), number(0.5));
-    bench.click_on("fold open");
-    bench.frames();
+    bench.fold();
 
-    // 2. Toggle resize.snapshot, add & zero transition.opacity, then close both folds and Advanced.
+    // 2. Toggle resize.snapshot, add & zero transition.opacity, then close both cards.
     bench.click_on("fold resize");
     bench.frames();
     bench.click_on("toggle resize.snapshot");
@@ -1017,62 +1012,50 @@ fn motion_advanced_undo_reopens_folds_and_restores_replaced_time(cx: &mut TestAp
     assert_eq!(bench.own("transition.opacity"), Some(Value::text("none")));
     bench.click_on("fold transition");
     bench.frames();
-    bench.change(|state, cx| {
-        state.advanced = false;
-        cx.notify();
-    });
+    bench.fold();
     bench.frames();
     assert!(bench.cx.debug_bounds("body transition").is_none());
 
-    // Undo opens Advanced and the transition fold automatically.
+    // Undo opens the card of the transition.
     bench.keys("ctrl-z");
     bench.frames();
-    assert!(bench.with(|s| s.advanced));
+    assert!(bench.is_open("transition"));
     bench.place("body transition");
     assert_eq!(bench.own("transition.opacity"), number(0.25));
     // Redo puts "none" back.
     bench.keys("ctrl-y");
     assert_eq!(bench.own("transition.opacity"), Some(Value::text("none")));
 
-    // Undo back past opacity addition to resize.snapshot while closed: opens Advanced and resize fold.
+    // Undo back past opacity addition to resize.snapshot while closed: opens the card of Resize.
     bench.keys("ctrl-z ctrl-z");
     bench.click_on("fold resize");
     bench.frames();
-    bench.change(|state, cx| {
-        state.advanced = false;
-        cx.notify();
-    });
+    bench.fold();
     bench.frames();
     bench.keys("ctrl-z");
     bench.frames();
-    assert!(bench.with(|s| s.advanced));
+    assert!(bench.is_open("resize"));
     bench.place("body resize");
     assert_eq!(bench.own("resize.snapshot"), None);
 }
 
 #[gpui::test]
-fn motion_advanced_works_with_keys_only(cx: &mut TestAppContext) {
+fn cards_of_motion_work_with_keys_only(cx: &mut TestAppContext) {
     let mut bench = Bench::new("motion-adv-keys", PLAIN_LOOK, cx);
     // From list -> Add rule -> From a window -> More -> Tabs -> Motion.
     bench.keys("tab tab tab tab right right right");
     bench.frames();
     assert_eq!(bench.with(|s| s.page()), Page::Motion);
-    // Time bar, Time field, Pace, Open, Close, Move, Resize, Transition, Advanced fold.
-    bench.keys("tab tab tab tab tab tab tab tab tab");
-    bench.press("space");
-    bench.frames();
-    assert!(bench.with(|s| s.advanced));
-
-    // Back to the list, then wrap over close & gear to the last fold (transition).
-    for _ in 0..16 {
-        bench.keys("shift-tab");
+    // Time bar and field, then each card and its menu: Pace, Open, Close, Move, Resize, and the card of Transition.
+    for _ in 0..2 + 2 * 5 + 1 {
+        bench.keys("tab");
     }
     bench.press("space");
     bench.frames();
     bench.place("body transition");
 
-    // Inside transition: time bar/field (2), curve (1), in.time bar/field (2), out.time bar/field (2), add single (1).
-    bench.keys("tab tab tab tab tab");
+    // Inside transition: its menu (1), time bar/field (2), curve (1), in.time bar/field (2), out.time bar/field (2), add single (1).
+    bench.keys("tab tab tab tab tab tab");
     bench.keys("0 . 2 enter");
     assert_eq!(bench.own("transition.in.time"), number(0.2));
     bench.keys("tab tab");
@@ -1089,34 +1072,34 @@ fn motion_advanced_works_with_keys_only(cx: &mut TestAppContext) {
     bench.frames();
     assert_eq!(bench.own("transition.radius"), None);
 
-    // Focus returned to "Add one": 10 shift-tabs back to fold transition, close it, then step to fold resize.
-    for _ in 0..10 {
+    // Focus returned to "Add one": 11 shift-tabs back to the card, close it, then step to that of Resize.
+    for _ in 0..11 {
         bench.keys("shift-tab");
     }
     bench.press("space");
     bench.frames();
     assert!(bench.cx.debug_bounds("body transition").is_none());
 
-    bench.keys("shift-tab");
+    bench.keys("shift-tab shift-tab");
     bench.press("space");
     bench.frames();
     bench.place("body resize");
-    // resize.time bar/field (2), resize.curve (1), resize.snapshot switch (1).
-    bench.keys("tab tab tab tab");
+    // Its menu (1), resize.time bar/field (2), resize.curve (1), resize.snapshot switch (1).
+    bench.keys("tab tab tab tab tab");
     bench.press("space");
     assert_eq!(bench.own("resize.snapshot"), Some(Value::Bool(false)));
-    // Close fold resize (5 shift-tabs: snapshot reset, curve, time field, time bar, fold resize).
-    bench.keys("shift-tab shift-tab shift-tab shift-tab shift-tab");
+    // Close it (6 shift-tabs: snapshot reset, curve, time field, time bar, menu, the card).
+    bench.keys("shift-tab shift-tab shift-tab shift-tab shift-tab shift-tab");
     bench.press("space");
     bench.frames();
     assert!(bench.cx.debug_bounds("body resize").is_none());
 
-    // Step over move and close folds to fold open and open it.
-    bench.keys("shift-tab shift-tab shift-tab");
+    // Step over Move and Close, each with its menu, to the card of Open and open it.
+    bench.keys("shift-tab shift-tab shift-tab shift-tab shift-tab shift-tab");
     bench.press("space");
     bench.frames();
     bench.place("body open");
-    bench.keys("tab right right");
+    bench.keys("tab tab right right");
     bench.wait(900);
     assert_eq!(bench.own("open.time"), number(0.27));
     bench.keys("tab ctrl-a 0 . 5 enter");
@@ -1138,7 +1121,7 @@ fn motion_advanced_works_with_keys_only(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn both_languages_and_narrow_large_text_work_for_motion_advanced(cx: &mut TestAppContext) {
+fn both_languages_and_narrow_large_text_work_for_cards_of_motion(cx: &mut TestAppContext) {
     let words_to_check = [
         W::CurveFor,
         W::AllAnimations,
@@ -1170,8 +1153,8 @@ transition = { opacity = \"none\", blur_saturation = 0.4 }
             let text = bench.cx.update(|_, cx| words::t(word, cx));
             assert!(!text.is_empty(), "{code} {word:?}");
         }
-        bench.open_motion_advanced();
-        // Open from bottom to top so every fold stays inside the 2400 DIP test viewport when clicked.
+        bench.open_motion();
+        // Open from bottom to top so every card stays inside the 2400 DIP test viewport when clicked.
         for fold in [
             "fold transition",
             "fold resize",
@@ -1299,7 +1282,7 @@ fn bounce_keeps_its_start_and_end_handles_visible(cx: &mut TestAppContext) {
 fn removing_single_time_with_uncommitted_edit_does_not_resurrect_it(cx: &mut TestAppContext) {
     let text = "[look]\ntransition.opacity = 0.2\n";
     let mut bench = Bench::new("motion-single-remove-blur", text, cx);
-    bench.open_motion_advanced();
+    bench.open_motion();
     bench.click_on("fold transition");
     bench.frames();
     bench.click_on("single opacity field");

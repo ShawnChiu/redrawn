@@ -1,4 +1,4 @@
-//! The tint editor (three amounts and 3×4 mixture) under Advanced on Colour.
+//! The tint editor (three amounts and 3×4 mixture) in the card of the tint.
 use super::*;
 use redrawn_config::settings::parse;
 use std::path::Path;
@@ -10,12 +10,9 @@ fn parse_look(text: &str) {
 }
 
 impl Bench<'_> {
-    fn open_colour_advanced(&mut self) {
+    fn open_tint(&mut self) {
         self.click_on("tab 2");
-        self.change(|state, cx| {
-            state.advanced = true;
-            cx.notify();
-        });
+        self.unfold();
         self.frames();
     }
 
@@ -62,7 +59,7 @@ fn matrix(rows: [[f64; 4]; 3]) -> Option<Value> {
 }
 
 #[gpui::test]
-fn custom_in_tint_opens_advanced_without_changing_file(cx: &mut TestAppContext) {
+fn custom_in_tint_opens_its_card_without_changing_file(cx: &mut TestAppContext) {
     // 1. Named diagonal tint ("warm") opens in Amounts mode with its values, file untouched.
     let warm = "[look]\nshader = \"warm\"\n";
     let mut bench = Bench::new("colour-custom-warm", warm, cx);
@@ -72,7 +69,7 @@ fn custom_in_tint_opens_advanced_without_changing_file(cx: &mut TestAppContext) 
     bench.click_menu("Tint");
     bench.keys("end up up enter");
     bench.frames();
-    assert!(bench.with(|s| s.advanced));
+    assert!(bench.is_open("tint"));
     assert_eq!(bench.file(), warm);
     let scroll = bench.place("scroll");
     let kind = bench.place("KindOfTint");
@@ -99,7 +96,7 @@ fn custom_in_tint_opens_advanced_without_changing_file(cx: &mut TestAppContext) 
     bench.click_menu("Tint");
     bench.keys("end up up enter");
     bench.frames();
-    assert!(bench.with(|s| s.advanced));
+    assert!(bench.is_open("tint"));
     assert_eq!(bench.file(), invert);
     bench.place("tint preview");
     bench.place("tint matrix");
@@ -112,7 +109,7 @@ fn custom_in_tint_opens_advanced_without_changing_file(cx: &mut TestAppContext) 
     bench.click_menu("Tint");
     bench.keys("end up up enter");
     bench.frames();
-    assert!(bench.with(|s| s.advanced));
+    assert!(bench.is_open("tint"));
     assert_eq!(bench.file(), BASE);
     bench.place("tint red");
     bench.place("tint green");
@@ -126,7 +123,7 @@ fn custom_in_tint_opens_advanced_without_changing_file(cx: &mut TestAppContext) 
     bench.click_menu("Tint");
     bench.keys("end up up enter");
     bench.frames();
-    assert!(bench.with(|s| s.advanced));
+    assert!(bench.is_open("tint"));
     assert_eq!(bench.file(), own);
     bench.place("tint red");
 }
@@ -140,11 +137,11 @@ fn chosen_hlsl_file_is_never_replaced_without_a_click(cx: &mut TestAppContext) {
     bench.frames();
     bench.place("shader file");
 
-    // Clicking Custom… in Tint opens Advanced without replacing the HLSL file.
+    // Clicking Custom… in Tint opens its card without replacing the HLSL file.
     bench.click_menu("Tint");
     bench.keys("end up up enter");
     bench.frames();
-    assert!(bench.with(|s| s.advanced));
+    assert!(bench.is_open("tint"));
     assert_eq!(bench.file(), start);
     assert_eq!(bench.own("shader"), Some(Value::text("mine.hlsl")));
     bench.place("shader file");
@@ -193,7 +190,7 @@ fn chosen_hlsl_file_is_never_replaced_without_a_click(cx: &mut TestAppContext) {
 #[gpui::test]
 fn amounts_drag_and_fields_save_validate_and_undo(cx: &mut TestAppContext) {
     let mut bench = Bench::new("colour-amounts", BASE, cx);
-    bench.open_colour_advanced();
+    bench.open_tint();
 
     // Dragging Red saves once on release and previews live during the drag.
     let before_previews = bench.previews();
@@ -248,7 +245,7 @@ fn amounts_drag_and_fields_save_validate_and_undo(cx: &mut TestAppContext) {
 fn mixture_cells_validate_convert_and_keep_three_by_three_until_edited(cx: &mut TestAppContext) {
     let start = "[look]\n# keep\nshader = [[1, 0, 0], [0, 0.8, 0], [0, 0, 0.6]]\n";
     let mut bench = Bench::new("colour-mixture", start, cx);
-    bench.open_colour_advanced();
+    bench.open_tint();
     bench.place("tint matrix");
     assert_eq!(bench.file(), start);
 
@@ -308,17 +305,17 @@ fn mixture_cells_validate_convert_and_keep_three_by_three_until_edited(cx: &mut 
 }
 
 #[gpui::test]
-fn colour_advanced_works_with_keys_only_and_both_languages(cx: &mut TestAppContext) {
+fn tint_works_with_keys_only_and_both_languages(cx: &mut TestAppContext) {
     // 1. Keys-only navigation from list -> Colour -> Tint Custom… -> Amounts -> Mixture -> Amounts.
     let mut bench = Bench::new("colour-keys", "[look]\nradius = 12\n", cx);
     bench.keys("tab tab tab tab right right");
     bench.frames();
     assert_eq!(bench.with(|s| s.page()), Page::Colour);
-    // Saturation bar, Saturation field, Tint menu.
-    bench.keys("tab tab tab");
+    // Saturation bar, Saturation field, the card of Tint, its menu.
+    bench.keys("tab tab tab tab");
     bench.keys("enter end up up enter");
     bench.frames();
-    assert!(bench.with(|s| s.advanced));
+    assert!(bench.is_open("tint"));
     // Focus landed on tint red bar: step down twice.
     bench.keys("left left");
     bench.wait(900);
@@ -375,7 +372,7 @@ fn colour_advanced_works_with_keys_only_and_both_languages(cx: &mut TestAppConte
             let text = bench.cx.update(|_, cx| words::t(word, cx));
             assert!(!text.is_empty(), "{code} {word:?}");
         }
-        bench.open_colour_advanced();
+        bench.open_tint();
         bench.cx.update(|_, cx| {
             let system = System {
                 dark: true,
@@ -456,7 +453,7 @@ fn colour_advanced_works_with_keys_only_and_both_languages(cx: &mut TestAppConte
 #[gpui::test]
 fn pausing_mid_number_in_tint_keeps_what_was_typed(cx: &mut TestAppContext) {
     let mut bench = Bench::new("colour-tint-pause-typing", BASE, cx);
-    bench.open_colour_advanced();
+    bench.open_tint();
     bench.click_bottom_field("tint red");
     bench.cx.simulate_input("0.");
     bench.wait(800);
