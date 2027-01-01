@@ -351,11 +351,12 @@ pub fn code<E: Styled>(element: E) -> E {
     element.font(code_font())
 }
 
+/// The gap between a button and what pops up at it, and what is kept free at the edge of the window.
+pub const AWAY: Pixels = px(12.);
+
 /// Where something pops up at a button: below it, or above if only there is room for it. And how high it may be, so that
 /// it never covers the button. `height` is about what it wants, in DIP at the usual size of text.
 pub fn beside(button: Bounds<Pixels>, height: f32, window: &Window) -> (Anchor, Pixels) {
-    /// The gap, and what is kept free at the edge of the window.
-    const AWAY: Pixels = px(12.);
     let above = button.top() - AWAY;
     let below = window.viewport_size().height - button.bottom() - AWAY;
     let wanted = window.rem_size() * (height / 16.);
