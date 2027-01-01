@@ -10,7 +10,7 @@ impl Bench<'_> {
     fn draw(&mut self) {
         self.change(|state, cx| {
             state.reach.outside = true;
-            state.open_advanced(Leaf::of("corner"), cx);
+            state.go_on(Leaf::of("corner"), cx);
         });
         self.frames();
     }
@@ -250,16 +250,17 @@ fn the_editor_follows_what_is_shown(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn svg_tools_and_path_are_in_one_fold_and_drop_always_works(cx: &mut TestAppContext) {
-    let mut bench = Bench::new("svg-fold", CORNER, cx);
+fn svg_tools_are_below_the_picture_and_take_what_is_dropped(cx: &mut TestAppContext) {
+    let mut bench = Bench::new("svg-tools", CORNER, cx);
     bench.draw();
-    let fold = bench.place("svg");
     let mirror = bench.place("symmetrical");
-    assert!(fold.top() >= mirror.bottom(), "{fold:?} {mirror:?}");
-    for hidden in ["open svg", "paste svg", "save svg", "path"] {
-        assert!(bench.cx.debug_bounds(hidden).is_none(), "{hidden}");
+    for below in ["open svg", "paste svg", "save svg", "path"] {
+        let tool = bench.place(below);
+        assert!(
+            tool.top() >= mirror.bottom(),
+            "{below}: {tool:?} {mirror:?}"
+        );
     }
-    // Dropping on the picture works even while the SVG fold is closed.
     let svg = |inside: &str| {
         format!("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 9 9'>{inside}</svg>")
     };
@@ -267,29 +268,19 @@ fn svg_tools_and_path_are_in_one_fold_and_drop_always_works(cx: &mut TestAppCont
     fs::write(&one, svg("<path stroke='red' d='M0,9 L3,3 L9,0'/>")).unwrap();
     bench.drop_file(one);
     assert_eq!(bench.path(), "M0,1 L0.333,0.333 L1,0");
-    // A multi-line drop shows the choices even while closed.
+    // With several lines there is a choice.
     let two = bench.folder.join("two.svg");
     let both = "<path stroke='red' d='M0,9 L1,1 9,0'/><path stroke='red' d='M0,9 L5,5 9,0'/>";
     fs::write(&two, svg(both)).unwrap();
     bench.drop_file(two);
     bench.click_on("line 1");
     assert_eq!(bench.path(), "M0,1 L0.556,0.556 L1,0");
-    // Opening the fold shows the three SVG buttons and the path field together.
-    bench.click_on("svg");
-    for shown in ["open svg", "paste svg", "save svg", "path"] {
-        bench.place(shown);
-    }
-    bench.click_on("svg");
-    for hidden in ["open svg", "paste svg", "save svg", "path"] {
-        assert!(bench.cx.debug_bounds(hidden).is_none(), "{hidden}");
-    }
 }
 
 #[gpui::test]
 fn pictures_are_pasted_opened_and_dropped(cx: &mut TestAppContext) {
     let mut bench = Bench::new("pictures", CORNER, cx);
     bench.draw();
-    bench.click_on("svg");
     let svg = |inside: &str| {
         format!("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 9 9'>{inside}</svg>")
     };
@@ -331,7 +322,6 @@ fn pictures_are_pasted_opened_and_dropped(cx: &mut TestAppContext) {
 fn a_drawing_is_saved_as_a_picture(cx: &mut TestAppContext) {
     let mut bench = Bench::new("saved", CORNER, cx);
     bench.draw();
-    bench.click_on("svg");
     bench.click_on("save svg");
     let to = bench.folder.join("corner.svg");
     let its = to.clone();
@@ -348,7 +338,6 @@ fn a_drawing_is_saved_as_a_picture(cx: &mut TestAppContext) {
 fn a_cloaked_panel_asks_for_nothing(cx: &mut TestAppContext) {
     let mut bench = Bench::new("nothing", CORNER, cx);
     bench.draw();
-    bench.click_on("svg");
     bench.change(|state, _| state.reach.outside = false);
     bench.click_on("open svg");
     assert!(!bench.cx.did_prompt_for_paths());
@@ -391,13 +380,10 @@ fn custom_scrolls_the_title_and_picture_into_sight(cx: &mut TestAppContext) {
     };
     scroll_by(&mut bench, -400.);
     assert!(bench.place("OwnCorner").top() < bench.place("scroll").top());
-    bench.change(|state, cx| state.open_advanced(Leaf::of("corner"), cx));
+    bench.change(|state, cx| state.go_on(Leaf::of("corner"), cx));
     seen(&mut bench);
     // From the top again, chosen with keys.
-    bench.change(|state, cx| {
-        state.advanced = false;
-        cx.notify();
-    });
+    bench.fold();
     scroll_by(&mut bench, 1000.);
     bench.click_menu("Corner");
     bench.keys("end enter");
@@ -409,25 +395,22 @@ fn what_is_drawn_can_be_opened_from_where_it_is_shown(cx: &mut TestAppContext) {
     let text = "[look]\ncorner = \"M0,1 C0,0.3 0.3,0 1,0\"\ncurve = [0.3, 0.0, 0.0, 1.0]\n";
     let mut bench = Bench::new("edit-drawn", text, cx);
     bench.frames();
-    let opens = |bench: &mut Bench, link: &'static str| {
-        assert!(!bench.with(|state| state.advanced));
+    let opens = |bench: &mut Bench, card: &str, link: &'static str| {
+        assert!(!bench.is_open(card));
         bench.click_on(link);
         bench.frames();
-        assert!(bench.with(|state| state.advanced));
+        assert!(bench.is_open(card));
         let (scroll, picture) = (bench.place("scroll"), bench.place("picture"));
         assert!(
             picture.top() >= scroll.top() && picture.top() < scroll.bottom(),
             "{picture:?} {scroll:?}"
         );
     };
-    opens(&mut bench, "EditCorner");
-    bench.change(|state, cx| {
-        state.advanced = false;
-        cx.notify();
-    });
+    opens(&mut bench, "corner", "EditCorner");
+    bench.fold();
     bench.click_on("tab 3");
     bench.frames();
-    opens(&mut bench, "EditCurve");
+    opens(&mut bench, "pace", "EditCurve");
     assert_eq!(bench.file(), text);
     // Those with a name have nothing to open.
     drop(bench);

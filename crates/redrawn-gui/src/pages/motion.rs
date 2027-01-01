@@ -1,5 +1,5 @@
 //! How windows open, close, move and change their size, and how they go from one look to another.
-use super::{Card, Maker};
+use super::{Card, Maker, Setting};
 use crate::controls::choice::{
     Choice, Choices, Item, Menu, Named, Picture, Reading as ChoiceReading,
 };
@@ -10,21 +10,21 @@ use crate::controls::number::{Bar, Number, Range, Reading, entry};
 use crate::controls::row::{Control, Note, Parts, Row, Side, line};
 use crate::controls::segments::{segment, track};
 use crate::controls::switch::Toggle;
-use crate::controls::{Reveal, fold, icon_button, link, raised_icon_button, wrong};
+use crate::controls::{Reveal, icon_button, link, raised_icon_button, wrong};
 use crate::line::{Kind, Line};
-use crate::model::{Gesture, Leaf, Op, Page, Scope, Shown, Value, look_of};
+use crate::model::{Gesture, Leaf, Op, Scope, Shown, Value, look_of};
 use crate::names;
 use crate::picture::{self, Icon};
 use crate::state::State;
 use crate::theme::{TypeRamp as _, dip, halo, theme};
 use crate::words::{W, say, t};
 use gpui::{
-    AnyElement, AnyView, App, AppContext as _, Axis, Context, Entity, FocusHandle,
-    InteractiveElement as _, IntoElement,
+    AnyElement, App, AppContext as _, Axis, Context, Entity, FocusHandle, InteractiveElement as _,
+    IntoElement,
 };
 use gpui::{
     ParentElement as _, PathBuilder, Render, Role, ScrollHandle, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Window, canvas, div,
+    StatefulInteractiveElement as _, Styled as _, Window, canvas, div,
 };
 use gpui::{point, prelude::FluentBuilder as _, px, relative};
 use gpui_base::input::InputMode;
@@ -60,36 +60,24 @@ const STIFFNESS: Range = Range::new(1., 100_000., 10.)
 const DAMPING: Range = Range::new(0.1, 10., 0.05).slides_to(2.);
 
 pub fn cards(make: &mut Maker) -> Vec<Card> {
-    let time = make.row("animation", W::Time);
-    let curve = make.row("curve", W::Pace).note(own_curve);
-    let curves = Named::new(CURVES.into()).pictured(picture_of).custom();
-    let acts = [
-        ("open.style", W::Open, FileKind::Open),
-        ("close.style", W::CloseIt, FileKind::Close),
-        ("move.style", W::Move, FileKind::Move),
-        ("resize.style", W::Resize, FileKind::Resize),
-    ];
-    let acts = acts.map(|(leaf, name, kind)| {
-        let act = act_of(leaf);
-        let row = make.row(leaf, name).note(unplayed(act));
-        let play = play_button(row.state.clone(), act, name);
-        make.file_choice_beside(row, kind, Named::new(styles(act)), play)
+    let time = make.single(|make| {
+        let time = make.row("animation", W::Time);
+        make.slide(time, TIME)
     });
-    let transition = make.row("transition.style", W::Transition);
-    let ways = Named::new(vec!["fade", "none"]);
-    vec![
-        vec![
-            make.slide(time, TIME),
-            make.choice(curve, |row| curves.of(row)),
-        ],
-        acts.into(),
-        vec![make.file_choice(transition, FileKind::Transition, ways)],
-    ]
-}
-
-pub fn advanced(make: &mut Maker) -> Vec<Card> {
-    let own = make.row("curve", W::OwnCurve).second().note(unplayed_curve);
-    let open = action_fold(make, "open", W::Open, |make| {
+    let pace = make.card(
+        "pace",
+        W::Pace,
+        |make| {
+            let curve = make.row("curve", W::Pace).note(own_curve);
+            let curves = Named::new(CURVES.into()).pictured(picture_of).custom();
+            make.choice(curve, |row| curves.of(row))
+        },
+        |make| {
+            let own = make.row("curve", W::OwnCurve).second().note(unplayed_curve);
+            vec![make.make::<CurveEditor>(own)]
+        },
+    );
+    let open = act_card(make, "open", FileKind::Open, |make| {
         vec![
             time_row(make, "open.time", W::Time),
             pace_row(make, "open.curve"),
@@ -99,7 +87,7 @@ pub fn advanced(make: &mut Maker) -> Vec<Card> {
             slide_row(make, "open.opacity", W::OpacityStart, PART),
         ]
     });
-    let close = action_fold(make, "close", W::CloseIt, |make| {
+    let close = act_card(make, "close", FileKind::Close, |make| {
         vec![
             time_row(make, "close.time", W::Time),
             pace_row(make, "close.curve"),
@@ -109,87 +97,82 @@ pub fn advanced(make: &mut Maker) -> Vec<Card> {
             slide_row(make, "close.opacity", W::OpacityEnd, PART),
         ]
     });
-    let moving = action_fold(make, "move", W::Move, |make| {
+    let moving = act_card(make, "move", FileKind::Move, |make| {
         vec![
             time_row(make, "move.time", W::Time),
             pace_row(make, "move.curve"),
         ]
     });
-    let resize = action_fold(make, "resize", W::Resize, |make| {
+    let resize = act_card(make, "resize", FileKind::Resize, |make| {
         let snapshot = make.row("resize.snapshot", W::Snapshot);
-        let leaf = snapshot.leaf;
         vec![
             time_row(make, "resize.time", W::Time),
             pace_row(make, "resize.curve"),
-            (leaf, make.make::<Toggle>(snapshot)),
+            make.make::<Toggle>(snapshot),
         ]
     });
-    let transition = action_fold(make, "transition", W::Transition, |make| {
-        let single_leaves: Vec<Leaf> = SETTINGS
-            .iter()
-            .map(|s| Leaf::of(&format!("transition.{}", s.name)))
-            .collect();
-        for &leaf in &single_leaves {
-            make.owns(leaf);
-        }
-        let state = make.state();
-        let scroll = make.scroll();
-        let single = make.view(|window, cx| SingleTimes::new(state, scroll, window, cx));
-        vec![
-            time_row(make, "transition.time", W::Time),
-            pace_row(make, "transition.curve"),
-            time_row(make, "transition.in.time", W::TransitionIn),
-            time_row(make, "transition.out.time", W::TransitionOut),
-            (Leaf::of("transition.radius"), single),
-        ]
-    });
-    vec![
-        vec![make.make::<CurveEditor>(own)],
-        vec![open, close, moving, resize, transition],
-    ]
+    let transition = make.card(
+        "transition",
+        W::Transition,
+        |make| {
+            let transition = make.row("transition.style", W::Transition);
+            let ways = Named::new(vec!["fade", "none"]);
+            make.file_choice(transition, FileKind::Transition, ways)
+        },
+        |make| {
+            for setting in SETTINGS {
+                make.owns(Leaf::of(&format!("transition.{}", setting.name)));
+            }
+            let (state, scroll) = (make.state(), make.scroll());
+            vec![
+                time_row(make, "transition.time", W::Time),
+                pace_row(make, "transition.curve"),
+                time_row(make, "transition.in.time", W::TransitionIn),
+                time_row(make, "transition.out.time", W::TransitionOut),
+                make.item(Leaf::of("transition.radius"), |window, cx| {
+                    SingleTimes::new(state, scroll, window, cx)
+                }),
+            ]
+        },
+    );
+    vec![time, pace, open, close, moving, resize, transition]
 }
 
-fn time_row(make: &mut Maker, leaf: &str, name: W) -> (Leaf, AnyView) {
-    let key = Leaf::of(leaf);
-    let row = make.row(leaf, name);
-    let view = make.slide_disabled_when(row, TIME, move |state, cx| {
-        let state = state.read(cx);
-        state.model().has_spring_beside(state.scope(), key)
-    });
-    (key, view)
-}
-
-fn pace_row(make: &mut Maker, leaf: &str) -> (Leaf, AnyView) {
-    let row = make.row(leaf, W::Pace);
-    let key = row.leaf;
-    (key, make.choice(row, act_curves))
-}
-
-fn slide_row(make: &mut Maker, leaf: &str, name: W, range: Range) -> (Leaf, AnyView) {
-    let row = make.row(leaf, name);
-    let key = row.leaf;
-    (key, make.slide(row, range))
-}
-
-fn action_fold(
+/// What windows do there, with a button that shows it, and more about how.
+fn act_card(
     make: &mut Maker,
     id: &'static str,
-    name: W,
-    build: impl FnOnce(&mut Maker) -> Vec<(Leaf, AnyView)>,
-) -> AnyView {
-    let rows = build(make);
-    let mut leaves: Vec<Leaf> = rows.iter().map(|(leaf, _)| *leaf).collect();
-    if id == "transition" {
-        for setting in SETTINGS {
-            let leaf = Leaf::of(&format!("transition.{}", setting.name));
-            if !leaves.contains(&leaf) {
-                leaves.push(leaf);
-            }
-        }
-    }
-    let state = make.state();
-    let scroll = make.scroll();
-    make.view(|_, cx| ActionFold::new(state, id, name, leaves, rows, scroll, cx))
+    kind: FileKind,
+    items: impl FnOnce(&mut Maker) -> Vec<Setting>,
+) -> Card {
+    let leaf = format!("{id}.style");
+    let act = act_of(&leaf);
+    let name = act_word(act);
+    let head = |make: &mut Maker| {
+        let row = make.row(&leaf, name).note(unplayed(act));
+        let play = play_button(row.state.clone(), act, name);
+        make.file_choice_beside(row, kind, Named::new(styles(act)), play)
+    };
+    make.card(id, name, head, items)
+}
+
+fn time_row(make: &mut Maker, leaf: &str, name: W) -> Setting {
+    let key = Leaf::of(leaf);
+    let row = make.row(leaf, name);
+    make.slide_disabled_when(row, TIME, move |state, cx| {
+        let state = state.read(cx);
+        state.model().has_spring_beside(state.scope(), key)
+    })
+}
+
+fn pace_row(make: &mut Maker, leaf: &str) -> Setting {
+    let row = make.row(leaf, W::Pace);
+    make.choice(row, act_curves)
+}
+
+fn slide_row(make: &mut Maker, leaf: &str, name: W, range: Range) -> Setting {
+    let row = make.row(leaf, name);
+    make.slide(row, range)
 }
 
 fn picture_of(value: &Value, _: &State) -> Option<Picture> {
@@ -1023,115 +1006,10 @@ fn act_curves(row: &Row) -> Choices {
                     });
                 }
                 Pick::Custom => {
-                    state.update(cx, |state, cx| state.open_advanced(leaf, cx));
+                    state.update(cx, |state, cx| state.go_on(leaf, cx));
                 }
             }
         }),
-    }
-}
-
-/// One action's advanced rows folded together, closed by default and opened automatically on undo.
-struct ActionFold {
-    id: &'static str,
-    name: W,
-    leaves: Vec<Leaf>,
-    rows: Vec<(Leaf, AnyView, FocusHandle)>,
-    open: bool,
-    scroll: ScrollHandle,
-    reveal: Reveal,
-    focused: Option<FocusHandle>,
-    _changes: Subscription,
-}
-
-impl ActionFold {
-    fn new(
-        state: Entity<State>,
-        id: &'static str,
-        name: W,
-        leaves: Vec<Leaf>,
-        rows: Vec<(Leaf, AnyView)>,
-        scroll: ScrollHandle,
-        cx: &mut Context<Self>,
-    ) -> Self {
-        let changes = cx.observe(&state, |this, state, cx| {
-            let state = state.read(cx);
-            let framed = state.framed().filter(|_| state.page() == Page::Motion);
-            if framed.is_some_and(|leaf| this.leaves.contains(&leaf)) && !this.open {
-                this.open = true;
-                cx.notify();
-            }
-        });
-        let rows = rows
-            .into_iter()
-            .map(|(leaf, view)| (leaf, view, cx.focus_handle()))
-            .collect();
-        Self {
-            id,
-            name,
-            leaves,
-            rows,
-            open: false,
-            scroll,
-            reveal: Reveal::default(),
-            focused: None,
-            _changes: changes,
-        }
-    }
-}
-
-impl Render for ActionFold {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let focused = window.focused(cx);
-        if focused != self.focused {
-            self.focused = focused;
-            if window.last_input_was_keyboard() {
-                self.reveal.ask();
-            }
-        }
-        let theme = theme(cx);
-        let id = self.id;
-        let header = fold(
-            SharedString::from(format!("fold-{id}")),
-            self.name,
-            self.open,
-            theme.card,
-            cx,
-        )
-        .debug_selector(move || format!("fold {id}"))
-        .on_click(cx.listener(|this, _, _, cx| {
-            this.open = !this.open;
-            cx.notify();
-        }));
-        let body = self.open.then(|| {
-            let children = self.rows.iter().map(|(leaf, view, focus)| {
-                let leaf_name = leaf.name();
-                let is_here = focus.contains_focused(window, cx);
-                div()
-                    .debug_selector(move || format!("row {leaf_name}"))
-                    .relative()
-                    .flex()
-                    .flex_col()
-                    .track_focus(focus)
-                    .child(view.clone())
-                    .when(is_here, |row| row.child(self.reveal.draw(&self.scroll)))
-            });
-            div()
-                .debug_selector(move || format!("body {id}"))
-                .flex()
-                .flex_col()
-                .gap(px(12.))
-                .mt(px(4.))
-                .pl(px(10.))
-                .border_l_2()
-                .border_color(theme.line)
-                .children(children)
-        });
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(4.))
-            .child(header)
-            .children(body)
     }
 }
 

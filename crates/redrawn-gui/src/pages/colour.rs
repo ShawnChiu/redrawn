@@ -29,18 +29,25 @@ const ROW_NAMES: [W; 3] = [W::MixRed, W::MixGreen, W::MixBlue];
 const COL_NAMES: [W; 4] = [W::MixRed, W::MixGreen, W::MixBlue, W::MixAdd];
 
 pub fn cards(make: &mut Maker) -> Vec<Card> {
-    let saturation = make.row("saturation", W::Saturation);
-    let tint = make.row("shader", W::Tint);
-    let tints = Named::new(TINTS.into()).pictured(picture_of).custom();
-    vec![vec![
-        make.slide(saturation, Range::new(0., 1., 0.01)),
-        make.file_choice(tint, FileKind::Tint, tints),
-    ]]
-}
-
-pub fn advanced(make: &mut Maker) -> Vec<Card> {
-    let tint = make.row("shader", W::KindOfTint).second();
-    vec![vec![make.make::<TintEditor>(tint)]]
+    vec![
+        make.single(|make| {
+            let saturation = make.row("saturation", W::Saturation);
+            make.slide(saturation, Range::new(0., 1., 0.01))
+        }),
+        make.card(
+            "tint",
+            W::Tint,
+            |make| {
+                let tint = make.row("shader", W::Tint);
+                let tints = Named::new(TINTS.into()).pictured(picture_of).custom();
+                make.file_choice(tint, FileKind::Tint, tints)
+            },
+            |make| {
+                let tint = make.row("shader", W::KindOfTint).second();
+                vec![make.make::<TintEditor>(tint)]
+            },
+        ),
+    ]
 }
 
 /// None for a file, whose colours only the graphics card knows.
@@ -255,7 +262,7 @@ impl AmountPart {
     }
 }
 
-/// Custom tint under Advanced on Colour: three RGB amounts or a 3×4 colour mixture.
+/// Custom tint: three RGB amounts or a 3×4 colour mixture.
 struct TintEditor {
     row: Row,
     modes: [FocusHandle; 2],

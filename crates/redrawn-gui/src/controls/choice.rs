@@ -82,7 +82,7 @@ impl Named {
         Self { pictured, ..self }
     }
 
-    /// With an entry that leads to where more can be said, under Advanced.
+    /// With an entry that leads to where more can be said, further down in the card.
     pub fn custom(self) -> Self {
         Self {
             is_custom: true,
@@ -188,7 +188,7 @@ impl Named {
                         });
                     }
                     Pick::Custom => {
-                        state.update(cx, |state, cx| state.open_advanced(leaf, cx));
+                        state.update(cx, |state, cx| state.go_on(leaf, cx));
                     }
                     Pick::Extra(act) => act(window, cx),
                 }

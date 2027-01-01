@@ -224,7 +224,7 @@ fn a_name_that_is_too_long_for_the_menu_is_below_it(cx: &mut TestAppContext) {
             let _ = state.set(Leaf::of("shader"), Value::text(name), Gesture::Once, cx);
         });
         // To and fro, as it goes by the room that there is now.
-        for width in [720., 540., 720.] {
+        for width in [720., 570., 720.] {
             bench.cx.simulate_resize(size(px(width), px(2400.)));
             bench.frames();
             let path = bench.cx.debug_bounds("shader path");

@@ -8,7 +8,10 @@ use crate::state::State;
 use crate::theme::{TypeRamp as _, dip, halo, theme};
 use crate::words::{W, say, t};
 use gpui::{AnyElement, App, Div, Entity, FocusHandle, InteractiveElement as _, IntoElement};
-use gpui::{ParentElement as _, Role, ScrollHandle, SharedString, StatefulInteractiveElement as _};
+use gpui::{
+    MouseButton, ParentElement as _, Role, ScrollHandle, SharedString,
+    StatefulInteractiveElement as _,
+};
 use gpui::{Styled as _, Window, div, prelude::FluentBuilder as _, px};
 use std::cell::Cell;
 use std::rc::Rc;
@@ -34,6 +37,8 @@ pub struct Row {
     pub page: ScrollHandle,
     /// Whether another row is about the same setting and says where it is from.
     pub is_second: bool,
+    /// Whether a click beside its control opens the card that it is on.
+    pub is_head: bool,
     notes: Option<Notes>,
     reveal: Reveal,
     framed: Rc<Cell<u64>>,
@@ -47,6 +52,13 @@ pub enum Side {
     Menu(AnyElement),
     /// All that the name leaves: what is more exact the wider it is, or stands beside another.
     Wide(AnyElement),
+}
+
+/// What is pressed in it is not also for the card that it lies on, which would open.
+fn apart(what: impl IntoElement) -> Div {
+    div()
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .child(what)
 }
 
 /// A name with its control at the right, as on the pages of Windows' settings. Without room for both, the control goes
@@ -91,6 +103,7 @@ impl Row {
             name,
             page: page.clone(),
             is_second: false,
+            is_head: false,
             notes: None,
             reveal: Reveal::default(),
             framed: Rc::default(),
@@ -108,6 +121,13 @@ impl Row {
         Self {
             notes: Some(Rc::new(notes)),
             ..self
+        }
+    }
+
+    fn apart(&self, what: AnyElement) -> AnyElement {
+        match self.is_head {
+            true => apart(what).into_any_element(),
+            false => what,
         }
     }
 
@@ -151,12 +171,17 @@ impl Row {
                     .child(t(self.name, cx))
                     .children(from),
             )
-            .children(reset);
+            .children(reset.map(|reset| self.apart(reset)));
         let head = match parts.beside {
             Some(side) => {
                 let what = match self.is_second {
                     true => format!("{:?} control", self.name),
                     false => format!("{} control", self.leaf.name()),
+                };
+                let side = match side {
+                    Side::Own(it) => Side::Own(self.apart(it)),
+                    Side::Menu(it) => Side::Menu(self.apart(it)),
+                    Side::Wide(it) => Side::Wide(self.apart(it)),
                 };
                 line(name, side, what)
             }
@@ -178,7 +203,11 @@ impl Row {
                     .child(self.reveal.draw(&self.page))
             })
             .child(head)
-            .children(parts.below.map(|below| div().pt(px(4.)).child(below)))
+            .children(
+                parts
+                    .below
+                    .map(|below| div().pt(px(4.)).child(self.apart(below))),
+            )
             .children(parts.wrong.map(|text| {
                 let leaf = self.leaf.name();
                 div()
@@ -237,12 +266,13 @@ impl Row {
         if let Some(Note { text, act }) = note {
             let act = act.map(|(name, leaf)| {
                 let state = self.state.clone();
-                link("act", t(name, cx), theme(cx).card, cx)
+                let link = link("act", t(name, cx), theme(cx).card, cx)
                     .debug_selector(move || format!("{name:?}"))
                     .disabled(self.is_locked(cx))
                     .on_click(move |_, _, cx| {
-                        state.update(cx, |state, cx| state.open_advanced(leaf, cx));
-                    })
+                        state.update(cx, |state, cx| state.go_on(leaf, cx));
+                    });
+                self.apart(link.into_any_element())
             });
             let line = div()
                 .flex()

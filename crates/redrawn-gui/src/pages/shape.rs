@@ -46,38 +46,70 @@ const CORNERS: [(&str, f64); 6] = [
 const SIDES: [W; 4] = [W::UpperLeft, W::UpperRight, W::LowerRight, W::LowerLeft];
 
 pub fn cards(make: &mut Maker) -> Vec<Card> {
-    let corner = make.row("corner", W::Corner);
-    let squareness = make.row("corner", W::Squareness).second().note(no_number);
-    let radius = make.row("radius", W::Radius);
-    let border = make.row("border", W::Border);
-    let color = make.row("border_color", W::BorderColour);
-    let shadow = make.row("shadow", W::Shadow);
-    let opacity = make.row("shadow_opacity", W::ShadowOpacity);
-    let how = How {
-        read: power,
-        write: Value::Number,
-    };
-    let ends = Some([W::Inward, W::Squarer]);
     vec![
-        vec![
-            make.choice(corner, corners),
-            make.slide_with(squareness, SQUARENESS, how, ends),
-            make.slide(radius, RADIUS),
-        ],
-        vec![make.slide(border, BORDER), make.make::<Colours>(color)],
-        vec![make.make::<Toggle>(shadow), make.slide(opacity, PART)],
-    ]
-}
-
-pub fn advanced(make: &mut Maker) -> Vec<Card> {
-    let own = make.row("corner", W::OwnCorner).second();
-    let four = make.row("radius", W::Four).second();
-    let size = make.row("shadow_size", W::ShadowSize);
-    let down = make.row("shadow_y", W::ShadowY);
-    vec![
-        vec![make.make::<Drawn>(own)],
-        vec![make.make::<Four>(four)],
-        vec![make.slide(size, SOFTNESS), make.slide(down, DOWN)],
+        make.card(
+            "corner",
+            W::Corner,
+            |make| {
+                let corner = make.row("corner", W::Corner).note(own_corner);
+                make.choice(corner, corners)
+            },
+            |make| {
+                let squareness = make.row("corner", W::Squareness).second();
+                let how = How {
+                    read: power,
+                    write: Value::Number,
+                };
+                let ends = Some([W::Inward, W::Squarer]);
+                let own = make.row("corner", W::OwnCorner).second();
+                vec![
+                    make.slide_with(squareness, SQUARENESS, how, ends),
+                    make.make::<Drawn>(own),
+                ]
+            },
+        ),
+        make.card(
+            "radius",
+            W::Radius,
+            |make| {
+                let radius = make.row("radius", W::Radius);
+                make.slide(radius, RADIUS)
+            },
+            |make| {
+                let four = make.row("radius", W::Four).second();
+                vec![make.make::<Four>(four)]
+            },
+        ),
+        make.card(
+            "border",
+            W::Border,
+            |make| {
+                let border = make.row("border", W::Border);
+                make.slide(border, BORDER)
+            },
+            |make| {
+                let color = make.row("border_color", W::BorderColour);
+                vec![make.make::<Colours>(color)]
+            },
+        ),
+        make.card(
+            "shadow",
+            W::Shadow,
+            |make| {
+                let shadow = make.row("shadow", W::Shadow);
+                make.make::<Toggle>(shadow)
+            },
+            |make| {
+                let opacity = make.row("shadow_opacity", W::ShadowOpacity);
+                let size = make.row("shadow_size", W::ShadowSize);
+                let down = make.row("shadow_y", W::ShadowY);
+                vec![
+                    make.slide(opacity, PART),
+                    make.slide(size, SOFTNESS),
+                    make.slide(down, DOWN),
+                ]
+            },
+        ),
     ]
 }
 
@@ -113,7 +145,7 @@ fn corners(row: &Row) -> Choices {
     Named::new(names).pictured(picture_of).custom().of(row)
 }
 
-fn no_number(state: &Entity<State>, cx: &App) -> Option<Note> {
+fn own_corner(state: &Entity<State>, cx: &App) -> Option<Note> {
     let leaf = Leaf::of("corner");
     let shown = state.read(cx).shown(leaf);
     let has_number = |value: &Value| match value {
@@ -339,7 +371,7 @@ impl Four {
                 let Some((name, _)) = CORNERS.get(at) else {
                     return state.update(cx, |state, cx| {
                         state.corner = i;
-                        state.open_advanced(leaf, cx);
+                        state.go_on(leaf, cx);
                     });
                 };
                 set_one(&state, leaf, i, Value::text(*name), Gesture::Once, cx);

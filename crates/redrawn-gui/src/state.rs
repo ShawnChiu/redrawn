@@ -12,6 +12,7 @@ use gpui::{App, Context, PathPromptOptions, SharedString, Task};
 use redrawn_config::RUNS_ALREADY;
 use redrawn_config::look::Act;
 use redrawn_config::pipe::{Ask, Listed, Report, Status};
+use std::collections::BTreeSet;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -168,11 +169,11 @@ pub struct State {
     scope: Scope,
     page: Page,
     view: View,
-    /// Whether what is under Advanced is open.
-    pub advanced: bool,
+    /// The cards that are open and show more settings, by the names that the pages give them.
+    pub unfolded: BTreeSet<&'static str>,
     flashes: u64,
     flash: Option<(u64, Leaf)>,
-    /// The setting that the user is to go on with under Advanced.
+    /// The setting that the user is to go on with, where there is more to it.
     pub wanted: Option<Leaf>,
     /// The corner that is drawn by hand, if the four are not the same.
     pub corner: usize,
@@ -222,7 +223,7 @@ impl State {
             scope: Scope::All,
             page: Page::Shape,
             view: View::Pages,
-            advanced: false,
+            unfolded: BTreeSet::new(),
             flashes: 0,
             flash: None,
             wanted: None,
@@ -422,11 +423,11 @@ impl State {
     }
 
     /// Goes on with a setting where there is more to it.
-    pub fn open_advanced(&mut self, leaf: Leaf, cx: &mut Context<Self>) {
+    pub fn go_on(&mut self, leaf: Leaf, cx: &mut Context<Self>) {
         if leaf.name().rsplit('.').next() == Some("curve") {
             self.curve = leaf;
         }
-        (self.advanced, self.wanted) = (true, Some(leaf));
+        self.wanted = Some(leaf);
         cx.notify();
     }
 
