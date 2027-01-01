@@ -1,11 +1,11 @@
 //! What becomes of the colours of windows.
 use super::{Card, Maker};
-use crate::controls::choice::{Named, Picture};
+use crate::controls::choice::{Menu, Named, Picture};
+use crate::controls::few::{Now, few};
 use crate::controls::field::{Field, finish_typing};
 use crate::controls::file::Kind as FileKind;
 use crate::controls::number::{Bar, Number, Range, Reading, entry};
 use crate::controls::row::{Control, Parts, Row, Side, line};
-use crate::controls::segments::{segment, track};
 use crate::controls::wrong;
 use crate::model::{Gesture, Leaf, Scope, Shown, Value, look_of};
 use crate::picture;
@@ -13,9 +13,9 @@ use crate::state::State;
 use crate::theme::{TypeRamp as _, dip, theme};
 use crate::words::{W, say, t};
 use gpui::{
-    App, AppContext as _, Axis, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
+    App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, Role, StatefulInteractiveElement as _, Styled as _, Window, div,
-    prelude::FluentBuilder as _, px,
+    px,
 };
 use gpui_base::input::InputMode;
 use redrawn_config::mixture::Mixture;
@@ -265,7 +265,7 @@ impl AmountPart {
 /// Custom tint: three RGB amounts or a 3×4 colour mixture.
 struct TintEditor {
     row: Row,
-    modes: [FocusHandle; 2],
+    kind: Entity<Menu>,
     amounts: [AmountPart; 3],
     matrix: [[Entity<Field<InputMode>>; 4]; 3],
     /// The mixture that amounts took the place of. It comes back with the other choice if they are still the same.
@@ -333,7 +333,7 @@ impl TintEditor {
         match classify(&self.row.shown(cx)) {
             TintKind::Amounts(_) => self.amounts[0].bar.read(cx).focus.clone().focus(window, cx),
             TintKind::Mixture(_) => self.matrix[0][0].read(cx).focus(cx).focus(window, cx),
-            TintKind::File => self.modes[0].focus(window, cx),
+            TintKind::File => self.kind.read(cx).focus.clone().focus(window, cx),
         }
     }
 
@@ -374,33 +374,6 @@ impl TintEditor {
             let _ = state.set(self.row.leaf, next, Gesture::Once, cx);
         });
         cx.notify();
-    }
-
-    fn mode_bar(
-        &self,
-        chosen: Option<usize>,
-        is_locked: bool,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let theme = theme(cx);
-        let this = cx.entity();
-        let names = [W::Amounts, W::Mixture];
-        let items = names.into_iter().enumerate().map(|(i, name)| {
-            let its = this.clone();
-            let is_chosen = chosen == Some(i);
-            segment(i, t(name, cx), is_chosen, &self.modes[i], cx)
-                .debug_selector(move || format!("tint mode {i}"))
-                .disabled(is_locked)
-                .set_position(i + 1, 2)
-                .on_change(move |_, _, window, cx| {
-                    its.update(cx, |this, cx| this.switch(i == 1, window, cx));
-                })
-        });
-        track("tint-mode", theme)
-            .axis(Axis::Horizontal)
-            .aria_label(t(W::KindOfTint, cx))
-            .when(is_locked, |all| all.opacity(0.45))
-            .children(items)
     }
 
     fn amounts_body(&self, cx: &App) -> impl IntoElement + use<> {
@@ -489,9 +462,23 @@ impl Control for TintEditor {
             std::array::from_fn(|c| Self::mix_field(&row, r, c, window, cx))
         });
         let seen = (row.state.read(cx).scope(), row.shown(cx));
+        let (its, this) = (row.clone(), cx.weak_entity());
+        let now = move |cx: &App| Now {
+            at: match classify(&its.shown(cx)) {
+                TintKind::Amounts(_) => Some(0),
+                TintKind::Mixture(_) => Some(1),
+                TintKind::File => None,
+            },
+            is_locked: its.is_locked(cx),
+        };
+        let kinds = [W::Amounts, W::Mixture];
+        let kinds = few(W::KindOfTint, &kinds, now, move |i, window, cx| {
+            let _ = this.update(cx, |this, cx| this.switch(i == 1, window, cx));
+        });
+        let kind = cx.new(|cx| Menu::new(kinds, window, cx));
         Self {
             row,
-            modes: [cx.focus_handle(), cx.focus_handle()],
+            kind,
             amounts,
             matrix,
             left: None,
@@ -523,13 +510,7 @@ impl Render for TintEditor {
             });
         }
         let theme = theme(cx);
-        let is_locked = self.row.is_locked(cx);
         let kind = classify(&self.seen.1);
-        let chosen = match kind {
-            TintKind::Amounts(_) => Some(0),
-            TintKind::Mixture(_) => Some(1),
-            TintKind::File => None,
-        };
         let body = match kind {
             TintKind::Amounts(_) => Some(self.amounts_body(cx).into_any_element()),
             TintKind::Mixture(_) => Some(self.mixture_body(cx).into_any_element()),
@@ -555,13 +536,14 @@ impl Render for TintEditor {
             .flex()
             .flex_col()
             .gap(px(10.))
-            .child(self.mode_bar(chosen, is_locked, cx))
+            .pt(px(6.))
             .children(preview)
             .children(body);
         let parts = Parts {
+            beside: Some(Side::Menu(self.kind.clone().into_any_element())),
             below: Some(below.into_any_element()),
             ..Default::default()
         };
-        self.row.draw(parts, &self.modes[0], cx)
+        self.row.draw(parts, &self.kind.read(cx).focus, cx)
     }
 }

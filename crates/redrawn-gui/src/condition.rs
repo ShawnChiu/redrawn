@@ -1,15 +1,16 @@
 //! Editing the condition (`match`) of a rule, with a form or as an expression.
 use crate::add::{describe_window_list, window_line};
 use crate::controls::choice::{Choices, Item, Menu, Reading as ChoiceReading};
+use crate::controls::few::{Now, few};
 use crate::controls::field::{Entry, Field, Kind, Reading as FieldReading, finish_typing};
 use crate::controls::row::{Side, line};
-use crate::controls::{Reveal, button, card, icon_button, link, rows, segments, wrong};
+use crate::controls::{Reveal, button, card, icon_button, link, rows, wrong};
 use crate::model::{Form, Gesture, Match, Mistake, Refused, Scope, TitleOp};
 use crate::picture::Icon;
 use crate::state::{State, View};
 use crate::theme::{TypeRamp as _, dip, theme};
 use crate::words::{W, say, t};
-use gpui::{AnyElement, AnyView, App, AppContext as _, Axis, Context, Entity, FocusHandle};
+use gpui::{AnyElement, AnyView, App, AppContext as _, Context, Entity, FocusHandle};
 use gpui::{InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _};
 use gpui::{
     Render, Role, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _,
@@ -56,9 +57,9 @@ pub struct Condition {
     matching_focus: FocusHandle,
     as_text_focus: FocusHandle,
     back: FocusHandle,
-    focus_handles: [FocusHandle; 3],
-    shade_handles: [FocusHandle; 3],
-    time_handles: [FocusHandle; 2],
+    focus_menu: Entity<Menu>,
+    shade_menu: Entity<Menu>,
+    time_menu: Entity<Menu>,
     on_leave: LeaveAction,
 }
 
@@ -81,6 +82,30 @@ impl Condition {
             cx.new(|cx| Menu::new(hour_choices(state, weak.clone(), false), window, cx));
         let hour_to = cx.new(|cx| Menu::new(hour_choices(state, weak.clone(), true), window, cx));
         let expr_field = cx.new(|cx| Field::new(state, expr_entry(state), window, cx));
+        let focus_menu = few_choices(
+            state,
+            &weak,
+            (W::CondFocus, &[W::CondAny, W::CondWith, W::CondWithout]),
+            |form| ANY_YES_NO.iter().position(|is| *is == form.focused),
+            |form, i| form.focused = ANY_YES_NO[i],
+        );
+        let focus_menu = cx.new(|cx| Menu::new(focus_menu, window, cx));
+        let shade_menu = few_choices(
+            state,
+            &weak,
+            (W::CondShade, &[W::CondAny, W::Dark, W::Light]),
+            |form| ANY_YES_NO.iter().position(|is| *is == form.dark),
+            |form, i| form.dark = ANY_YES_NO[i],
+        );
+        let shade_menu = cx.new(|cx| Menu::new(shade_menu, window, cx));
+        let time_menu = few_choices(
+            state,
+            &weak,
+            (W::CondTime, &[W::CondAnyTime, W::CondBetween]),
+            |form| Some(usize::from(form.hours.is_some())),
+            |form, i| form.hours = (i == 1).then_some((21, 6)),
+        );
+        let time_menu = cx.new(|cx| Menu::new(time_menu, window, cx));
 
         cx.observe(&exe_field, |_, _, cx| cx.notify()).detach();
         cx.observe(&title_field, |_, _, cx| cx.notify()).detach();
@@ -132,9 +157,9 @@ impl Condition {
             matching_focus: cx.focus_handle(),
             as_text_focus: cx.focus_handle(),
             back: cx.focus_handle(),
-            focus_handles: [cx.focus_handle(), cx.focus_handle(), cx.focus_handle()],
-            shade_handles: [cx.focus_handle(), cx.focus_handle(), cx.focus_handle()],
-            time_handles: [cx.focus_handle(), cx.focus_handle()],
+            focus_menu,
+            shade_menu,
+            time_menu,
             on_leave: Box::new(on_leave),
         }
     }
@@ -360,113 +385,14 @@ impl Condition {
                 )
             });
 
-        // 3. Focus (Any / With / Without).
-        let focus_choices = [
-            (None, W::CondAny, "focus any"),
-            (Some(true), W::CondWith, "focus with"),
-            (Some(false), W::CondWithout, "focus without"),
-        ];
-        let focus_items = focus_choices
-            .into_iter()
-            .enumerate()
-            .map(|(i, (val, word, sel))| {
-                let weak = cx.weak_entity();
-                segments::segment(
-                    i,
-                    t(word, cx),
-                    form.focused == val,
-                    &self.focus_handles[i],
-                    cx,
-                )
-                .debug_selector(move || sel.into())
-                .disabled(is_locked)
-                .set_position(i + 1, 3)
-                .on_change(move |_, _, _, cx| {
-                    let _ = weak.update(cx, |this, cx| {
-                        this.update_form(cx, |f| {
-                            if f.focused != val {
-                                f.focused = val;
-                                true
-                            } else {
-                                false
-                            }
-                        });
-                    });
-                })
-            });
-        let focus_track = segments::track("cond-focus", theme)
-            .axis(Axis::Horizontal)
-            .aria_label(t(W::CondFocus, cx))
-            .when(is_locked, |all| all.opacity(0.45))
-            .children(focus_items);
-        let focus_side = Side::Own(focus_track.into_any_element());
+        // 3. Focus, 4. window colour and 5. time of day, with From and To.
+        let menu = |menu: &Entity<Menu>| Side::Menu(menu.clone().into_any_element());
+        let focus_side = menu(&self.focus_menu);
         let focus_row = line(t(W::CondFocus, cx), focus_side, "focus control".into());
-
-        // 4. Window colour (Any / Dark / Light).
-        let shade_choices = [
-            (None, W::CondAny, "shade any"),
-            (Some(true), W::Dark, "shade dark"),
-            (Some(false), W::Light, "shade light"),
-        ];
-        let shade_items = shade_choices
-            .into_iter()
-            .enumerate()
-            .map(|(i, (val, word, sel))| {
-                let weak = cx.weak_entity();
-                segments::segment(i, t(word, cx), form.dark == val, &self.shade_handles[i], cx)
-                    .debug_selector(move || sel.into())
-                    .disabled(is_locked)
-                    .set_position(i + 1, 3)
-                    .on_change(move |_, _, _, cx| {
-                        let _ = weak.update(cx, |this, cx| {
-                            this.update_form(cx, |f| {
-                                if f.dark != val {
-                                    f.dark = val;
-                                    true
-                                } else {
-                                    false
-                                }
-                            });
-                        });
-                    })
-            });
-        let shade_track = segments::track("cond-shade", theme)
-            .axis(Axis::Horizontal)
-            .aria_label(t(W::CondShade, cx))
-            .when(is_locked, |all| all.opacity(0.45))
-            .children(shade_items);
-        let shade_side = Side::Own(shade_track.into_any_element());
+        let shade_side = menu(&self.shade_menu);
         let shade_row = line(t(W::CondShade, cx), shade_side, "shade control".into());
-
-        // 5. Time of day (Any time / Only between + From/To hours).
+        let time_side = menu(&self.time_menu);
         let has_hours = form.hours.is_some();
-        let time_choices = [
-            (false, W::CondAnyTime, "time any"),
-            (true, W::CondBetween, "time between"),
-        ];
-        let time_items = time_choices
-            .into_iter()
-            .enumerate()
-            .map(|(i, (on, word, sel))| {
-                let weak = cx.weak_entity();
-                segments::segment(i, t(word, cx), has_hours == on, &self.time_handles[i], cx)
-                    .debug_selector(move || sel.into())
-                    .disabled(is_locked)
-                    .set_position(i + 1, 2)
-                    .on_change(move |_, _, _, cx| {
-                        let _ = weak.update(cx, |this, cx| {
-                            this.hour_wrong = None;
-                            this.update_form(cx, |f| {
-                                if f.hours.is_some() != on {
-                                    f.hours = on.then_some((21, 6));
-                                    true
-                                } else {
-                                    false
-                                }
-                            });
-                        });
-                    })
-            });
         let hours_row = has_hours.then(|| {
             div()
                 .flex()
@@ -512,12 +438,6 @@ impl Condition {
                 .debug_selector(|| "hour wrong".into())
                 .child(wrong(err, cx))
         });
-        let time_track = segments::track("cond-time", theme)
-            .axis(Axis::Horizontal)
-            .aria_label(t(W::CondTime, cx))
-            .when(is_locked, |all| all.opacity(0.45))
-            .children(time_items);
-        let time_side = Side::Own(time_track.into_any_element());
         let time_row = div()
             .flex()
             .flex_col()
@@ -953,6 +873,36 @@ fn title_entry(state: &Entity<State>) -> Entry {
         }),
         step: None,
     }
+}
+
+/// Whether windows may be either, or have to be it or not.
+const ANY_YES_NO: [Option<bool>; 3] = [None, Some(true), Some(false)];
+
+/// Of a part of the form that has few of them.
+fn few_choices(
+    state: &Entity<State>,
+    condition: &WeakEntity<Condition>,
+    (name, words): (W, &[W]),
+    read: fn(&Form) -> Option<usize>,
+    write: fn(&mut Form, usize),
+) -> Choices {
+    let (state, condition) = (state.clone(), condition.clone());
+    let now = move |cx: &App| {
+        let state = state.read(cx);
+        Now {
+            at: current_form_of(state).and_then(|(_, form)| read(&form)),
+            is_locked: state.is_locked(),
+        }
+    };
+    few(name, words, now, move |i, _, cx| {
+        let _ = condition.update(cx, |this, cx| {
+            this.hour_wrong = None;
+            this.update_form(cx, |form| {
+                write(form, i);
+                true
+            });
+        });
+    })
 }
 
 fn hour_choices(state: &Entity<State>, condition: WeakEntity<Condition>, is_end: bool) -> Choices {

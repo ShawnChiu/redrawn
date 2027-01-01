@@ -639,6 +639,13 @@ impl Render for Menu {
     }
 }
 
+/// A menu with something right beside its button, such as ▶.
+pub fn with(menu: &Entity<Menu>, what: impl IntoElement) -> Side {
+    let menu = div().flex_1().min_w_0().child(menu.clone());
+    let all = div().flex().gap(px(8.)).child(menu).child(what);
+    Side::Menu(all.into_any_element())
+}
+
 /// The row of a setting that is one out of many.
 pub struct Choice {
     row: Row,

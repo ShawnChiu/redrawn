@@ -4,10 +4,10 @@ use crate::controls::Read;
 use crate::controls::choice::{Choices, Item, Menu, Named, Picture, Reading};
 use crate::controls::colour::Colours;
 use crate::controls::drawing::{self, Drawing, Subject};
+use crate::controls::few::{Now, few};
 use crate::controls::field::{Entry, Field, finish_typing};
 use crate::controls::number::{How, Range};
-use crate::controls::row::{Control, Note, Parts, Row, Side};
-use crate::controls::segments::{segment, track};
+use crate::controls::row::{Control, Note, Parts, Row, Side, line};
 use crate::controls::switch::{Toggle, switch};
 use crate::line::Kind;
 use crate::model::{Gesture, Leaf, Value};
@@ -17,10 +17,7 @@ use crate::state::State;
 use crate::theme::{TypeRamp as _, theme};
 use crate::words::{W, say, t};
 use gpui::{App, AppContext as _, Context, Entity, FocusHandle, IntoElement, ParentElement as _};
-use gpui::{
-    Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
-    prelude::FluentBuilder as _, px,
-};
+use gpui::{Render, SharedString, Styled as _, Window, div, prelude::FluentBuilder as _, px};
 use gpui_base::input::InputMode;
 use redrawn_config::look::Corner;
 use std::rc::Rc;
@@ -164,7 +161,7 @@ struct Drawn {
     row: Row,
     drawing: Entity<Drawing>,
     /// The name of the four to choose from.
-    corners: Vec<FocusHandle>,
+    which: Entity<Menu>,
 }
 
 impl Drawn {
@@ -198,25 +195,8 @@ impl Drawn {
 
     /// Which one is drawn, if the four are not the same.
     fn which(&self, cx: &App) -> impl IntoElement + use<> {
-        let (theme, state) = (theme(cx), self.row.state.clone());
-        let chosen = state.read(cx).corner;
-        let one = |i: usize| {
-            let state = state.clone();
-            segment(i, t(SIDES[i], cx), i == chosen, &self.corners[i], cx)
-                .set_position(i + 1, 4)
-                .on_change(move |_, _, _, cx| {
-                    state.update(cx, |state, cx| {
-                        state.corner = i;
-                        cx.notify();
-                    });
-                })
-        };
-        let name = t(W::WhichCorner, cx);
-        let all = track("which", theme)
-            .aria_label(name.clone())
-            .children((0..4).map(one));
-        let all = div().flex().flex_col().gap(px(4.)).child(name).child(all);
-        all.pb(px(8.))
+        let menu = Side::Menu(self.which.clone().into_any_element());
+        line(t(W::WhichCorner, cx), menu, "which corner".into()).pb(px(8.))
     }
 }
 
@@ -228,10 +208,21 @@ impl Control for Drawn {
     fn make(row: Row, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let subject = Self::subject(&row);
         let drawing = cx.new(|cx| Drawing::new(&row.state, subject, &row.page, window, cx));
+        let (read, state) = (row.state.clone(), row.state.clone());
+        let now = move |cx: &App| Now {
+            at: Some(read.read(cx).corner),
+            is_locked: false,
+        };
+        let which = few(W::WhichCorner, &SIDES, now, move |i, _, cx| {
+            state.update(cx, |state, cx| {
+                state.corner = i;
+                cx.notify();
+            });
+        });
         Self {
             row,
             drawing,
-            corners: (0..4).map(|_| cx.focus_handle()).collect(),
+            which: cx.new(|cx| Menu::new(which, window, cx)),
         }
     }
 }
@@ -255,8 +246,7 @@ impl Render for Drawn {
             below: Some(below.into_any_element()),
             ..Default::default()
         };
-        let focus = self.corners[0].clone();
-        self.row.draw(parts, &focus, cx)
+        self.row.draw(parts, &self.which.read(cx).focus, cx)
     }
 }
 

@@ -9,9 +9,8 @@ use crate::controls::expander::{Expander, Sliding};
 use crate::controls::file::{FileChoice, Kind as FileKind};
 use crate::controls::number::{How, Range, Slide};
 use crate::controls::row::{Control, Row};
-use crate::controls::segments::Segments;
 use crate::controls::{INSIDE, ROUND, Reveal, empty_card, marked, tip};
-use crate::model::{Leaf, Page, Value};
+use crate::model::{Leaf, Page};
 use crate::picture::{Icon, icon};
 use crate::state::State;
 use crate::theme::{Theme, dip, ring, theme};
@@ -190,10 +189,6 @@ impl<'b> Maker<'_, 'b> {
     }
 
     /// For a setting with few values, each with its name.
-    pub fn segments(&mut self, row: Row, choices: Vec<(Value, W)>) -> Setting {
-        self.item(row.leaf, |_, cx| Segments::new(row, choices, cx))
-    }
-
     /// Any other control, by its type.
     pub fn make<C: Control>(&mut self, row: Row) -> Setting {
         self.item(row.leaf, |window, cx| C::make(row, window, cx))

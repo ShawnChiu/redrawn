@@ -1,5 +1,7 @@
 //! Adding a rule from an open window (chosen in the list or clicked on the desktop).
-use crate::controls::segments;
+use crate::controls::choice::Menu;
+use crate::controls::few::{Now, few};
+use crate::controls::row::{Side, line};
 use crate::controls::{Reveal, card, icon_button, link, marked};
 use crate::link::Why;
 use crate::model::{Form, Match, TitleOp, Window as DeskWindow};
@@ -8,7 +10,9 @@ use crate::picture::{Icon, icon};
 use crate::state::{Redrawn, State, View};
 use crate::theme::{TypeRamp as _, dip, ring, theme};
 use crate::words::{W, say, t};
-use gpui::{AnyElement, AnyView, App, Axis, Context, Entity, FocusHandle, FontWeight};
+use gpui::{
+    AnyElement, AnyView, App, AppContext as _, Axis, Context, Entity, FocusHandle, FontWeight,
+};
 use gpui::{InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Render};
 use gpui::{Role, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, Task};
 use gpui::{div, prelude::FluentBuilder as _, px};
@@ -51,6 +55,12 @@ enum When {
     NoFocus,
 }
 
+const WHEN: [(When, W); 3] = [
+    (When::Always, W::AddAlways),
+    (When::Focus, W::AddFocus),
+    (When::NoFocus, W::AddNoFocus),
+];
+
 /// How an open window is shown so that several windows of one program and untitled windows can be told apart.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct WindowLabel {
@@ -80,7 +90,7 @@ pub struct Add {
     back: FocusHandle,
     by_exe: FocusHandle,
     by_title: FocusHandle,
-    when_handles: [FocusHandle; 3],
+    when_menu: Entity<Menu>,
     confirm: FocusHandle,
     on_leave: Action,
     on_added: Action,
@@ -103,6 +113,22 @@ impl Add {
             this.on_state_change(cx);
         })
         .detach();
+        let (read, this) = (state.clone(), cx.weak_entity());
+        let its = this.clone();
+        let now = move |cx: &App| {
+            let when = its.read_with(cx, |this, _| this.when).ok();
+            Now {
+                at: when.and_then(|when| WHEN.iter().position(|(one, _)| *one == when)),
+                is_locked: read.read(cx).is_locked(),
+            }
+        };
+        let words = WHEN.map(|(_, word)| word);
+        let when = few(W::AddWhen, &words, now, move |i, _, cx| {
+            let _ = this.update(cx, |this, cx| {
+                this.when = WHEN[i].0;
+                cx.notify();
+            });
+        });
         Self {
             state: state.clone(),
             above: vec![],
@@ -124,7 +150,7 @@ impl Add {
             back: cx.focus_handle(),
             by_exe: cx.focus_handle(),
             by_title: cx.focus_handle(),
-            when_handles: [cx.focus_handle(), cx.focus_handle(), cx.focus_handle()],
+            when_menu: cx.new(|cx| Menu::new(when, window, cx)),
             confirm: cx.focus_handle(),
             on_leave: Box::new(on_leave),
             on_added: Box::new(on_added),
@@ -538,41 +564,6 @@ impl Add {
             ));
         }
 
-        let when_choices = [
-            (When::Always, W::AddAlways, "when always"),
-            (When::Focus, W::AddFocus, "when focus"),
-            (When::NoFocus, W::AddNoFocus, "when no focus"),
-        ];
-        let when_items =
-            when_choices
-                .into_iter()
-                .enumerate()
-                .map(|(i, (choice, word, selector))| {
-                    let weak = cx.weak_entity();
-                    segments::segment(
-                        i,
-                        t(word, cx),
-                        self.when == choice,
-                        &self.when_handles[i],
-                        cx,
-                    )
-                    .debug_selector(move || selector.into())
-                    .disabled(is_locked)
-                    .set_position(i + 1, 3)
-                    .on_change(move |_, _, _, cx| {
-                        let _ = weak.update(cx, |this, cx| {
-                            this.when = choice;
-                            cx.notify();
-                        });
-                    })
-                });
-        let when_group = segments::track("add-when", theme)
-            .debug_selector(|| "when".into())
-            .axis(Axis::Horizontal)
-            .aria_label(t(W::AddWhen, cx))
-            .when(is_locked, |all| all.opacity(0.45))
-            .children(when_items);
-
         let form = Form {
             exe: if current.exe.is_empty() {
                 vec![]
@@ -620,14 +611,11 @@ impl Add {
                     .child(div().child(t(W::AddFor, cx)))
                     .child(by_group),
             )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(4.))
-                    .child(div().child(t(W::AddWhen, cx)))
-                    .child(when_group),
-            )
+            .child(line(
+                t(W::AddWhen, cx),
+                Side::Menu(self.when_menu.clone().into_any_element()),
+                "when control".into(),
+            ))
             .child(confirm);
 
         vec![

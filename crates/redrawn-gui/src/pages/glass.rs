@@ -1,5 +1,6 @@
 //! What shows through windows, and how.
 use super::{Card, Maker};
+use crate::controls::few;
 use crate::controls::number::Range;
 use crate::model::Value;
 use crate::words::W;
@@ -18,7 +19,7 @@ pub fn cards(make: &mut Maker) -> Vec<Card> {
         }),
         make.single(|make| {
             let xray = make.row("xray", W::ShowsThrough);
-            make.segments(xray, through.into())
+            make.choice(xray, |row| few::values(row, &through))
         }),
         make.card(
             "blur",

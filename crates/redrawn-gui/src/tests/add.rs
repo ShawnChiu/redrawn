@@ -394,31 +394,31 @@ fn every_choice_combination_is_written_as_redrawn_reads_it(cx: &mut TestAppConte
         win(3, "notepad.exe", "", false, false, [10, 10, 500, 400]),
     ]);
 
-    let cases: &[(&str, &str, &str)] = &[
-        ("by exe", "when always", r#"match = { exe = "code.exe" }"#),
+    let cases: &[(&str, usize, &str)] = &[
+        ("by exe", 0, r#"match = { exe = "code.exe" }"#),
         (
             "by exe",
-            "when focus",
+            1,
             r#"match = { exe = "code.exe", focused = true }"#,
         ),
         (
             "by exe",
-            "when no focus",
+            2,
             r#"match = { exe = "code.exe", focused = false }"#,
         ),
         (
             "by title",
-            "when always",
+            0,
             r#"match = { exe = "code.exe", title = "Docs - Main" }"#,
         ),
         (
             "by title",
-            "when focus",
+            1,
             r#"match = { exe = "code.exe", title = "Docs - Main", focused = true }"#,
         ),
         (
             "by title",
-            "when no focus",
+            2,
             r#"match = { exe = "code.exe", title = "Docs - Main", focused = false }"#,
         ),
     ];
@@ -427,7 +427,7 @@ fn every_choice_combination_is_written_as_redrawn_reads_it(cx: &mut TestAppConte
         bench.click_on("add from window");
         bench.click_on("pick window 0");
         bench.click_on(by);
-        bench.click_on(when);
+        bench.pick("when control", *when);
         bench.click_on("add confirm");
         let saved = bench.file();
         assert_redrawn_reads(&saved);
@@ -438,7 +438,7 @@ fn every_choice_combination_is_written_as_redrawn_reads_it(cx: &mut TestAppConte
                 .rules_for(&s.desk().windows[0], 14)
                 .contains(&last)
         });
-        assert_eq!(matches, *when != "when no focus", "{by}/{when}");
+        assert_eq!(matches, *when != 2, "{by}/{when}");
     }
 
     // A title with quotes and backslashes round-trips through TOML and matches the window.
@@ -466,7 +466,7 @@ fn every_choice_combination_is_written_as_redrawn_reads_it(cx: &mut TestAppConte
     bench.click_on("pick window 2");
     bench.place("by exe");
     assert!(bench.cx.debug_bounds("by title").is_none());
-    bench.click_on("when no focus");
+    bench.pick("when control", 2);
     bench.click_on("add confirm");
     let saved = bench.file();
     assert_redrawn_reads(&saved);
@@ -572,7 +572,7 @@ fn when_a_rule_counts_is_as_high_as_a_button(cx: &mut TestAppContext) {
     bench.click_on("add from window");
     bench.click_on("pick window 0");
     bench.frames();
-    let [when, button] = ["when", "add confirm"].map(|it| bench.place(it).size.height);
+    let [when, button] = ["when control", "add confirm"].map(|it| bench.place(it).size.height);
     assert_eq!(when, button);
 }
 
@@ -722,10 +722,10 @@ fn adding_a_rule_works_with_keys_only(cx: &mut TestAppContext) {
     // Focus is on "All windows of code.exe" -> Down selects "Only those titled 'main.rs'".
     bench.keys("down");
     bench.frames();
-    // Tab to "When" radio group -> Right selects "With focus".
+    // Tab to the menu of "When" -> Down chooses "With focus".
     bench.keys("tab");
     bench.frames();
-    bench.keys("right");
+    bench.keys("enter down enter");
     bench.frames();
     // Tab to "Add this rule" -> Enter.
     bench.keys("tab");
@@ -868,7 +868,7 @@ fn narrow_panel_with_200_percent_text_lays_out_add_page_without_overlapping(
     let again = bench.place("add again");
     let by_exe = bench.place("by exe");
     let by_title = bench.place("by title");
-    let when_always = bench.place("when always");
+    let when = bench.place("when control");
     let confirm = bench.place("add confirm");
     assert!(
         again.bottom() <= by_exe.top() + px(2.),
@@ -879,12 +879,12 @@ fn narrow_panel_with_200_percent_text_lays_out_add_page_without_overlapping(
         "{by_exe:?} {by_title:?}"
     );
     assert!(
-        by_title.bottom() <= when_always.top() + px(2.),
-        "{by_title:?} {when_always:?}"
+        by_title.bottom() <= when.top() + px(2.),
+        "{by_title:?} {when:?}"
     );
     assert!(
-        when_always.bottom() <= confirm.top() + px(2.),
-        "{when_always:?} {confirm:?}"
+        when.bottom() <= confirm.top() + px(2.),
+        "{when:?} {confirm:?}"
     );
     assert!(confirm.right() <= px(360.), "{confirm:?}");
 
