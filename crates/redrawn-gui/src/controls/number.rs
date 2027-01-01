@@ -439,6 +439,11 @@ impl Slide {
                 });
             }),
         };
+        Self::of(row, number, window, cx)
+    }
+
+    /// Of a number that is not all there is to its setting.
+    pub fn of(row: Row, number: Number, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let bar = cx.new(|cx| Bar::new(&row.state, number.clone(), window, cx));
         let field = cx.new(|cx| Field::new(&row.state, entry(&number), window, cx));
         Self {

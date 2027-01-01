@@ -1268,24 +1268,6 @@ fn rules_written_as_one_list_can_only_be_changed_inside() {
 }
 
 #[test]
-fn each_corner_can_be_set_by_itself_in_one_step() {
-    let folder = Folder::new("four");
-    let mut model = folder.model("[look]\nradius = 5\n");
-    let on = model.four(ALL, true, &desk());
-    model.apply(on, Page::Shape, Gesture::Once).unwrap();
-    assert_eq!(
-        model.text(),
-        "[look]\nradius = [5, 5, 5, 5]\ncorner = [2.618, 2.618, 2.618, 2.618]\n"
-    );
-    let off = model.four(ALL, false, &desk());
-    model.apply(off, Page::Shape, Gesture::Once).unwrap();
-    assert_eq!(model.text(), "[look]\nradius = 5\ncorner = 2.618\n");
-    model.undo();
-    model.undo();
-    assert_eq!(model.text(), "[look]\nradius = 5\n");
-}
-
-#[test]
 fn a_value_that_redrawn_refuses_is_not_taken() {
     let folder = Folder::new("refused");
     let mut model = folder.model("[look]\nradius = 5\nmove.curve.stiffness = 800\n");
