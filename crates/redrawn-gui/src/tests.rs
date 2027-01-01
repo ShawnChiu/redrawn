@@ -774,6 +774,24 @@ fn one_corner_stays_the_one_that_is_drawn_while_all_are_the_same(cx: &mut TestAp
 }
 
 #[gpui::test]
+fn a_shadow_that_is_off_has_nothing_to_set(cx: &mut TestAppContext) {
+    let text = "[look]\nshadow = false\nshadow_size = 10\n";
+    let mut bench = Bench::new("no-shadow", text, cx);
+    bench.change(|state, cx| state.go_on(Leaf::of("shadow_y"), cx));
+    bench.frames();
+    let at = bench.rail("row shadow_size", 0.9);
+    bench.click(at);
+    bench.click_field("row shadow_size");
+    bench.keys("2 enter");
+    assert_eq!(bench.file(), text);
+    let all = bench.control("row shadow");
+    bench.click(point(all.right() - px(20.), all.center().y));
+    bench.frames();
+    bench.click(at);
+    assert!(matches!(bench.own("shadow_size"), Some(Value::Number(n)) if n > 10.));
+}
+
+#[gpui::test]
 fn a_colour_is_picked(cx: &mut TestAppContext) {
     let mut bench = Bench::new("colour", SAMPLE, cx);
     bench.unfold();
