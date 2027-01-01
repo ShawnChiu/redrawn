@@ -25,7 +25,7 @@ pub struct Choice {
 pub struct Looks {
     /// Each counts more than those before it.
     pub rules: Vec<Rule>,
-    /// Whether there are any that may ask for the program, and one that asks for the title.
+    /// Whether any of them asks for the program, and for the title.
     pub needs_exe: bool,
     pub needs_title: bool,
     /// Whatever is set in the look of any window is so in one of these. None if all windows are plain.
@@ -113,8 +113,7 @@ impl PartialEq for Choice {
 }
 
 impl Looks {
-    /// The first ones of `rules` are built in, so many.
-    fn new(rules: Vec<Rule>, built_in: usize) -> Self {
+    fn new(rules: Vec<Rule>) -> Self {
         let mut parts = vec![LOOK.clone()];
         for rule in &rules {
             if rule.when.is_some() {
@@ -131,8 +130,8 @@ impl Looks {
         }
         let whens = || rules.iter().filter_map(|rule| rule.when.as_ref());
         Self {
-            needs_exe: whens().count() > built_in,
-            needs_title: whens().any(Condition::needs_title),
+            needs_exe: whens().any(|when| when.asks_for("exe")),
+            needs_title: whens().any(|when| when.asks_for("title")),
             rules,
             parts,
         }
@@ -322,10 +321,9 @@ pub fn tell(text: &str, (at, what): Wrong) -> String {
 pub fn parse(text: &str, folder: &Path) -> Result<Looks, Wrong> {
     let (look, own) = read_rules(text, folder)?;
     let (_, mut rules) = read_rules(RULES, Path::new(""))?;
-    let built_in = rules.len();
     rules.extend(look);
     rules.extend(own);
-    Ok(Looks::new(rules, built_in))
+    Ok(Looks::new(rules))
 }
 
 /// [look], if there is one, and every [[rule]].
@@ -965,6 +963,20 @@ mod tests {
         assert_eq!(all.each_ref().map(|l| l.shadow_size), [9.0, 3.0, 9.0, 3.0]);
         // What it does not name is as before.
         assert_eq!(all.map(|look| look.saturation), [1.0, 0.5, 1.0, 0.5]);
+    }
+
+    #[test]
+    fn knows_whether_a_rule_asks_for_the_program_or_the_title() {
+        let asks = |when: &str| {
+            let looks = parse(&format!("[[rule]]\nmatch = {when}\nradius = 1")).unwrap();
+            (looks.needs_exe, looks.needs_title)
+        };
+        assert_eq!(asks("{}"), (false, false));
+        assert_eq!(asks("{ focused = true, hour = 7 }"), (false, false));
+        assert_eq!(asks("{ exe = 'a.exe' }"), (true, false));
+        assert_eq!(asks("'dark && exe != \"a.exe\"'"), (true, false));
+        assert_eq!(asks("{ title = 'a' }"), (false, true));
+        assert_eq!(asks("'title.contains(exe)'"), (true, true));
     }
 
     #[test]
