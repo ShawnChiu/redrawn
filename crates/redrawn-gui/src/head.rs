@@ -1,14 +1,14 @@
 //! What is above a page: whose settings these are, what can be done with all of them, and the tabs.
 use crate::controls::choice::{Choices, Item, Menu, Reading};
 use crate::controls::field::finish_typing;
-use crate::controls::{button, code, has_ring, link, way};
+use crate::controls::{button, code, has_ring, leading, way};
 use crate::list;
 use crate::model::{Page, Scope};
 use crate::names;
 use crate::notices::{Bar, Kind};
 use crate::picture::Icon;
 use crate::state::State;
-use crate::theme::{TypeRamp as _, dip, ring, theme};
+use crate::theme::{TypeRamp as _, ring, theme};
 use crate::words::{W, say, t};
 use gpui::{App, AppContext as _, Context, Entity, FocusHandle, Role, SharedString};
 use gpui::{InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Render};
@@ -67,20 +67,10 @@ impl Head {
         self.state.update(cx, |state, cx| state.turn_to(page, cx));
     }
 
-    /// The name of the scope, and which windows it is for now.
+    /// The name of the scope, unless the list says it.
     fn name(&self, cx: &App) -> impl IntoElement + use<> {
-        let theme = theme(cx);
         let state = self.state.read(cx);
-        let scope = state.scope();
-        let (name, is_text) = list::name(scope, state, cx);
-        let windows = match scope {
-            Scope::All => None,
-            Scope::Rule(i) => state.windows_of(i).map(|all| match all[..] {
-                [] => t(W::NoWindow, cx),
-                [one] => say(W::NowFor, &[("window", &one.title)], cx),
-                [first, ..] => names::many(W::NowMany, &first.title, all.len(), cx),
-            }),
-        };
+        let (name, is_text) = list::name(state.scope(), state, cx);
         let title = div()
             .line_clamp(3)
             .text_ellipsis()
@@ -95,14 +85,29 @@ impl Head {
             .flex_1()
             .min_w_0()
             .when(!self.is_narrow, |head| head.min_h(px(46.)).child(title))
-            .children(windows.map(|windows| {
-                div()
-                    .caption()
-                    .text_color(theme.dim)
-                    .line_clamp(2)
-                    .text_ellipsis()
-                    .child(windows)
-            }))
+    }
+
+    /// Leads to the condition of a rule, and says which windows it is for now.
+    fn condition(&self, i: usize, cx: &App) -> impl IntoElement + use<> {
+        let state = self.state.read(cx);
+        let windows = state.windows_of(i).map(|all| match all[..] {
+            [] => t(W::NoWindow, cx),
+            [one] => say(W::NowFor, &[("window", &one.title)], cx),
+            [first, ..] => names::many(W::NowMany, &first.title, all.len(), cx),
+        });
+        let on_condition = self.on_condition.clone();
+        let is_locked = state.is_locked();
+        leading("edit-condition", t(W::CondTitle, cx), windows, cx)
+            .debug_selector(|| "edit condition".into())
+            .track_focus(&self.edit_condition)
+            .disabled(is_locked)
+            .when(is_locked, |card| card.opacity(0.45))
+            .mt(px(6.))
+            .mb(px(4.))
+            .on_click(move |_, window, cx| {
+                finish_typing(cx);
+                on_condition(false, window, cx);
+            })
     }
 
     fn tab_key(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
@@ -285,36 +290,16 @@ pub fn more(state: &Entity<State>, on_condition: ConditionAction) -> Choices {
 
 impl Render for Head {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = theme(cx);
-        let (is_rule, is_locked) = {
-            let state = self.state.read(cx);
-            (matches!(state.scope(), Scope::Rule(_)), state.is_locked())
+        let condition = match self.state.read(cx).scope() {
+            Scope::Rule(i) => Some(self.condition(i, cx)),
+            Scope::All => None,
         };
-        let on_condition = self.on_condition.clone();
-        let edit_condition = is_rule.then(|| {
-            link("edit-condition", t(W::EditCondition, cx), theme.ground, cx)
-                .debug_selector(|| "edit condition".into())
-                .track_focus(&self.edit_condition)
-                .disabled(is_locked)
-                .when(is_locked, |b| b.opacity(0.45))
-                .min_h(dip(28.))
-                .px(px(2.))
-                .flex()
-                .items_center()
-                .caption()
-                .text_color(theme.dim)
-                .on_click(move |_, window, cx| {
-                    finish_typing(cx);
-                    on_condition(false, window, cx);
-                })
-        });
         let who = div()
             .flex()
             .items_start()
             .when(self.is_narrow, |who| who.items_center())
             .gap(px(6.))
             .child(self.name(cx))
-            .children(edit_condition)
             .child(self.more.clone());
         let plain = self.state.read(cx).is_plain().then(|| self.plain(cx));
         div()
@@ -324,9 +309,10 @@ impl Render for Head {
             .flex_none()
             // Room for the focus ring of the More button.
             .pt(px(4.))
-            .pl(px(if self.is_narrow { 12. } else { 14. }))
+            .pl(px(14.))
             .pr(px(12.))
             .child(who)
+            .children(condition)
             .child(self.tabs(window, cx))
             .children(plain)
     }

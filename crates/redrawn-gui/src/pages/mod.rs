@@ -9,7 +9,8 @@ use crate::controls::expander::{Expander, Sliding};
 use crate::controls::file::{FileChoice, Kind as FileKind};
 use crate::controls::number::{How, Range, Slide};
 use crate::controls::row::{Control, Row};
-use crate::controls::{INSIDE, ROUND, Reveal, empty_card, marked, tip};
+use crate::controls::{AFTER, ARROW, BEFORE, INSIDE, ROUND, Reveal};
+use crate::controls::{at_end, empty_card, marked, tip};
 use crate::model::{Leaf, Page};
 use crate::picture::{Icon, icon};
 use crate::state::State;
@@ -441,26 +442,12 @@ fn card_of(head: &Placed, theme: Theme) -> Div {
     empty_card(theme).debug_selector(move || format!("card {leaf}"))
 }
 
-/// How wide the place of the arrow is, in DIP, and what is after and before it, as in SettingsExpander. The arrow grows
-/// with the text and still has room there.
-const ARROW: f32 = 32.;
-const AFTER: f32 = 8.;
-const BEFORE: f32 = 4.;
-
 fn arrow(more: &Folded, turned: f32, cx: &App) -> impl IntoElement + use<> {
     let (id, half) = (more.id, percentage(turned / 2.));
     let picture = icon(Icon::Down, theme(cx).text).size(dip(16.));
-    div()
+    at_end()
         .id("arrow")
         .debug_selector(move || format!("fold {id}"))
-        .flex()
-        .flex_none()
-        .items_center()
-        .justify_center()
-        .size(px(ARROW))
-        .ml(px(BEFORE))
-        // With the edge of the card.
-        .mr(px(AFTER - 1.))
         .tooltip(tip(more.label(cx)))
         .child(picture.with_transformation(Transformation::rotate(half)))
 }

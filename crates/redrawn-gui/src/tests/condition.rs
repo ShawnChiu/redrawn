@@ -723,8 +723,8 @@ fn undo_goes_back_to_the_condition_page(cx: &mut TestAppContext) {
 #[gpui::test]
 fn condition_page_works_with_keys_only(cx: &mut TestAppContext) {
     let mut bench = Bench::new("cond-keys", SAMPLE, cx);
-    // From List: End to Rule 0 -> Tab (Add rule, From a window) -> Tab (Edit condition link) -> Enter.
-    bench.keys("end tab tab tab");
+    // From List: End to Rule 0 -> Tab (Add rule, From a window) -> Tab (More) -> Tab (card of the condition) -> Enter.
+    bench.keys("end tab tab tab tab");
     bench.press("enter");
     assert_eq!(bench.with(|s| s.view()), View::Condition);
 
@@ -782,7 +782,7 @@ fn condition_page_works_with_keys_only(cx: &mut TestAppContext) {
     bench.frames();
     assert!(!bench.is_text_mode());
 
-    // Esc leaves Condition page and puts focus back on the Edit condition link.
+    // Esc leaves Condition page and puts focus back on the card that led there.
     bench.keys("escape");
     assert_eq!(bench.with(|s| s.view()), View::Pages);
     // Pressing Enter right away reopens Condition page!
@@ -790,8 +790,8 @@ fn condition_page_works_with_keys_only(cx: &mut TestAppContext) {
     assert_eq!(bench.with(|s| s.view()), View::Condition);
     bench.keys("escape");
 
-    // Also reach Condition page via More menu with keys only (Tab to More -> Enter -> Down -> Enter).
-    bench.keys("tab enter down enter");
+    // Also reach Condition page via More menu with keys only (back to More -> Enter -> Down -> Enter).
+    bench.keys("shift-tab enter down enter");
     assert_eq!(bench.with(|s| s.view()), View::Condition);
     // Esc returns focus to More, so Enter opens More again.
     bench.keys("escape");
@@ -915,15 +915,13 @@ fn narrow_panel_with_200_percent_text_lays_out_condition_and_other_file_cleanly(
     );
     assert!(notice.right() <= px(360.), "{notice:?}");
 
-    // Choose Rule 1 (zen.exe, photos.exe): quiet Edit condition link + More fit within 360 DIP.
+    // Choose Rule 1 (zen.exe, photos.exe): the card of its condition is below More and fits.
     bench.change(|state, cx| state.select(Scope::Rule(1), cx));
     bench.frames();
-    let edit_link = bench.place("edit condition");
+    let edit = bench.place("edit condition");
     let more = bench.place("More");
-    assert!(
-        edit_link.right() <= more.left() + px(1.),
-        "{edit_link:?} {more:?}"
-    );
+    assert!(more.bottom() <= edit.top(), "{edit:?} {more:?}");
+    assert!(edit.right() <= px(360.), "{edit:?}");
     assert!(more.right() <= px(360.), "{more:?}");
 
     // Dismissing the other-file notice works in narrow 200 % layout.
