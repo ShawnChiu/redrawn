@@ -15,7 +15,7 @@ use gpui::{MouseButton, Pixels, Point, TestAppContext, VisualTestContext};
 use gpui::{point, px, size};
 use gpui_base::Root;
 use redrawn_config::RUNS_ALREADY;
-use redrawn_config::look::Act;
+use redrawn_config::look::{Act, WITHOUT_FILE};
 use redrawn_config::pipe::{Ask, Listed, Report, Status};
 use std::cell::{Cell, RefCell};
 use std::os::windows::process::ExitStatusExt as _;
@@ -84,10 +84,17 @@ fn dress(locale: LocaleId, cx: &mut gpui::App) {
 impl<'a> Bench<'a> {
     /// With a panel that is so high that all of a page is in sight.
     fn new(name: &str, text: &str, cx: &'a mut TestAppContext) -> Self {
+        Self::of(name, Some(text), cx)
+    }
+
+    /// None if there is no file of settings yet.
+    fn of(name: &str, text: Option<&str>, cx: &'a mut TestAppContext) -> Self {
         let name = format!("redrawn-gui-{}-{name}", std::process::id());
         let folder = std::env::temp_dir().join(name);
         fs::create_dir_all(&folder).unwrap();
-        fs::write(folder.join("config.toml"), text).unwrap();
+        if let Some(text) = text {
+            fs::write(folder.join("config.toml"), text).unwrap();
+        }
         cx.update(|cx| dress(LocaleId::EN, cx));
         let asked: Rc<RefCell<Vec<Ask>>> = Rc::default();
         let (its, file) = (asked.clone(), folder.join("config.toml"));
@@ -760,13 +767,16 @@ fn sources_are_named(cx: &mut TestAppContext) {
     assert_eq!(from(&mut bench, two, "corner"), all);
     let both = "Varies: 1 / 2";
     assert_eq!(from(&mut bench, two, "border"), [both, both]);
-    // Without a setting there are a few, too many to name.
-    fs::write(bench.folder.join("config.toml"), "").unwrap();
+    let text = format!("{WITHOUT_FILE}\n[[rule]]\nmatch = {{ exe = 'zen.exe' }}\n");
+    fs::write(bench.folder.join("config.toml"), text).unwrap();
     bench.wait(600);
     let corner = ["Default", "Default: Superellipse 2.618"];
     assert_eq!(from(&mut bench, Scope::All, "corner"), corner);
-    let colours = ["Varies"; 2];
+    let colours = ["Default", "Default: #ffffff25 / #ffffff0e"];
     assert_eq!(from(&mut bench, Scope::All, "border_color"), colours);
+    // By the focus and by how dark the window is there are a few, too many to name.
+    let colours = ["Varies"; 2];
+    assert_eq!(from(&mut bench, Scope::Rule(3), "border_color"), colours);
 }
 
 #[gpui::test]
@@ -1630,7 +1640,9 @@ fn a_menu_with_a_long_name_stays_on_its_card(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_new_panel_shows_all_of_its_first_page(cx: &mut TestAppContext) {
     // Nothing is set yet, and redrawn does not run, which a notice says.
-    let mut bench = Bench::new("first-size", "", cx);
+    let mut bench = Bench::of("first-size", None, cx);
+    // Its words are on one line each, as the English ones are with a real font.
+    bench.cx.update(|_, cx| words::set_locale(zh_tw(), cx));
     bench.change(|state, cx| state.hear(News::Gone(Why::NotRunning), cx));
     let (width, height) = window::SIZE;
     bench
