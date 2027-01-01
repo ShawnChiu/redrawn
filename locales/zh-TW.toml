@@ -251,7 +251,7 @@ windows_too = "包含後方視窗"
 
 # 顏色頁面。
 saturation = "飽和度"
-tint = "色調"
+tint = "色調與著色器"
 as_they_are = "無"
 warm = "暖色"
 dim = "調暗"
@@ -351,8 +351,8 @@ crosses_itself = "路徑不可自交"
 no_colour = "格式需為 #RRGGBB 或 #RRGGBBAA"
 
 # HLSL 著色器檔案。
-from_file = "選擇檔案…"
-start_from_example = "從範本建立"
+from_file = "選擇 HLSL 檔案…"
+start_from_example = "從 HLSL 範本建立"
 open_in_editor = "在編輯器開啟"
 choose_another = "更換檔案…"
 not_hlsl = "檔案副檔名需為 .hlsl"
