@@ -1276,8 +1276,20 @@ impl Compiled {
             declarations
         };
         let code = compile(&format!("{before}{source}"), name, s!("ps_5_0"))?;
-        let uses = |at| uses(&code, at).map_err(|e| format!("{name}: {e}"));
-        let (uses_time, uses_amount) = (uses(TIME)?, uses(AMOUNT)?);
+        let buffers = buffers(&code).map_err(|e| format!("{name}: {e}"))?;
+        // HLSL has a buffer of its own for all that is neither in another one nor `static`.
+        let lost = buffers.iter().filter(|(buffer, _)| buffer == "$Globals");
+        let lost = lost.flat_map(|(_, numbers)| numbers.iter().filter(|number| number.is_used));
+        let lost: Vec<_> = lost.map(|number| &*number.name).collect();
+        if !lost.is_empty() {
+            return Err(format!(
+                "{name}: without \"static const\" in front of them, these do not get their values: {}",
+                lost.join(", ")
+            ));
+        }
+        let first = buffers.first().map_or(&[][..], |(_, numbers)| numbers);
+        let uses = |at| first.iter().any(|number| number.at == at && number.is_used);
+        let (uses_time, uses_amount) = (uses(TIME), uses(AMOUNT));
         Ok(Self {
             code,
             uses_time,
@@ -1324,10 +1336,19 @@ fn bytes(blob: &ID3DBlob) -> &[u8] {
     unsafe { std::slice::from_raw_parts(blob.GetBufferPointer().cast(), blob.GetBufferSize()) }
 }
 
-/// Whether a shader needs the number that is so many bytes behind the beginning of the first buffer.
-fn uses(code: &ID3DBlob, at: u32) -> Result<bool> {
+/// What a shader has in a buffer.
+struct Number {
+    name: String,
+    /// In bytes, from the beginning of the buffer.
+    at: u32,
+    is_used: bool,
+}
+
+/// The buffers that a shader uses, by their names.
+fn buffers(code: &ID3DBlob) -> Result<Vec<(String, Vec<Number>)>> {
     let code = bytes(code);
     let (mut shader, iid) = (None::<ID3D11ShaderReflection>, ID3D11ShaderReflection::IID);
+    let text = |name: PCSTR| String::from_utf8_lossy(unsafe { name.as_bytes() }).into_owned();
     unsafe {
         D3DReflect(
             code.as_ptr().cast(),
@@ -1338,21 +1359,23 @@ fn uses(code: &ID3DBlob, at: u32) -> Result<bool> {
         let shader = shader.ok_or(Error::empty())?;
         let mut desc = D3D11_SHADER_DESC::default();
         shader.GetDesc(&mut desc)?;
-        if desc.ConstantBuffers == 0 {
-            return Ok(false);
-        }
-        let first = shader.GetConstantBufferByIndex(0).ok_or(Error::empty())?;
-        let mut buffer = D3D11_SHADER_BUFFER_DESC::default();
-        first.GetDesc(&mut buffer)?;
-        for i in 0..buffer.Variables {
-            let number = first.GetVariableByIndex(i).ok_or(Error::empty())?;
-            let mut known = D3D11_SHADER_VARIABLE_DESC::default();
-            number.GetDesc(&mut known)?;
-            if known.StartOffset == at {
-                return Ok(known.uFlags & D3D_SVF_USED.0 as u32 != 0);
-            }
-        }
-        Ok(false)
+        let buffers = (0..desc.ConstantBuffers).map(|i| {
+            let buffer = shader.GetConstantBufferByIndex(i).ok_or(Error::empty())?;
+            let mut known = D3D11_SHADER_BUFFER_DESC::default();
+            buffer.GetDesc(&mut known)?;
+            let numbers = (0..known.Variables).map(|i| {
+                let number = buffer.GetVariableByIndex(i).ok_or(Error::empty())?;
+                let mut known = D3D11_SHADER_VARIABLE_DESC::default();
+                number.GetDesc(&mut known)?;
+                Ok(Number {
+                    name: text(known.Name),
+                    at: known.StartOffset,
+                    is_used: known.uFlags & D3D_SVF_USED.0 as u32 != 0,
+                })
+            });
+            Ok((text(known.Name), numbers.collect::<Result<_>>()?))
+        });
+        buffers.collect()
     }
 }
 
@@ -1513,6 +1536,38 @@ mod tests {
         for (sort, declarations) in ALL {
             assert_eq!(taken(declarations), [""; 0], "{sort}");
         }
+    }
+
+    /// For HLSL their values come from outside, and nobody gives them any.
+    #[test]
+    fn says_which_numbers_do_not_get_their_values() {
+        let own = "
+            float Speed = 0.4;
+            const float2 Strength = 2;
+            uniform float3 Tint[2];
+            float Unused = 1;
+            static const float Good = 3;
+            ";
+        let used = body("return Speed * Strength.y * Tint[1].x * Good;");
+        let terminal = "cbuffer Settings { float Time; };".to_string();
+        for (sort, declarations) in ALL {
+            for before in ["", &terminal] {
+                let source = format!("{before}{own}{used}");
+                let error = Compiled::new(source.as_bytes(), sort, declarations).err();
+                let error = error.unwrap_or_default();
+                let is_good = error.starts_with(sort) && error.ends_with(": Speed, Strength, Tint");
+                assert!(
+                    is_good && error.contains("static const"),
+                    "{sort}: {error:?}"
+                );
+            }
+        }
+        // Nothing is wrong with a picture that does not depend on them.
+        let moves = read(
+            "moves",
+            &format!("{own}{}", body("return sin(redrawn_time);")),
+        );
+        assert!(moves.unwrap().uses_time);
     }
 
     #[test]
