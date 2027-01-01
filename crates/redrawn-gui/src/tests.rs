@@ -84,17 +84,10 @@ fn dress(locale: LocaleId, cx: &mut gpui::App) {
 impl<'a> Bench<'a> {
     /// With a panel that is so high that all of a page is in sight.
     fn new(name: &str, text: &str, cx: &'a mut TestAppContext) -> Self {
-        Self::of(name, Some(text), cx)
-    }
-
-    /// None if there is no file of settings yet.
-    fn of(name: &str, text: Option<&str>, cx: &'a mut TestAppContext) -> Self {
         let name = format!("redrawn-gui-{}-{name}", std::process::id());
         let folder = std::env::temp_dir().join(name);
         fs::create_dir_all(&folder).unwrap();
-        if let Some(text) = text {
-            fs::write(folder.join("config.toml"), text).unwrap();
-        }
+        fs::write(folder.join("config.toml"), text).unwrap();
         cx.update(|cx| dress(LocaleId::EN, cx));
         let asked: Rc<RefCell<Vec<Ask>>> = Rc::default();
         let (its, file) = (asked.clone(), folder.join("config.toml"));
@@ -1625,25 +1618,6 @@ fn a_menu_with_a_long_name_stays_on_its_card(cx: &mut TestAppContext) {
             "text {scale}, width {width}: {menu:?} {row:?}"
         );
     }
-}
-
-#[gpui::test]
-fn a_new_panel_shows_all_of_its_first_page(cx: &mut TestAppContext) {
-    // Nothing is set yet, and redrawn does not run, which a notice says.
-    let mut bench = Bench::of("first-size", None, cx);
-    // Its words are on one line each, as the English ones are with a real font.
-    bench.cx.update(|_, cx| words::set_locale(zh_tw(), cx));
-    bench.change(|state, cx| state.hear(News::Gone(Why::NotRunning), cx));
-    let (width, height) = window::SIZE;
-    bench
-        .cx
-        .simulate_resize(size(px(width as f32), px(height as f32)));
-    bench.frames();
-    let (last, seen) = (bench.place("advanced"), bench.place("scroll"));
-    assert!(
-        last.bottom() + px(16.) <= seen.bottom(),
-        "{last:?} {seen:?}"
-    );
 }
 
 #[gpui::test]

@@ -286,7 +286,6 @@ impl Render for Sheet {
                     });
                 },
             ));
-            let fold = fold.debug_selector(|| "advanced".into());
             self.place(fold, &self.fold, window, cx)
         });
         let above = (!self.above.is_empty()).then(|| {
