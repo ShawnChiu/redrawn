@@ -343,10 +343,6 @@ pub fn parse(text: &str, folder: &Path) -> Result<Looks, Wrong> {
             }
             ("look", _) => "this has to begin with [look]".into(),
             ("rule", _) => "this has to begin with [[rule]]".into(),
-            ("app", _) => {
-                r#"[[app]] is now [[rule]], and its exe is in match = { exe = "notepad.exe" }"#
-                    .into()
-            }
             (name, DeValue::Table(_) | DeValue::Array(_)) => format!("there is no [{name}]"),
             (name, _) => format!("{name} has to be somewhere below [look]"),
         };
@@ -441,22 +437,6 @@ fn set(look: &mut Look, folder: &Path, key: &Key, value: &Value) -> Result<(), W
             look.shader = file.map(|file| folder.join(file));
             look.mixture = mixture;
         }),
-        "border_active" | "border_inactive" | "inactive_saturation" => {
-            let (new, focused) = match name {
-                "border_active" => ("border_color", true),
-                "border_inactive" => ("border_color", false),
-                _ => ("saturation", false),
-            };
-            let rule = format!("[[rule]] with match = {{ focused = {focused} }}");
-            let what = format!("{name} is now {new}, below a {rule}");
-            return Err((key.span().start, what));
-        }
-        "focus" => {
-            let rule = "[[rule]] with match = { focused = false }";
-            let what =
-                format!("focus is now transition, and a file for it is a shader below a {rule}");
-            return Err((key.span().start, what));
-        }
         "match" => return Err((key.span().start, "match has to be below [[rule]]".into())),
         "exe" => {
             let what = r#"exe has to be in the match of a [[rule]], such as match = { exe = "notepad.exe" }"#;
@@ -1739,18 +1719,6 @@ mod tests {
                 "2: border_color has to be a colour, such as \"#ffffff25\", or two, for the top and the bottom",
             ),
             (
-                "[look]\nborder_active = [\"#ffffff\", \"#ffffff\"]",
-                "2: border_active is now border_color, below a [[rule]] with match = { focused = true }",
-            ),
-            (
-                "[look]\nborder_inactive = [\"#ffffff\", \"#ffffff\"]",
-                "2: border_inactive is now border_color, below a [[rule]] with match = { focused = false }",
-            ),
-            (
-                "[look]\ninactive_saturation = 1",
-                "2: inactive_saturation is now saturation, below a [[rule]] with match = { focused = false }",
-            ),
-            (
                 "# My settings\nradius = 3",
                 "2: radius has to be somewhere below [look]",
             ),
@@ -1763,10 +1731,7 @@ mod tests {
                 "[look]\nmatch = 'dark'",
                 "2: match has to be below [[rule]]",
             ),
-            (
-                "[[app]]\nexe = \"a.exe\"",
-                "1: [[app]] is now [[rule]], and its exe is in match = { exe = \"notepad.exe\" }",
-            ),
+            ("[[rules]]\nradius = 1", "1: there is no [rules]"),
             (
                 "[rule]\nmatch = 'dark'",
                 "1: this has to begin with [[rule]]",
@@ -1813,10 +1778,6 @@ mod tests {
             (
                 "[look]\nmove = 1",
                 "2: move has to be \"glide\", \"none\" or a file, such as \"move.hlsl\", or more in {}, such as { time = 0.4 }",
-            ),
-            (
-                "[look]\nfocus = { style = 'fade' }",
-                "2: focus is now transition, and a file for it is a shader below a [[rule]] with match = { focused = false }",
             ),
             (
                 "[look]\nmove = { size = 1 }",
