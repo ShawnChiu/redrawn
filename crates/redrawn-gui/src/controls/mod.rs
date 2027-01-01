@@ -11,6 +11,7 @@ pub mod file;
 pub mod mark;
 pub mod number;
 pub mod pop;
+pub mod press;
 pub mod row;
 pub mod switch;
 pub mod touch;
@@ -21,8 +22,8 @@ use gpui::{Anchor, App, Bounds, Div, ElementId, Hsla, IntoElement, Pixels};
 use gpui::{BorderStyle, Edges, InteractiveElement, ParentElement, transparent_black};
 use gpui::{FocusHandle, ScrollHandle, SharedString, Stateful, StatefulInteractiveElement as _};
 use gpui::{Styled, Window, canvas, div, point, prelude::FluentBuilder as _, px, quad};
-use gpui_base::Button;
 use gpui_base::motion::{Easing, Transition};
+use press::{Button, Grounds};
 use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
@@ -49,20 +50,35 @@ pub fn ringed<E: Styled>(element: E, is_seen: bool, on: Hsla, theme: Theme) -> E
     }
 }
 
-fn bare(id: impl Into<ElementId>, on: Hsla, cx: &App) -> Button {
+fn bare(id: impl Into<ElementId>, grounds: Grounds, on: Hsla, cx: &App) -> Button {
     let theme = theme(cx);
-    Button::new(id)
+    Button::new(id, grounds)
         .flex_none()
         .rounded(px(4.))
         .line_height(dip(20.))
+        .hover(move |style| marked(style, theme))
         .focus_visible(move |style| style.shadow(ring(on, theme)))
 }
 
 /// One that is only seen as a button when the mouse is on it.
 fn plain(id: impl Into<ElementId>, on: Hsla, cx: &App) -> Button {
     let theme = theme(cx);
-    let hover = on.blend(theme.hover);
-    bare(id, on, cx).hover(move |style| marked(style.bg(hover), theme))
+    let grounds = Grounds {
+        still: None,
+        over: on.blend(theme.hover),
+        down: on.blend(theme.hover_down),
+    };
+    bare(id, grounds, on, cx)
+}
+
+fn standing(id: impl Into<ElementId>, on: Hsla, cx: &App) -> Button {
+    let theme = theme(cx);
+    let grounds = Grounds {
+        still: Some(on.blend(theme.fill)),
+        over: on.blend(theme.fill_hover),
+        down: on.blend(theme.fill_down),
+    };
+    edged(bare(id, grounds, on, cx), on, theme)
 }
 
 /// The corners of what has a line around it. Those of Windows are 4 inside of the line, and as this in all: so they are
@@ -74,13 +90,18 @@ pub fn raised<E>(element: E, on: Hsla, theme: Theme) -> E
 where
     E: Styled + InteractiveElement + ParentElement,
 {
-    let [fill, hover, rim, strong] =
-        [theme.fill, theme.fill_hover, theme.rim, theme.rim_strong].map(|it| on.blend(it));
-    let element = element
-        .relative()
-        .rounded(ROUND)
-        .bg(fill)
-        .hover(move |style| marked(style.bg(hover), theme));
+    let [fill, hover] = [theme.fill, theme.fill_hover].map(|it| on.blend(it));
+    let element = element.bg(fill);
+    edged(
+        element.hover(move |style| marked(style.bg(hover), theme)),
+        on,
+        theme,
+    )
+}
+
+fn edged<E: Styled + ParentElement>(element: E, on: Hsla, theme: Theme) -> E {
+    let [rim, strong] = [theme.rim, theme.rim_strong].map(|it| on.blend(it));
+    let element = element.relative().rounded(ROUND);
     match (theme.contrast, theme.dark) {
         (true, _) => element.border_1().border_color(rim),
         (false, true) => element.child(frame(rim, strong, (rim, 1.))),
@@ -116,7 +137,7 @@ pub fn marked<E: Styled>(element: E, theme: Theme) -> E {
 
 /// One with words in it.
 pub fn button(id: impl Into<ElementId>, text: SharedString, on: Hsla, cx: &App) -> Button {
-    worded(raised(bare(id, on, cx), on, theme(cx)), text)
+    worded(standing(id, on, cx), text)
 }
 
 /// Of a button, a menu and a field, in DIP, as in WinUI.
@@ -153,7 +174,7 @@ pub fn raised_icon_button(
     on: Hsla,
     cx: &App,
 ) -> Button {
-    raised(bare(id, on, cx), on, theme(cx))
+    standing(id, on, cx)
         .size(dip(HEIGHT))
         .accessibility_label(text.clone())
         .child(icon(picture, theme(cx).text))

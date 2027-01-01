@@ -4,7 +4,7 @@ use crate::condition::Condition;
 use crate::controls::arrival::Arrival;
 use crate::controls::field::finish_typing;
 use crate::controls::switch::switch;
-use crate::controls::{marked, silent_icon_button, tip_below};
+use crate::controls::{marked, press, silent_icon_button, tip_below};
 use crate::head::{Head, PAGES, more};
 use crate::list::List;
 use crate::model::{Form, Match, Page};
@@ -191,7 +191,13 @@ impl Panel {
             .track_focus(&self.gear)
             .aria_expanded(is_open)
             .when(is_open, |gear| {
-                marked(gear.bg(theme.ground.blend(theme.hover)), theme)
+                let lit = theme.ground.blend(theme.hover);
+                let grounds = press::Grounds {
+                    still: Some(lit),
+                    over: lit,
+                    down: theme.ground.blend(theme.hover_down),
+                };
+                marked(gear.grounds(grounds), theme)
             })
             .on_click(cx.listener(|this, _, window, cx| this.toggle_settings(window, cx)));
         let close = Button::new("close")
@@ -354,7 +360,7 @@ impl Panel {
 
 /// One of the buttons in the title bar, in the size of those in the one of WinUI: 40 wide, and as high as it but for 2 on
 /// each side.
-fn title_button(id: &'static str, picture: Icon, text: SharedString, cx: &App) -> Button {
+fn title_button(id: &'static str, picture: Icon, text: SharedString, cx: &App) -> press::Button {
     // Below the title bar, or it would cover what stands beside the button.
     let tip = tip_below(text.clone(), TITLE + 2.);
     silent_icon_button(id, picture, text, theme(cx).ground, cx)
