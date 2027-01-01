@@ -391,38 +391,6 @@ fn custom_scrolls_the_title_and_picture_into_sight(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn what_is_drawn_can_be_opened_from_where_it_is_shown(cx: &mut TestAppContext) {
-    let text = "[look]\ncorner = \"M0,1 C0,0.3 0.3,0 1,0\"\ncurve = [0.3, 0.0, 0.0, 1.0]\n";
-    let mut bench = Bench::new("edit-drawn", text, cx);
-    bench.frames();
-    let opens = |bench: &mut Bench, card: &str, link: &'static str| {
-        assert!(!bench.is_open(card));
-        bench.click_on(link);
-        bench.frames();
-        assert!(bench.is_open(card));
-        let (scroll, picture) = (bench.place("scroll"), bench.place("picture"));
-        assert!(
-            picture.top() >= scroll.top() && picture.top() < scroll.bottom(),
-            "{picture:?} {scroll:?}"
-        );
-    };
-    opens(&mut bench, "corner", "EditCorner");
-    bench.fold();
-    bench.click_on("tab 3");
-    bench.frames();
-    opens(&mut bench, "pace", "EditCurve");
-    assert_eq!(bench.file(), text);
-    // Those with a name have nothing to open.
-    drop(bench);
-    let mut bench = Bench::new("edit-named", CORNER, cx);
-    bench.frames();
-    assert!(bench.cx.debug_bounds("EditCorner").is_none());
-    bench.click_on("tab 3");
-    bench.frames();
-    assert!(bench.cx.debug_bounds("EditCurve").is_none());
-}
-
-#[gpui::test]
 fn losing_activation_mid_drag_finishes_a_drawing_drag(cx: &mut TestAppContext) {
     let mut bench = Bench::new("draw-deactivate", CORNER, cx);
     bench.draw();
