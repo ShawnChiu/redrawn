@@ -3,20 +3,22 @@ use crate::controls::arrival::Arrival;
 use crate::controls::choice::Menu;
 use crate::controls::few::{Now, few};
 use crate::controls::row::{Side, line};
-use crate::controls::{Reveal, button, card, dot, icon_button, link, marked};
+use crate::controls::touch::{Touch, Touched};
+use crate::controls::{Reveal, button, card, dot, icon_button, link, marked, way};
 use crate::link::Why;
 use crate::model::{Form, Match, TitleOp, Window as DeskWindow};
 use crate::names;
 use crate::picture::{Icon, icon};
 use crate::state::{Came, Redrawn, State, View};
-use crate::theme::{Theme, TypeRamp as _, dip, ring, theme};
+use crate::theme::{TypeRamp as _, dip, ring, theme};
 use crate::words::{W, say, t};
 use gpui::{
-    AnyElement, AnyView, App, AppContext as _, Axis, Context, Div, Entity, FocusHandle, FontWeight,
+    AnyElement, AnyView, App, AppContext as _, Axis, Context, Entity, FocusHandle, FontWeight,
 };
 use gpui::{InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Render};
+use gpui::{RenderOnce, Window, div, prelude::FluentBuilder as _, px};
 use gpui::{Role, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, Task};
-use gpui::{div, prelude::FluentBuilder as _, px, transparent_black};
+use gpui_base::motion::transition;
 use gpui_base::{Button, Radio, RadioGroup, Scrollbar, ScrollbarAxis};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use std::rc::Rc;
@@ -415,7 +417,13 @@ impl Add {
         card(cx).child(body)
     }
 
-    fn picked_view(&self, picked: &DeskWindow, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn picked_view(
+        &self,
+        picked: &DeskWindow,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let touched = [&self.by_exe, &self.by_title].map(|focus| Touched::new(focus, window, cx));
         let theme = theme(cx);
         let state = self.state.read(cx);
         let is_locked = state.is_locked();
@@ -499,7 +507,9 @@ impl Add {
                          text: SharedString,
                          focus: &FocusHandle,
                          total: usize| {
-            let is_chosen = active_by == target;
+            let (is_chosen, is_off) = (active_by == target, is_locked);
+            let touched = touched[i].clone();
+            let touch = touched.now(cx);
             let weak = cx.weak_entity();
             Radio::new(("by", i))
                 .debug_selector(move || selector.into())
@@ -517,8 +527,14 @@ impl Add {
                 .rounded(px(4.))
                 .focus_visible(move |style| style.shadow(ring(theme.card, theme)))
                 .hover(move |style| marked(style, theme))
-                .child(ball(is_chosen, theme).mt(dip(6.)))
+                .relative()
+                .child(div().flex_none().mt(dip(6.)).child(Ball {
+                    is_chosen,
+                    is_off,
+                    touch,
+                }))
                 .child(div().flex_1().min_w_0().py(dip(6.)).text_left().child(text))
+                .child(touched.feel())
                 .on_change(move |_, _, _, cx| {
                     let _ = weak.update(cx, |this, cx| {
                         this.by = target;
@@ -629,7 +645,7 @@ impl Render for Add {
         }
         let picked = self.picked.clone();
         let sections = match &picked {
-            Some(chosen) => self.picked_view(chosen, cx),
+            Some(chosen) => self.picked_view(chosen, window, cx),
             None => vec![
                 self.heading(cx).into_any_element(),
                 self.windows_card(cx).into_any_element(),
@@ -839,25 +855,48 @@ pub(crate) fn describe_window_list(windows: &[&DeskWindow], cx: &App) -> Vec<Win
 }
 
 /// What is seen of a RadioButton beside its words.
-fn ball(is_chosen: bool, theme: Theme) -> Div {
-    let (line, fill, dot) = match is_chosen {
-        true => (theme.accent, theme.accent, theme.on_accent),
-        false => (
-            theme.outline,
-            theme.card.blend(theme.well),
-            transparent_black(),
-        ),
-    };
-    let ball = dot::Track {
-        fill,
-        line,
-        dot,
-        large: 12.,
-        at: 0.,
-    };
-    div()
-        .relative()
-        .flex_none()
-        .size(dip(20.))
-        .child(ball.draw())
+#[derive(IntoElement)]
+struct Ball {
+    is_chosen: bool,
+    is_off: bool,
+    touch: Touch,
+}
+
+impl RenderOnce for Ball {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let theme = theme(cx);
+        let touch = self.touch;
+        let (line, fill, dot) = match self.is_chosen {
+            true => (theme.accent, theme.accent, theme.on_accent),
+            false => {
+                let fill = theme.card.blend(theme.well);
+                let is_seen = touch == Touch::Down && !self.is_off;
+                let dot = if is_seen { theme.on_accent } else { fill };
+                (theme.outline, fill, dot)
+            }
+        };
+        // CheckGlyph, and PressedCheckGlyph for what is not chosen yet.
+        let (large, ms) = match touch {
+            _ if self.is_off => (14., 167),
+            Touch::Down if !self.is_chosen => (10., 167),
+            _ if !self.is_chosen => (4., 0),
+            Touch::None => (12., 0),
+            Touch::Over => (14., 250),
+            Touch::Down => (10., 250),
+        };
+        let grow = way(ms, [0., 0., 0., 1.]);
+        let large = transition("dot", large, grow, window, cx);
+        let ball = dot::Track {
+            fill,
+            line,
+            dot,
+            large: [large, large],
+            at: 0.,
+        };
+        div()
+            .relative()
+            .flex_none()
+            .size(dip(20.))
+            .child(ball.draw())
+    }
 }

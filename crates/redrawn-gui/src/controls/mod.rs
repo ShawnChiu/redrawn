@@ -13,6 +13,7 @@ pub mod number;
 pub mod pop;
 pub mod row;
 pub mod switch;
+pub mod touch;
 
 use crate::picture::{Icon, icon};
 use crate::theme::{Theme, TypeRamp as _, code_font, dip, ring, shadow, theme};

@@ -1,5 +1,6 @@
 //! On or off.
 use super::row::{Control, Parts, Row, Side};
+use super::touch::{Touch, Touched};
 use super::{dot, has_ring, marked, ringed, way};
 use crate::model::{Gesture, Value};
 use crate::picture::{Icon, icon};
@@ -11,15 +12,20 @@ use gpui::{RenderOnce, prelude::FluentBuilder as _, px};
 use gpui_base::motion::transition;
 use gpui_base::{Checkbox, Switch};
 
-/// `on` is what lies around it.
+/// Whether it is on, and whether it can be used at all. `on` is what lies around it.
 pub fn switch(
     name: SharedString,
-    is_on: bool,
+    (is_on, is_off): (bool, bool),
     on: Hsla,
     focus: &FocusHandle,
-    window: &Window,
-    cx: &App,
+    window: &mut Window,
+    cx: &mut App,
 ) -> Switch {
+    let touched = Touched::new(focus, window, cx);
+    let touch = match is_off {
+        true => Touch::None,
+        false => touched.now(cx),
+    };
     let theme = theme(cx);
     let word = t(if is_on { W::On } else { W::Off }, cx);
     Switch::new("switch")
@@ -32,8 +38,12 @@ pub fn switch(
         .min_h(dip(28.))
         .px(px(2.))
         .map(|all| ringed(all.rounded(px(4.)), has_ring(focus, window), on, theme))
+        .relative()
+        .disabled(is_off)
+        .when(is_off, |all| all.opacity(0.45))
         .child(word)
-        .child(Track { is_on, on })
+        .child(Track { is_on, on, touch })
+        .child(touched.feel())
 }
 
 /// The part that moves. Its dot goes as Windows moves things, and its colours change as in ToggleSwitch.
@@ -42,6 +52,7 @@ struct Track {
     is_on: bool,
     /// What lies around it.
     on: Hsla,
+    touch: Touch,
 }
 
 impl RenderOnce for Track {
@@ -52,12 +63,21 @@ impl RenderOnce for Track {
         let (move_it, fade) = (way(367, [0.1, 0.9, 0.2, 1.]), way(83, [0., 0., 1., 1.]));
         let at = transition("moved", to, move_it, window, cx);
         let lit = transition("lit", to, fade, window, cx);
+        // SwitchKnobOn and SwitchKnobOff.
+        let (wide, high) = match self.touch {
+            Touch::None => (12., 12.),
+            Touch::Over => (14., 14.),
+            Touch::Down => (17., 14.),
+        };
+        let grow = way(83, [0., 0., 0., 1.]);
+        let wide = transition("wide", wide, grow.clone(), window, cx);
+        let high = transition("high", high, grow, window, cx);
         let mixed = |off: Hsla, on: Hsla| off.blend(on.opacity(lit));
         let track = dot::Track {
             fill: mixed(self.on.blend(theme.well), theme.accent),
             line: mixed(theme.outline, theme.accent),
             dot: mixed(theme.dim, theme.on_accent),
-            large: 12.,
+            large: [wide, high],
             at,
         };
         div()
@@ -129,10 +149,8 @@ impl Render for Toggle {
         let (name, card) = (t(self.row.name, cx), theme(cx).card);
         let is_locked = self.row.is_locked(cx);
         let (state, leaf) = (self.row.state.clone(), self.row.leaf);
-        let switch = switch(name, is_on, card, &self.focus, window, cx)
+        let switch = switch(name, (is_on, is_locked), card, &self.focus, window, cx)
             .debug_selector(move || format!("toggle {}", leaf.name()))
-            .disabled(is_locked)
-            .when(is_locked, |all| all.opacity(0.45))
             .on_change(move |on, _, _, cx| {
                 state.update(cx, |state, cx| {
                     let _ = state.set(leaf, Value::Bool(on), Gesture::Once, cx);

@@ -170,7 +170,7 @@ impl Panel {
         }
     }
 
-    fn title_bar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn title_bar(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = theme(cx);
         let status = self.status(cx);
         let state = self.state.clone();
@@ -178,10 +178,8 @@ impl Panel {
         let is_on = status == Some(true) || state.read(cx).is_starting();
         let is_off = status.is_none() && !state.read(cx).can_start();
         let name = t(W::Power, cx);
-        let power = switch(name, is_on, theme.ground, &self.power, window, cx)
+        let power = switch(name, (is_on, is_off), theme.ground, &self.power, window, cx)
             .debug_selector(|| "power".into())
-            .disabled(is_off)
-            .when(is_off, |all| all.opacity(0.45))
             .mr(px(10.))
             .on_change(move |on, _, _, cx| match status {
                 Some(_) => state.read(cx).power(on),

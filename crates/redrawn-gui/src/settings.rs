@@ -196,13 +196,13 @@ fn languages(settings: WeakEntity<Settings>) -> Choices {
 }
 
 impl Settings {
-    fn on_top(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn on_top(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = theme(cx);
         let name = t(W::OnTop, cx);
         let its = cx.weak_entity();
         let switch = switch(
             name.clone(),
-            self.on_top,
+            (self.on_top, false),
             theme.card,
             &self.keep_on_top,
             window,
@@ -227,7 +227,11 @@ impl Settings {
             .children(unsaved)
     }
 
-    fn with_windows(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn with_windows(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
         let Startup {
             on,
             elsewhere,
@@ -239,14 +243,12 @@ impl Settings {
         let its = cx.weak_entity();
         let switch = switch(
             name.clone(),
-            is_on,
+            (is_on, off_in_windows),
             theme.card,
             &self.with_windows,
             window,
             cx,
         )
-        .disabled(off_in_windows)
-        .when(off_in_windows, |all| all.opacity(0.45))
         .on_change(move |on, _, _, cx| {
             let _ = its.update(cx, |this, cx| this.start_with_windows(on, cx));
         });
