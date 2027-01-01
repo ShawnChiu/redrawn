@@ -819,7 +819,7 @@ mod tests {
             Kind::Glass(state).source()
         };
         let same = source(|_| ());
-        assert!(source(|n| (n.opacity, n.saturation) = (0.93, 0.0)) == same);
+        assert!(source(|n| (n.opacity, n.saturation) = (0.86, 0.0)) == same);
         assert!(source(|n| n.opacity = 0.5) != same);
         assert!(source(|n| n.shadow_y = 3.0) != same);
         // Half of it is half as dark.
@@ -869,6 +869,6 @@ mod tests {
             assert!(smooth > 10);
         }
         let glass = Shadow::of(&Kind::Glass(state).source());
-        assert_eq!(glass.cover, 15.0 / 16.0);
+        assert_eq!(glass.cover, 14.0 / 16.0);
     }
 }

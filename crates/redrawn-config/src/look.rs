@@ -424,16 +424,17 @@ pub const THERE: Far = Far {
     ..FADE
 };
 
-/// Of every window, as long as no setting says otherwise.
+/// Of every window, as long as no setting says otherwise. It is a little like glass, and the rule in `WITHOUT_FILE` makes
+/// the window with the focus clearer and lifts it up.
 pub static LOOK: Look = Look {
     plain: false,
-    radius: [13.0; 4],
+    radius: [21.0; 4],
     corner: [const { Corner::Power(2.618) }; 4],
     border: 1.0,
     border_color: [[255, 255, 255, 0x25], [255, 255, 255, 0x0e]],
     shadow: true,
-    shadow_size: 11.3,
-    shadow_y: 3.3,
+    shadow_size: 5.7,
+    shadow_y: 1.7,
     shadow_opacity: 0.62,
     saturation: 1.0,
     open: CHANGE,
@@ -444,7 +445,7 @@ pub static LOOK: Look = Look {
     resize: CHANGE,
     stretch: false,
     snapshot: true,
-    opacity: 0.92,
+    opacity: 0.854,
     xray: true,
     blur: 20.0,
     blur_saturation: 1.8,
@@ -452,23 +453,13 @@ pub static LOOK: Look = Look {
     mixture: Mixture::SAME,
 };
 
-/// The settings as long as there is no file. Its rules are like any others: the panel lists them, and writes them into the
-/// file with the first change. Nothing of this counts once there is a file.
+/// The settings as long as there is no file. Its rule is like any other: the panel lists it, and writes it into the file
+/// with the first change. Nothing of this counts once there is a file.
 pub const WITHOUT_FILE: &str = r##"[[rule]]
-match = { focused = false }
-saturation = 0.5
-border_color = ["#ffffff17", "#ffffff05"]
-shadow_size = 5.7
-shadow_y = 1.7
-
-[[rule]]
-match = { dark = false }
-opacity = 0.95
-border_color = ["#00000033", "#0000001a"]
-
-[[rule]]
-match = { dark = false, focused = false }
-border_color = ["#00000014", "#00000008"]
+match = { focused = true }
+opacity = 0.92
+shadow_size = 11.3
+shadow_y = 3.3
 "##;
 
 #[cfg(test)]
@@ -531,7 +522,7 @@ mod tests {
                 assert_eq!((other.is_same)(&now, &from), other.name != name, "{name}");
             }
         }
-        assert_eq!(middle.radius, [6.5, 9.0, 13.25, 56.5]);
+        assert_eq!(middle.radius, [10.5, 13.0, 17.25, 60.5]);
         assert_eq!((middle.shadow, middle.xray, middle.border), (0.5, 0.5, 4.0));
         assert_eq!((middle.blur, middle.saturation), (60.0, 0.75));
         // Halfway to the negative, all is the same grey.

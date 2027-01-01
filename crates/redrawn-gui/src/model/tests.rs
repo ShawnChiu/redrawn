@@ -108,7 +108,7 @@ const EXAMPLE: &str = include_str!("../../../../docs/examples/config.toml");
 /// Comments in odd places, odd spacing and several ways to write things.
 const ODD: &str = r##"# top
    [ look ]   # after the header
-radius=13# no blanks
+radius=21# no blanks
    corner   =    "squircle"    # indented
 border_color = [ "#ffffff25",   # top
     "#ffffff0e" ]              # bottom
@@ -164,7 +164,7 @@ fn only_the_value_that_changes_is_other_bytes() {
         crlf(ODD),
     ] {
         for (leaf, value, old, new) in [
-            ("radius", number(20.0), "13", "20"),
+            ("radius", number(20.0), "21", "20"),
             ("saturation", number(0.25), "0.9", "0.25"),
         ] {
             if !original.contains("saturation = 0.9") && leaf == "saturation" {
@@ -197,10 +197,8 @@ fn a_new_setting_is_a_line_of_its_own_and_reset_takes_it_away() {
         crlf(ODD),
     ] {
         let eol = text::eol(&original);
-        for scope in [ALL, rule(0), rule(1)] {
-            if scope != ALL && !original.contains("\n[[rule]]") {
-                continue;
-            }
+        let rules = original.matches("\n[[rule]]").count();
+        for scope in std::iter::once(ALL).chain((0..rules).map(rule)) {
             let changed = after_set(&original, scope, "blur_saturation", number(1.5));
             if original.contains("blur_saturation = 1.8") && scope == ALL {
                 continue;
@@ -776,7 +774,7 @@ fn a_value_is_shown_with_whose_it_is() {
     let opacity = shown(ALL, "opacity");
     assert_eq!(opacity.own, Some(number(0.7)));
     assert_eq!(opacity.later, [0]);
-    assert_eq!(opacity.inherited, (number(0.92), Source::BuiltIn));
+    assert_eq!(opacity.inherited, (number(0.854), Source::BuiltIn));
     assert_eq!(
         shown(rule(0), "opacity").inherited,
         (number(0.7), Source::All)
@@ -835,14 +833,14 @@ fn a_value_is_shown_with_whose_it_is() {
 #[test]
 fn what_a_rule_does_not_set_is_shown_as_for_all_windows() {
     let folder = Folder::new("one-value");
-    // After the rules that there are without a file, some of which are for the same windows.
+    // After the rule that there is without a file, which is for one of the same windows.
     let mut model = Model::open(folder.join("config.toml"));
     let zen = Form {
         exe: vec!["zen.exe".into()],
         ..Form::default()
     };
     done(&mut model, Op::Add(Match::Form(zen)));
-    let of = |model: &Model, leaf| model.shown(rule(3), Leaf::of(leaf), &desk()).inherited;
+    let of = |model: &Model, leaf| model.shown(rule(1), Leaf::of(leaf), &desk()).inherited;
     for leaf in Leaf::all() {
         if matches!(leaf.kind(), Kind::Top(_) | Kind::Act(..)) {
             let all = model.shown(ALL, leaf, &desk()).inherited;
@@ -855,24 +853,23 @@ fn what_a_rule_does_not_set_is_shown_as_for_all_windows() {
     // Another rule for the same program does not count either, but what this one brings along itself does.
     set(&mut model, rule(0), "saturation", number(0.2));
     assert_eq!(of(&model, "saturation"), (number(0.8), Source::All));
-    set(&mut model, rule(3), "animation", number(0.9));
-    assert_eq!(of(&model, "open.time"), (number(0.9), Source::Rule(3)));
+    set(&mut model, rule(1), "animation", number(0.9));
+    assert_eq!(of(&model, "open.time"), (number(0.9), Source::Rule(1)));
 }
 
 #[test]
-fn the_rules_there_are_without_a_file_can_be_changed_and_removed() {
-    let folder = Folder::new("default-rules");
+fn the_rule_there_is_without_a_file_can_be_changed_and_removed() {
+    let folder = Folder::new("default-rule");
     let mut model = Model::open(folder.join("config.toml"));
-    assert_eq!(model.rule_count(), 3);
-    let opacity = |model: &Model| model.shown(ALL, Leaf::of("opacity"), &desk());
-    assert_eq!(opacity(&model).later, [1]);
-    let pale = Leaf::of("saturation");
-    assert_eq!(model.shown(rule(0), pale, &desk()).own, Some(number(0.5)));
-    // All three are gone for good, and not there again because the file says nothing.
-    for _ in 0..3 {
-        done(&mut model, Op::Remove(0));
-    }
-    assert!(opacity(&model).later.is_empty());
+    assert_eq!(model.rule_count(), 1);
+    let shadow = |model: &Model, scope| model.shown(scope, Leaf::of("shadow_size"), &desk());
+    assert_eq!(shadow(&model, ALL).later, [0]);
+    assert_eq!(shadow(&model, rule(0)).own, Some(number(11.3)));
+    set(&mut model, rule(0), "shadow_size", number(20.0));
+    assert_eq!(shadow(&model, rule(0)).own, Some(number(20.0)));
+    // It is gone for good, and not there again because the file says nothing.
+    done(&mut model, Op::Remove(0));
+    assert!(shadow(&model, ALL).later.is_empty());
     model.save().1.unwrap();
     assert_eq!(fs::read_to_string(model.path()).unwrap(), "");
     assert_eq!(Model::open(model.path()).rule_count(), 0);
@@ -898,7 +895,7 @@ fn a_rule_for_programs_that_are_not_open_is_for_all_their_windows() {
     // And any window for one that is for none.
     assert!(model.kinds(rule(3), &desk).is_empty());
     let opacity = model.shown(rule(3), Leaf::of("opacity"), &desk);
-    assert_eq!(opacity.inherited, (number(0.92), Source::BuiltIn));
+    assert_eq!(opacity.inherited, (number(0.854), Source::BuiltIn));
     let (look, window) = model.picture(rule(3), &desk);
     assert_eq!(window, None);
     assert_eq!(look.opacity, LOOK.opacity);

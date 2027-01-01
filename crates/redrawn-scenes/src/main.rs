@@ -75,7 +75,7 @@ const SCENES: [(&str, &str, Scene); 19] = [
     ),
     (
         "Change of focus",
-        "The focus goes to and fro. Border, shadow and colour change over softly, only on these two.",
+        "The focus goes to and fro. Glass and shadow change over softly, only on these two.",
         focus,
     ),
     (
