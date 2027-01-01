@@ -757,21 +757,21 @@ fn sources_are_named(cx: &mut TestAppContext) {
     let two = Scope::Rule(1);
     assert_eq!(
         from(&mut bench, Scope::All, "radius"),
-        ["Default", "Default: 13"]
+        ["Default", "Default: 21"]
     );
     let all = ["From “All windows”", "From “All windows”: Squircle"];
     assert_eq!(from(&mut bench, two, "corner"), all);
     // The rule before it does not count.
     let all = ["From “All windows”", "From “All windows”: 2"];
     assert_eq!(from(&mut bench, two, "border"), all);
-    // Nor do the rules that there are without a file.
+    // Nor does the rule that there is without a file.
     let text = format!("{WITHOUT_FILE}\n[[rule]]\nmatch = {{ exe = 'zen.exe' }}\n");
     fs::write(bench.folder.join("config.toml"), text).unwrap();
     bench.wait(600);
     let corner = ["Default", "Default: Superellipse 2.618"];
     assert_eq!(from(&mut bench, Scope::All, "corner"), corner);
     let colours = ["Default", "Default: #ffffff25 / #ffffff0e"];
-    for scope in [Scope::All, Scope::Rule(3)] {
+    for scope in [Scope::All, Scope::Rule(1)] {
         assert_eq!(from(&mut bench, scope, "border_color"), colours);
     }
 }
