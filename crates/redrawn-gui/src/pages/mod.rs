@@ -222,7 +222,7 @@ struct Folded {
 /// One page.
 pub struct Sheet {
     state: Entity<State>,
-    page: Page,
+    pub page: Page,
     /// What scrolls away with the page, as there is no room for it otherwise.
     pub above: Vec<AnyView>,
     top: FocusHandle,

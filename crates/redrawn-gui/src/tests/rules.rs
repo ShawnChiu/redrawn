@@ -374,7 +374,7 @@ fn duplicate_copies_the_rule_and_undoes_in_one_step(cx: &mut TestAppContext) {
     let mut bench = Bench::new("rules-copy", RULES, cx);
     bench.click_on("scope 1");
     bench.click_on("More");
-    bench.click_on("choice 2");
+    bench.click_on("choice 1");
 
     assert_eq!(bench.with(|s| s.model().rule_count()), 4);
     assert_eq!(bench.with(|s| s.scope()), Scope::Rule(1));
@@ -403,22 +403,22 @@ fn ends_of_the_list_disable_impossible_moves(cx: &mut TestAppContext) {
     assert!(bench.cx.debug_bounds("choice 1").is_none());
     bench.keys("escape");
 
-    // On the rule at the bottom, Move down (choice 4) is disabled and does nothing.
+    // On the rule at the bottom, Move down (choice 3) is disabled and does nothing.
     bench.click_on("scope 1");
     bench.click_on("More");
-    bench.click_on("choice 4");
+    bench.click_on("choice 3");
     assert_eq!(bench.file(), RULES);
     assert_eq!(bench.previews(), 0);
-    // Still open because clicking a disabled item does nothing; Move up (choice 3) works.
-    bench.click_on("choice 3");
+    // Still open because clicking a disabled item does nothing; Move up (choice 2) works.
+    bench.click_on("choice 2");
     assert_eq!(bench.with(|s| s.scope()), Scope::Rule(1));
 
-    // On the rule on top, Move up (choice 3) is disabled and does nothing.
+    // On the rule on top, Move up (choice 2) is disabled and does nothing.
     bench.click_on("scope 3");
     let before = bench.file();
     let previews = bench.previews();
     bench.click_on("More");
-    bench.click_on("choice 3");
+    bench.click_on("choice 2");
     assert_eq!(bench.file(), before);
     assert_eq!(bench.previews(), previews);
     bench.keys("escape");
@@ -429,8 +429,8 @@ fn ends_of_the_list_disable_impossible_moves(cx: &mut TestAppContext) {
     let mut bench = Bench::new("rules-single", single, cx);
     bench.click_on("scope 1");
     bench.click_on("More");
+    bench.click_on("choice 2");
     bench.click_on("choice 3");
-    bench.click_on("choice 4");
     assert_eq!(bench.file(), single);
     assert_eq!(bench.previews(), 0);
     bench.keys("escape");
@@ -462,7 +462,7 @@ fn rules_as_an_array_say_why_they_cannot_be_changed_here(cx: &mut TestAppContext
     bench.keys("delete");
     assert_eq!(bench.file(), ARRAY_RULES);
     bench.click_on("More");
-    bench.click_on("choice 2");
+    bench.click_on("choice 1");
     assert_eq!(bench.file(), ARRAY_RULES);
 
     let r0 = bench.place("scope 1");
@@ -497,22 +497,22 @@ fn everything_in_the_rule_list_works_with_keys_only(cx: &mut TestAppContext) {
     assert_eq!(bench.with(|s| s.scope()), Scope::Rule(0));
     assert_eq!(bench.file(), RULES);
 
-    // Tab to More (past both ways to add), duplicate (choice 2), move the copy down, then delete it — all with keys.
-    bench.keys("tab tab tab enter down down enter");
+    // Tab to More (past both ways to add), duplicate (choice 1), move the copy down, then delete it — all with keys.
+    bench.keys("tab tab tab enter down enter");
     assert_eq!(bench.with(|s| s.model().rule_count()), 4);
     assert_eq!(bench.with(|s| s.scope()), Scope::Rule(1));
 
-    // Move down (choice 4) from More (which regained focus).
+    // Move down (choice 3) from More (which regained focus).
     // The copy is the same as the rule below it, so the file does not change, but the choice still moves.
-    bench.keys("enter down down down down enter");
+    bench.keys("enter down down down enter");
     assert_eq!(bench.with(|s| s.scope()), Scope::Rule(0));
 
     // Disabled Move down at the bottom does nothing on Enter; Escape closes the menu.
     let before = bench.file();
-    bench.keys("enter down down down down enter escape");
+    bench.keys("enter down down down enter escape");
     assert_eq!(bench.file(), before);
 
-    // Delete from More (end = choice 5).
+    // Delete from More (end = choice 4).
     bench.keys("enter end enter");
     assert_eq!(bench.with(|s| s.model().rule_count()), 3);
 
@@ -562,10 +562,10 @@ fn rule_actions_speak_both_languages(cx: &mut TestAppContext) {
         Some("「未聚焦」移至第 3 項（共 3 項）")
     );
     bench.click_on("More");
-    bench.click_on("choice 2");
+    bench.click_on("choice 1");
     assert_eq!(bench.spoken().as_deref(), Some("已複製「未聚焦」"));
     bench.click_on("More");
-    bench.click_on("choice 5");
+    bench.click_on("choice 4");
     assert_eq!(bench.spoken().as_deref(), Some("已刪除「未聚焦」"));
     assert_eq!(
         bench.cx.update(|_, cx| crate::names::what(What::Moved, cx)),
@@ -619,7 +619,7 @@ fn narrow_panel_moves_duplicates_and_deletes_from_more(cx: &mut TestAppContext) 
 
     // Move up, move down, duplicate and delete via More.
     bench.click_on("More");
-    bench.click_on("choice 3");
+    bench.click_on("choice 2");
     assert_eq!(bench.with(|s| s.scope()), Scope::Rule(1));
     assert_eq!(
         bench.rule_names(),
@@ -628,17 +628,17 @@ fn narrow_panel_moves_duplicates_and_deletes_from_more(cx: &mut TestAppContext) 
     assert!(bench.file().contains("# First rule comment"));
 
     bench.click_on("More");
-    bench.click_on("choice 4");
+    bench.click_on("choice 3");
     assert_eq!(bench.with(|s| s.scope()), Scope::Rule(0));
     assert_eq!(bench.file(), RULES);
 
     bench.click_on("More");
-    bench.click_on("choice 2");
+    bench.click_on("choice 1");
     assert_eq!(bench.with(|s| s.model().rule_count()), 4);
     assert_eq!(bench.with(|s| s.scope()), Scope::Rule(1));
 
     bench.click_on("More");
-    bench.click_on("choice 5");
+    bench.click_on("choice 4");
     assert_eq!(bench.with(|s| s.model().rule_count()), 3);
     assert_eq!(bench.file(), RULES);
 }
@@ -831,13 +831,13 @@ border = 1
     assert_eq!(bench.with(|s| s.scope()), Scope::Rule(2));
 
     // Condition stays open on the moved rule when the rule count and its condition are unchanged.
-    bench.click_on("edit condition");
-    assert_eq!(bench.with(|s| s.view()), View::Condition);
+    bench.click_on("tab 4");
+    assert_eq!(bench.with(|s| s.page()), Page::Condition);
     fs::write(bench.folder.join("config.toml"), RULES).unwrap();
     bench.wait(600);
     assert_eq!(
-        bench.with(|s| (s.scope(), s.view())),
-        (Scope::Rule(0), View::Condition)
+        bench.with(|s| (s.scope(), s.page())),
+        (Scope::Rule(0), Page::Condition)
     );
 }
 
@@ -995,7 +995,7 @@ fn the_button_of_a_rule_is_there_with_the_mouse_on_it_and_deletes_it(cx: &mut Te
     assert!(bench.cx.debug_bounds("list").is_none());
     bench.click(at);
     bench.frames();
-    bench.click_on("choice 5");
+    bench.click_on("choice 4");
     bench.frames();
     assert_eq!(bench.with(|state| state.model().rule_count()), 2);
     assert!(!bench.file().contains("zen.exe"));
@@ -1021,9 +1021,9 @@ fn the_right_button_opens_the_menu_of_a_rule_at_the_mouse(cx: &mut TestAppContex
     let away = list.origin - at;
     assert!(away.x.abs() <= px(1.) && away.y.abs() <= px(5.), "{away:?}");
     // It is the lowest one already.
-    bench.click_on("choice 4");
-    bench.place("list");
     bench.click_on("choice 3");
+    bench.place("list");
+    bench.click_on("choice 2");
     bench.frames();
     assert_eq!(bench.with(|state| state.scope()), Scope::Rule(1));
     assert_eq!(bench.with(|state| state.model().rule_count()), 3);

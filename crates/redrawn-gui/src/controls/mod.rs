@@ -13,7 +13,6 @@ pub mod switch;
 
 use crate::picture::{Icon, icon};
 use crate::theme::{Theme, TypeRamp as _, code_font, dip, ring, shadow, theme};
-use crate::words::{W, say};
 use gpui::{Anchor, App, Bounds, Div, ElementId, Hsla, IntoElement, Pixels};
 use gpui::{BorderStyle, Edges, InteractiveElement, ParentElement, transparent_black};
 use gpui::{FocusHandle, ScrollHandle, SharedString, Stateful, StatefulInteractiveElement as _};
@@ -192,45 +191,6 @@ pub fn link(id: impl Into<ElementId>, text: SharedString, on: Hsla, cx: &App) ->
         .when(theme.contrast, |link| link.underline())
         // So that its words begin where the text around it does.
         .ml(px(-BESIDE))
-}
-
-/// A card that leads to another page, as SettingsCard with IsClickEnabled.
-pub fn leading(
-    id: impl Into<ElementId>,
-    name: SharedString,
-    more: Option<SharedString>,
-    cx: &App,
-) -> Button {
-    let theme = theme(cx);
-    let on = |fill| theme.ground.blend(fill);
-    let (hover, down) = (on(theme.fill_hover), on(theme.fill_down));
-    let label = match &more {
-        Some(more) => say(W::Part, &[("first", &name), ("second", more)], cx),
-        None => name.clone(),
-    };
-    let more = more.map(|more| {
-        let more = div().caption().text_color(theme.dim).child(more);
-        more.line_clamp(2).text_ellipsis()
-    });
-    Button::new(id)
-        .flex()
-        .flex_none()
-        .items_center()
-        .w_full()
-        .min_h(px(68.))
-        .line_height(dip(20.))
-        .py(px(INSIDE - 1.))
-        .pl(px(INSIDE - 1.))
-        .rounded(ROUND)
-        .border_1()
-        .border_color(theme.edge)
-        .bg(theme.card)
-        .hover(move |style| marked(style.bg(hover), theme))
-        .active(move |style| style.bg(down))
-        .focus_visible(move |style| style.shadow(ring(theme.ground, theme)))
-        .accessibility_label(label)
-        .child(div().flex_1().min_w_0().child(name).children(more))
-        .child(at_end().child(icon(Icon::Right, theme.text).size(dip(16.))))
 }
 
 /// The place of the arrow at the end of a card, in DIP: how wide it is, and what is after and before it, as in

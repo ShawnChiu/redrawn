@@ -135,8 +135,6 @@ pub enum View {
     Pages,
     /// Adding a new rule from a window or a starter condition.
     Add,
-    /// Editing the condition of the chosen rule.
-    Condition,
     /// The settings of the panel itself.
     Settings,
 }
@@ -153,7 +151,6 @@ pub enum Trouble {
 struct Chosen {
     scope: Scope,
     condition: Option<Value>,
-    view_condition: Option<(usize, String)>,
 }
 
 pub struct State {
@@ -393,8 +390,12 @@ impl State {
         self.scope
     }
 
+    /// All windows have no condition.
     pub fn page(&self) -> Page {
-        self.page
+        match (self.page, self.scope) {
+            (Page::Condition, Scope::All) => Page::Shape,
+            (page, _) => page,
+        }
     }
 
     pub fn view(&self) -> View {
@@ -402,11 +403,6 @@ impl State {
     }
 
     pub fn go(&mut self, view: View, cx: &mut Context<Self>) {
-        if view == View::Condition
-            && !matches!(self.scope, Scope::Rule(i) if i < self.model.rule_count())
-        {
-            return;
-        }
         if view == self.view {
             return;
         }
@@ -488,7 +484,7 @@ impl State {
         gesture: Gesture,
         cx: &mut Context<Self>,
     ) -> Result<(), Refused> {
-        self.change_on(op, self.page, gesture, cx)?;
+        self.change_on(op, self.page(), gesture, cx)?;
         Ok(())
     }
 
@@ -511,8 +507,7 @@ impl State {
         let mut lost = false;
         match gesture {
             Gesture::Once => {
-                let after_cond = self.condition_snapshot();
-                let outside = self.save_from(before, after_cond, true, cx);
+                let outside = self.save_from(before, true, cx);
                 if !outside.changed {
                     self.preview();
                 } else if !self.is_locked() && self.model.replayed().is_none() {
@@ -567,7 +562,7 @@ impl State {
     }
 
     fn change_rule(&mut self, op: Op, cx: &mut Context<Self>) -> bool {
-        match self.change_on(op, self.page, Gesture::Once, cx) {
+        match self.change_on(op, self.page(), Gesture::Once, cx) {
             Ok(lost) => {
                 self.rule_form_refused = false;
                 !lost && !self.is_locked()
@@ -646,9 +641,6 @@ impl State {
         }
         let name = self.rule_name(rule, cx);
         if self.change_rule(Op::Remove(rule), cx) {
-            if self.view == View::Condition {
-                self.view = View::Pages;
-            }
             self.announce(say(W::RuleDeleted, &[("name", &name)], cx), cx);
         }
     }
@@ -678,17 +670,6 @@ impl State {
         }
     }
 
-    /// Snapshot of the rule that `View::Condition` is currently editing, if any.
-    fn condition_snapshot(&self) -> Option<(usize, String)> {
-        if self.view != View::Condition {
-            return None;
-        }
-        let Scope::Rule(i) = self.scope else {
-            return None;
-        };
-        Some((self.model.rule_count(), self.model.expression(i)))
-    }
-
     fn chosen(&self) -> Chosen {
         let condition = match self.scope {
             Scope::Rule(i) => self.model.rule_match(i),
@@ -697,7 +678,6 @@ impl State {
         Chosen {
             scope: self.scope,
             condition,
-            view_condition: self.condition_snapshot(),
         }
     }
 
@@ -713,13 +693,12 @@ impl State {
 
     pub fn save(&mut self, cx: &mut Context<Self>) -> crate::model::Outside {
         let chosen = self.chosen();
-        self.save_from(chosen, None, false, cx)
+        self.save_from(chosen, false, cx)
     }
 
     fn save_from(
         &mut self,
         chosen: Chosen,
-        after_cond: Option<(usize, String)>,
         use_replayed: bool,
         cx: &mut Context<Self>,
     ) -> crate::model::Outside {
@@ -732,7 +711,7 @@ impl State {
         let old_trouble = self.trouble;
         let (outside, done) = self.model.save();
         if outside.changed {
-            self.changed_outside(outside, chosen, after_cond, true, use_replayed);
+            self.changed_outside(outside, chosen, true, use_replayed);
         }
         let trouble = match done {
             Ok(()) => {
@@ -788,18 +767,12 @@ impl State {
         let Some(At { scope, page, what }) = at else {
             return;
         };
-        let outside = self.save_from(before, None, false, cx);
+        let outside = self.save_from(before, false, cx);
         if outside.changed {
             cx.notify();
             return;
         }
-        self.scope = scope;
-        if page == Page::Condition && matches!(scope, Scope::Rule(i) if i < self.model.rule_count())
-        {
-            self.view = View::Condition;
-        } else {
-            (self.page, self.view) = (page, View::Pages);
-        }
+        (self.scope, self.page, self.view) = (scope, page, View::Pages);
         self.unplayed = None;
         self.preview();
         self.flash = match what {
@@ -963,7 +936,7 @@ impl State {
         let chosen = self.chosen();
         let outside = self.model.check();
         if outside.changed {
-            self.changed_outside(outside, chosen, None, false, false);
+            self.changed_outside(outside, chosen, false, false);
         }
         if self.wants_save && self.model.has_pending() && !self.is_locked() && self.saving.is_none()
         {
@@ -981,34 +954,12 @@ impl State {
         &mut self,
         outside: crate::model::Outside,
         chosen: Chosen,
-        after_cond: Option<(usize, String)>,
         force_preview: bool,
         use_replayed: bool,
     ) {
-        let count = self.model.rule_count();
-        let replayed = if use_replayed {
-            self.model.replayed()
-        } else {
-            None
-        };
         if !self.is_locked() {
+            let replayed = self.model.replayed().filter(|_| use_replayed);
             self.scope = replayed.unwrap_or_else(|| self.follow(&chosen));
-        }
-        if self.view == View::Condition {
-            let old_cond = if replayed.is_some() {
-                after_cond
-            } else {
-                chosen.view_condition
-            };
-            let still_same = match (self.scope, old_cond) {
-                (Scope::Rule(i), Some((old_count, old_expr))) => {
-                    i < count && count == old_count && self.model.expression(i) == old_expr
-                }
-                _ => false,
-            };
-            if !still_same {
-                self.view = View::Pages;
-            }
         }
         self.flash = None;
         self.rule_form_refused = false;

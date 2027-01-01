@@ -144,7 +144,7 @@ fn each_part_of_the_form_writes_what_redrawn_reads_and_shows_again_after_reopeni
         win(2, "zen.exe", "Docs - Zen", true, false),
         win(3, "notepad.exe", "notes.txt", false, false),
     ]);
-    // Start on Rule 0, Glass tab; verify quiet link and More menu both reach Condition and return here.
+    // Start on Rule 0, Glass tab.
     bench.click_on("scope 1");
     bench.click_on("tab 1");
     assert_eq!(
@@ -152,23 +152,11 @@ fn each_part_of_the_form_writes_what_redrawn_reads_and_shows_again_after_reopeni
         (Scope::Rule(0), Page::Glass)
     );
 
-    // Open via More menu (first item below the line = choice 1).
-    bench.click_on("More");
-    bench.click_on("choice 1");
-    assert_eq!(bench.with(|s| s.view()), View::Condition);
+    bench.click_on("tab 4");
+    assert_eq!(bench.with(|s| s.page()), Page::Condition);
     assert!(!bench.is_text_mode());
     bench.place("cond matching");
     bench.place("cond count");
-    // Back returns to Rule 0, Glass tab.
-    bench.click_on("condition back");
-    assert_eq!(
-        bench.with(|s| (s.view(), s.scope(), s.page())),
-        (View::Pages, Scope::Rule(0), Page::Glass)
-    );
-
-    // Open via the quiet link beside the rule's heading.
-    bench.click_on("edit condition");
-    assert_eq!(bench.with(|s| s.view()), View::Condition);
     // Rule 0 starts as { focused = false } -> matches zen.exe and notepad.exe (2 windows).
     assert_eq!(bench.with(|s| s.windows_of(0).unwrap().len()), 2);
 
@@ -249,14 +237,10 @@ fn each_part_of_the_form_writes_what_redrawn_reads_and_shows_again_after_reopeni
     assert_eq!(bench.form_of(0), Some(expected.clone()));
     assert_eq!(bench.reopen_form_from_disk(0), Some(expected.clone()));
 
-    // Leave with Esc and reopen: every field shows again as saved.
-    bench.keys("escape");
-    assert_eq!(
-        bench.with(|s| (s.view(), s.scope(), s.page())),
-        (View::Pages, Scope::Rule(0), Page::Glass)
-    );
-    bench.click_on("edit condition");
-    assert_eq!(bench.with(|s| s.view()), View::Condition);
+    // Leave and come back: every field shows again as saved.
+    bench.click_on("tab 1");
+    assert_eq!(bench.with(|s| s.page()), Page::Glass);
+    bench.click_on("tab 4");
     assert!(!bench.is_text_mode());
     assert_eq!(bench.form_of(0), Some(expected));
     bench.place("remove exe 0");
@@ -277,7 +261,7 @@ fn several_programs_can_be_added_and_one_removed(cx: &mut TestAppContext) {
         win(2, "notepad.exe", "notes.txt", false, false),
     ]);
     bench.click_on("scope 1");
-    bench.click_on("edit condition");
+    bench.click_on("tab 4");
 
     // Add first program by typing.
     bench.click_on("exe field");
@@ -340,7 +324,7 @@ fn several_programs_can_be_added_and_one_removed(cx: &mut TestAppContext) {
 fn a_wrong_program_name_is_refused_and_changes_nothing(cx: &mut TestAppContext) {
     let mut bench = Bench::new("cond-wrong-exe", SAMPLE, cx);
     bench.click_on("scope 1");
-    bench.click_on("edit condition");
+    bench.click_on("tab 4");
 
     for bad in [
         "notepad",
@@ -387,7 +371,7 @@ fn title_with_quotes_round_trips_and_matches(cx: &mut TestAppContext) {
         false,
     )]);
     bench.click_on("scope 1");
-    bench.click_on("edit condition");
+    bench.click_on("tab 4");
 
     // Title contains with quotes and backslash -> written as expression, read by redrawn, matches window.
     bench.click_on("title op");
@@ -415,8 +399,8 @@ fn title_with_quotes_round_trips_and_matches(cx: &mut TestAppContext) {
     );
 
     // Leave and reopen: still shows the exact title with quotes.
-    bench.click_on("condition back");
-    bench.click_on("edit condition");
+    bench.click_on("tab 0");
+    bench.click_on("tab 4");
     assert_eq!(
         bench.form_of(0).unwrap().title,
         Some((TitleOp::Is, special.into()))
@@ -427,7 +411,7 @@ fn title_with_quotes_round_trips_and_matches(cx: &mut TestAppContext) {
 fn hours_over_midnight_and_same_hour_twice(cx: &mut TestAppContext) {
     let mut bench = Bench::new("cond-hours", SAMPLE, cx);
     bench.click_on("scope 1");
-    bench.click_on("edit condition");
+    bench.click_on("tab 4");
 
     // Turn on Only between -> defaults to 21:00 to 6:00 over midnight alongside !focused.
     bench.pick("time control", 1);
@@ -505,7 +489,7 @@ fn hours_over_midnight_and_same_hour_twice(cx: &mut TestAppContext) {
 fn an_expression_the_form_cannot_say_survives_opening_looking_and_leaving(cx: &mut TestAppContext) {
     let mut bench = Bench::new("cond-odd", ODD_RULE, cx);
     bench.click_on("scope 1");
-    bench.click_on("edit condition");
+    bench.click_on("tab 4");
 
     // Begins as text, explains why, and does NOT offer "Use the form".
     assert!(bench.is_text_mode());
@@ -516,7 +500,7 @@ fn an_expression_the_form_cannot_say_survives_opening_looking_and_leaving(cx: &m
 
     // Looking and leaving writes nothing and keeps comments and quotes byte-for-byte.
     bench.wait(900);
-    bench.click_on("condition back");
+    bench.click_on("tab 0");
     assert_eq!(bench.file(), ODD_RULE);
     assert_eq!(bench.previews(), 0);
     assert!(bench.with(|s| s.model().undoes().is_none()));
@@ -525,12 +509,12 @@ fn an_expression_the_form_cannot_say_survives_opening_looking_and_leaving(cx: &m
     drop(bench);
     let mut bench = Bench::new("cond-look-text", SAMPLE, cx);
     bench.click_on("scope 1");
-    bench.click_on("edit condition");
+    bench.click_on("tab 4");
     bench.click_on("cond as text");
     assert!(bench.is_text_mode());
     bench.place("cond as form");
     bench.wait(900);
-    bench.keys("escape");
+    bench.click_on("tab 0");
     assert_eq!(bench.file(), SAMPLE);
     assert_eq!(bench.previews(), 0);
 
@@ -538,7 +522,7 @@ fn an_expression_the_form_cannot_say_survives_opening_looking_and_leaving(cx: &m
     drop(bench);
     let mut bench = Bench::new("cond-odd-to-form", ODD_RULE, cx);
     bench.click_on("scope 1");
-    bench.click_on("edit condition");
+    bench.click_on("tab 4");
     assert!(bench.cx.debug_bounds("cond as form").is_none());
     bench.click_on("expr field");
     bench.keys("ctrl-a");
@@ -561,7 +545,7 @@ fn a_mistake_in_the_expression_shows_redrawn_words_and_keeps_last_good_file(
 ) {
     let mut bench = Bench::new("cond-text-mistake", ODD_RULE, cx);
     bench.click_on("scope 1");
-    bench.click_on("edit condition");
+    bench.click_on("tab 4");
 
     for (bad, expected_fragment) in [
         ("foo == 1", "there is no foo to ask for"),
@@ -599,8 +583,8 @@ fn a_mistake_in_the_expression_shows_redrawn_words_and_keeps_last_good_file(
 fn array_rules_allow_editing_conditions_in_place(cx: &mut TestAppContext) {
     let mut bench = Bench::new("cond-array", ARRAY_RULES, cx);
     bench.click_on("scope 1");
-    bench.click_on("edit condition");
-    assert_eq!(bench.with(|s| s.view()), View::Condition);
+    bench.click_on("tab 4");
+    assert_eq!(bench.with(|s| s.page()), Page::Condition);
 
     // Edit via form (program + focus).
     bench.click_on("exe field");
@@ -624,29 +608,18 @@ fn array_rules_allow_editing_conditions_in_place(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn locked_panel_cannot_open_or_edit_conditions(cx: &mut TestAppContext) {
+fn conditions_can_be_seen_but_not_edited_in_a_locked_panel(cx: &mut TestAppContext) {
     let mut bench = Bench::new("cond-locked", SAMPLE, cx);
     let broken = "[look]\nradius = nope\n";
     fs::write(bench.folder.join("config.toml"), broken).unwrap();
     bench.wait(600);
     assert!(bench.with(|s| s.is_locked()));
 
-    // On a rule while locked, both Edit condition link and More are disabled.
-    bench.click_on("scope 1");
-    bench.click_on("edit condition");
-    assert_eq!(bench.with(|s| s.view()), View::Pages);
+    bench.click_on("scope 2");
     bench.click_on("More");
     assert!(bench.cx.debug_bounds("choice 1").is_none());
-
-    // If the file breaks while already on the Condition page, controls do nothing but Back/Esc still leaves.
-    fs::write(bench.folder.join("config.toml"), SAMPLE).unwrap();
-    bench.wait(600);
-    bench.click_on("scope 2");
-    bench.click_on("edit condition");
-    assert_eq!(bench.with(|s| s.view()), View::Condition);
-    fs::write(bench.folder.join("config.toml"), broken).unwrap();
-    bench.wait(600);
-    assert!(bench.with(|s| s.is_locked()));
+    bench.click_on("tab 4");
+    assert_eq!(bench.with(|s| s.page()), Page::Condition);
 
     for menu in ["focus control", "shade control", "time control"] {
         bench.click_on(menu);
@@ -655,9 +628,6 @@ fn locked_panel_cannot_open_or_edit_conditions(cx: &mut TestAppContext) {
     bench.click_on("remove exe 0");
     assert_eq!(bench.text(), SAMPLE);
     assert_eq!(bench.file(), broken);
-
-    bench.click_on("condition back");
-    assert_eq!(bench.with(|s| s.view()), View::Pages);
 }
 
 #[gpui::test]
@@ -666,7 +636,7 @@ fn undo_goes_back_to_the_condition_page(cx: &mut TestAppContext) {
     // Start on Rule 1, Glass tab.
     bench.click_on("scope 2");
     bench.click_on("tab 1");
-    bench.click_on("edit condition");
+    bench.click_on("tab 4");
 
     // Make two condition edits (each one undo step).
     bench.pick("focus control", 2);
@@ -674,24 +644,22 @@ fn undo_goes_back_to_the_condition_page(cx: &mut TestAppContext) {
     assert_eq!(bench.form_of(1).unwrap().focused, Some(false));
     assert_eq!(bench.form_of(1).unwrap().dark, Some(true));
 
-    // Leave to Pages, switch to All windows / Shape tab.
-    bench.click_on("condition back");
-    assert_eq!(
-        bench.with(|s| (s.view(), s.scope(), s.page())),
-        (View::Pages, Scope::Rule(1), Page::Glass)
-    );
+    // All windows have no condition, but the next rule has one again.
+    bench.click_on("scope 0");
+    assert!(bench.cx.debug_bounds("tab 4").is_none());
+    assert_eq!(bench.with(|s| s.page()), Page::Shape);
+    bench.click_on("scope 1");
+    assert_eq!(bench.with(|s| s.page()), Page::Condition);
     bench.click_on("scope 0");
     bench.click_on("tab 0");
-    assert_eq!(
-        bench.with(|s| (s.view(), s.scope(), s.page())),
-        (View::Pages, Scope::All, Page::Shape)
-    );
+    bench.click_on("scope 1");
+    assert_eq!(bench.with(|s| s.page()), Page::Shape);
 
     // Undo jumps right back to Rule 1 on the Condition page!
     bench.keys("ctrl-z");
     assert_eq!(
-        bench.with(|s| (s.view(), s.scope())),
-        (View::Condition, Scope::Rule(1))
+        bench.with(|s| (s.page(), s.scope())),
+        (Page::Condition, Scope::Rule(1))
     );
     assert_eq!(bench.form_of(1).unwrap().dark, None);
     assert_eq!(bench.form_of(1).unwrap().focused, Some(false));
@@ -699,36 +667,28 @@ fn undo_goes_back_to_the_condition_page(cx: &mut TestAppContext) {
     // Second undo reverts focus, still on the Condition page.
     bench.keys("ctrl-z");
     assert_eq!(
-        bench.with(|s| (s.view(), s.scope())),
-        (View::Condition, Scope::Rule(1))
+        bench.with(|s| (s.page(), s.scope())),
+        (Page::Condition, Scope::Rule(1))
     );
     assert_eq!(bench.file(), SAMPLE);
 
     // Redo brings focus back on the Condition page.
     bench.keys("ctrl-y");
     assert_eq!(
-        bench.with(|s| (s.view(), s.scope())),
-        (View::Condition, Scope::Rule(1))
+        bench.with(|s| (s.page(), s.scope())),
+        (Page::Condition, Scope::Rule(1))
     );
     assert_eq!(bench.form_of(1).unwrap().focused, Some(false));
-
-    // Esc leaves cleanly back to Pages on Rule 1.
-    bench.keys("escape");
-    assert_eq!(
-        bench.with(|s| (s.view(), s.scope())),
-        (View::Pages, Scope::Rule(1))
-    );
 }
 
 #[gpui::test]
 fn condition_page_works_with_keys_only(cx: &mut TestAppContext) {
     let mut bench = Bench::new("cond-keys", SAMPLE, cx);
-    // From List: End to Rule 0 -> Tab (Add rule, From a window) -> Tab (More) -> Tab (card of the condition) -> Enter.
-    bench.keys("end tab tab tab tab");
-    bench.press("enter");
-    assert_eq!(bench.with(|s| s.view()), View::Condition);
+    // From List: End to Rule 0 -> Tab (Add rule, From a window) -> Tab (More) -> Tab (tabs) -> the last one.
+    bench.keys("end tab tab tab tab end");
+    assert_eq!(bench.with(|s| s.page()), Page::Condition);
 
-    // Back has focus -> Tab to exe field -> type "app.exe" + Enter.
+    // Tab to exe field -> type "app.exe" + Enter.
     bench.keys("tab");
     bench.cx.simulate_input("app.exe");
     bench.keys("enter");
@@ -782,23 +742,9 @@ fn condition_page_works_with_keys_only(cx: &mut TestAppContext) {
     bench.frames();
     assert!(!bench.is_text_mode());
 
-    // Esc leaves Condition page and puts focus back on the card that led there.
-    bench.keys("escape");
-    assert_eq!(bench.with(|s| s.view()), View::Pages);
-    // Pressing Enter right away reopens Condition page!
-    bench.press("enter");
-    assert_eq!(bench.with(|s| s.view()), View::Condition);
-    bench.keys("escape");
-
-    // Also reach Condition page via More menu with keys only (back to More -> Enter -> Down -> Enter).
-    bench.keys("shift-tab enter down enter");
-    assert_eq!(bench.with(|s| s.view()), View::Condition);
-    // Esc returns focus to More, so Enter opens More again.
-    bench.keys("escape");
-    assert_eq!(bench.with(|s| s.view()), View::Pages);
-    bench.keys("enter");
-    bench.place("choice 1");
-    bench.keys("escape");
+    // Back to the tabs, and on to the first one.
+    bench.keys("shift-tab right");
+    assert_eq!(bench.with(|s| s.page()), Page::Shape);
 }
 
 #[gpui::test]
@@ -816,7 +762,7 @@ fn condition_and_other_file_speak_both_languages(cx: &mut TestAppContext) {
     );
 
     bench.click_on("scope 1");
-    bench.click_on("edit condition");
+    bench.click_on("tab 4");
     bench.click_on("exe field");
     bench.cx.simulate_input("bad");
     bench.keys("enter");
@@ -840,10 +786,6 @@ fn condition_and_other_file_speak_both_languages(cx: &mut TestAppContext) {
     assert_eq!(
         bench.cx.update(|_, cx| words::t(W::OtherFile, cx)),
         "redrawn 使用不同的設定檔"
-    );
-    assert_eq!(
-        bench.cx.update(|_, cx| words::t(W::EditConditionMenu, cx)),
-        "編輯條件…"
     );
 
     bench.click_on("exe field");
@@ -915,10 +857,10 @@ fn narrow_panel_with_200_percent_text_lays_out_condition_and_other_file_cleanly(
     );
     assert!(notice.right() <= px(360.), "{notice:?}");
 
-    // Choose Rule 1 (zen.exe, photos.exe): the card of its condition is below More and fits.
+    // Choose Rule 1 (zen.exe, photos.exe): the tab of its condition is below More and fits.
     bench.change(|state, cx| state.select(Scope::Rule(1), cx));
     bench.frames();
-    let edit = bench.place("edit condition");
+    let edit = bench.place("tab 4");
     let more = bench.place("More");
     assert!(more.bottom() <= edit.top(), "{edit:?} {more:?}");
     assert!(edit.right() <= px(360.), "{edit:?}");
@@ -932,7 +874,7 @@ fn narrow_panel_with_200_percent_text_lays_out_condition_and_other_file_cleanly(
     // Open Condition page (form mode) with title field + hours open, then check 360 x 720 layout.
     bench.cx.simulate_resize(size(px(360.), px(2400.)));
     bench.frames();
-    bench.click_on("edit condition");
+    bench.click_on("tab 4");
     bench.frames();
     bench.click_on("title op");
     bench.click_on("choice 2");
@@ -941,7 +883,7 @@ fn narrow_panel_with_200_percent_text_lays_out_condition_and_other_file_cleanly(
     bench.frames();
     bench.cx.simulate_resize(size(px(360.), px(720.)));
     bench.frames();
-    let back = bench.place("condition back");
+    let tab = bench.place("tab 4");
     let exe = bench.place("exe field");
     let title_op = bench.place("title op");
     let title_field = bench.place("title field");
@@ -949,7 +891,7 @@ fn narrow_panel_with_200_percent_text_lays_out_condition_and_other_file_cleanly(
     let hour_to = bench.place("hour to");
     let matching = bench.place("cond matching");
     let as_text = bench.place("cond as text");
-    assert!(back.bottom() <= exe.top() + px(2.), "{back:?} {exe:?}");
+    assert!(tab.bottom() <= exe.top() + px(2.), "{tab:?} {exe:?}");
     assert!(
         exe.bottom() <= title_op.top() + px(2.),
         "{exe:?} {title_op:?}"
@@ -1005,7 +947,7 @@ fn shrinking_open_programs_menu_does_not_panic_on_keys(cx: &mut TestAppContext) 
         win(4, "d.exe", "D", true, false),
     ]);
     bench.click_on("scope 1");
-    bench.click_on("edit condition");
+    bench.click_on("tab 4");
     bench.click_on("exe open");
     bench.keys("down down down");
 
@@ -1023,16 +965,17 @@ fn shrinking_open_programs_menu_does_not_panic_on_keys(cx: &mut TestAppContext) 
 
 #[gpui::test]
 fn deleting_or_replacing_the_rule_leaves_the_condition_page(cx: &mut TestAppContext) {
-    // 1. Deleting the only rule while Condition is open returns to normal pages.
+    // 1. Deleting the only rule while Condition is open.
     let single = "[look]\nradius = 20\n\n[[rule]]\nmatch = { focused = false }\n";
     let mut bench = Bench::new("cond-deleted-only", single, cx);
     bench.click_on("scope 1");
-    bench.click_on("edit condition");
-    assert_eq!(bench.with(|s| s.view()), View::Condition);
-    bench.keys("shift-tab shift-tab shift-tab delete");
+    bench.click_on("tab 4");
+    assert_eq!(bench.with(|s| s.page()), Page::Condition);
+    bench.click_on("More");
+    bench.click_on("choice 4");
     assert_eq!(
-        bench.with(|s| (s.view(), s.scope())),
-        (View::Pages, Scope::All)
+        bench.with(|s| (s.page(), s.scope())),
+        (Page::Shape, Scope::All)
     );
     bench.place("Corner");
     drop(bench);
@@ -1040,15 +983,15 @@ fn deleting_or_replacing_the_rule_leaves_the_condition_page(cx: &mut TestAppCont
     // 2. Externally deleting rule 0 so former rule 1 takes index 0 must not keep Condition open on it.
     let mut bench = Bench::new("cond-replaced", SAMPLE, cx);
     bench.click_on("scope 1");
-    bench.click_on("edit condition");
+    bench.click_on("tab 4");
     assert_eq!(
-        bench.with(|s| (s.view(), s.scope())),
-        (View::Condition, Scope::Rule(0))
+        bench.with(|s| (s.page(), s.scope())),
+        (Page::Condition, Scope::Rule(0))
     );
     let only_second = "[look]\nradius = 20\n\n[[rule]]\nmatch = { exe = [\"zen.exe\", \"photos.exe\"] }\nradius = 12\n";
     fs::write(bench.folder.join("config.toml"), only_second).unwrap();
     bench.wait(600);
-    assert_eq!(bench.with(|s| s.view()), View::Pages);
+    assert_eq!(bench.with(|s| s.page()), Page::Shape);
     bench.place("Corner");
 
     // 3. Selecting an out-of-bounds rule clamps to Scope::All.
@@ -1060,7 +1003,7 @@ fn deleting_or_replacing_the_rule_leaves_the_condition_page(cx: &mut TestAppCont
 fn tabbing_down_a_tall_condition_form_scrolls_each_row_into_sight(cx: &mut TestAppContext) {
     let mut bench = Bench::new("cond-tall-reveal", SAMPLE, cx);
     bench.click_on("scope 1");
-    bench.click_on("edit condition");
+    bench.click_on("tab 4");
     bench.cx.simulate_resize(size(px(540.), px(380.)));
     bench.frames();
     assert!(bench.place("time control").bottom() > px(380.));
@@ -1079,7 +1022,7 @@ fn tabbing_down_a_tall_condition_form_scrolls_each_row_into_sight(cx: &mut TestA
 fn opening_a_menu_keeps_typed_program_and_title(cx: &mut TestAppContext) {
     let mut bench = Bench::new("cond-menu-keeps-typing", SAMPLE, cx);
     bench.click_on("scope 1");
-    bench.click_on("edit condition");
+    bench.click_on("tab 4");
     // Type a program name without pressing Enter, then click the menu for Focus within one frame
     // (as with a fast click or touchpad tap where MouseDown and MouseUp arrive before redraw).
     bench.click_on("exe field");

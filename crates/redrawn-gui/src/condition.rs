@@ -5,13 +5,13 @@ use crate::controls::few::{Now, few};
 use crate::controls::field::{Entry, Field, Kind, Reading as FieldReading, finish_typing};
 use crate::controls::row::{Side, line};
 use crate::controls::{Reveal, button, card, icon_button, rows, wrong};
-use crate::model::{Form, Gesture, Match, Mistake, Refused, Scope, TitleOp};
+use crate::model::{Form, Gesture, Match, Mistake, Page, Refused, Scope, TitleOp};
 use crate::picture::Icon;
-use crate::state::{State, View};
+use crate::state::State;
 use crate::theme::{TypeRamp as _, dip, theme};
 use crate::words::{W, say, t};
 use gpui::{AnyElement, AnyView, App, AppContext as _, Context, Entity, FocusHandle};
-use gpui::{InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _};
+use gpui::{InteractiveElement as _, IntoElement, ParentElement as _};
 use gpui::{
     Render, Role, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _,
 };
@@ -19,8 +19,6 @@ use gpui::{WeakEntity, Window, div, prelude::FluentBuilder as _, px};
 use gpui_base::input::{InputMode, TextareaMode};
 use gpui_base::{Scrollbar, ScrollbarAxis};
 use std::rc::Rc;
-
-type LeaveAction = Box<dyn Fn(bool, &mut Window, &mut App)>;
 
 const TITLE_OPS: [(Option<TitleOp>, W); 5] = [
     (None, W::CondAny),
@@ -36,10 +34,8 @@ pub struct Condition {
     pub above: Vec<AnyView>,
     /// Whether the expression is shown. That stays so while it is changed, also into one that the form can say.
     as_text: bool,
-    /// Whether this visit started from the More menu, so Back/Esc returns focus there.
-    from_more: bool,
-    was_active: bool,
-    seen_scope: Scope,
+    /// The rule whose condition was shown last, unless another page was.
+    seen: Option<Scope>,
     hour_wrong: Option<SharedString>,
     exe_field: Entity<Field<InputMode>>,
     exe_menu: Entity<Menu>,
@@ -51,25 +47,17 @@ pub struct Condition {
     scroll: ScrollHandle,
     reveal: Reveal,
     focused: Option<FocusHandle>,
-    heading_focus: FocusHandle,
     form_rows: [FocusHandle; 5],
     text_rows: [FocusHandle; 2],
     matching_focus: FocusHandle,
     as_text_focus: FocusHandle,
-    back: FocusHandle,
     focus_menu: Entity<Menu>,
     shade_menu: Entity<Menu>,
     time_menu: Entity<Menu>,
-    on_leave: LeaveAction,
 }
 
 impl Condition {
-    pub fn new(
-        state: &Entity<State>,
-        on_leave: impl Fn(bool, &mut Window, &mut App) + 'static,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Self {
+    pub fn new(state: &Entity<State>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let weak = cx.weak_entity();
         // Half a name, such as "zen.e", would be taken for a program.
         let exe_field =
@@ -110,26 +98,18 @@ impl Condition {
         cx.observe(&exe_field, |_, _, cx| cx.notify()).detach();
         cx.observe(&title_field, |_, _, cx| cx.notify()).detach();
         cx.observe(&expr_field, |_, _, cx| cx.notify()).detach();
-        cx.observe(state, |this, state, cx| {
-            let view = state.read(cx).view();
-            let scope = state.read(cx).scope();
-            if view != View::Condition {
-                if this.was_active {
-                    this.was_active = false;
-                    this.as_text = false;
-                    this.hour_wrong = None;
-                    cx.notify();
-                }
-            } else {
-                if !this.was_active || scope != this.seen_scope {
-                    this.was_active = true;
-                    this.seen_scope = scope;
-                    this.as_text = false;
-                    this.hour_wrong = None;
-                }
-                this.as_text |= this.current_form(cx).is_none();
-                cx.notify();
+        cx.observe_in(state, window, |this, state, window, cx| {
+            let state = state.read(cx);
+            let now = (state.page() == Page::Condition).then(|| state.scope());
+            if now != this.seen {
+                this.seen = now;
+                this.as_text = false;
+                this.hour_wrong = None;
+                this.scroll.set_offset(Default::default());
+                this.reset_fields(window, cx);
             }
+            this.as_text |= now.is_some() && this.current_form(cx).is_none();
+            cx.notify();
         })
         .detach();
 
@@ -137,9 +117,7 @@ impl Condition {
             state: state.clone(),
             above: vec![],
             as_text: false,
-            from_more: false,
-            was_active: false,
-            seen_scope: state.read(cx).scope(),
+            seen: None,
             hour_wrong: None,
             exe_field,
             exe_menu,
@@ -151,51 +129,19 @@ impl Condition {
             scroll: ScrollHandle::new(),
             reveal: Reveal::default(),
             focused: None,
-            heading_focus: cx.focus_handle(),
             form_rows: [(); 5].map(|_| cx.focus_handle()),
             text_rows: [(); 2].map(|_| cx.focus_handle()),
             matching_focus: cx.focus_handle(),
             as_text_focus: cx.focus_handle(),
-            back: cx.focus_handle(),
             focus_menu,
             shade_menu,
             time_menu,
-            on_leave: Box::new(on_leave),
         }
-    }
-
-    pub fn enter(&mut self, from_more: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if !matches!(self.state.read(cx).scope(), Scope::Rule(_)) {
-            return;
-        }
-        self.from_more = from_more;
-        self.as_text = false;
-        self.was_active = true;
-        self.seen_scope = self.state.read(cx).scope();
-        self.hour_wrong = None;
-        self.scroll.set_offset(Default::default());
-        self.reset_fields(window, cx);
-        self.state
-            .update(cx, |state, cx| state.go(View::Condition, cx));
-        self.back.focus(window, cx);
-        cx.notify();
     }
 
     /// For a new rule, which has no condition yet.
-    pub fn begin(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.enter(false, window, cx);
+    pub fn begin(&self, window: &mut Window, cx: &mut Context<Self>) {
         self.exe_field.read(cx).focus(cx).focus(window, cx);
-    }
-
-    pub fn leave(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        finish_typing(cx);
-        self.as_text = false;
-        self.was_active = false;
-        self.hour_wrong = None;
-        self.reset_fields(window, cx);
-        self.state.update(cx, |state, cx| state.go(View::Pages, cx));
-        (self.on_leave)(self.from_more, window, cx);
-        cx.notify();
     }
 
     fn reset_fields(&self, window: &mut Window, cx: &mut Context<Self>) {
@@ -234,35 +180,6 @@ impl Condition {
         self.state.update(cx, |state, cx| {
             let _ = state.set_condition(i, Match::Form(form), Gesture::Once, cx);
         });
-    }
-
-    fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if event.keystroke.key == "escape" && !event.keystroke.modifiers.modified() {
-            cx.stop_propagation();
-            self.leave(window, cx);
-        }
-    }
-
-    fn heading(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let theme = theme(cx);
-        let back = icon_button("cond-back", Icon::Left, t(W::Back, cx), theme.ground, cx)
-            .debug_selector(|| "condition back".into())
-            .track_focus(&self.back)
-            .on_click(cx.listener(|this, _, window, cx| this.leave(window, cx)));
-        div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap(px(6.))
-            .ml(px(-6.))
-            .child(back)
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .subtitle()
-                    .child(t(W::CondTitle, cx)),
-            )
     }
 
     fn place(
@@ -483,7 +400,7 @@ impl Condition {
                         this.as_text = false;
                         this.hour_wrong = None;
                         this.reset_fields(window, cx);
-                        this.back.focus(window, cx);
+                        this.exe_field.read(cx).focus(cx).focus(window, cx);
                         cx.notify();
                     }
                 }))
@@ -620,7 +537,6 @@ impl Render for Condition {
                 .into_any_element()
         });
 
-        let heading = self.place(self.heading(cx), &self.heading_focus, window, cx);
         let matching = matching.map(|card| self.place(card, &self.matching_focus, window, cx));
         let as_text_btn = as_text_btn.map(|btn| self.place(btn, &self.as_text_focus, window, cx));
         let above = (!self.above.is_empty()).then(|| {
@@ -633,9 +549,8 @@ impl Render for Condition {
         let page = div()
             .id("cond-page")
             .debug_selector(|| "condition page".into())
-            .role(Role::Region)
-            .aria_label(t(W::CondTitle, cx))
-            .on_key_down(cx.listener(Self::key))
+            .role(Role::TabPanel)
+            .aria_label(t(W::Condition, cx))
             .flex_none()
             .flex()
             .flex_col()
@@ -644,7 +559,6 @@ impl Render for Condition {
             .pl(px(14.))
             .pr(px(12.))
             .pb(px(16.))
-            .child(heading)
             .child(main_card)
             .children(matching)
             .children(as_text_btn);

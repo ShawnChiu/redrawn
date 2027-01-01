@@ -103,6 +103,7 @@ impl Args {
                         "glass" => Page::Glass,
                         "colour" => Page::Colour,
                         "motion" => Page::Motion,
+                        "condition" => Page::Condition,
                         _ => return None,
                     })
                 }

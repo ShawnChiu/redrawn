@@ -1,7 +1,7 @@
 //! What is above a page: whose settings these are, what can be done with all of them, and the tabs.
 use crate::controls::choice::{Choices, Item, Menu, Reading};
 use crate::controls::field::finish_typing;
-use crate::controls::{button, code, has_ring, leading, way};
+use crate::controls::{button, code, has_ring, way};
 use crate::list;
 use crate::model::{Page, Scope};
 use crate::names;
@@ -17,49 +17,40 @@ use gpui::{prelude::FluentBuilder as _, px};
 use gpui_base::motion::transition;
 use std::rc::Rc;
 
-pub type ConditionAction = Rc<dyn Fn(bool, &mut Window, &mut App)>;
-
-pub const PAGES: [(Page, W); 4] = [
+pub const PAGES: [(Page, W); 5] = [
     (Page::Shape, W::Shape),
     (Page::Glass, W::Glass),
     (Page::Colour, W::Colour),
     (Page::Motion, W::Motion),
+    (Page::Condition, W::Condition),
 ];
+
+/// Those of what is chosen. All windows have no condition, and nothing could give them one, so it is not even disabled
+/// there. As it is the last one, the others stay where they are.
+fn pages(scope: Scope) -> &'static [(Page, W)] {
+    match scope {
+        Scope::All => &PAGES[..4],
+        Scope::Rule(_) => &PAGES,
+    }
+}
 
 pub struct Head {
     state: Entity<State>,
     tabs: FocusHandle,
-    edit_condition: FocusHandle,
     more: Entity<Menu>,
-    on_condition: ConditionAction,
     /// Whether the list, which hides then, says the name.
     pub is_narrow: bool,
 }
 
 impl Head {
-    pub fn new(
-        state: &Entity<State>,
-        on_condition: ConditionAction,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Self {
-        let more = more(state, on_condition.clone());
+    pub fn new(state: &Entity<State>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let more = more(state);
         Self {
             state: state.clone(),
             tabs: cx.focus_handle().tab_stop(true),
-            edit_condition: cx.focus_handle(),
             more: cx.new(|cx| Menu::new(more, window, cx).behind(Icon::More)),
-            on_condition,
             is_narrow: false,
         }
-    }
-
-    pub fn edit_condition_focus_handle(&self) -> FocusHandle {
-        self.edit_condition.clone()
-    }
-
-    pub fn more_focus_handle(&self, cx: &App) -> FocusHandle {
-        self.more.read(cx).focus.clone()
     }
 
     fn turn_to(&mut self, page: Page, cx: &mut Context<Self>) {
@@ -67,10 +58,20 @@ impl Head {
         self.state.update(cx, |state, cx| state.turn_to(page, cx));
     }
 
-    /// The name of the scope, unless the list says it.
+    /// The name of the scope, unless the list says it, and which windows it is for now.
     fn name(&self, cx: &App) -> impl IntoElement + use<> {
+        let theme = theme(cx);
         let state = self.state.read(cx);
-        let (name, is_text) = list::name(state.scope(), state, cx);
+        let scope = state.scope();
+        let (name, is_text) = list::name(scope, state, cx);
+        let windows = match scope {
+            Scope::All => None,
+            Scope::Rule(i) => state.windows_of(i).map(|all| match all[..] {
+                [] => t(W::NoWindow, cx),
+                [one] => say(W::NowFor, &[("window", &one.title)], cx),
+                [first, ..] => names::many(W::NowMany, &first.title, all.len(), cx),
+            }),
+        };
         let title = div()
             .line_clamp(3)
             .text_ellipsis()
@@ -85,58 +86,47 @@ impl Head {
             .flex_1()
             .min_w_0()
             .when(!self.is_narrow, |head| head.min_h(px(46.)).child(title))
-    }
-
-    /// Leads to the condition of a rule, and says which windows it is for now.
-    fn condition(&self, i: usize, cx: &App) -> impl IntoElement + use<> {
-        let state = self.state.read(cx);
-        let windows = state.windows_of(i).map(|all| match all[..] {
-            [] => t(W::NoWindow, cx),
-            [one] => say(W::NowFor, &[("window", &one.title)], cx),
-            [first, ..] => names::many(W::NowMany, &first.title, all.len(), cx),
-        });
-        let on_condition = self.on_condition.clone();
-        let is_locked = state.is_locked();
-        leading("edit-condition", t(W::CondTitle, cx), windows, cx)
-            .debug_selector(|| "edit condition".into())
-            .track_focus(&self.edit_condition)
-            .disabled(is_locked)
-            .when(is_locked, |card| card.opacity(0.45))
-            .mt(px(6.))
-            .mb(px(4.))
-            .on_click(move |_, window, cx| {
-                finish_typing(cx);
-                on_condition(false, window, cx);
-            })
+            .children(windows.map(|windows| {
+                div()
+                    .caption()
+                    .text_color(theme.dim)
+                    .line_clamp(2)
+                    .text_ellipsis()
+                    .child(windows)
+            }))
     }
 
     fn tab_key(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
-        let page = self.state.read(cx).page();
-        let at = PAGES.iter().position(|(p, _)| *p == page).unwrap_or(0);
+        let state = self.state.read(cx);
+        let (page, pages) = (state.page(), pages(state.scope()));
+        let at = pages.iter().position(|(p, _)| *p == page).unwrap_or(0);
         let to = match event.keystroke.key.as_str() {
             _ if event.keystroke.modifiers.modified() => return,
-            "right" => (at + 1) % PAGES.len(),
-            "left" => (at + PAGES.len() - 1) % PAGES.len(),
+            "right" => (at + 1) % pages.len(),
+            "left" => (at + pages.len() - 1) % pages.len(),
             "home" => 0,
-            "end" => PAGES.len() - 1,
+            "end" => pages.len() - 1,
             _ => return,
         };
         cx.stop_propagation();
-        self.turn_to(PAGES[to].0, cx);
+        self.turn_to(pages[to].0, cx);
     }
 
     /// As SelectorBar, with the sizes, colours and motion of its items.
     fn tabs(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = theme(cx);
-        let now = self.state.read(cx).page();
+        let state = self.state.read(cx);
+        let (now, pages) = (state.page(), pages(state.scope()));
         let is_ringed = has_ring(&self.tabs, window);
         // The line grows below what is chosen, in ComboBoxItemScaleAnimationDuration.
-        let lengths = PAGES.map(|(page, _)| {
-            let to = if page == now { 16. } else { 4. };
+        let lengths = pages.iter().map(|(page, _)| {
+            let to = if *page == now { 16. } else { 4. };
             let id = SharedString::from(format!("line {page:?}"));
             transition(id, to, way(167, [0., 0., 0., 1.]), window, cx)
         });
-        let tabs = PAGES.into_iter().enumerate().map(|(i, (page, name))| {
+        let lengths: Vec<_> = lengths.collect();
+        let tabs = pages.iter().zip(lengths).enumerate();
+        let tabs = tabs.map(|(i, (&(page, name), length))| {
             let is_chosen = page == now;
             let line = div()
                 .absolute()
@@ -148,7 +138,7 @@ impl Head {
                 .child(
                     div()
                         .debug_selector(|| "line".into())
-                        .w(px(lengths[i]))
+                        .w(px(length))
                         .h(px(3.))
                         .rounded(px(2.))
                         .bg(theme.accent),
@@ -160,7 +150,7 @@ impl Head {
                 .aria_label(t(name, cx))
                 .aria_selected(is_chosen)
                 .aria_position_in_set(i + 1)
-                .aria_size_of_set(PAGES.len())
+                .aria_size_of_set(pages.len())
                 .relative()
                 .px(px(12.))
                 .pt(px(10.))
@@ -209,7 +199,7 @@ impl Head {
 }
 
 /// What can be done with a scope as a whole.
-pub fn more(state: &Entity<State>, on_condition: ConditionAction) -> Choices {
+pub fn more(state: &Entity<State>) -> Choices {
     let [read, list, its] = [(); 3].map(|_| state.clone());
     Choices {
         name: Rc::new(|cx| t(W::More, cx)),
@@ -231,17 +221,10 @@ pub fn more(state: &Entity<State>, on_condition: ConditionAction) -> Choices {
                 let count = state.model().rule_count();
                 items.extend([
                     Item {
-                        name: t(W::EditConditionMenu, cx),
-                        picture: None,
-                        is_chosen: false,
-                        has_line: true,
-                        disabled: false,
-                    },
-                    Item {
                         name: t(W::Duplicate, cx),
                         picture: None,
                         is_chosen: false,
-                        has_line: false,
+                        has_line: true,
                         disabled: false,
                     },
                     Item {
@@ -270,18 +253,14 @@ pub fn more(state: &Entity<State>, on_condition: ConditionAction) -> Choices {
             }
             items
         }),
-        choose: Rc::new(move |pick, window, cx| {
+        choose: Rc::new(move |pick, _, cx| {
             finish_typing(cx);
-            if pick == 1 && matches!(its.read(cx).scope(), Scope::Rule(_)) {
-                on_condition(true, window, cx);
-                return;
-            }
             its.update(cx, |state, cx| match (pick, state.scope()) {
                 (0, _) => state.set_plain(!state.is_plain(), cx),
-                (2, Scope::Rule(i)) => state.copy_rule(i, cx),
-                (3, Scope::Rule(i)) => state.move_rule(i, i + 1, cx),
-                (4, Scope::Rule(i)) if i > 0 => state.move_rule(i, i - 1, cx),
-                (5, Scope::Rule(i)) => state.remove_rule(i, cx),
+                (1, Scope::Rule(i)) => state.copy_rule(i, cx),
+                (2, Scope::Rule(i)) => state.move_rule(i, i + 1, cx),
+                (3, Scope::Rule(i)) if i > 0 => state.move_rule(i, i - 1, cx),
+                (4, Scope::Rule(i)) => state.remove_rule(i, cx),
                 _ => {}
             });
         }),
@@ -290,10 +269,6 @@ pub fn more(state: &Entity<State>, on_condition: ConditionAction) -> Choices {
 
 impl Render for Head {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let condition = match self.state.read(cx).scope() {
-            Scope::Rule(i) => Some(self.condition(i, cx)),
-            Scope::All => None,
-        };
         let who = div()
             .flex()
             .items_start()
@@ -312,7 +287,6 @@ impl Render for Head {
             .pl(px(14.))
             .pr(px(12.))
             .child(who)
-            .children(condition)
             .child(self.tabs(window, cx))
             .children(plain)
     }

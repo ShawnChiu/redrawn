@@ -39,8 +39,8 @@ fn a_new_rule_begins_with_its_condition(cx: &mut TestAppContext) {
     let mut bench = Bench::new("add-new", start, cx);
     bench.click_on("add rule");
     assert_eq!(
-        bench.with(|s| (s.view(), s.scope())),
-        (View::Condition, Scope::Rule(0))
+        bench.with(|s| (s.view(), s.page(), s.scope())),
+        (View::Pages, Page::Condition, Scope::Rule(0))
     );
     // It is there already, for every window, and what is typed now is the program.
     assert_eq!(bench.file(), format!("{start}\n[[rule]]\nmatch = {{}}\n"));
@@ -49,11 +49,6 @@ fn a_new_rule_begins_with_its_condition(cx: &mut TestAppContext) {
         bench.file().ends_with("match = { exe = \"zen.exe\" }\n"),
         "{}",
         bench.file()
-    );
-    bench.click_on("condition back");
-    assert_eq!(
-        bench.with(|s| (s.view(), s.scope())),
-        (View::Pages, Scope::Rule(0))
     );
     bench.keys("ctrl-z ctrl-z");
     assert_eq!(bench.file(), start);
@@ -67,7 +62,7 @@ fn a_new_rule_begins_with_its_condition(cx: &mut TestAppContext) {
     bench.frames();
     bench.click_on("scope");
     bench.click_on("add rule");
-    assert_eq!(bench.with(|s| s.view()), View::Condition);
+    assert_eq!(bench.with(|s| s.page()), Page::Condition);
     assert!(bench.cx.debug_bounds("scope 0").is_none());
 
     // Not into a file with a mistake.
@@ -543,7 +538,7 @@ fn without_redrawn_there_are_no_windows_to_add_from(cx: &mut TestAppContext) {
 
     // A rule can still be added by its condition.
     bench.click_on("add rule");
-    assert_eq!(bench.with(|s| s.view()), View::Condition);
+    assert_eq!(bench.with(|s| s.page()), Page::Condition);
     assert!(bench.file().contains("[[rule]]"));
 }
 
