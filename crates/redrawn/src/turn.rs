@@ -336,6 +336,8 @@ mod tests {
     /// With an even curve.
     const TEXT: &str = "
         [look]
+        opacity = 0.92
+        radius = 13
         curve = 'M0,1 L1,0'
         transition.time = 0.5
         [[rule]]
@@ -407,6 +409,7 @@ mod tests {
     fn a_change_does_not_disturb_the_others() {
         let text = "
             [look]
+            opacity = 0.92
             curve = 'linear'
             [[rule]]
             match.focused = false

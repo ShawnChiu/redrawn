@@ -1,12 +1,12 @@
 # How redrawn draws windows. Copy this file to %APPDATA%\redrawn\config.toml, or name another one with
 # --config. Windows change as soon as it is saved. This one says just what redrawn does without any file. What your own
-# does not mention below [look] is as here, but it has only the rules that you write into it, so keep those at the end of
-# this file if you want them.
+# does not mention below [look] is as here, but it has only the rules that you write into it, so keep the one that
+# is not commented out if you want it.
 
 # For all windows.
 [look]
 # The corners. Both settings can also be a list of four: upper left, upper right, lower right, lower left.
-radius = 13                         # how large they are
+radius = 21                         # how large they are
 # Their shape can be
 # - a name as on web pages: "round", "squircle", "square", "bevel" for one that is cut off straight, "scoop" and
 #   "notch" for one that is cut out round or square;
@@ -22,11 +22,11 @@ border = 1                          # how wide; 0 for none
 border_color = ["#ffffff25", "#ffffff0e"]
 
 shadow = true                       # false for none
-shadow_size = 11.3
-shadow_y = 3.3                      # how far down it is
+shadow_size = 5.7
+shadow_y = 1.7                      # how far down it is
 shadow_opacity = 0.62               # how dark it is, from 0 to 1
 
-opacity = 0.92                      # how opaque windows are; with 1, something shows through only where a window is
+opacity = 0.854                     # how opaque windows are; with 1, something shows through only where a window is
                                     # transparent itself
 blur = 20                           # of what shows through; 0 for none
 blur_saturation = 1.8               # how strong its colours are; 1 leaves them as they are
@@ -98,6 +98,23 @@ plain = false                       # true for windows as Windows draws them, wi
 # it is for, and below that it can have all of the settings above. It changes only what it names. There can be any number
 # of them: if several are for the same window, the later ones win, and all of them win over [look]. The panel shows the
 # one that wins on top, so its list begins with the last one here.
+#
+# This is the only rule that there is without a file. All windows are a little like glass, and it makes the one with the
+# focus clearer and lifts it up. Rules of your own belong below it, so that they win:
+
+[[rule]]
+match = { focused = true }
+opacity = 0.92
+shadow_size = 11.3
+shadow_y = 3.3
+
+# This takes half of their colour from windows without the focus:
+
+# [[rule]]
+# match = { focused = false }
+# saturation = 0.5
+
+# And as this comes later, the windows of one program keep all of it:
 
 # [[rule]]
 # match = { exe = "Photoshop.exe" }
@@ -137,7 +154,6 @@ plain = false                       # true for windows as Windows draws them, wi
 # [[rule]]
 # match = { focused = false }
 # shader = "dim.hlsl"
-# saturation = 1
 
 # This makes light windows of a program dark, in which red is still red, and blue still blue:
 
@@ -165,23 +181,3 @@ plain = false                       # true for windows as Windows draws them, wi
 # [[rule]]
 # match = { exe = "zen.exe" }
 # transition = "none"
-
-# These are the rules that there are without a file. The first is for windows without the focus:
-
-[[rule]]
-match = { focused = false }
-saturation = 0.5
-border_color = ["#ffffff17", "#ffffff05"]
-shadow_size = 5.7
-shadow_y = 1.7
-
-# And these are for light windows, with the focus and without it:
-
-[[rule]]
-match = { dark = false }
-opacity = 0.95
-border_color = ["#00000033", "#0000001a"]
-
-[[rule]]
-match = { dark = false, focused = false }
-border_color = ["#00000014", "#00000008"]

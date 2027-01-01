@@ -160,8 +160,8 @@ mod tests {
         assert!(of(wide) != of(LOOK.clone()) && of(square) != of(LOOK.clone()));
         // Only pixels count.
         let double = Look {
-            radius: [26.0; 4],
-            border: 2.0,
+            radius: LOOK.radius.map(|radius| radius * 2.0),
+            border: LOOK.border * 2.0,
             ..LOOK.clone()
         };
         let large = State {

@@ -896,34 +896,24 @@ mod tests {
     }
 
     #[test]
-    fn without_a_file_windows_look_as_their_frame_and_the_focus_say() {
+    fn without_a_file_only_the_window_with_the_focus_stands_out() {
         let looks = without_file();
         // The program need not be known for that.
         assert!(!looks.needs_exe && !looks.needs_title);
-        let all = of_all_cases(&looks);
-        assert_eq!(all[0], LOOK);
-        let (white, black) = (|a| [255, 255, 255, a], |a| [0, 0, 0, a]);
-        for (look, (border_color, opacity, saturation, shadow_size, shadow_y)) in all.iter().zip([
-            ([white(0x25), white(0x0e)], 0.92, 1.0, 11.3, 3.3),
-            ([white(0x17), white(0x05)], 0.92, 0.5, 5.7, 1.7),
-            ([black(0x33), black(0x1a)], 0.95, 1.0, 11.3, 3.3),
-            ([black(0x14), black(0x08)], 0.95, 0.5, 5.7, 1.7),
-        ]) {
-            let wanted = Look {
-                border_color,
-                opacity,
-                saturation,
-                shadow_size,
-                shadow_y,
-                ..LOOK.clone()
-            };
-            assert_eq!(*look, wanted);
-        }
+        let focused = Look {
+            opacity: 0.92,
+            shadow_size: 11.3,
+            shadow_y: 3.3,
+            ..LOOK.clone()
+        };
+        // Whether they are dark or light.
+        let wanted = [&focused, &LOOK, &focused, &LOOK].map(Look::clone);
+        assert_eq!(of_all_cases(&looks), wanted);
     }
 
     #[test]
     fn with_a_file_windows_differ_only_by_its_rules() {
-        for text in ["", "[look]\n", "[look]\nradius = 13"] {
+        for text in ["", "[look]\n", "[look]\nradius = 21"] {
             let looks = parse(text).unwrap();
             assert!(looks.rules.iter().all(|rule| rule.when.is_none()));
             assert_eq!(of_all_cases(&looks), [const { &LOOK }; 4].map(Look::clone));
@@ -1522,7 +1512,7 @@ mod tests {
         assert_eq!(of("{ damping = 0.6, stiffness = 300 }"), spring);
     }
 
-    /// It has every setting as it is without a file, and the rules that there are then. Other rules are commented out.
+    /// It has every setting as it is without a file, and the rule that there is then. Other rules are commented out.
     #[test]
     fn the_example_says_what_there_is_without_a_file() {
         let text = include_str!("../../../docs/examples/config.toml");

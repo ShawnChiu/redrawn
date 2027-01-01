@@ -3,7 +3,6 @@
 //   [[rule]]
 //   match = { focused = false }
 //   shader = "dim.hlsl"
-//   saturation = 1              # which is less without the focus otherwise, and the file already takes some away
 //
 // The window with the focus does not go through it then, so that nothing comes between what you type and what you see. In
 // between, windows go slowly from one to the other as `transition` in the settings says. What a file is told is explained in
