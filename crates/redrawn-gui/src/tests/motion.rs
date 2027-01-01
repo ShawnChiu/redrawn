@@ -372,31 +372,6 @@ fn what_cannot_be_drawn_is_kept_and_said(cx: &mut TestAppContext) {
     bench.click_on("mode 0");
     bench.frames();
     assert_eq!(bench.own("curve"), Some(Value::text(zigzag)));
-    // 3. Multiple curves depending on the window ("Mixed"): kept and said.
-    drop(bench);
-    let mixed = "\
-[look]
-[[rule]]
-match = { dark = true }
-curve = \"ease\"
-[[rule]]
-match = { dark = false }
-curve = \"linear\"
-[[rule]]
-match = { focused = false }
-border = 1
-";
-    let mut bench = Bench::new("motion-mixed", mixed, cx);
-    let mut light = listed("b.exe", "B", false);
-    light.window = 2;
-    light.dark = false;
-    bench.connected(vec![listed("a.exe", "A", false), light]);
-    bench.click_on("scope 3");
-    bench.open_curve();
-    assert_eq!(bench.file(), mixed);
-    bench.place("not drawn");
-    assert!(bench.cx.debug_bounds("picture").is_none());
-    assert!(bench.cx.debug_bounds("Stiffness").is_none());
 }
 
 #[gpui::test]
@@ -460,7 +435,6 @@ fn both_languages_work_for_the_curve_editor(cx: &mut TestAppContext) {
         W::Damping,
         W::SpringTakes,
         W::CurveNotDrawn,
-        W::CurveMixed,
     ];
     for locale in LocaleId::all() {
         let code = locale.code();
@@ -1301,8 +1275,8 @@ fn numbers_of_a_style_do_not_say_that_they_follow_all_animations(cx: &mut TestAp
         let leaf = Leaf::of(leaf);
         bench.cx.update(|_, cx| {
             let state = state.read(cx);
-            let from = crate::names::from(leaf, &state.shown(leaf), state, cx);
-            from.unwrap().short.to_string()
+            let from = crate::names::from(leaf, &state.shown(leaf), state.scope(), cx);
+            from.short.to_string()
         })
     };
     assert_eq!(from("open.y"), "Preset");

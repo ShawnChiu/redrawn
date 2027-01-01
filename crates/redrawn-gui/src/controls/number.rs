@@ -81,10 +81,8 @@ impl Range {
 /// What a slider and a field show.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Reading {
-    /// More than one if it depends on the window.
+    /// More than one if the corners differ.
     pub values: Vec<f64>,
-    /// Whether that is why, and not for having one value for each corner.
-    pub is_mixed: bool,
     pub disabled: bool,
 }
 
@@ -204,18 +202,13 @@ impl Bar {
     fn rail(&self, now: &Reading, cx: &App) -> impl IntoElement + use<> {
         let theme = theme(cx);
         let painted = self.way.as_ref().map(|way| way(cx));
-        let height = match (&painted, now.is_mixed) {
-            (Some(_), _) => 12.,
-            (None, true) => 2.,
-            (None, false) => 4.,
-        };
+        let height = if painted.is_some() { 12. } else { 4. };
         let range = self.number.range;
         let mut parts: Vec<_> = now.values.iter().map(|v| range.part(*v)).collect();
         parts.dedup();
-        let is_filled = painted.is_none() && !now.is_mixed && parts.len() == 1;
+        let is_filled = painted.is_none() && parts.len() == 1;
         let filled = is_filled.then(|| relative(parts[0]));
         let is_painted = painted.is_some();
-        let is_hollow = now.is_mixed && !is_painted;
         SliderIndicator::new(&self.slider)
             .absolute()
             .left(dip(HALF))
@@ -239,9 +232,6 @@ impl Bar {
                     .ml(dip(-HALF))
                     .mt(dip(-HALF))
                     .rounded_full();
-                if is_hollow {
-                    return dot.bg(theme.card).border_2().border_color(theme.outline);
-                }
                 dot.bg(if is_painted { theme.text } else { theme.accent })
                     .border_3()
                     .border_color(theme.knob)
@@ -434,7 +424,6 @@ impl Slide {
                 if disabled.as_ref().is_some_and(|when| when(&its.state, cx)) {
                     return Reading {
                         values: vec![],
-                        is_mixed: false,
                         disabled: true,
                     };
                 }
@@ -471,24 +460,17 @@ impl Slide {
 }
 
 fn reading(shown: &Shown, how: How, is_locked: bool) -> Reading {
-    let mut values = vec![];
-    for value in shown.values() {
-        // One for each corner.
-        let all = match value {
-            Value::List(all) => &all[..],
-            one => std::slice::from_ref(one),
-        };
-        for number in all.iter().filter_map(how.read) {
-            if !values.contains(&number) {
-                values.push(number);
-            }
-        }
-    }
+    // One for each corner.
+    let all = match shown.value() {
+        Value::List(all) => &all[..],
+        one => std::slice::from_ref(one),
+    };
+    let mut values: Vec<_> = all.iter().filter_map(how.read).collect();
     values.sort_by(f64::total_cmp);
+    values.dedup();
     Reading {
         disabled: is_locked || values.is_empty(),
         values,
-        is_mixed: shown.is_mixed(),
     }
 }
 

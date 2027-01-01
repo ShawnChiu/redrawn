@@ -55,7 +55,6 @@ enum TintKind {
     Amounts([f64; 3]),
     Mixture([[f64; 4]; 3]),
     File,
-    Mixed,
 }
 
 impl TintKind {
@@ -67,7 +66,7 @@ impl TintKind {
                 [0., 0., b as f32, 0.],
             ])),
             Self::Mixture(rows) => Some(Mixture(rows.map(|row| row.map(|n| n as f32)))),
-            Self::File | Self::Mixed => None,
+            Self::File => None,
         }
     }
 }
@@ -126,10 +125,7 @@ fn classify_value(value: &Value) -> TintKind {
 }
 
 fn classify(shown: &Shown) -> TintKind {
-    let [one] = shown.values()[..] else {
-        return TintKind::Mixed;
-    };
-    classify_value(one)
+    classify_value(shown.value())
 }
 
 fn amounts_value(amounts: [f64; 3]) -> Value {
@@ -200,7 +196,6 @@ impl AmountPart {
                 Reading {
                     disabled: its.is_locked(cx) || values.is_empty(),
                     values,
-                    is_mixed: false,
                 }
             }),
             write: Rc::new(move |value, gesture, cx| {
@@ -299,7 +294,6 @@ impl TintEditor {
                 Reading {
                     disabled: its.is_locked(cx) || values.is_empty(),
                     values,
-                    is_mixed: false,
                 }
             }),
             write: Rc::new(move |value, gesture, cx| {
@@ -332,7 +326,7 @@ impl TintEditor {
         match classify(&self.row.shown(cx)) {
             TintKind::Amounts(_) => self.amounts[0].bar.read(cx).focus.clone().focus(window, cx),
             TintKind::Mixture(_) => self.matrix[0][0].read(cx).focus(cx).focus(window, cx),
-            TintKind::File | TintKind::Mixed => self.modes[0].focus(window, cx),
+            TintKind::File => self.modes[0].focus(window, cx),
         }
     }
 
@@ -359,13 +353,13 @@ impl TintEditor {
                 TintKind::Amounts([r, g, b]) => left.unwrap_or_else(|| {
                     mixture_value([[r, 0., 0., 0.], [0., g, 0., 0.], [0., 0., b, 0.]])
                 }),
-                TintKind::File | TintKind::Mixed => mixture_value(IDENTITY),
+                TintKind::File => mixture_value(IDENTITY),
             }
         } else {
             match current {
                 TintKind::Amounts(_) => return,
                 TintKind::Mixture(rows) => amounts_value(diagonal(rows)),
-                TintKind::File | TintKind::Mixed => amounts_value([1., 1., 1.]),
+                TintKind::File => amounts_value([1., 1., 1.]),
             }
         };
         self.reset_fields(window, cx);
@@ -527,7 +521,7 @@ impl Render for TintEditor {
         let chosen = match kind {
             TintKind::Amounts(_) => Some(0),
             TintKind::Mixture(_) => Some(1),
-            TintKind::File | TintKind::Mixed => None,
+            TintKind::File => None,
         };
         let body = match kind {
             TintKind::Amounts(_) => Some(self.amounts_body(cx).into_any_element()),
@@ -540,7 +534,6 @@ impl Render for TintEditor {
                     .child(t(W::FileInUse, cx))
                     .into_any_element(),
             ),
-            TintKind::Mixed => None,
         };
         let border = match theme.contrast {
             true => theme.outline,

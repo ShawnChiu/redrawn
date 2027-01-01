@@ -1,7 +1,7 @@
 //! A choice out of a list that drops down.
 use super::row::{Parts, Row, Side};
 use super::{HEIGHT, Read, Reveal, beside, has_ring, marked, raised, ringed, sheet, tip};
-use crate::model::{Gesture, Shown, Value};
+use crate::model::{Gesture, Value};
 use crate::names;
 use crate::picture::{Icon, icon};
 use crate::state::State;
@@ -35,8 +35,6 @@ pub struct Reading {
     /// What is chosen.
     pub name: SharedString,
     pub picture: Option<Picture>,
-    /// Whether it depends on the window, so that nothing is.
-    pub is_mixed: bool,
     pub disabled: bool,
 }
 
@@ -102,10 +100,10 @@ impl Named {
     }
 
     /// What there is to choose from for a value. If it has no name it comes first, so that it can be kept.
-    fn all(&self, now: Option<&Value>) -> Vec<Value> {
+    fn all(&self, now: &Value) -> Vec<Value> {
         let names = self.names.iter().map(|name| Value::text(*name));
-        let other = now.filter(|now| !names.clone().any(|name| name == **now));
-        other.cloned().into_iter().chain(names).collect()
+        let other = (!names.clone().any(|name| name == *now)).then(|| now.clone());
+        other.into_iter().chain(names).collect()
     }
 
     pub fn of(self, row: &Row) -> Choices {
@@ -115,11 +113,10 @@ impl Named {
             name: Choice::name(row),
             read: Rc::new(move |cx| {
                 let shown = its.shown(cx);
-                let now = only(&shown);
+                let now = shown.value();
                 Reading {
-                    name: now.map_or(t(W::Several, cx), |now| names::value(leaf, now, cx).into()),
-                    picture: now.and_then(|now| (self.pictured)(now, its.state.read(cx))),
-                    is_mixed: shown.is_mixed(),
+                    name: names::value(leaf, now, cx).into(),
+                    picture: (self.pictured)(now, its.state.read(cx)),
                     disabled: its.is_locked(cx),
                 }
             }),
@@ -127,11 +124,11 @@ impl Named {
                 let how = how.clone();
                 move |cx| {
                     let shown = list.shown(cx);
-                    let now = only(&shown);
+                    let now = shown.value();
                     let named = how.all(now).into_iter().map(|value| Item {
                         name: names::value(leaf, &value, cx).into(),
                         picture: (how.pictured)(&value, list.state.read(cx)),
-                        is_chosen: now == Some(&value),
+                        is_chosen: *now == value,
                         has_line: false,
                         disabled: false,
                     });
@@ -162,11 +159,11 @@ impl Named {
                 let pick = {
                     let state = state.read(cx);
                     let shown = state.shown(leaf);
-                    let now = only(&shown);
+                    let now = shown.value();
                     let all = how.all(now);
                     let base = all.len();
                     if let Some(value) = all.into_iter().nth(i) {
-                        match Some(&value) == now {
+                        match value == *now {
                             true => Pick::Nothing,
                             false => Pick::Set(value),
                         }
@@ -197,14 +194,6 @@ impl Named {
                 }
             }),
         }
-    }
-}
-
-/// The value of a setting. None if it goes by the window.
-fn only(shown: &Shown) -> Option<&Value> {
-    match shown.values()[..] {
-        [one] => Some(one),
-        _ => None,
     }
 }
 
@@ -559,7 +548,6 @@ impl Render for Menu {
         let (theme, now) = (theme(cx), (self.choices.read)(cx));
         let place = self.place.clone();
         let measure = canvas(move |it, _, _| place.set(it), |_, _, _, _| {});
-        let color = if now.is_mixed { theme.dim } else { theme.text };
         let this = cx.entity();
         let button = div()
             .id("button")
@@ -596,8 +584,8 @@ impl Render for Menu {
                     .pl(px(12.))
                     .pr(px(12.))
                     .py(px(4.))
-                    .text_color(color)
-                    .children(now.picture.map(|picture| picture(color)))
+                    .text_color(theme.text)
+                    .children(now.picture.map(|picture| picture(theme.text)))
                     .child(
                         div()
                             .relative()

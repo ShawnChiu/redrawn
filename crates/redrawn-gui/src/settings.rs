@@ -170,7 +170,6 @@ fn languages(settings: WeakEntity<Settings>) -> Choices {
         read: Rc::new(move |cx| Reading {
             name: language_label(read(cx), cx),
             picture: None,
-            is_mixed: false,
             disabled: false,
         }),
         items: Rc::new(move |cx| {
@@ -201,7 +200,6 @@ impl Settings {
         let switch = switch(
             name.clone(),
             self.on_top,
-            false,
             theme.card,
             &self.keep_on_top,
             window,
@@ -239,7 +237,6 @@ impl Settings {
         let switch = switch(
             name.clone(),
             is_on,
-            false,
             theme.card,
             &self.with_windows,
             window,

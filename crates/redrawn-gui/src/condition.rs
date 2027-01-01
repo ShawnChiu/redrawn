@@ -840,7 +840,6 @@ fn open_program_choices(state: &Entity<State>) -> Choices {
         read: Rc::new(move |cx| ChoiceReading {
             name: SharedString::default(),
             picture: None,
-            is_mixed: false,
             disabled: read.read(cx).is_locked(),
         }),
         items: Rc::new(move |cx| {
@@ -886,7 +885,6 @@ fn title_op_choices(state: &Entity<State>) -> Choices {
             ChoiceReading {
                 name: t(word, cx),
                 picture: None,
-                is_mixed: false,
                 disabled: state.is_locked(),
             }
         }),
@@ -970,7 +968,6 @@ fn hour_choices(state: &Entity<State>, condition: WeakEntity<Condition>, is_end:
             ChoiceReading {
                 name: say(W::CondHour, &[("hour", &hour.to_string())], cx),
                 picture: None,
-                is_mixed: false,
                 disabled: state.is_locked(),
             }
         }),

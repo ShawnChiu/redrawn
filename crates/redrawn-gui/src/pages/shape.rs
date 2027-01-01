@@ -120,7 +120,7 @@ fn no_number(state: &Entity<State>, cx: &App) -> Option<Note> {
         Value::List(all) => all.iter().any(|one| power(one).is_some()),
         one => power(one).is_some(),
     };
-    let is_drawn = !shown.values().into_iter().any(has_number);
+    let is_drawn = !has_number(shown.value());
     is_drawn.then_some(Note {
         text: None,
         act: Some((W::EditCorner, leaf)),
@@ -143,7 +143,7 @@ impl Drawn {
             name: Rc::new(move |cx| t(name, cx)),
             read: Rc::new(move |cx| {
                 let state = its.state.read(cx);
-                let value = match its.shown(cx).values()[0] {
+                let value = match its.shown(cx).value() {
                     Value::List(all) => all.get(state.corner).or(all.first()).cloned(),
                     one => Some(one.clone()),
                 };
@@ -189,7 +189,7 @@ impl Drawn {
 }
 
 fn is_list(state: &State, leaf: Leaf) -> bool {
-    matches!(state.shown(leaf).values()[0], Value::List(_))
+    matches!(state.shown(leaf).value(), Value::List(_))
 }
 
 impl Control for Drawn {
@@ -247,7 +247,7 @@ fn of_four(state: &State, leaf: Leaf, i: usize) -> Value {
 }
 
 fn all_four(state: &State, leaf: Leaf) -> Vec<Value> {
-    match state.shown(leaf).values()[0] {
+    match state.shown(leaf).value() {
         Value::List(all) if all.len() == 4 => all.clone(),
         one => vec![one.clone(); 4],
     }
@@ -315,7 +315,6 @@ impl Four {
                 Reading {
                     name: names::corner(&now, cx),
                     picture: picture_of(&now, state),
-                    is_mixed: false,
                     disabled: state.is_locked(),
                 }
             }),
@@ -363,7 +362,6 @@ impl Four {
                 };
                 Reading {
                     values: value,
-                    is_mixed: false,
                     disabled: state.is_locked(),
                 }
             }),
@@ -412,7 +410,7 @@ impl Render for Four {
         let is_locked = self.row.is_locked(cx);
         let (name, card) = (t(self.row.name, cx), theme(cx).card);
         let fields: Vec<_> = self.cells.iter().map(|cell| cell.field.clone()).collect();
-        let switch = switch(name, is_on, false, card, &self.focus, window, cx)
+        let switch = switch(name, is_on, card, &self.focus, window, cx)
             .disabled(is_locked)
             .when(is_locked, |all| all.opacity(0.45))
             .on_change(move |on, _, window, cx| {
