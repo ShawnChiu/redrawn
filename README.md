@@ -151,6 +151,6 @@ from 1839.
 
 ## License
 
-Copyright (C) 2026 ShawnChiu
+Copyright (C) 2026 redrawn contributors
 
 redrawn is free software under the [GNU General Public License, version 3](LICENSE).
