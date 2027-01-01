@@ -4,7 +4,7 @@ use crate::condition::Condition;
 use crate::controls::field::finish_typing;
 use crate::controls::switch::switch;
 use crate::controls::{marked, silent_icon_button, tip_below};
-use crate::head::{ConditionAction, Head, PAGES, more};
+use crate::head::{Head, PAGES, more};
 use crate::list::List;
 use crate::model::{Form, Match, Page};
 use crate::notices::Notices;
@@ -21,7 +21,6 @@ use gpui::{SharedString, StatefulInteractiveElement as _, Styled as _, Window, W
 use gpui::{div, prelude::FluentBuilder as _, px};
 use gpui_base::Button;
 use gpui_base::input::{Redo, Undo};
-use std::rc::Rc;
 
 /// A panel that is not so wide has no room for the list.
 const NARROW: f32 = 480.;
@@ -65,15 +64,13 @@ impl Panel {
         let on_pick = move |window: &mut Window, cx: &mut App| {
             let _ = weak.update(cx, |panel, cx| panel.start_adding(window, cx));
         };
-        let sheets = PAGES.map(|(page, _)| cx.new(|cx| Sheet::new(&state, page, window, cx)));
+        let looks = PAGES.iter().filter(|(page, _)| *page != Page::Condition);
+        let sheets = looks.map(|(page, _)| cx.new(|cx| Sheet::new(&state, *page, window, cx)));
+        let sheets = sheets.collect();
         let (focus, gear) = (cx.focus_handle(), cx.focus_handle());
-        let weak_cond = cx.weak_entity();
-        let on_condition: ConditionAction = Rc::new(move |from_more, window, cx| {
-            let _ = weak_cond.update(cx, |panel, cx| panel.edit_condition(from_more, window, cx));
-        });
-        let more = more(&state, on_condition.clone());
+        let more = more(&state);
         let list = cx.new(|cx| List::new(&state, more, on_add, on_pick, window, cx));
-        let head = cx.new(|cx| Head::new(&state, on_condition, window, cx));
+        let head = cx.new(|cx| Head::new(&state, window, cx));
         let settings = cx.new(|cx| Settings::new(&state, &gear, window, cx));
         let leave_list = list.clone();
         let added_list = list.clone();
@@ -86,21 +83,7 @@ impl Panel {
                 cx,
             )
         });
-        let leave_head = head.clone();
-        let condition = cx.new(|cx| {
-            Condition::new(
-                &state,
-                move |from_more, window, cx| {
-                    let handle = match from_more {
-                        true => leave_head.read(cx).more_focus_handle(cx),
-                        false => leave_head.read(cx).edit_condition_focus_handle(),
-                    };
-                    handle.focus(window, cx);
-                },
-                window,
-                cx,
-            )
-        });
+        let condition = cx.new(|cx| Condition::new(&state, window, cx));
         list.read(cx).focus.clone().focus(window, cx);
         cx.observe(&state, |_, _, cx| cx.notify()).detach();
         cx.observe_global::<Theme>(|_, cx| cx.notify()).detach();
@@ -122,7 +105,7 @@ impl Panel {
             add,
             condition,
             settings,
-            sheets: sheets.into(),
+            sheets,
             focus,
             power: cx.focus_handle(),
             gear,
@@ -151,6 +134,8 @@ impl Panel {
         finish_typing(cx);
         let every = Match::Form(Form::default());
         if self.state.update(cx, |state, cx| state.add_rule(every, cx)) {
+            self.state
+                .update(cx, |state, cx| state.turn_to(Page::Condition, cx));
             self.condition
                 .update(cx, |condition, cx| condition.begin(window, cx));
         }
@@ -159,12 +144,6 @@ impl Panel {
     fn start_adding(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         finish_typing(cx);
         self.add.update(cx, |add, cx| add.enter(window, cx));
-    }
-
-    fn edit_condition(&mut self, from_more: bool, window: &mut Window, cx: &mut Context<Self>) {
-        finish_typing(cx);
-        self.condition
-            .update(cx, |condition, cx| condition.enter(from_more, window, cx));
     }
 
     #[cfg(test)]
@@ -281,25 +260,8 @@ impl Panel {
                     .min_h_0()
                     .child(self.add.clone())
             }
-            View::Condition => {
-                let above: Vec<AnyView> = match scrolls_all {
-                    true => vec![self.notices.clone().into(), self.list.clone().into()],
-                    false => vec![],
-                };
-                self.condition
-                    .update(cx, |condition, _| condition.above = above);
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_w_0()
-                    .min_h_0()
-                    .child(self.condition.clone())
-            }
             View::Pages | View::Settings => {
                 let page = self.state.read(cx).page();
-                let sheet = PAGES.iter().position(|(p, _)| *p == page).unwrap_or(0);
-                let sheet = self.sheets[sheet].clone();
                 let above: Vec<AnyView> = match (scrolls_all, is_low) {
                     (true, _) => vec![
                         self.notices.clone().into(),
@@ -310,13 +272,23 @@ impl Panel {
                     (false, false) => vec![],
                 };
                 let is_new = std::mem::replace(&mut self.seen, page) != page;
-                sheet.update(cx, |sheet, _| {
-                    // The tab that was pressed stays where it is.
-                    if is_new && (is_low || scrolls_all) {
-                        sheet.to_top();
+                let sheet = self.sheets.iter().find(|it| it.read(cx).page == page);
+                let sheet: AnyView = match sheet.cloned() {
+                    Some(sheet) => {
+                        sheet.update(cx, |sheet, _| {
+                            // The tab that was pressed stays where it is.
+                            if is_new && (is_low || scrolls_all) {
+                                sheet.to_top();
+                            }
+                            sheet.above = above;
+                        });
+                        sheet.into()
                     }
-                    sheet.above = above;
-                });
+                    None => {
+                        self.condition.update(cx, |it, _| it.above = above);
+                        self.condition.clone().into()
+                    }
+                };
                 div()
                     .flex()
                     .flex_col()
@@ -457,11 +429,6 @@ impl Render for Panel {
                     match this.state.read(cx).view() {
                         View::Add => {
                             this.add.update(cx, |add, cx| add.leave(window, cx));
-                            cx.stop_propagation();
-                        }
-                        View::Condition => {
-                            this.condition
-                                .update(cx, |condition, cx| condition.leave(window, cx));
                             cx.stop_propagation();
                         }
                         View::Settings => {
