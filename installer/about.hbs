@@ -1,0 +1,15 @@
+redrawn is free software under the GNU General Public License, version 3, which is in the file LICENSE. Its programs contain
+the work of others under the licenses below. They also contain the standard library of Rust, under the Apache License 2.0.
+{{#each licenses}}
+
+================================================================================
+{{{name}}}
+
+Used by:
+{{#each used_by}}
+  {{{crate.name}}} {{{crate.version}}}{{#if crate.repository}}  {{{crate.repository}}}{{/if}}
+{{/each}}
+--------------------------------------------------------------------------------
+
+{{{text}}}
+{{/each}}

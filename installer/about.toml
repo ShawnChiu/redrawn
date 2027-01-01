@@ -1,0 +1,13 @@
+# For cargo-about, which lists the licenses of all that is built into the programs. It fails if a crate has none of these, so
+# a new one only belongs here if it goes together with the GPL 3.0. The first that fits is taken.
+accepted = [
+  "Apache-2.0",
+  "MIT",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "Unicode-3.0",
+  "Zlib",
+]
+targets = ["x86_64-pc-windows-msvc"]
+ignore-build-dependencies = true
+ignore-dev-dependencies = true
