@@ -10,6 +10,9 @@ fn main() {
     // For the program alone: `compile` would put these into the tests as well.
     winresource::WindowsResource::new()
         .set_icon("../../assets/redrawn.ico")
+        .set("ProductName", "redrawn")
+        // What Windows calls the program, in the Task Manager for example.
+        .set("FileDescription", "redrawn")
         .compile_for("redrawn")
         .unwrap();
     println!("cargo:rustc-env=REDRAWN_VERSION={}", version());
