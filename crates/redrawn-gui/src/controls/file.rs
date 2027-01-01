@@ -412,7 +412,7 @@ mod tests {
         assert!(
             fs::read_to_string(folder.join(&first))
                 .unwrap()
-                .contains("Window(uv)")
+                .contains("redrawn_window(uv)")
         );
         let second = copy_example(&folder, Kind::Open).unwrap();
         assert_eq!(second, "open-3.hlsl");

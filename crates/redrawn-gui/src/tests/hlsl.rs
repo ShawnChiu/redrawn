@@ -298,17 +298,22 @@ fn starting_from_an_example_copies_under_a_free_name_and_selects_it(cx: &mut Tes
         user_file
     );
     let copied = fs::read_to_string(bench.folder.join("colours-2.hlsl")).unwrap();
-    assert!(copied.contains("Picture"), "{copied}");
+    assert!(copied.contains("redrawn_picture"), "{copied}");
     bench.place("shader file");
     assert!(bench.cx.debug_bounds("shader path").is_none());
     // All five Motion menus copy their fitting example under a free name.
     bench.click_on("tab 3");
     let motion_cases = [
-        ("Open", "open.style", "open.hlsl", "Window(uv)"),
-        ("CloseIt", "close.style", "close.hlsl", "Window(uv)"),
-        ("Move", "move.style", "move.hlsl", "From"),
-        ("Resize", "resize.style", "resize.hlsl", "OldSize"),
-        ("Transition", "transition.style", "transition.hlsl", "Old"),
+        ("Open", "open.style", "open.hlsl", "redrawn_window(uv)"),
+        ("CloseIt", "close.style", "close.hlsl", "redrawn_window(uv)"),
+        ("Move", "move.style", "move.hlsl", "redrawn_from"),
+        ("Resize", "resize.style", "resize.hlsl", "redrawn_old_size"),
+        (
+            "Transition",
+            "transition.style",
+            "transition.hlsl",
+            "redrawn_old",
+        ),
     ];
     for (row, leaf, expected_name, expected_snippet) in motion_cases {
         bench.pick_example(row);

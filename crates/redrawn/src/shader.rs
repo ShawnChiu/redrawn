@@ -26,16 +26,24 @@ use windows::core::*;
 
 /// In front of every file but one that declares a `cbuffer` itself. The slots and the first four fields are those
 /// of the pixel shaders of Windows Terminal, whose files can be used as they are.
+///
+/// In front of files of every sort, all names for the user begin with `redrawn_` and all others with `_redrawn_`, so that
+/// none that is added later clashes with one of the user's own.
 const DECLARATIONS: &str = "
-Texture2D Picture : register(t0);
-SamplerState Smooth : register(s0);
-cbuffer Window : register(b0) { float Time; float Scale; float2 Size; float4 Black; float Active; float Dark;
-    float Amount; };
+Texture2D redrawn_picture : register(t0);
+SamplerState redrawn_smooth : register(s0);
+cbuffer _redrawn_cbuffer : register(b0)
+{
+    float redrawn_time; float redrawn_scale; float2 redrawn_size;
+    float4 _redrawn_black;
+    float redrawn_active; float redrawn_dark; float redrawn_amount;
+};
 #line 1
 ";
 
 /// For windows that go through a shader only to be drawn at all.
-const PLAIN: &str = "float4 main(float4 at : SV_Position) : SV_Target { return Picture[at.xy]; }";
+const PLAIN: &str =
+    "float4 main(float4 at : SV_Position) : SV_Target { return redrawn_picture[at.xy]; }";
 
 /// The time between two pictures of a window that is not on this monitor. There has to be one when it comes.
 const RARELY: Duration = Duration::from_millis(250);
@@ -43,7 +51,7 @@ const RARELY: Duration = Duration::from_millis(250);
 /// Times that are nearer to each other than this, in seconds, are of one refresh, for they are only known roughly.
 const SOONEST: f64 = 0.001;
 
-/// Where `Time` and `Amount` are in there, in bytes, whatever a file calls them.
+/// Where `redrawn_time` and `redrawn_amount` are in there, in bytes, whatever a file calls them.
 const TIME: u32 = 0;
 const AMOUNT: u32 = 40;
 
@@ -1108,7 +1116,7 @@ impl Gpu {
     }
 }
 
-/// A device, all set for drawing but for the shader, and the buffer for `Window`.
+/// A device, all set for drawing but for the shader, and the buffer for its numbers.
 unsafe fn begin() -> Result<(ID3D11Device, ID3D11DeviceContext, Option<ID3D11Buffer>)> {
     let (mut device, mut context) = (None, None);
     unsafe {
@@ -1380,18 +1388,24 @@ mod tests {
     #[test]
     fn knows_which_shaders_change_by_themselves() {
         for (text, wanted) in [
-            ("return Picture.Sample(Smooth, uv) * Amount;", false),
             (
-                "return Picture[at.xy] * Active * Dark * Scale / Size.x;",
+                "return redrawn_picture.Sample(redrawn_smooth, uv) * redrawn_amount;",
                 false,
             ),
-            ("return Picture.Sample(Smooth, uv) * sin(Time);", true),
-            ("float unused = Time; return Active;", false),
+            (
+                "return redrawn_picture[at.xy] * redrawn_active * redrawn_dark * redrawn_scale / redrawn_size.x;",
+                false,
+            ),
+            (
+                "return redrawn_picture.Sample(redrawn_smooth, uv) * sin(redrawn_time);",
+                true,
+            ),
+            ("float unused = redrawn_time; return redrawn_active;", false),
         ] {
             let read = read("time", &body(text)).map_err(|e| format!("{text}: {e}"));
             let read = read.unwrap();
             assert_eq!(read.uses_time, wanted, "{text}");
-            assert_eq!(read.uses_amount, text.contains("Amount"), "{text}");
+            assert_eq!(read.uses_amount, text.contains("redrawn_amount"), "{text}");
         }
         assert!(read("mark", &format!("\u{feff}{}", body("return 1;"))).is_ok());
     }
@@ -1429,10 +1443,83 @@ mod tests {
         }
     }
 
+    /// What is in front of the files of each sort.
+    const ALL: [(&str, &str); 3] = [
+        ("shader", DECLARATIONS),
+        ("act", act::SORT.declarations),
+        ("resize", resize::SORT.declarations),
+    ];
+
+    /// Also those that were given to files before all of these began with `redrawn_`.
+    #[test]
+    fn files_can_use_any_other_name() {
+        let names = "Picture Smooth Time Scale Size Black Active Dark Amount Window Numbers Progress Closing Screen From \
+            To Radius Opacity Place Full Edges BareSize Seed Colours Dressed Bare Coloured Take Contents Old New OldSize \
+            NewSize";
+        let numbers = names
+            .split_whitespace()
+            .map(|name| format!("static const float {name} = 1;\n"));
+        // Only the same parameters make these the same functions.
+        let functions = "
+            float4 Window(float2 uv) { return 1; }
+            float4 Contents(float2 uv) { return 1; }
+            float4 Coloured(float4 color) { return color; }
+            float4 Take(Texture2D from, float2 size, float2 at) { return from[at / size]; }
+            ";
+        let numbers = (numbers.collect(), names.replace(' ', " + "));
+        let functions = (functions.to_string(), "Window(uv) + Contents(uv)".into());
+        for (sort, declarations) in ALL {
+            for (own, used) in [&numbers, &functions] {
+                let source = own.clone() + &body(&format!("return {used};"));
+                if let Err(e) = Compiled::new(source.as_bytes(), sort, declarations) {
+                    panic!("{e}");
+                }
+            }
+        }
+    }
+
+    /// The names of all buffers, and what else a file cannot call something of its own because of these declarations, but
+    /// for those with `redrawn_` or `_redrawn_` in front.
+    fn taken(declarations: &str) -> Vec<&str> {
+        let words = declarations.split(|c: char| !c.is_alphanumeric() && c != '_');
+        let words: Vec<_> = words.filter(|word| !word.is_empty()).collect();
+        let is_buffer = |word: &str| words.windows(2).any(|pair| pair == ["cbuffer", word]);
+        let can_be_used = |word: &str, declarations| {
+            let source = format!("static const float {word} = 1;\n{}", body("return 1;"));
+            Compiled::new(source.as_bytes(), "taken", declarations).is_ok()
+        };
+        let others = words.iter().copied();
+        let others = others.filter(|word| !word.trim_start_matches('_').starts_with("redrawn_"));
+        others
+            .filter(|word| {
+                is_buffer(word) || can_be_used(word, "") && !can_be_used(word, declarations)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn all_names_for_files_begin_with_redrawn() {
+        let without = "
+            Texture2D A : register(t0);
+            SamplerState B;
+            cbuffer C : register(b0) { float D; float2 E, F[3]; };
+            static const float G = 1;
+            float4 H(float2 no) { float neither = no.x; return neither; }
+            ";
+        assert_eq!(taken(without).concat(), "ABCDEFGH");
+        for (sort, declarations) in ALL {
+            assert_eq!(taken(declarations), [""; 0], "{sort}");
+        }
+    }
+
     #[test]
     fn says_what_is_wrong_and_where() {
         for (name, text, wanted) in [
-            ("name", body("return Pictures[at.xy];"), "name.hlsl(3,8"),
+            (
+                "name",
+                body("return redrawn_pictures[at.xy];"),
+                "name.hlsl(3,8",
+            ),
             (
                 "main",
                 "float4 other() : SV_Target { return 1; }".into(),
