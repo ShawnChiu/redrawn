@@ -1,10 +1,10 @@
 [package]
 name = "redrawn-scenes"
-version = "0.1.0"
-edition = "2024"
+version.workspace = true
+edition.workspace = true
 description = "Shows windows doing one thing after another, for a person to see whether redrawn draws it right"
-license = "GPL-3.0-only"
-repository = "https://github.com/ShawnChiu/redrawn"
+license.workspace = true
+repository.workspace = true
 publish = false
 
 [dependencies]
