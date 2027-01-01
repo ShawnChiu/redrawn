@@ -17,7 +17,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 /// So high is a name, in DIP: with 8 above and below it, that is a row of Windows' settings.
-const LEAST: f32 = 36.;
+pub const LEAST: f32 = 36.;
 
 /// Something to say below a control.
 type Said = Rc<dyn Fn(&Entity<State>, &App) -> Option<W>>;

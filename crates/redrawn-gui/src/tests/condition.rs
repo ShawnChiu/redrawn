@@ -76,7 +76,8 @@ fn open_programs_are_listed_where_there_is_room(cx: &mut TestAppContext) {
         (button, list)
     };
     let whole = opened(2400.).1.size.height;
-    for height in (300..600).step_by(4) {
+    // From where the button is in sight without scrolling.
+    for height in (320..600).step_by(4) {
         let (button, list) = opened(height as f32);
         // It is to be scrolled only if there is not enough room above the button either.
         let above = button.top() - px(12.);
