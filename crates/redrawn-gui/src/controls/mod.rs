@@ -10,6 +10,7 @@ pub mod field;
 pub mod file;
 pub mod mark;
 pub mod number;
+pub mod pop;
 pub mod row;
 pub mod switch;
 
@@ -252,18 +253,14 @@ pub fn cards<E: IntoElement>(all: impl IntoIterator<Item = E>, cx: &App) -> Div 
         .children(all)
 }
 
-/// What pops up over the rest.
+/// What pops up over the rest. Its ground and its edge are painted by `Popped`.
 pub fn sheet(id: impl Into<ElementId>, cx: &App) -> Stateful<Div> {
     let theme = theme(cx);
     div()
         .id(id)
-        // 8 inside of the line.
-        .rounded(px(9.))
-        .bg(theme.flyout)
         .text_color(theme.text)
         .border_1()
-        .border_color(theme.flyout_edge)
-        .shadow(shadow(theme))
+        .border_color(gpui::transparent_black())
         .overflow_y_scroll()
 }
 

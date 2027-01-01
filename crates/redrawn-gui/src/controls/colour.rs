@@ -1,6 +1,7 @@
 //! Colours: two wells, one for the top and one for the bottom, that open to pick one.
 use super::field::{self, Entry, Field, Kind};
 use super::number::{Bar, Number, Range, Reading};
+use super::pop::{From, Popped};
 use super::row::{Control, Parts, Row, Side};
 use super::switch::{CHECK, check};
 use super::{HEIGHT, beside, has_ring, raised, ringed, sheet, wrong};
@@ -8,7 +9,9 @@ use crate::model::{Gesture, Value};
 use crate::state::State;
 use crate::theme::{TypeRamp as _, dip, halo, theme};
 use crate::words::{W, say, t};
-use gpui::{AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Hsla, IntoElement};
+use gpui::{
+    Anchor, AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Hsla, IntoElement,
+};
 use gpui::{Bounds, Pixels, StatefulInteractiveElement as _, canvas, rgb};
 use gpui::{InteractiveElement as _, ParentElement as _, Render, Rgba, SharedString, Styled as _};
 use gpui::{Subscription, WeakEntity, Window, checkerboard, div, prelude::FluentBuilder as _, px};
@@ -278,7 +281,13 @@ impl Render for Well {
             });
         match picker {
             Some(picker) => {
-                picker.update(cx, |picker, _| picker.height = height);
+                let from = match anchor {
+                    Anchor::BottomLeft => From::Below,
+                    _ => From::Above,
+                };
+                picker.update(cx, |picker, _| {
+                    (picker.height, picker.from) = (height, from)
+                });
                 popover.content(move |_, _, _| picker)
             }
             None => popover,
@@ -299,6 +308,7 @@ struct Picker {
     one: FocusHandle,
     /// It may not be higher.
     height: Pixels,
+    from: From,
     _changes: Subscription,
 }
 
@@ -340,6 +350,7 @@ impl Picker {
             is_one: false,
             one: cx.focus_handle(),
             height: Pixels::MAX,
+            from: From::Above,
             _changes: changes,
         };
         new.mixed = new.now(cx).map_or(Mixed::default(), Mixed::of);
@@ -494,7 +505,7 @@ impl Render for Picker {
             .disabled(locked)
             .on_change(move |_, _, _, cx| this.update(cx, Self::join));
         let width = window.viewport_size().width - px(16.);
-        sheet("picker", cx)
+        let sheet = sheet("picker", cx)
             .debug_selector(|| "picker".into())
             .flex()
             .flex_col()
@@ -507,7 +518,8 @@ impl Render for Picker {
             .children(bars)
             .child(code)
             .children(wrong)
-            .child(one)
+            .child(one);
+        Popped::whole(self.from, window, cx).draw(sheet)
     }
 }
 

@@ -2,6 +2,7 @@
 use crate::controls::choice::{Choices, Menu};
 use crate::controls::field::finish_typing;
 use crate::controls::mark::Mark;
+use crate::controls::pop::{From, Popping};
 use crate::controls::{Reveal, code, has_ring, marked, raised, sheet, tip};
 use crate::model::{Name, Scope};
 use crate::picture::{self, Icon, icon};
@@ -92,6 +93,7 @@ pub struct List {
     pub is_narrow: bool,
     pub is_open: bool,
     button_place: Rc<Cell<Bounds<Pixels>>>,
+    popping: Popping,
     drag: Option<Drag>,
     /// Ignores the click that follows a finished or cancelled drag on the same mouse release.
     suppress_click: bool,
@@ -155,6 +157,7 @@ impl List {
             is_narrow: false,
             is_open: false,
             button_place: Rc::default(),
+            popping: Popping::default(),
             drag: None,
             suppress_click: false,
             cancelled_drag: false,
@@ -881,10 +884,12 @@ impl Render for List {
                 .child(self.drag_listener(cx))
                 .child(self.more.clone());
         }
-        let list = self.is_open.then(|| {
+        let is_open = self.is_open;
+        let popped = self.popping.sample(is_open, From::Above, window, cx);
+        let list = popped.map(|popped| {
             let theme = theme(cx);
             let button_place = self.button_place.get();
-            let place = sheet("rules", cx)
+            let sheet = sheet("rules", cx)
                 .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                     if event.keystroke.key == "escape" && !event.keystroke.modifiers.modified() {
                         cx.stop_propagation();
@@ -899,11 +904,6 @@ impl Render for List {
                     }
                 }))
                 .occlude()
-                .absolute()
-                .top_full()
-                .left_0()
-                .right_0()
-                .mt(px(4.))
                 .max_h(window.viewport_size().height * 0.6)
                 .flex()
                 .flex_col()
@@ -918,6 +918,10 @@ impl Render for List {
                         .border_color(theme.line)
                         .child(self.add_buttons(theme.flyout, cx)),
                 );
+            let place = div().absolute().top_full().left_0().right_0().mt(px(4.));
+            // It is not to be used while it goes away.
+            let lid = (!is_open).then(|| div().absolute().inset_0().occlude());
+            let place = place.child(popped.draw(sheet)).children(lid);
             gpui::deferred(place).with_priority(1)
         });
         div()

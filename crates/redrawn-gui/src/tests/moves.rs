@@ -163,3 +163,101 @@ fn the_bar_of_the_list_goes_to_what_is_chosen(cx: &mut TestAppContext) {
     };
     assert_eq!(bar(&mut bench), beside(now));
 }
+
+impl Bench<'_> {
+    /// What is painted of what pops up, from top to bottom.
+    fn sheet(&mut self) -> Option<(Pixels, Pixels)> {
+        self.frames();
+        self.cx.update(|window, _| {
+            let scale = window.scale_factor();
+            let quads = window.painted_quads();
+            let is_it = |quad: &&gpui::Quad| {
+                // Knobs of sliders are as round, but small.
+                let is_wide = quad.bounds.size.width.0 > 60. * scale;
+                let round = is_wide && quad.corner_radii.top_left.0 == 9. * scale;
+                round && quad.border_widths.top.0 > 0.
+            };
+            let it = quads.iter().find(is_it)?.bounds;
+            Some((px(it.top().0 / scale), px(it.bottom().0 / scale)))
+        })
+    }
+}
+
+#[gpui::test]
+fn a_list_opens_around_what_is_chosen(cx: &mut TestAppContext) {
+    let mut bench = Bench::new("moves-list", "[look]\ncorner = \"bevel\"\n", cx);
+    // Somewhere in the middle of it.
+    let chosen = "choice 3";
+    bench.click_menu("Corner");
+    let (still, all) = (bench.place(chosen), bench.sheet().unwrap());
+    bench.keys("escape");
+    assert_eq!(bench.sheet(), None);
+    bench.with_motion();
+    bench.click_menu("Corner");
+    let mut before = bench.sheet().unwrap();
+    let high = all.1 - all.0;
+    assert!(
+        (before.1 - before.0 - high / 2.).abs() <= px(1.),
+        "{before:?}"
+    );
+    for _ in 0..4 {
+        assert!(before.0 <= still.top() && before.1 >= still.bottom());
+        assert_eq!(bench.place(chosen), still);
+        bench.wait(50);
+        let now = bench.sheet().unwrap();
+        assert!(now.0 <= before.0 && now.1 >= before.1, "{before:?} {now:?}");
+        before = now;
+    }
+    bench.wait(50);
+    assert_eq!(bench.sheet(), Some(all));
+    // It closes to it as well, and is gone only then.
+    bench.keys("escape");
+    bench.wait(80);
+    let now = bench.sheet().unwrap();
+    assert!(now.1 - now.0 < high / 2., "{now:?}");
+    bench.wait(90);
+    assert_eq!(bench.sheet(), None);
+    assert!(bench.cx.debug_bounds("list").is_none());
+}
+
+#[gpui::test]
+fn a_menu_comes_out_of_its_button(cx: &mut TestAppContext) {
+    let mut bench = Bench::new("moves-menu", SAMPLE, cx);
+    bench.click_on("scope 2");
+    bench.click_on("More");
+    let all = bench.sheet().unwrap();
+    bench.keys("escape");
+    bench.with_motion();
+    bench.click_on("More");
+    let first = bench.sheet().unwrap();
+    assert_eq!(first.0, all.0);
+    assert!(
+        (first.1 - (all.0 + all.1) / 2.).abs() <= px(1.),
+        "{first:?}"
+    );
+    // The last entry is the first one that is seen.
+    let last = bench.place("choice 4");
+    assert!(last.bottom() < first.1 && last.top() > first.0);
+    bench.wait(250);
+    assert_eq!(bench.sheet(), Some(all));
+    // While it goes away, it does nothing any more.
+    let (down, text) = (bench.place("choice 3").center(), bench.text());
+    bench.keys("escape");
+    bench.wait(40);
+    assert_eq!(bench.sheet(), Some(all));
+    bench.click(down);
+    assert_eq!(bench.text(), text);
+    bench.keys("escape");
+    bench.wait(200);
+    assert_eq!(bench.sheet(), None);
+    // And it can be opened again before it is gone.
+    bench.click_on("More");
+    bench.wait(250);
+    bench.keys("escape");
+    bench.wait(40);
+    bench.click_on("More");
+    bench.wait(250);
+    assert_eq!(bench.sheet(), Some(all));
+    bench.click_on("choice 4");
+    assert_eq!(bench.with(|state| state.model().rule_count()), 1);
+}
