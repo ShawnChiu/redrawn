@@ -10,7 +10,7 @@ use crate::controls::file::Kind as FileKind;
 use crate::controls::number::{Bar, Number, Range, Reading, entry};
 use crate::controls::row::{Control, Note, Parts, Row, Side, line};
 use crate::controls::switch::Toggle;
-use crate::controls::{Reveal, icon_button, link, raised_icon_button, wrong};
+use crate::controls::{Reveal, icon_button, raised_icon_button, wrong};
 use crate::line::{Kind, Line};
 use crate::model::{Gesture, Leaf, Op, Scope, Shown, Value, look_of};
 use crate::names;
@@ -266,16 +266,15 @@ fn is_curve_leaf(leaf: Leaf) -> bool {
     leaf.name().rsplit('.').next() == Some("curve")
 }
 
-fn curve_target_word(leaf: Leaf) -> Option<W> {
-    Some(match leaf.name() {
-        "open.curve" => W::Open,
-        "close.curve" => W::CloseIt,
-        "move.curve" => W::Move,
-        "resize.curve" => W::Resize,
-        "transition.curve" => W::Transition,
-        _ => return None,
-    })
-}
+/// What the curve that is drawn can be for.
+const TARGETS: [(&str, W); 6] = [
+    ("curve", W::AllAnimations),
+    ("open.curve", W::Open),
+    ("close.curve", W::CloseIt),
+    ("move.curve", W::Move),
+    ("resize.curve", W::Resize),
+    ("transition.curve", W::Transition),
+];
 
 fn unplayed_curve(state: &Entity<State>, cx: &App) -> Option<Note> {
     let state = state.read(cx);
@@ -603,6 +602,7 @@ struct CurveEditor {
     row: Row,
     drawing: Entity<Drawing>,
     kind: Entity<Menu>,
+    targets: Entity<Menu>,
     stiffness: SpringPart,
     damping: SpringPart,
     /// Remembered for switching between own curve and spring within one visit to a scope and target.
@@ -742,33 +742,26 @@ impl CurveEditor {
         Some(button.into_any_element())
     }
 
-    fn target_strip(&self, cx: &App) -> Option<AnyElement> {
-        let word = curve_target_word(self.target)?;
-        let state = self.row.state.clone();
-        let label = say(W::CurveFor, &[("action", &t(word, cx))], cx);
-        let back = link("curve-back", t(W::AllAnimations, cx), theme(cx).card, cx)
-            .debug_selector(|| "curve back".into())
-            .on_click(move |_, _, cx| {
-                state.update(cx, |state, cx| {
-                    state.curve = Leaf::of("curve");
-                    cx.notify();
-                });
+    /// The curve of all animations, or that of one kind.
+    fn targets(state: &Entity<State>) -> Choices {
+        let words = TARGETS.map(|(_, word)| word);
+        let (its, state) = (state.clone(), state.clone());
+        let now = move |cx: &App| {
+            let state = its.read(cx);
+            Now {
+                at: TARGETS
+                    .iter()
+                    .position(|(leaf, _)| *leaf == state.curve.name()),
+                is_locked: state.is_locked(),
+            }
+        };
+        few(W::CurveFor, &words, now, move |i, _, cx| {
+            finish_typing(cx);
+            state.update(cx, |state, cx| {
+                state.curve = Leaf::of(TARGETS[i].0);
+                cx.notify();
             });
-        Some(
-            div()
-                .debug_selector(|| "curve target".into())
-                .flex()
-                .flex_wrap()
-                .items_center()
-                .justify_between()
-                .gap_x(px(8.))
-                .gap_y(px(4.))
-                .caption()
-                .text_color(theme(cx).dim)
-                .child(label)
-                .child(back)
-                .into_any_element(),
-        )
+        })
     }
 
     fn spring_body(&self, value: &Value, is_locked: bool, cx: &App) -> impl IntoElement + use<> {
@@ -845,10 +838,13 @@ impl Control for CurveEditor {
             let _ = this.update(cx, |this, cx| this.switch(i == 1, window, cx));
         });
         let kind = cx.new(|cx| Menu::new(kinds, window, cx));
+        let targets = Self::targets(&row.state);
+        let targets = cx.new(|cx| Menu::new(targets, window, cx));
         Self {
             row,
             drawing,
             kind,
+            targets,
             stiffness,
             damping,
             scope,
@@ -880,12 +876,13 @@ impl Render for CurveEditor {
                 .undrawable_body(value, is_locked, cx)
                 .into_any_element(),
         };
+        let targets = Side::Menu(self.targets.clone().into_any_element());
         let below = div()
             .flex()
             .flex_col()
             .gap(px(8.))
             .pt(px(4.))
-            .children(self.target_strip(cx))
+            .child(line(t(W::CurveFor, cx), targets, "curve target".into()))
             .child(body);
         let parts = Parts {
             beside: Some(match self.play_button(cx) {

@@ -393,13 +393,13 @@ fn the_curve_editor_works_with_keys_only(cx: &mut TestAppContext) {
     assert!(near(line.points[0].after, [0.27, 0.2]), "{line:?}");
     bench.keys("ctrl-z");
     assert_eq!(bench.file(), EASE);
-    // Shift+Tab over the play button to the menu, and down to Spring.
-    bench.keys("shift-tab shift-tab");
+    // Shift+Tab over what it is for and the play button to the menu, and down to Spring.
+    bench.keys("shift-tab shift-tab shift-tab");
     bench.keys("enter down enter");
     bench.frames();
     assert_eq!(bench.spring_values(), (800., Some(0.7)));
-    // Tab over the play button through Stiffness bar, Stiffness field, Damping bar, Damping field.
-    bench.keys("tab tab right right");
+    // Tab over both through Stiffness bar, Stiffness field, Damping bar, Damping field.
+    bench.keys("tab tab tab right right");
     bench.wait(900);
     assert_eq!(bench.spring_values(), (820., Some(0.7)));
     bench.keys("tab ctrl-a 1 0 0 0 enter");
@@ -410,7 +410,7 @@ fn the_curve_editor_works_with_keys_only(cx: &mut TestAppContext) {
     bench.keys("tab ctrl-a 0 . 5 enter");
     assert_eq!(bench.spring_values(), (1000., Some(0.5)));
     // Shift+Tab back to the menu, and up to get "ease" again.
-    bench.keys("shift-tab shift-tab shift-tab shift-tab shift-tab");
+    bench.keys("shift-tab shift-tab shift-tab shift-tab shift-tab shift-tab");
     bench.keys("enter up enter");
     bench.frames();
     assert_eq!(bench.own("curve"), Some(Value::text("ease")));
@@ -600,7 +600,6 @@ fn open_close_move_and_resize_have_their_own_time_and_pace(cx: &mut TestAppConte
         bench.keys("end enter");
         bench.frames();
         assert_eq!(bench.with(|s| s.curve), Leaf::of(curve_leaf));
-        bench.place("curve target");
         bench.asked.borrow_mut().clear();
         bench.click_on("play curve");
         assert_eq!(
@@ -615,11 +614,11 @@ fn open_close_move_and_resize_have_their_own_time_and_pace(cx: &mut TestAppConte
         assert_eq!(bench.own("curve"), None, "main curve untouched");
         parse_look(&bench.file());
 
-        // Switching back to all animations hides the target strip and leaves this action's curve intact.
-        bench.click_on("curve back");
+        // Going on with that of all animations leaves this action's curve intact.
+        bench.pick("curve target", 0);
         bench.frames();
         assert_eq!(bench.with(|s| s.curve), Leaf::of("curve"));
-        assert!(bench.cx.debug_bounds("curve target").is_none());
+        assert!(bench.own(curve_leaf).is_some(), "{curve_leaf} stays");
         bench.click_on(curve_reset);
         assert_eq!(bench.own(curve_leaf), None);
         assert_eq!(bench.file(), PLAIN_LOOK);
@@ -804,9 +803,8 @@ fn transition_in_out_and_single_settings_with_zero_as_none(cx: &mut TestAppConte
     bench.keys("end enter");
     bench.frames();
     assert_eq!(bench.with(|s| s.curve), Leaf::of("transition.curve"));
-    bench.place("curve target");
     assert!(bench.cx.debug_bounds("play curve").is_none());
-    bench.click_on("curve back");
+    bench.pick("curve target", 0);
     bench.frames();
 
     // Single settings: add opacity (index 8 in SETTINGS), set 0 -> writes "none", then 0.4, then remove.
