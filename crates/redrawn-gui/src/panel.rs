@@ -4,7 +4,7 @@ use crate::condition::Condition;
 use crate::controls::field::finish_typing;
 use crate::controls::switch::switch;
 use crate::controls::{marked, silent_icon_button, tip_below};
-use crate::head::{Head, PAGES};
+use crate::head::{ConditionAction, Head, PAGES, more};
 use crate::list::List;
 use crate::model::{Form, Match, Page};
 use crate::notices::Notices;
@@ -21,6 +21,7 @@ use gpui::{SharedString, StatefulInteractiveElement as _, Styled as _, Window, W
 use gpui::{div, prelude::FluentBuilder as _, px};
 use gpui_base::Button;
 use gpui_base::input::{Redo, Undo};
+use std::rc::Rc;
 
 /// A panel that is not so wide has no room for the list.
 const NARROW: f32 = 480.;
@@ -64,13 +65,14 @@ impl Panel {
         let on_pick = move |window: &mut Window, cx: &mut App| {
             let _ = weak.update(cx, |panel, cx| panel.start_adding(window, cx));
         };
-        let list = cx.new(|cx| List::new(&state, on_add, on_pick, window, cx));
         let sheets = PAGES.map(|(page, _)| cx.new(|cx| Sheet::new(&state, page, window, cx)));
         let (focus, gear) = (cx.focus_handle(), cx.focus_handle());
         let weak_cond = cx.weak_entity();
-        let on_condition = move |from_more: bool, window: &mut Window, cx: &mut App| {
+        let on_condition: ConditionAction = Rc::new(move |from_more, window, cx| {
             let _ = weak_cond.update(cx, |panel, cx| panel.edit_condition(from_more, window, cx));
-        };
+        });
+        let more = more(&state, on_condition.clone());
+        let list = cx.new(|cx| List::new(&state, more, on_add, on_pick, window, cx));
         let head = cx.new(|cx| Head::new(&state, on_condition, window, cx));
         let settings = cx.new(|cx| Settings::new(&state, &gear, window, cx));
         let leave_list = list.clone();
