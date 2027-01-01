@@ -22,7 +22,7 @@ use gpui::{Anchor, App, Bounds, Div, ElementId, Hsla, IntoElement, Pixels};
 use gpui::{BorderStyle, Edges, InteractiveElement, ParentElement, transparent_black};
 use gpui::{FocusHandle, ScrollHandle, SharedString, Stateful, StatefulInteractiveElement as _};
 use gpui::{Styled, Window, canvas, div, point, prelude::FluentBuilder as _, px, quad};
-use gpui_base::motion::{Easing, Transition};
+use gpui_base::motion::{Easing, Presence, Transition};
 use press::{Button, Grounds};
 use std::cell::Cell;
 use std::rc::Rc;
@@ -342,9 +342,12 @@ struct Tip {
 }
 
 impl gpui::Render for Tip {
-    fn render(&mut self, _: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
         let theme = theme(cx);
+        // FadeInThemeAnimation: TAS_FADEIN of Windows 11.
+        let fade = Presence::new("tip", true).transition(way(167, [0., 0., 1., 1.]));
         let tip = div()
+            .opacity(fade.sample(window, cx).progress)
             .debug_selector(|| "tip".into())
             .font(crate::theme::ui_font())
             .caption()

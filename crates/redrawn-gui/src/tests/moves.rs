@@ -332,3 +332,38 @@ fn a_button_that_was_off_for_a_while_forgets_the_mouse(cx: &mut TestAppContext) 
     bench.cx.simulate_mouse_move(undo, None, none);
     assert!(ground(&mut bench, "undo").is_some());
 }
+
+#[gpui::test]
+fn a_tooltip_fades_in(cx: &mut TestAppContext) {
+    let mut bench = Bench::new("moves-tip", SAMPLE, cx);
+    bench.with_motion();
+    let gear = bench.place("gear").center();
+    bench
+        .cx
+        .simulate_mouse_move(gear, None, Modifiers::default());
+    bench.frames();
+    // Until it is there.
+    bench.wait(500);
+    let mut seen = vec![];
+    for _ in 0..5 {
+        bench.frames();
+        let tip = bench.place("tip");
+        seen.push(bench.cx.update(|window, cx| {
+            let tip = tip.scale(window.scale_factor());
+            let flyout = theme::theme(cx).flyout;
+            let quads = window.painted_quads();
+            let is_it = |quad: &&gpui::Quad| {
+                let away = quad.bounds.center() - tip.center();
+                let is_there = away.x.0.abs() < 2. && away.y.0.abs() < 2.;
+                is_there && !quad.background.is_transparent()
+            };
+            let ground = quads.iter().rfind(is_it);
+            let ground = ground.and_then(|quad| quad.background.as_solid());
+            ground.map_or(0., |it| it.a / flyout.a)
+        }));
+        bench.wait(50);
+    }
+    assert!(seen.is_sorted() && seen[0] < 0.1, "{seen:?}");
+    assert!(seen[2] > 0.5 && seen[2] < 0.7, "{seen:?}");
+    assert_eq!(seen[4], 1.);
+}
