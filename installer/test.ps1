@@ -60,8 +60,8 @@ function Assert-Installed([string] $Number) {
     $entries = Get-Entries
     Assert ($entries.Count -eq 1) 'Windows lists it once'
     Assert ($entries[0].DisplayVersion -eq $Number) "as version $Number"
-    $files = (Get-ChildItem $folder -Name | Sort-Object) -join ' '
-    Assert ($files -eq 'LICENSE redrawn.exe redrawn-gui.exe THIRD-PARTY-LICENSES.txt') 'all files are there'
+    $files = 'LICENSE', 'redrawn.exe', 'redrawn-gui.exe', 'THIRD-PARTY-LICENSES.txt'
+    Assert (-not (Compare-Object $files (Get-ChildItem $folder -Name))) 'all files are there'
     Assert ("$(& $program --version)".StartsWith("redrawn $Version")) "redrawn --version says $Version"
     Assert ((Get-OnPath) -eq 1) 'its folder is on PATH once'
     $target = (New-Object -ComObject WScript.Shell).CreateShortcut($shortcut).TargetPath
