@@ -149,6 +149,8 @@ impl Icon {
     fn run(self, ready: Sender<isize>) -> Result<()> {
         let window = window()?;
         unsafe { SetWindowLongPtrW(window, GWLP_USERDATA, &raw const self as isize) };
+        // Dropped before `self` is, which `on_message` reads until then.
+        let _open = Open(window);
         // Nobody waits for Explorer, which may take its time.
         let _ = ready.send(window.0 as isize);
         self.add(window);
@@ -287,6 +289,23 @@ impl Icon {
     }
 }
 
+/// The window while its messages are taken. It goes with them, also if they end before it is closed.
+struct Open(HWND);
+
+impl Drop for Open {
+    fn drop(&mut self) {
+        unsafe {
+            // Most of the time there is no window any more, and this does nothing.
+            SetWindowLongPtrW(self.0, GWLP_USERDATA, 0);
+            if IsWindow(Some(self.0)).as_bool() {
+                // `on_message` does not do it without an `Icon`.
+                remove(self.0);
+                let _ = DestroyWindow(self.0);
+            }
+        }
+    }
+}
+
 /// A window that is never shown. It is a top-level one, for no other hears that the taskbar is new.
 fn window() -> Result<HWND> {
     let class = w!("RedrawnTray");
@@ -324,7 +343,7 @@ unsafe extern "system" fn on_message(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
-    // There is none yet while the window is being made. It lives as long as the messages are taken.
+    // There is none while the window is being made, nor once the messages are no longer taken.
     let icon = unsafe { (GetWindowLongPtrW(window, GWLP_USERDATA) as *const Icon).as_ref() };
     let Some(icon) = icon else {
         return unsafe { DefWindowProcW(window, message, wparam, lparam) };
@@ -344,6 +363,11 @@ unsafe extern "system" fn on_message(
         WM_DESTROY => unsafe {
             remove(window);
             PostQuitMessage(0);
+        },
+        // The last message of all.
+        WM_NCDESTROY => unsafe {
+            SetWindowLongPtrW(window, GWLP_USERDATA, 0);
+            return DefWindowProcW(window, message, wparam, lparam);
         },
         _ => return unsafe { DefWindowProcW(window, message, wparam, lparam) },
     }
