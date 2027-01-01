@@ -202,10 +202,9 @@ fn picture_of(value: &Value, _: &State) -> Option<Picture> {
 fn own_curve(state: &Entity<State>, cx: &App) -> Option<Note> {
     let leaf = Leaf::of("curve");
     let shown = state.read(cx).shown(leaf);
-    let is_own = match shown.values()[..] {
-        [Value::Text(name)] => !CURVES.contains(&name.as_str()),
-        [_] => true,
-        _ => false,
+    let is_own = match shown.value() {
+        Value::Text(name) => !CURVES.contains(&name.as_str()),
+        _ => true,
     };
     is_own.then_some(Note {
         text: None,
@@ -340,8 +339,6 @@ enum Current {
     Spring(Value),
     /// A valid curve that cannot be dragged as points (e.g. `"spring"` or a path with too many curves).
     Undrawable(Value),
-    /// Different windows have different curves.
-    Mixed,
 }
 
 /// Remembered when switching between own curve and spring within one visit.
@@ -395,10 +392,7 @@ fn with_spring_part(now: &Value, key: &str, value: f64) -> Value {
 }
 
 fn classify(shown: &Shown) -> Current {
-    let values = shown.values();
-    let [one] = values[..] else {
-        return Current::Mixed;
-    };
+    let one = shown.value();
     if spring_numbers(one).is_some() {
         Current::Spring(one.clone())
     } else if Line::read(Kind::Motion, one).is_some() {
@@ -475,7 +469,6 @@ impl SpringPart {
                 Reading {
                     disabled: state.is_locked() || values.is_empty(),
                     values,
-                    is_mixed: false,
                 }
             }),
             write: Rc::new(move |value, gesture, cx| {
@@ -695,7 +688,7 @@ impl CurveEditor {
                 .drawing
                 .update(cx, |drawing, cx| drawing.enter(window, cx)),
             Current::Spring(_) => self.stiffness.bar.read(cx).focus.clone().focus(window, cx),
-            Current::Undrawable(_) | Current::Mixed => self.modes[0].focus(window, cx),
+            Current::Undrawable(_) => self.modes[0].focus(window, cx),
         }
     }
 
@@ -715,9 +708,7 @@ impl CurveEditor {
             if matches!(current, Current::Spring(_)) {
                 return;
             }
-            if !matches!(current, Current::Mixed) {
-                self.saved_curve = Some(save_now());
-            }
+            self.saved_curve = Some(save_now());
             (self.saved_spring.clone(), default_spring())
         } else {
             if matches!(current, Current::Line(_)) {
@@ -727,7 +718,7 @@ impl CurveEditor {
                 self.saved_spring = Some(save_now());
                 (self.saved_curve.clone(), default_curve())
             } else {
-                // Explicitly chose to draw a curve instead of an undrawable or mixed one.
+                // Explicitly chose to draw a curve instead of an undrawable one.
                 (None, default_curve())
             }
         };
@@ -850,25 +841,20 @@ impl CurveEditor {
 
     fn undrawable_body(
         &self,
-        value: Option<&Value>,
+        value: &Value,
         is_locked: bool,
         cx: &App,
     ) -> impl IntoElement + use<> {
         let theme = theme(cx);
-        let plot = value
-            .and_then(|value| look_of(Leaf::of("curve"), value))
+        let plot = look_of(Leaf::of("curve"), value)
             .map(|look| curve_plot(look.open.curve, is_locked, "curve plot", cx));
-        let word = match value {
-            Some(_) => W::CurveNotDrawn,
-            None => W::CurveMixed,
-        };
         let note = div()
             .id("not-drawn")
             .debug_selector(|| "not drawn".into())
             .role(Role::Status)
             .caption()
             .text_color(theme.dim)
-            .child(t(word, cx));
+            .child(t(W::CurveNotDrawn, cx));
         div()
             .flex()
             .flex_col()
@@ -919,15 +905,14 @@ impl Render for CurveEditor {
         let chosen = match &current {
             Current::Line(_) => Some(0),
             Current::Spring(_) => Some(1),
-            Current::Undrawable(_) | Current::Mixed => None,
+            Current::Undrawable(_) => None,
         };
         let body = match &current {
             Current::Line(_) => self.drawing.clone().into_any_element(),
             Current::Spring(value) => self.spring_body(value, is_locked, cx).into_any_element(),
             Current::Undrawable(value) => self
-                .undrawable_body(Some(value), is_locked, cx)
+                .undrawable_body(value, is_locked, cx)
                 .into_any_element(),
-            Current::Mixed => self.undrawable_body(None, is_locked, cx).into_any_element(),
         };
         let below = div()
             .flex()
@@ -942,14 +927,6 @@ impl Render for CurveEditor {
             ..Default::default()
         };
         self.row.draw(parts, &self.modes[0], cx)
-    }
-}
-
-/// The value of a setting, or None if it varies by window.
-fn only(shown: &Shown) -> Option<&Value> {
-    match shown.values()[..] {
-        [one] => Some(one),
-        _ => None,
     }
 }
 
@@ -968,11 +945,10 @@ fn act_curves(row: &Row) -> Choices {
         name: Choice::name(row),
         read: Rc::new(move |cx| {
             let shown = its.shown(cx);
-            let now = only(&shown);
+            let now = shown.value();
             ChoiceReading {
-                name: now.map_or(t(W::Several, cx), |now| names::value(leaf, now, cx).into()),
-                picture: now.and_then(|now| picture_of(now, its.state.read(cx))),
-                is_mixed: shown.is_mixed(),
+                name: names::value(leaf, now, cx).into(),
+                picture: picture_of(now, its.state.read(cx)),
                 disabled: its.is_locked(cx),
             }
         }),
@@ -1180,9 +1156,9 @@ fn setting_word(name: &str) -> W {
 }
 
 fn single_inherited(shown: &Shown) -> Option<f64> {
-    match shown.inherited.first().map(|(v, _)| v) {
-        Some(Value::Number(n)) => Some(*n),
-        Some(Value::Text(s)) if s == "none" => Some(0.),
+    match &shown.inherited.0 {
+        Value::Number(n) => Some(*n),
+        Value::Text(s) if s == "none" => Some(0.),
         _ => None,
     }
 }
@@ -1328,7 +1304,6 @@ impl SingleTimes {
             read: Rc::new(move |cx| ChoiceReading {
                 name: t(W::AddSingle, cx),
                 picture: None,
-                is_mixed: false,
                 disabled: read_state.read(cx).is_locked(),
             }),
             items: Rc::new(move |cx| {

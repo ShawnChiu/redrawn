@@ -135,7 +135,7 @@ impl Row {
         let id = SharedString::from(format!("{:?} {}", self.name, self.leaf.name()));
         let (from, reset) = match shown.own {
             _ if self.is_second => (None, None),
-            None => (self.source(&shown, cx), None),
+            None => (Some(self.source(&shown, cx)), None),
             Some(_) => (None, Some(self.reset(&shown, focus, cx))),
         };
         let name = div()
@@ -201,21 +201,18 @@ impl Row {
     }
 
     /// Where the value is from.
-    fn source(&self, shown: &Shown, cx: &App) -> Option<AnyElement> {
-        let from = names::from(self.leaf, shown, self.state.read(cx), cx)?;
+    fn source(&self, shown: &Shown, cx: &App) -> AnyElement {
+        let from = names::from(self.leaf, shown, self.state.read(cx).scope(), cx);
         let text = div().caption().text_color(theme(cx).dim).child(from.short);
-        Some(text.into_any_element())
+        text.into_any_element()
     }
 
     /// The button that goes back to it.
     fn reset(&self, shown: &Shown, focus: &FocusHandle, cx: &App) -> AnyElement {
         let theme = theme(cx);
-        let from = names::from(self.leaf, shown, self.state.read(cx), cx);
+        let from = names::from(self.leaf, shown, self.state.read(cx).scope(), cx);
         let name = t(self.name, cx);
-        let label = match from {
-            Some(from) => say(W::Reset, &[("setting", &name), ("value", &from.long)], cx),
-            None => say(W::ResetOnly, &[("setting", &name)], cx),
-        };
+        let label = say(W::Reset, &[("setting", &name), ("value", &from.long)], cx);
         let (state, leaf, focus) = (self.state.clone(), self.leaf, focus.clone());
         let (tip, on) = (tip(label.clone()), theme.card);
         let reset = icon_button_in(theme.dim, "reset", Icon::Reset, label, on, cx)

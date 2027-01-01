@@ -215,7 +215,7 @@ impl Panel {
         let is_on = status == Some(true) || state.read(cx).is_starting();
         let is_off = status.is_none() && !state.read(cx).can_start();
         let name = t(W::Power, cx);
-        let power = switch(name, is_on, false, theme.ground, &self.power, window, cx)
+        let power = switch(name, is_on, theme.ground, &self.power, window, cx)
             .debug_selector(|| "power".into())
             .disabled(is_off)
             .when(is_off, |all| all.opacity(0.45))

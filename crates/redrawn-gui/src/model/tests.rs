@@ -616,10 +616,6 @@ fn some_settings(seed: u64) -> String {
     text
 }
 
-fn distinct(all: impl IntoIterator<Item = String>) -> std::collections::BTreeSet<String> {
-    all.into_iter().collect()
-}
-
 /// The holding rules, without those after the scope.
 fn masked(looks: &Looks, facts: &Facts, upto: usize) -> Vec<bool> {
     let mut holding = looks.holding(facts);
@@ -652,18 +648,13 @@ fn the_values_of_a_scope_are_those_that_redrawn_gives_its_windows() {
                 let without = text::remove(&settings, &leaf_path(scope, leaf), len);
                 let without = read_text(&without, &folder.0).unwrap();
                 let places = Places::new(&without);
-                let upto = Model::upto(places, scope);
-                let wanted = distinct(
-                    kinds
-                        .iter()
-                        .map(|f| field(&without.look(&masked(&without, f, upto)), leaf)),
-                );
-                let said = distinct(
-                    shown
-                        .inherited
-                        .iter()
-                        .map(|(v, _)| field_of(v, leaf, &folder.0)),
-                );
+                // For a window that no other rule is for.
+                let mine = Model::own_rule(places, scope);
+                let holding: Vec<_> = (0..without.rules.len())
+                    .map(|i| Some(i) == mine || places.has_look && i == 0)
+                    .collect();
+                let wanted = field(&without.look(&holding), leaf);
+                let said = field_of(&shown.inherited.0, leaf, &folder.0);
                 assert_eq!(said, wanted, "{}", context());
                 compared += 1;
 
@@ -726,15 +717,8 @@ fn how_a_setting_goes_is_what_redrawn_does_when_the_rule_of_the_scope_begins_or_
                     let places = model.places();
                     let holding = masked(&looks, &facts, at + 1);
                     // What the panel says of one window.
-                    let (said, _) = source::of_transition(
-                        &looks,
-                        places,
-                        &holding,
-                        at + 1,
-                        None,
-                        Some(at),
-                        leaf,
-                    );
+                    let (said, _) =
+                        source::of_transition(&looks, places, &holding, None, Some(at), leaf);
                     // With nothing said by setting for rules that begin, redrawn takes what is said for all.
                     let wanted = match change.style {
                         Style::None => text("none"),
@@ -771,9 +755,9 @@ fn begin_and_end_go_their_own_times_as_redrawn_has_them() {
     assert_eq!(shown("transition.out.time").own, Some(number(0.1)));
     let in_time = shown("transition.in.time");
     assert_eq!(in_time.own, None);
-    assert_eq!(in_time.inherited, [(number(0.3), Source::SameTime)]);
+    assert_eq!(in_time.inherited, (number(0.3), Source::SameTime));
     let opacity = shown("transition.opacity");
-    assert_eq!(opacity.inherited, [(number(0.3), Source::SameTime)]);
+    assert_eq!(opacity.inherited, (number(0.3), Source::SameTime));
 }
 
 #[test]
@@ -788,60 +772,91 @@ fn a_value_is_shown_with_whose_it_is() {
     let shown = |scope, leaf| model.shown(scope, Leaf::of(leaf), &desk);
     let saturation = shown(ALL, "saturation");
     assert_eq!(saturation.own, None);
-    assert_eq!(saturation.inherited, [(number(1.0), Source::BuiltIn)]);
+    assert_eq!(saturation.inherited, (number(1.0), Source::BuiltIn));
     let opacity = shown(ALL, "opacity");
     assert_eq!(opacity.own, Some(number(0.7)));
     assert_eq!(opacity.later, [0]);
-    assert_eq!(opacity.inherited, [(number(0.92), Source::BuiltIn)]);
+    assert_eq!(opacity.inherited, (number(0.92), Source::BuiltIn));
     assert_eq!(
         shown(rule(0), "opacity").inherited,
-        [(number(0.7), Source::All)]
+        (number(0.7), Source::All)
     );
     assert_eq!(
         shown(rule(1), "blur").inherited,
-        [(number(20.0), Source::BuiltIn)]
+        (number(20.0), Source::BuiltIn)
     );
     // `animation` reaches into each of them, also of later rules.
     let time = shown(ALL, "open.time");
     assert_eq!(time.own, Some(number(0.5)));
-    assert_eq!(time.inherited, [(number(0.3), Source::All)]);
+    assert_eq!(time.inherited, (number(0.3), Source::All));
     assert_eq!(time.later, [1]);
     assert_eq!(
         shown(rule(0), "open.time").inherited,
-        [(number(0.5), Source::All)]
+        (number(0.5), Source::All)
     );
     // The `animation` of the scope itself counts.
     assert_eq!(
         shown(rule(1), "open.time").inherited,
-        [(number(0.9), Source::Rule(1))]
+        (number(0.9), Source::Rule(1))
     );
     assert_eq!(shown(ALL, "close.time").own, None);
     assert_eq!(
         shown(ALL, "close.time").inherited,
-        [(number(0.3), Source::All)]
+        (number(0.3), Source::All)
     );
     // A style says how far a window is when it begins to open.
     assert_eq!(shown(rule(0), "open.y").own, None);
     assert_eq!(
         shown(rule(0), "open.y").inherited,
-        [(number(60.0), Source::Rule(0))]
+        (number(60.0), Source::Rule(0))
     );
-    assert_eq!(shown(rule(1), "open.style").inherited.len(), 2);
+    // The rule before this one sets that for some of the same windows, which is not said here.
+    assert_eq!(
+        shown(rule(1), "open.style").inherited,
+        (text("zoom"), Source::BuiltIn)
+    );
     assert_eq!(
         shown(ALL, "open.style").inherited,
-        [(text("zoom"), Source::BuiltIn)]
+        (text("zoom"), Source::BuiltIn)
     );
     assert_eq!(
         shown(ALL, "curve").inherited,
-        [(text("smooth"), Source::BuiltIn)]
+        (text("smooth"), Source::BuiltIn)
     );
     assert_eq!(
         shown(ALL, "corner").inherited,
-        [(number(2.618), Source::BuiltIn)]
+        (number(2.618), Source::BuiltIn)
     );
     assert_eq!(model.matching(0, &desk), [0]);
     assert_eq!(model.matching(1, &desk), [1, 2]);
     assert_eq!(model.rules_for(&desk.windows[0], 14), [0]);
+}
+
+#[test]
+fn what_a_rule_does_not_set_is_shown_as_for_all_windows() {
+    let folder = Folder::new("one-value");
+    // After the rules that there are without a file, some of which are for the same windows.
+    let mut model = Model::open(folder.join("config.toml"));
+    let zen = Form {
+        exe: vec!["zen.exe".into()],
+        ..Form::default()
+    };
+    done(&mut model, Op::Add(Match::Form(zen)));
+    let of = |model: &Model, leaf| model.shown(rule(3), Leaf::of(leaf), &desk()).inherited;
+    for leaf in Leaf::all() {
+        if matches!(leaf.kind(), Kind::Top(_) | Kind::Act(..)) {
+            let all = model.shown(ALL, leaf, &desk()).inherited;
+            assert_eq!(of(&model, leaf.name()), all, "{}", leaf.name());
+        }
+    }
+    assert_eq!(of(&model, "saturation"), (number(1.0), Source::BuiltIn));
+    set(&mut model, ALL, "saturation", number(0.8));
+    assert_eq!(of(&model, "saturation"), (number(0.8), Source::All));
+    // Another rule for the same program does not count either, but what this one brings along itself does.
+    set(&mut model, rule(0), "saturation", number(0.2));
+    assert_eq!(of(&model, "saturation"), (number(0.8), Source::All));
+    set(&mut model, rule(3), "animation", number(0.9));
+    assert_eq!(of(&model, "open.time"), (number(0.9), Source::Rule(3)));
 }
 
 #[test]
@@ -883,7 +898,7 @@ fn a_rule_for_programs_that_are_not_open_is_for_all_their_windows() {
     // And any window for one that is for none.
     assert!(model.kinds(rule(3), &desk).is_empty());
     let opacity = model.shown(rule(3), Leaf::of("opacity"), &desk);
-    assert_eq!(opacity.inherited, [(number(0.92), Source::BuiltIn)]);
+    assert_eq!(opacity.inherited, (number(0.92), Source::BuiltIn));
     let (look, window) = model.picture(rule(3), &desk);
     assert_eq!(window, None);
     assert_eq!(look.opacity, LOOK.opacity);

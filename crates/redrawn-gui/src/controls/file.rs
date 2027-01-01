@@ -149,7 +149,7 @@ pub fn copy_example(folder: &Path, kind: Kind) -> io::Result<String> {
 
 /// The single HLSL file active for this setting, if any.
 fn current_file(shown: &Shown) -> Option<String> {
-    let [Value::Text(name)] = shown.values()[..] else {
+    let Value::Text(name) = shown.value() else {
         return None;
     };
     is_hlsl(name).then(|| name.clone())

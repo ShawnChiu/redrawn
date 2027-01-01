@@ -182,22 +182,9 @@ impl Well {
 
     fn button(&self, cx: &Context<Self>) -> impl FnOnce(bool, &Window, &App) -> AnyElement + use<> {
         let (theme, shown) = (theme(cx), self.row.shown(cx));
-        let mut all: Vec<String> = vec![];
-        for value in shown.values() {
-            let [top, bottom] = both(value);
-            let one = if self.side == 0 { top } else { bottom };
-            if !all.contains(&one) {
-                all.push(one);
-            }
-        }
-        let text = match &all[..] {
-            [one] => one.clone().into(),
-            _ => t(W::Several, cx),
-        };
-        let parts = all.iter().map(|one| {
-            let color = parse(one).map_or(gpui::transparent_black(), seen);
-            div().h_full().flex_1().bg(color)
-        });
+        let [top, bottom] = both(shown.value());
+        let text = SharedString::from(if self.side == 0 { top } else { bottom });
+        let color = parse(&text).map_or(gpui::transparent_black(), seen);
         let chip = div()
             .relative()
             .flex()
@@ -213,13 +200,13 @@ impl Well {
                     .inset_0()
                     .bg(checkerboard(rgb(0x8a8a8a), 4.)),
             )
-            .children(parts);
+            .child(div().h_full().flex_1().bg(color));
         let framed = div()
             .flex_none()
             .rounded(px(3.))
             .shadow(vec![halo(theme.outline, 1.)])
             .child(chip);
-        let (is_mixed, is_locked) = (shown.is_mixed(), self.row.is_locked(cx));
+        let is_locked = self.row.is_locked(cx);
         let label = say(W::Says, &[("label", &self.name(cx)), ("value", &text)], cx);
         let side = t([W::Top, W::Bottom][self.side], cx);
         let (focus, place, this) = (self.focus.clone(), self.place.clone(), cx.weak_entity());
@@ -252,7 +239,6 @@ impl Well {
                 .min_h(dip(HEIGHT))
                 .px(px(7.))
                 .py(px(4.))
-                .when(is_mixed, |well| well.text_color(theme.dim))
                 .child(
                     div()
                         .flex_none()
@@ -377,7 +363,6 @@ impl Picker {
                 let (value, disabled) = part.unwrap_or_default();
                 Reading {
                     values: vec![(value / range.step).round() * range.step],
-                    is_mixed: false,
                     disabled,
                 }
             }),
@@ -396,13 +381,10 @@ impl Picker {
             name: Rc::new(|cx| t(W::Code, cx)),
             kind: Kind::Code,
             read: Rc::new(move |cx| {
-                let now = its.read_with(cx, |this, cx| {
-                    let text = this.values(cx).map(|all| all[this.side].clone());
-                    field::Reading {
-                        text: text.unwrap_or_default(),
-                        disabled: this.row.is_locked(cx),
-                        ..Default::default()
-                    }
+                let now = its.read_with(cx, |this, cx| field::Reading {
+                    text: this.values(cx)[this.side].clone(),
+                    disabled: this.row.is_locked(cx),
+                    ..Default::default()
                 });
                 now.unwrap_or_default()
             }),
@@ -425,22 +407,22 @@ impl Picker {
         &self.row.state
     }
 
-    /// Both colours, those of the first window if it depends on that.
-    fn values(&self, cx: &App) -> Option<[String; 2]> {
-        let shown = self.row.shown(cx);
-        shown.values().first().map(|value| both(value))
+    /// Both colours.
+    fn values(&self, cx: &App) -> [String; 2] {
+        both(self.row.shown(cx).value())
     }
 
     fn now(&self, cx: &App) -> Option<Color> {
-        parse(&self.values(cx)?[self.side])
+        parse(&self.values(cx)[self.side])
     }
 
     fn is_same(&self, cx: &App) -> bool {
-        self.values(cx).is_none_or(|[top, bottom]| top == bottom)
+        let [top, bottom] = self.values(cx);
+        top == bottom
     }
 
     fn put(&mut self, new: String, gesture: Gesture, cx: &mut Context<Self>) {
-        let mut all = self.values(cx).unwrap_or_default();
+        let mut all = self.values(cx);
         if self.is_one {
             all[1 - self.side] = new.clone();
         }
@@ -461,7 +443,7 @@ impl Picker {
     fn join(&mut self, cx: &mut Context<Self>) {
         self.is_one = !self.is_one;
         if self.is_one {
-            let mut all = self.values(cx).unwrap_or_default();
+            let mut all = self.values(cx);
             all[1 - self.side] = all[self.side].clone();
             self.write(all, Gesture::Once, cx);
         }
