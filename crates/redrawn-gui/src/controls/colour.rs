@@ -210,10 +210,12 @@ impl Well {
         let label = say(W::Says, &[("label", &self.name(cx)), ("value", &text)], cx);
         let side = t([W::Top, W::Bottom][self.side], cx);
         let (focus, place, this) = (self.focus.clone(), self.place.clone(), cx.weak_entity());
+        let number = self.side;
         let measure = canvas(move |it, _, _| place.set(it), |_, _, _, _| {});
         move |is_open, window, _| {
             let is_seen = has_ring(&focus, window);
             let button = raised(div().id("well"), theme.card, theme)
+                .debug_selector(move || format!("well {number}"))
                 .child(measure.absolute().inset_0())
                 .role(gpui::Role::Button)
                 .aria_label(label)
@@ -469,7 +471,8 @@ impl Render for Picker {
                 .flex()
                 .items_center()
                 .gap(px(8.))
-                .child(div().w(dip(70.)).flex_none().child(t(name, cx)))
+                // On one line, whatever the language and the font: `HIGH` counts on it.
+                .child(div().w(dip(70.)).flex_none().truncate().child(t(name, cx)))
                 .child(div().flex_1().min_w_0().child(control))
         };
         let bars = NAMES.into_iter().zip(&self.bars);

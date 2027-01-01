@@ -1,5 +1,6 @@
 //! What the panel does, in a window that is never drawn.
 use crate::caret::Caret;
+use crate::controls::AWAY;
 use crate::controls::field::{carets, compose, put_caret};
 use crate::link::{News, Why};
 use crate::model::{Gesture, Language, Leaf, LocaleId, Model, Page, Scope, Value};
@@ -948,29 +949,36 @@ fn glass_controls_update_settings(cx: &mut TestAppContext) {
 #[gpui::test]
 fn colours_open_where_there_is_room_for_all_of_them(cx: &mut TestAppContext) {
     let mut bench = Bench::new("colours-room", "", cx);
-    // Its words are on one line each, as the English ones are with a real font.
-    bench.cx.update(|_, cx| words::set_locale(zh_tw(), cx));
-    bench.change(|state, cx| state.hear(News::Gone(Why::NotRunning), cx));
-    let mut opened = |height: f32| {
+    let mut opened = |height: Pixels| {
         let width = px(window::SIZE.0 as f32);
-        bench.cx.simulate_resize(size(width, px(height)));
+        bench.cx.simulate_resize(size(width, height));
         bench.frames();
-        bench.click_menu("BorderColour");
+        // Not the whole control, in which the two colours may stand one below the other.
+        bench.click_on("well 0");
         bench.frames();
-        let (button, picker) = (bench.control("BorderColour"), bench.place("picker"));
+        let (button, picker) = (bench.place("well 0"), bench.place("picker"));
         bench.keys("escape");
         bench.frames();
         (button, picker)
     };
-    let whole = opened(2400.).1.size.height;
-    let (mut is_above, mut is_below) = (false, false);
-    for height in (window::SIZE.1 - 40..window::SIZE.1 + 40).step_by(4) {
-        let (button, picker) = opened(height as f32);
-        assert_eq!(picker.size.height, whole, "in a panel {height} high");
-        is_above |= picker.bottom() <= button.top();
-        is_below |= picker.top() >= button.bottom();
+    let (button, picker) = opened(px(2400.));
+    let whole = picker.size.height;
+    assert!(button.top() >= whole + AWAY, "no room above {button:?}");
+    // The lowest panel with room for all of them below the button, and one that is a little lower.
+    let enough = button.bottom() + whole + AWAY;
+    for (height, is_below) in [(enough, true), (enough - px(1.), false)] {
+        let (button, picker) = opened(height);
+        let what = format!("in a panel {height} high: {picker:?} at {button:?}");
+        assert_eq!(picker.size.height, whole, "{what}");
+        assert!(
+            picker.top() >= px(0.) && picker.bottom() <= height,
+            "{what}"
+        );
+        match is_below {
+            true => assert!(picker.top() >= button.bottom(), "{what}"),
+            false => assert!(picker.bottom() <= button.top(), "{what}"),
+        }
     }
-    assert!(is_above && is_below);
 }
 
 #[gpui::test]
