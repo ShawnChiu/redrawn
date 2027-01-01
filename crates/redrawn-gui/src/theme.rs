@@ -16,6 +16,8 @@ pub struct Theme {
     pub card: Hsla,
     pub text: Hsla,
     pub dim: Hsla,
+    /// Of words while they are pressed.
+    pub faint: Hsla,
     /// Of what is known only by its outline: switches, boxes to tick, sliders and the lower side of text fields.
     pub outline: Hsla,
     /// Around cards.
@@ -66,9 +68,10 @@ impl Theme {
         // SolidBackgroundFillColorBase, and CardBackgroundFillColorDefault on it.
         let ground = pick(0x202020ff, 0xf3f3f3ff);
         let card = ground.blend(pick(0xffffff0d, 0xffffffb3));
-        // TextFillColorPrimary and Secondary. Tertiary is too pale on light ground to be read by everybody.
+        // TextFillColorPrimary, Secondary and Tertiary. The last is too pale on light ground to be read by everybody, so nothing stays in it.
         let text = card.blend(pick(0xffffffff, 0x000000e4));
         let dim = card.blend(pick(0xffffffc5, 0x0000009e));
+        let faint = card.blend(pick(0xffffff87, 0x00000072));
         // ControlStrongStrokeColorDefault.
         let outline = card.blend(pick(0xffffff8b, 0x00000072));
         // Windows may have taken it from the wallpaper, and it cannot always be seen on what it lies on here.
@@ -84,6 +87,7 @@ impl Theme {
             card,
             text,
             dim,
+            faint,
             outline,
             // CardStrokeColorDefaultSolid.
             edge: pick(0x1c1c1cff, 0xebebebff),
@@ -133,6 +137,7 @@ impl Theme {
             card: ground,
             text,
             dim: text,
+            faint: text,
             outline: text,
             edge: text,
             flyout: ground,

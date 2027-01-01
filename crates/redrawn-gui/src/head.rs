@@ -1,7 +1,7 @@
 //! What is above a page: whose settings these are, what can be done with all of them, and the tabs.
 use crate::controls::choice::{Choices, Item, Menu, Reading};
 use crate::controls::field::finish_typing;
-use crate::controls::{button, code, has_ring, link};
+use crate::controls::{button, code, has_ring, link, way};
 use crate::list;
 use crate::model::{Page, Scope};
 use crate::names;
@@ -10,10 +10,11 @@ use crate::picture::Icon;
 use crate::state::State;
 use crate::theme::{TypeRamp as _, dip, ring, theme};
 use crate::words::{W, say, t};
-use gpui::{App, AppContext as _, Context, Entity, FocusHandle, FontWeight, Role, SharedString};
+use gpui::{App, AppContext as _, Context, Entity, FocusHandle, Role, SharedString};
 use gpui::{InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Render};
 use gpui::{StatefulInteractiveElement as _, Styled as _, Window, div};
 use gpui::{prelude::FluentBuilder as _, px};
+use gpui_base::motion::transition;
 use std::rc::Rc;
 
 type ConditionAction = Rc<dyn Fn(bool, &mut Window, &mut App)>;
@@ -120,20 +121,34 @@ impl Head {
         self.turn_to(PAGES[to].0, cx);
     }
 
-    fn tabs(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    /// As SelectorBar, with the sizes, colours and motion of its items.
+    fn tabs(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = theme(cx);
         let now = self.state.read(cx).page();
         let is_ringed = has_ring(&self.tabs, window);
+        // The line grows below what is chosen, in ComboBoxItemScaleAnimationDuration.
+        let lengths = PAGES.map(|(page, _)| {
+            let to = if page == now { 16. } else { 4. };
+            let id = SharedString::from(format!("line {page:?}"));
+            transition(id, to, way(167, [0., 0., 0., 1.]), window, cx)
+        });
         let tabs = PAGES.into_iter().enumerate().map(|(i, (page, name))| {
             let is_chosen = page == now;
             let line = div()
                 .absolute()
-                .left(px(10.))
-                .right(px(10.))
+                .left_0()
+                .right_0()
                 .bottom_0()
-                .h(px(3.))
-                .rounded(px(2.))
-                .bg(theme.accent);
+                .flex()
+                .justify_center()
+                .child(
+                    div()
+                        .debug_selector(|| "line".into())
+                        .w(px(lengths[i]))
+                        .h(px(3.))
+                        .rounded(px(2.))
+                        .bg(theme.accent),
+                );
             div()
                 .id(i)
                 .debug_selector(|| format!("tab {i}"))
@@ -143,16 +158,20 @@ impl Head {
                 .aria_position_in_set(i + 1)
                 .aria_size_of_set(PAGES.len())
                 .relative()
-                .min_h(dip(34.))
                 .px(px(12.))
-                .pt(px(5.))
+                .pt(px(10.))
                 .pb(px(7.))
                 .rounded(px(4.))
-                .text_color(theme.dim)
-                .hover(move |style| style.text_color(theme.text))
+                .map(|tab| match theme.contrast {
+                    true => {
+                        tab.hover(move |style| style.bg(theme.accent).text_color(theme.on_accent))
+                    }
+                    false => tab
+                        .hover(move |style| style.text_color(theme.dim))
+                        .active(move |style| style.text_color(theme.faint)),
+                })
                 .when(is_chosen, |tab| {
-                    let tab = tab.aria_active_descendant().text_color(theme.text);
-                    let tab = tab.font_weight(FontWeight::SEMIBOLD).child(line);
+                    let tab = tab.aria_active_descendant().child(line);
                     tab.when(is_ringed, |tab| {
                         tab.bg(theme.ground).shadow(ring(theme.ground, theme))
                     })
@@ -168,8 +187,7 @@ impl Head {
             .on_key_down(cx.listener(Self::tab_key))
             .flex()
             .flex_wrap()
-            .gap(px(4.))
-            .mt(px(6.))
+            .py(px(4.))
             .children(tabs)
     }
 
