@@ -1489,7 +1489,7 @@ mod tests {
             Compiled::new(source.as_bytes(), "taken", declarations).is_ok()
         };
         let others = words.iter().copied();
-        let others = others.filter(|word| !word.trim_start_matches('_').starts_with("redrawn_"));
+        let others = others.filter(|w| !w.starts_with("redrawn_") && !w.starts_with("_redrawn_"));
         others
             .filter(|word| {
                 is_buffer(word) || can_be_used(word, "") && !can_be_used(word, declarations)
@@ -1503,10 +1503,13 @@ mod tests {
             Texture2D A : register(t0);
             SamplerState B;
             cbuffer C : register(b0) { float D; float2 E, F[3]; };
-            static const float G = 1;
+            static const float G = 1, __redrawn_two = 2, redrawn = 3, redrawn_good = 4, _redrawn_good = 5;
             float4 H(float2 no) { float neither = no.x; return neither; }
             ";
-        assert_eq!(taken(without).concat(), "ABCDEFGH");
+        assert_eq!(
+            taken(without).join(" "),
+            "A B C D E F G __redrawn_two redrawn H"
+        );
         for (sort, declarations) in ALL {
             assert_eq!(taken(declarations), [""; 0], "{sort}");
         }
