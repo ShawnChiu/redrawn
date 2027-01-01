@@ -54,7 +54,7 @@ struct Turn {
     seen: f32,
     /// Of each one in `SETTINGS`. None for those that are there.
     ways: [Option<Way>; SETTINGS.len()],
-    /// Where `Active` comes from and where it goes to.
+    /// Where `redrawn_active` comes from and where it goes to.
     active: [f32; 2],
     activates: Option<Way>,
     drawing: Option<Drawing>,

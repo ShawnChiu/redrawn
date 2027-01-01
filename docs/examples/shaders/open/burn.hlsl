@@ -20,13 +20,14 @@ float Noise(float2 at)
 
 float4 main(float4 at : SV_Position, float2 uv : TEXCOORD) : SV_Target
 {
-    float2 place = uv * Size / Scale + 999 * Seed;
+    float2 place = uv * redrawn_size / redrawn_scale + 999 * redrawn_seed;
     float cloud = 0.6 * Noise(place / 90) + 0.3 * Noise(place / 30) + 0.1 * Noise(place / 8);
     // Below 0, the pixel has burnt already.
-    float left = lerp(-0.15, 1.15, Progress) - cloud;
+    float left = lerp(-0.15, 1.15, redrawn_progress) - cloud;
 
-    float4 window = Window(uv) * smoothstep(0, 0.03, left);
-    float glow = Window(uv).a * exp(-60 * left * left) * saturate(6 * Progress) * saturate(6 - 6 * Progress);
+    float4 window = redrawn_window(uv) * smoothstep(0, 0.03, left);
+    float glow = redrawn_window(uv).a * exp(-60 * left * left) * saturate(6 * redrawn_progress)
+        * saturate(6 - 6 * redrawn_progress);
     window.rgb += FIRE * glow;
     return window;
 }

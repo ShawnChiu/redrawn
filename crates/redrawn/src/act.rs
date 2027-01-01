@@ -38,16 +38,16 @@ pub const SORT: Sort = Sort {
 macro_rules! numbers {
     () => {
         "
-cbuffer Numbers : register(b0)
+cbuffer _redrawn_cbuffer : register(b0)
 {
-    float Progress; float Time; float Closing; float Scale;
-    float2 Size; float2 Screen;
-    float4 From; float4 To;
-    float Active; float Dark; float Radius; float Opacity;
-    float2 Place; float2 Full;
-    float4 Edges;
-    float2 BareSize; float Seed;
-    float4 Colours[3];
+    float redrawn_progress; float redrawn_elapsed; float redrawn_closing; float redrawn_scale;
+    float2 redrawn_size; float2 redrawn_screen;
+    float4 redrawn_from; float4 redrawn_to;
+    float redrawn_active; float redrawn_dark; float redrawn_radius; float _redrawn_opacity;
+    float2 _redrawn_place; float2 _redrawn_full;
+    float4 _redrawn_edges;
+    float2 _redrawn_bare_size; float redrawn_seed;
+    float4 _redrawn_colours[3];
 };
 "
     };
@@ -57,41 +57,44 @@ cbuffer Numbers : register(b0)
 macro_rules! coloured {
     () => {
         "
-float4 Coloured(float4 color)
+float4 _redrawn_coloured(float4 color)
 {
-    float3 to = float3(dot(Colours[0], color), dot(Colours[1], color), dot(Colours[2], color));
+    float3 to = float3(dot(_redrawn_colours[0], color), dot(_redrawn_colours[1], color), dot(_redrawn_colours[2], color));
     return float4(saturate(to), color.a);
 }
 "
     };
 }
 
-/// `Full` is how large the window is in `Dressed`, and `Edges` is how far its shadow goes beyond it.
+/// `_redrawn_full` is how large the window is in `_redrawn_dressed`, and `_redrawn_edges` is how far its shadow goes
+/// beyond it.
 const DECLARATIONS: &str = concat!(
     "
-Texture2D Dressed : register(t0);
-Texture2D Bare : register(t1);
-SamplerState Smooth : register(s0);",
+Texture2D _redrawn_dressed : register(t0);
+Texture2D _redrawn_bare : register(t1);
+SamplerState _redrawn_smooth : register(s0);",
     numbers!(),
     coloured!(),
     "
-float4 Take(Texture2D from, float2 size, float2 at)
+float4 _redrawn_take(Texture2D from, float2 size, float2 at)
 {
     // No number is exact to its last digit, and a pixel is to stay what it is.
     float2 middle = floor(at) + 0.5;
     at = abs(at - middle) < 0.01 ? middle : at;
-    return from.SampleLevel(Smooth, at / size, 0);
+    return from.SampleLevel(_redrawn_smooth, at / size, 0);
 }
-float4 Window(float2 uv)
+float4 redrawn_window(float2 uv)
 {
-    float2 at = uv * Full + Edges.xy, size = Full + Edges.xy + Edges.zw;
-    return any(at <= 0) || any(at >= size) ? 0 : Take(Dressed, size, at);
+    float2 at = uv * _redrawn_full + _redrawn_edges.xy;
+    float2 size = _redrawn_full + _redrawn_edges.xy + _redrawn_edges.zw;
+    return any(at <= 0) || any(at >= size) ? 0 : _redrawn_take(_redrawn_dressed, size, at);
 }
-float4 Contents(float2 uv)
+float4 redrawn_contents(float2 uv)
 {
     if (any(uv <= 0) || any(uv >= 1))
         return 0;
-    return Coloured(Take(Bare, BareSize, min(uv * Full, BareSize - 0.5))) * Opacity;
+    float2 at = min(uv * _redrawn_full, _redrawn_bare_size - 0.5);
+    return _redrawn_coloured(_redrawn_take(_redrawn_bare, _redrawn_bare_size, at)) * _redrawn_opacity;
 }
 #line 1
 "
@@ -105,7 +108,7 @@ void main(uint i : SV_VertexID, out float4 at : SV_Position, out float2 uv : TEX
 {
     float2 corner = float2((i << 1) & 2, i & 2);
     at = float4(corner * float2(2, -2) + float2(-1, 1), 0, 1);
-    uv = (corner * Screen - Place) / Size;
+    uv = (corner * redrawn_screen - _redrawn_place) / redrawn_size;
 }"
 );
 
@@ -123,7 +126,7 @@ cbuffer Numbers : register(b0)
     float4 Edges;
     float4 Top; float4 Bottom;
     float2 ShadowSize; float ShadowCut; float Cut;
-    float4 Colours[3];
+    float4 _redrawn_colours[3];
     float Opacity;
 };",
     coloured!(),
@@ -147,7 +150,7 @@ float4 main(float4 all : SV_Position) : SV_Target
     border *= parts.x < 1 ? max(parts.y - parts.x, 0) / (1 - parts.x) : 0;
     color = border + color * (1 - border.a);
 
-    float4 inside = Coloured(Bare[min(at, BareSize - 1)]) * Opacity * parts.x;
+    float4 inside = _redrawn_coloured(Bare[min(at, BareSize - 1)]) * Opacity * parts.x;
     return inside + color * (1 - inside.a);
 }"
 );

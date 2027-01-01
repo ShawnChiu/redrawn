@@ -19,12 +19,14 @@ pub const SORT: Sort = Sort {
 
 /// The numbers are named as in the files that windows go through all the time.
 const DECLARATIONS: &str = "
-Texture2D Old : register(t0);
-Texture2D New : register(t1);
-SamplerState Smooth : register(s0);
-cbuffer Window : register(b0)
+Texture2D redrawn_old : register(t0);
+Texture2D redrawn_new : register(t1);
+SamplerState redrawn_smooth : register(s0);
+cbuffer _redrawn_cbuffer : register(b0)
 {
-    float Progress; float Scale; float2 Size; float2 OldSize; float2 NewSize; float Active; float Dark; float Seed;
+    float redrawn_progress; float redrawn_scale; float2 redrawn_size;
+    float2 redrawn_old_size; float2 redrawn_new_size;
+    float redrawn_active; float redrawn_dark; float redrawn_seed;
 };
 #line 1
 ";
@@ -51,7 +53,8 @@ pub struct Resizing {
     pub cut: (i32, i32),
 }
 
-/// What such a file is told, in the order of `DECLARATIONS`. The sizes are that of the window, and of `Old` and `New`.
+/// What such a file is told, in the order of `DECLARATIONS`. The sizes are that of the window, and of `redrawn_old` and
+/// `redrawn_new`.
 pub fn numbers(
     (progress, seed): (f32, f32),
     (scale, active, dark): (f32, f32, bool),

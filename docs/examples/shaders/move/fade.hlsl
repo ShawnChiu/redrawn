@@ -3,7 +3,7 @@
 
 float4 main(float4 at : SV_Position, float2 uv : TEXCOORD) : SV_Target
 {
-    float4 before = Window((at.xy - From.xy) / From.zw) * saturate(1 - 2 * Progress);
-    float4 after = Window((at.xy - To.xy) / To.zw) * saturate(2 * Progress - 1);
+    float4 before = redrawn_window((at.xy - redrawn_from.xy) / redrawn_from.zw) * saturate(1 - 2 * redrawn_progress);
+    float4 after = redrawn_window((at.xy - redrawn_to.xy) / redrawn_to.zw) * saturate(2 * redrawn_progress - 1);
     return after + before * (1 - after.a);
 }
