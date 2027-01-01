@@ -972,3 +972,79 @@ fn a_lost_undo_of_a_move_keeps_the_rule_chosen(cx: &mut TestAppContext) {
     assert_eq!(bench.with(|s| s.trouble()), Some(Trouble::Lost));
     assert_eq!(bench.with(|s| s.scope()), Scope::Rule(3));
 }
+
+#[gpui::test]
+fn the_button_of_a_rule_is_there_with_the_mouse_on_it_and_deletes_it(cx: &mut TestAppContext) {
+    let mut bench = Bench::new("rule-button", RULES, cx);
+    let scope = bench.with(|state| state.scope());
+    // Without the mouse, a click where it would be only chooses the rule.
+    let at = bench.place("more 2").center();
+    bench.cx.simulate_mouse_move(at, None, Modifiers::default());
+    bench.frames();
+    bench.click(at);
+    bench.frames();
+    assert_eq!(
+        (scope, bench.with(|s| s.scope())),
+        (Scope::All, Scope::Rule(1))
+    );
+    let (button, list) = (bench.place("more 2"), bench.place("list"));
+    assert!(list.top() >= button.bottom(), "{button:?} {list:?}");
+    // A second press closes it.
+    bench.click(at);
+    bench.frames();
+    assert!(bench.cx.debug_bounds("list").is_none());
+    bench.click(at);
+    bench.frames();
+    bench.click_on("choice 5");
+    bench.frames();
+    assert_eq!(bench.with(|state| state.model().rule_count()), 2);
+    assert!(!bench.file().contains("zen.exe"));
+    // The keys go on in the list, with what is chosen now.
+    let before = bench.with(|state| state.scope());
+    bench.keys("home");
+    assert_ne!(before, Scope::All);
+    assert_eq!(bench.with(|state| state.scope()), Scope::All);
+}
+
+#[gpui::test]
+fn the_right_button_opens_the_menu_of_a_rule_at_the_mouse(cx: &mut TestAppContext) {
+    let mut bench = Bench::new("rule-right", RULES, cx);
+    let rule = bench.place("scope 1");
+    let at = rule.origin + point(px(50.), px(20.));
+    let none = Modifiers::default();
+    bench.cx.simulate_mouse_down(at, MouseButton::Right, none);
+    bench.cx.simulate_mouse_up(at, MouseButton::Right, none);
+    bench.frames();
+    bench.frames();
+    assert_eq!(bench.with(|state| state.scope()), Scope::Rule(0));
+    let list = bench.place("list");
+    let away = list.origin - at;
+    assert!(away.x.abs() <= px(1.) && away.y.abs() <= px(5.), "{away:?}");
+    // It is the lowest one already.
+    bench.click_on("choice 4");
+    bench.place("list");
+    bench.click_on("choice 3");
+    bench.frames();
+    assert_eq!(bench.with(|state| state.scope()), Scope::Rule(1));
+    assert_eq!(bench.with(|state| state.model().rule_count()), 3);
+}
+
+#[gpui::test]
+fn the_menu_of_a_rule_opens_with_keys_and_gives_the_focus_back(cx: &mut TestAppContext) {
+    let mut bench = Bench::new("rule-menu-keys", RULES, cx);
+    bench.keys("down");
+    let list = bench.focused_id();
+    for key in ["menu", "shift-f10"] {
+        bench.keys(key);
+        bench.frames();
+        bench.place("list");
+        bench.keys("escape");
+        bench.frames();
+        assert!(bench.cx.debug_bounds("list").is_none(), "{key}");
+        assert_eq!(bench.focused_id(), list, "{key}");
+    }
+    // All windows have no such menu.
+    bench.keys("home menu");
+    bench.frames();
+    assert!(bench.cx.debug_bounds("list").is_none());
+}

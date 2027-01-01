@@ -17,7 +17,7 @@ use gpui::{prelude::FluentBuilder as _, px};
 use gpui_base::motion::transition;
 use std::rc::Rc;
 
-type ConditionAction = Rc<dyn Fn(bool, &mut Window, &mut App)>;
+pub type ConditionAction = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 
 pub const PAGES: [(Page, W); 4] = [
     (Page::Shape, W::Shape),
@@ -39,11 +39,10 @@ pub struct Head {
 impl Head {
     pub fn new(
         state: &Entity<State>,
-        on_condition: impl Fn(bool, &mut Window, &mut App) + 'static,
+        on_condition: ConditionAction,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let on_condition: ConditionAction = Rc::new(on_condition);
         let more = more(state, on_condition.clone());
         Self {
             state: state.clone(),
@@ -205,7 +204,7 @@ impl Head {
 }
 
 /// What can be done with a scope as a whole.
-fn more(state: &Entity<State>, on_condition: ConditionAction) -> Choices {
+pub fn more(state: &Entity<State>, on_condition: ConditionAction) -> Choices {
     let [read, list, its] = [(); 3].map(|_| state.clone());
     Choices {
         name: Rc::new(|cx| t(W::More, cx)),

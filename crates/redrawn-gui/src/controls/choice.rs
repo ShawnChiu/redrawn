@@ -12,7 +12,9 @@ use gpui::{
 };
 use gpui::{AppContext as _, KeyDownEvent, ParentElement as _, Render, Role, ScrollHandle};
 use gpui::{InteractiveElement as _, SharedString, StatefulInteractiveElement as _, Styled as _};
-use gpui::{Subscription, Window, canvas, div, point, prelude::FluentBuilder as _, px};
+use gpui::{
+    Subscription, Window, anchored, canvas, deferred, div, point, prelude::FluentBuilder as _, px,
+};
 use gpui_base::actions::{SelectDown, SelectUp};
 use gpui_base::{Popup, Select};
 use std::cell::Cell;
@@ -265,6 +267,8 @@ pub struct Menu {
     icon: Option<Icon>,
     /// Whether that is seen as a button also without the mouse, on a card.
     is_raised: bool,
+    /// What gets the focus from it, if it has no button and opens where it is told.
+    back: Option<FocusHandle>,
     /// Whether its button has too little room for the name of what is chosen.
     is_cut: bool,
     pub focus: FocusHandle,
@@ -290,6 +294,7 @@ impl Menu {
             choices,
             icon: None,
             is_raised: false,
+            back: None,
             is_cut: false,
             focus: cx.focus_handle(),
             inside,
@@ -316,6 +321,25 @@ impl Menu {
             is_raised: true,
             ..self.behind(icon)
         }
+    }
+
+    /// Without a button, for what `open_at` is told.
+    pub fn without_button(self, back: &FocusHandle) -> Self {
+        Self {
+            back: Some(back.clone()),
+            ..self.behind(Icon::More)
+        }
+    }
+
+    /// Below or above this, which closes it when it is pressed again.
+    pub fn open_at(&mut self, it: Bounds<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        self.place.set(it);
+        self.open(true, window, cx);
+    }
+
+    /// Where the focus is without its list.
+    fn home(&self) -> &FocusHandle {
+        self.back.as_ref().unwrap_or(&self.focus)
     }
 
     pub fn is_cut(&self) -> bool {
@@ -361,7 +385,12 @@ impl Menu {
             self.reveal.ask();
             self.inside.focus(window, cx);
         } else {
-            self.focus.focus(window, cx);
+            let home = self.home().clone();
+            home.focus(window, cx);
+            if self.back.is_some() {
+                // `Select` gives it to a button after this, and there is none.
+                window.defer(cx, move |window, cx| home.focus(window, cx));
+            }
         }
         cx.notify();
     }
@@ -374,7 +403,7 @@ impl Menu {
             return;
         }
         self.open(false, window, cx);
-        let (choose, focus) = (self.choices.choose.clone(), self.focus.clone());
+        let (choose, focus) = (self.choices.choose.clone(), self.home().clone());
         // It may change what this menu shows, or put the focus somewhere else. `Select` gives it to the list, which is
         // gone by then.
         window.defer(cx, move |window, cx| {
@@ -546,6 +575,10 @@ impl Menu {
 impl Render for Menu {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (theme, now) = (theme(cx), (self.choices.read)(cx));
+        let given = self.back.as_ref().map(|_| self.place.get());
+        if given.is_some() && !self.is_open {
+            return div().into_any_element();
+        }
         let place = self.place.clone();
         let measure = canvas(move |it, _, _| place.set(it), |_, _, _, _| {});
         let this = cx.entity();
@@ -558,6 +591,7 @@ impl Render for Menu {
             .map(|button| {
                 let is_seen = has_ring(&self.focus, window);
                 let (button, on) = match self.icon {
+                    _ if given.is_some() => return button,
                     Some(_) if !self.is_raised => {
                         let hover = theme.ground.blend(theme.hover);
                         let button = button.hover(move |style| marked(style.bg(hover), theme));
@@ -569,6 +603,10 @@ impl Render for Menu {
             })
             .child(measure.absolute().inset_0())
             .map(|button| match self.icon {
+                // What it opens at is drawn by somebody else, and lies below this.
+                _ if let Some(given) = given => {
+                    button.w(given.size.width).h(given.size.height).occlude()
+                }
                 Some(picture) => button
                     .debug_selector(move || format!("{picture:?}"))
                     .size(dip(if self.is_raised { HEIGHT } else { 28. }))
@@ -602,8 +640,7 @@ impl Render for Menu {
                     this.open(!this.is_open, window, cx);
                 }))
             });
-        let mut popup = Popup::new("popup", button);
-        if self.is_open && !now.disabled {
+        let list = (self.is_open && !now.disabled).then(|| {
             let (items, button) = ((self.choices.items)(cx), self.place.get());
             let (anchor, away, height) = match self.icon {
                 Some(_) => {
@@ -616,9 +653,31 @@ impl Render for Menu {
                     (Anchor::TopLeft, place.away, place.height)
                 }
             };
-            let list = self.drop_down(height, window, cx);
-            popup = popup.anchor(anchor).offset(away).content(list);
-        }
+            (anchor, away, self.drop_down(height, window, cx))
+        });
+        let all = match given {
+            None => {
+                let popup = Popup::new("popup", button);
+                let popup = match list {
+                    Some((anchor, away, list)) => popup.anchor(anchor).offset(away).content(list),
+                    None => popup,
+                };
+                popup.into_any_element()
+            }
+            // `Popup` has to find out first where its button is. Without a list in the first frame, the focus would be lost.
+            Some(it) => {
+                let list = list.map(|(anchor, away, list)| {
+                    let at = match anchor {
+                        Anchor::BottomLeft => it.origin - point(px(0.), away),
+                        _ => it.bottom_left() + point(px(0.), away),
+                    };
+                    let list = anchored().anchor(anchor).position(at).child(list);
+                    deferred(list.snap_to_window_with_margin(px(8.))).with_priority(1)
+                });
+                let button = anchored().position(it.origin).child(button);
+                div().child(button).children(list).into_any_element()
+            }
+        };
         let confirmed = this.clone();
         Select::new("menu")
             .when(self.icon.is_none(), |all| all.w_full())
@@ -635,7 +694,8 @@ impl Render for Menu {
             .on_confirm(move |window, cx| {
                 confirmed.update(cx, |this, cx| this.choose(this.at, window, cx));
             })
-            .child(popup)
+            .child(all)
+            .into_any_element()
     }
 }
 

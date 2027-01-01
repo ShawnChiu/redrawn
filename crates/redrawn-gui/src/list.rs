@@ -1,13 +1,14 @@
 //! The windows that can be adjusted: all, and those of each rule. In a narrow panel it is behind a button.
+use crate::controls::choice::{Choices, Menu};
 use crate::controls::field::finish_typing;
-use crate::controls::{Reveal, code, has_ring, marked, raised, sheet};
+use crate::controls::{Reveal, code, has_ring, marked, raised, sheet, tip};
 use crate::model::{Name, Scope};
 use crate::picture::{self, Icon, icon};
 use crate::state::{State, View};
 use crate::theme::{TypeRamp as _, dip, ring, theme};
 use crate::words::{W, say, t};
 use crate::{names, words};
-use gpui::{App, Bounds, Context, Div, Entity, FocusHandle, FontWeight, Hsla};
+use gpui::{App, AppContext as _, Bounds, Context, Div, Entity, FocusHandle, FontWeight, Hsla};
 use gpui::{InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent};
 use gpui::{MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Point, Render, Role};
 use gpui::{
@@ -28,6 +29,9 @@ const SCROLL_EDGE: f32 = 28.;
 /// Scroll step per tick at the edge of the list, scaled by how deep the pointer is.
 const SCROLL_STEP: f32 = 8.;
 const SCROLL_TICK: Duration = Duration::from_millis(16);
+
+/// By the row of a rule.
+type Places = Rc<RefCell<Vec<Bounds<Pixels>>>>;
 
 struct Drag {
     from: usize,
@@ -52,6 +56,21 @@ fn rule_expressions(model: &crate::model::Model) -> Vec<String> {
         .collect()
 }
 
+/// The mouse on any part of a rule shows its button.
+fn row_group(rule: usize) -> SharedString {
+    format!("rule {rule}").into()
+}
+
+/// Remembers where the row is that this is put into.
+fn measure(places: Places, row: usize) -> impl IntoElement {
+    let keep = move |bounds, _: &mut Window, _: &mut App| {
+        if let Some(place) = places.borrow_mut().get_mut(row) {
+            *place = bounds;
+        }
+    };
+    canvas(keep, |_, _, _, _| {}).absolute().inset_0()
+}
+
 pub struct List {
     state: Entity<State>,
     pub focus: FocusHandle,
@@ -73,12 +92,17 @@ pub struct List {
     /// Ignores the click that follows a finished or cancelled drag on the same mouse release.
     suppress_click: bool,
     cancelled_drag: bool,
-    rule_bounds: Rc<RefCell<Vec<Bounds<Pixels>>>>,
+    rule_bounds: Places,
+    /// Of the buttons at the right of rules.
+    more_bounds: Places,
+    /// What can be done with a rule.
+    more: Entity<Menu>,
 }
 
 impl List {
     pub fn new(
         state: &Entity<State>,
+        more: Choices,
         on_add: impl Fn(&mut Window, &mut App) + 'static,
         on_pick: impl Fn(&mut Window, &mut App) + 'static,
         window: &mut Window,
@@ -109,6 +133,7 @@ impl List {
             }
         })
         .detach();
+        let menu = cx.new(|cx| Menu::new(more, window, cx).without_button(&focus));
         Self {
             state: state.clone(),
             focus,
@@ -128,6 +153,8 @@ impl List {
             suppress_click: false,
             cancelled_drag: false,
             rule_bounds: Rc::default(),
+            more_bounds: Rc::default(),
+            more: menu,
         }
     }
 
@@ -365,6 +392,57 @@ impl List {
         self.state.update(cx, |state, cx| state.select(scope, cx));
     }
 
+    /// Opens the menu of a rule, which is the same as that beside the name of what is chosen.
+    fn act_on(
+        &mut self,
+        rule: usize,
+        at: Bounds<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.is_dragging() || self.state.read(cx).is_locked() {
+            return;
+        }
+        self.select(Scope::Rule(rule), cx);
+        self.more
+            .update(cx, |menu, cx| menu.open_at(at, window, cx));
+    }
+
+    /// At the right of a rule, when the mouse is on it or it is chosen.
+    fn more_button(&self, rule: usize, row: usize, is_chosen: bool, cx: &mut Context<Self>) -> Div {
+        let theme = theme(cx);
+        let places = self.more_bounds.clone();
+        let hover = theme.ground.blend(theme.hover).blend(theme.hover);
+        let button = div()
+            .id("more")
+            .debug_selector(|| format!("more {}", rule + 1))
+            .relative()
+            .flex()
+            .items_center()
+            .justify_center()
+            .size(dip(28.))
+            .rounded(px(4.))
+            .hover(move |style| marked(style.bg(hover), theme))
+            .when(!is_chosen, |it| {
+                it.invisible()
+                    .group_hover(row_group(rule), |style| style.visible())
+            })
+            .tooltip(tip(t(W::More, cx)))
+            .child(measure(places.clone(), row))
+            .child(icon(Icon::More, theme.text))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                cx.stop_propagation();
+                let at = places.borrow().get(row).copied();
+                this.act_on(rule, at.unwrap_or_default(), window, cx);
+            }));
+        // The rule is neither chosen nor dragged by it.
+        div()
+            .flex_none()
+            .mr(px(-4.))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(button)
+    }
+
     fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let key = event.keystroke.key.as_str();
         let mods = event.keystroke.modifiers;
@@ -388,6 +466,19 @@ impl List {
                     self.state
                         .update(cx, |state, cx| state.move_rule(i, to, cx));
                 }
+            }
+            return;
+        }
+        let is_shift = mods.shift && !mods.alt && !mods.control && !mods.platform;
+        if (key == "menu" && !mods.modified()) || (key == "f10" && is_shift) {
+            if !self.is_narrow
+                && shows_ring
+                && let Scope::Rule(i) = self.state.read(cx).scope()
+            {
+                cx.stop_propagation();
+                let row = turned(i, self.state.read(cx).model().rule_count());
+                let at = self.more_bounds.borrow().get(row).copied();
+                self.act_on(i, at.unwrap_or_default(), window, cx);
             }
             return;
         }
@@ -505,20 +596,11 @@ impl List {
             .w(px(3.))
             .rounded(px(2.))
             .bg(theme.accent);
-        let measure = row.filter(|_| !self.is_narrow).map(|row| {
-            let boxes = self.rule_bounds.clone();
-            canvas(
-                move |bounds, _, _| {
-                    let mut all = boxes.borrow_mut();
-                    if let Some(slot) = all.get_mut(row) {
-                        *slot = bounds;
-                    }
-                },
-                |_, _, _, _| {},
-            )
-            .absolute()
-            .inset_0()
-        });
+        let in_list = rule_index.zip(row).filter(|_| !self.is_narrow);
+        let measure = in_list.map(|(_, row)| measure(self.rule_bounds.clone(), row));
+        let is_free = drag.is_none() && !state.is_locked();
+        let more = in_list.filter(|_| is_free);
+        let more = more.map(|(i, row)| self.more_button(i, row, is_chosen, cx));
         let id = rule_index.map_or(0, |i| i + 1);
         let on = if self.is_narrow {
             theme.flyout
@@ -557,13 +639,22 @@ impl List {
             })
             .children(measure)
             .child(self.line(scope, cx).flex_1())
+            .children(more)
             .when(drop_top, |item| item.child(drop_line(true)))
             .when(drop_bottom, |item| item.child(drop_line(false)))
-            .when_some(rule_index.filter(|_| !self.is_narrow), |item, i| {
-                item.on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |this, event, _, cx| this.drag_start(i, event, cx)),
-                )
+            .when_some(in_list, |item, (i, _)| {
+                item.group(row_group(i))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, event, _, cx| this.drag_start(i, event, cx)),
+                    )
+                    .on_mouse_up(
+                        MouseButton::Right,
+                        cx.listener(move |this, event: &MouseUpEvent, window, cx| {
+                            let at = Bounds::new(event.position, Default::default());
+                            this.act_on(i, at, window, cx);
+                        }),
+                    )
             })
             .on_click(cx.listener(move |this, _, window, cx| {
                 if std::mem::take(&mut this.suppress_click) {
@@ -580,9 +671,9 @@ impl List {
         let theme = theme(cx);
         let count = self.state.read(cx).model().rule_count();
         if !self.is_narrow {
-            self.rule_bounds
-                .borrow_mut()
-                .resize(count, Bounds::default());
+            for places in [&self.rule_bounds, &self.more_bounds] {
+                places.borrow_mut().resize(count, Bounds::default());
+            }
         }
         let order = (count > 1).then(|| {
             div()
@@ -782,7 +873,8 @@ impl Render for List {
                         .px(px(4.))
                         .child(self.add_buttons(ground, cx)),
                 )
-                .child(self.drag_listener(cx));
+                .child(self.drag_listener(cx))
+                .child(self.more.clone());
         }
         let list = self.is_open.then(|| {
             let theme = theme(cx);
