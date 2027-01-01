@@ -1,5 +1,6 @@
 //! Editing the condition (`match`) of a rule, with a form or as an expression.
 use crate::add::{describe_window_list, window_line};
+use crate::controls::arrival::Arrival;
 use crate::controls::choice::{Choices, Item, Menu, Reading as ChoiceReading};
 use crate::controls::few::{Now, few};
 use crate::controls::field::{Entry, Field, Kind, Reading as FieldReading, finish_typing};
@@ -32,6 +33,7 @@ pub struct Condition {
     state: Entity<State>,
     /// What scrolls away with the page when the panel is narrow and tight.
     pub above: Vec<AnyView>,
+    pub arrival: Arrival,
     /// Whether the expression is shown. That stays so while it is changed, also into one that the form can say.
     as_text: bool,
     /// The rule whose condition was shown last, unless another page was.
@@ -116,6 +118,7 @@ impl Condition {
         Self {
             state: state.clone(),
             above: vec![],
+            arrival: Arrival::default(),
             as_text: false,
             seen: None,
             hour_wrong: None,
@@ -556,7 +559,7 @@ impl Render for Condition {
             .flex()
             .flex_col()
             .children(above)
-            .child(page);
+            .child(self.arrival.draw(page, Some(&self.reveal)));
         let handle = Rc::new(self.scroll.clone());
         let around = div().relative().flex_1().min_h_0();
         Scrollbar::bind_scroll_parent(around, handle, ScrollbarAxis::Vertical)

@@ -34,6 +34,7 @@ mod condition;
 mod drawing;
 mod hlsl;
 mod motion;
+mod moves;
 mod other_file;
 mod rules;
 

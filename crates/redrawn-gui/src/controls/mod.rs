@@ -1,4 +1,5 @@
 //! The pieces that pages are made of. What a control is about, and its name, source and notes, is in `row`.
+pub mod arrival;
 pub mod choice;
 pub mod colour;
 pub mod dot;
@@ -367,19 +368,27 @@ pub fn beside(button: Bounds<Pixels>, height: f32, window: &Window) -> (Anchor, 
 /// Scrolls something into sight, by as little as is needed, and only when that is asked for: otherwise nobody could
 /// scroll it away again.
 #[derive(Clone, Default)]
-pub struct Reveal(Rc<Cell<u8>>);
+pub struct Reveal {
+    left: Rc<Cell<u8>>,
+    /// How far what it is in still is from where it will be.
+    off: Rc<Cell<Pixels>>,
+}
 
 impl Reveal {
     pub fn ask(&self) {
         // What has just been opened has its place only in the next frame, and its size in the one after that.
-        self.0.set(3);
+        self.left.set(3);
+    }
+
+    pub fn put_off(&self, by: Pixels) {
+        self.off.set(by);
     }
 
     /// To be put into what is to be seen, which has to be `relative`.
     pub fn draw(&self, list: &ScrollHandle) -> impl IntoElement + use<> {
         /// From what is above and below.
         const AWAY: f32 = 10.;
-        let (list, left) = (list.clone(), self.0.clone());
+        let (list, left, off) = (list.clone(), self.left.clone(), self.off.clone());
         canvas(
             move |it, window, _| {
                 let Some(less) = left.get().checked_sub(1) else {
@@ -390,8 +399,8 @@ impl Reveal {
                     window.on_next_frame(|window, _| window.refresh());
                 }
                 let (seen, away) = (list.bounds(), px(AWAY));
-                let above = seen.top() + away - it.top();
-                let below = it.bottom() + away - seen.bottom();
+                let above = seen.top() + away - (it.top() - off.get());
+                let below = it.bottom() - off.get() + away - seen.bottom();
                 let by = match () {
                     _ if above > px(0.) => above,
                     _ if below > px(0.) => -below.min(-above),

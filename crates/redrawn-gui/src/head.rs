@@ -1,4 +1,5 @@
 //! What is above a page: whose settings these are, what can be done with all of them, and the tabs.
+use crate::controls::arrival::Arrival;
 use crate::controls::choice::{Choices, Item, Menu, Reading};
 use crate::controls::field::finish_typing;
 use crate::controls::{button, code, has_ring, way};
@@ -40,6 +41,7 @@ pub struct Head {
     more: Entity<Menu>,
     /// Whether the list, which hides then, says the name.
     pub is_narrow: bool,
+    pub arrival: Arrival,
 }
 
 impl Head {
@@ -50,6 +52,7 @@ impl Head {
             tabs: cx.focus_handle().tab_stop(true),
             more: cx.new(|cx| Menu::new(more, window, cx).behind(Icon::More)),
             is_narrow: false,
+            arrival: Arrival::default(),
         }
     }
 
@@ -277,7 +280,7 @@ impl Render for Head {
             .child(self.name(cx))
             .child(self.more.clone());
         let plain = self.state.read(cx).is_plain().then(|| self.plain(cx));
-        div()
+        let head = div()
             .debug_selector(|| "head".into())
             .flex()
             .flex_col()
@@ -288,6 +291,7 @@ impl Render for Head {
             .pr(px(12.))
             .child(who)
             .child(self.tabs(window, cx))
-            .children(plain)
+            .children(plain);
+        self.arrival.draw(head, None)
     }
 }

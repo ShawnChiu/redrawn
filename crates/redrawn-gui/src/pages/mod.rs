@@ -4,6 +4,7 @@ mod glass;
 mod motion;
 mod shape;
 
+use crate::controls::arrival::Arrival;
 use crate::controls::choice::{Choice, Choices, Named};
 use crate::controls::expander::{Expander, Sliding};
 use crate::controls::file::{FileChoice, Kind as FileKind};
@@ -225,6 +226,7 @@ pub struct Sheet {
     pub page: Page,
     /// What scrolls away with the page, as there is no room for it otherwise.
     pub above: Vec<AnyView>,
+    pub arrival: Arrival,
     top: FocusHandle,
     cards: Vec<Block>,
     scroll: ScrollHandle,
@@ -285,6 +287,7 @@ impl Sheet {
             state: state.clone(),
             page,
             above: vec![],
+            arrival: Arrival::default(),
             top: cx.focus_handle(),
             cards,
             scroll,
@@ -510,7 +513,7 @@ impl Render for Sheet {
             .flex()
             .flex_col()
             .children(above)
-            .child(page);
+            .child(self.arrival.draw(page, Some(&self.reveal)));
         let handle = Rc::new(self.scroll.clone());
         let around = div().relative().flex_1().min_h_0();
         Scrollbar::bind_scroll_parent(around, handle, ScrollbarAxis::Vertical)

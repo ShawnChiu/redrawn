@@ -1,4 +1,5 @@
 //! The settings of the panel itself, on a page of their own. They are about no windows, so there is no undo for them.
+use crate::controls::arrival::Arrival;
 use crate::controls::choice::{Choices, Item, Menu, Reading};
 use crate::controls::row::{Side, line};
 use crate::controls::switch::switch;
@@ -54,6 +55,7 @@ pub struct Settings {
     rows: [FocusHandle; 5],
     /// What scrolls away with the page when the panel is narrow and tight.
     pub notices: Option<Entity<Notices>>,
+    pub arrival: Arrival,
 }
 
 impl Settings {
@@ -86,6 +88,7 @@ impl Settings {
             focused: None,
             rows: [(); 5].map(|_| cx.focus_handle()),
             notices: None,
+            arrival: Arrival::default(),
         }
     }
 
@@ -359,6 +362,24 @@ impl Render for Settings {
         let on_top = self.on_top(window, cx);
         let with_windows = self.with_windows(window, cx);
         let log = self.log(cx);
+        let page = div()
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .pl(px(14.))
+            .pr(px(12.))
+            .pb(px(16.))
+            .child(self.place(head, &self.rows[0], window, cx))
+            .child(cards(
+                [
+                    self.place(language, &self.rows[1], window, cx),
+                    self.place(on_top, &self.rows[2], window, cx),
+                    self.place(with_windows, &self.rows[3], window, cx),
+                ]
+                .into_iter()
+                .chain(log.map(|log| self.place(log, &self.rows[4], window, cx))),
+                cx,
+            ));
         div()
             .id("settings")
             .role(Role::Region)
@@ -370,29 +391,11 @@ impl Render for Settings {
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
-            .gap(px(8.))
-            .pl(px(14.))
-            .pr(px(12.))
-            .pb(px(16.))
-            .children(self.notices.clone().map(|notices| {
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_none()
-                    .ml(px(-14.))
-                    .mr(px(-12.))
-                    .child(notices)
-            }))
-            .child(self.place(head, &self.rows[0], window, cx))
-            .child(cards(
-                [
-                    self.place(language, &self.rows[1], window, cx),
-                    self.place(on_top, &self.rows[2], window, cx),
-                    self.place(with_windows, &self.rows[3], window, cx),
-                ]
-                .into_iter()
-                .chain(log.map(|log| self.place(log, &self.rows[4], window, cx))),
-                cx,
-            ))
+            .children(
+                self.notices
+                    .clone()
+                    .map(|notices| div().flex().flex_col().flex_none().child(notices)),
+            )
+            .child(self.arrival.draw(page, Some(&self.reveal)))
     }
 }

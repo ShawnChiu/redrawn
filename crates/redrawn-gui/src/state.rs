@@ -139,6 +139,17 @@ pub enum View {
     Settings,
 }
 
+/// How the user came to what is shown, which is how it comes in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Came {
+    /// From one tab to another one.
+    FromLeft,
+    FromRight,
+    /// To something else.
+    FromBelow,
+    Back,
+}
+
 /// What went wrong with the file, other than a mistake in it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Trouble {
@@ -188,6 +199,9 @@ pub struct State {
     announcement: Option<(u64, SharedString)>,
     /// The animation that redrawn could not show when it was asked to.
     unplayed: Option<Act>,
+    /// With a number of its own. None if something there is to be seen at once, such as what an undo has changed.
+    came: Option<(u64, Came)>,
+    arrivals: u64,
     start: Instant,
     gestures: u64,
     previews: u32,
@@ -233,6 +247,8 @@ impl State {
             announcements: 0,
             announcement: None,
             unplayed: None,
+            came: None,
+            arrivals: 0,
             start: cx.background_executor().now(),
             gestures: 0,
             previews: 0,
@@ -402,12 +418,25 @@ impl State {
         self.view
     }
 
+    pub fn came(&self) -> Option<(u64, Came)> {
+        self.came
+    }
+
+    pub fn come(&mut self, came: Came) {
+        self.arrivals += 1;
+        self.came = Some((self.arrivals, came));
+    }
+
     pub fn go(&mut self, view: View, cx: &mut Context<Self>) {
         if view == self.view {
             return;
         }
         let was_needed = self.needs_windows();
         self.view = view;
+        self.come(match view {
+            View::Pages => Came::Back,
+            View::Add | View::Settings => Came::FromBelow,
+        });
         if !was_needed && self.needs_windows() {
             self.ask_list();
         }
@@ -456,12 +485,17 @@ impl State {
         if scope != self.scope || self.view != View::Pages {
             (self.scope, self.view, self.flash, self.unplayed) = (scope, View::Pages, None, None);
             self.corner = None;
+            self.come(Came::FromBelow);
             cx.notify();
         }
     }
 
     pub fn turn_to(&mut self, page: Page, cx: &mut Context<Self>) {
         if page != self.page {
+            self.come(match page > self.page() {
+                true => Came::FromRight,
+                false => Came::FromLeft,
+            });
             (self.page, self.flash, self.unplayed) = (page, None, None);
             cx.notify();
         }
@@ -583,6 +617,7 @@ impl State {
         }
         if self.change_rule(Op::Add(condition), cx) {
             self.view = View::Pages;
+            self.come(Came::FromBelow);
             if let Scope::Rule(i) = self.scope {
                 let name = self.rule_name(i, cx);
                 self.announce(say(W::RuleAdded, &[("name", &name)], cx), cx);
@@ -631,6 +666,7 @@ impl State {
         }
         let name = self.rule_name(rule, cx);
         if self.change_rule(Op::Copy(rule), cx) {
+            self.come(Came::FromBelow);
             self.announce(say(W::RuleCopied, &[("name", &name)], cx), cx);
         }
     }
@@ -641,6 +677,7 @@ impl State {
         }
         let name = self.rule_name(rule, cx);
         if self.change_rule(Op::Remove(rule), cx) {
+            self.come(Came::FromBelow);
             self.announce(say(W::RuleDeleted, &[("name", &name)], cx), cx);
         }
     }
@@ -773,6 +810,7 @@ impl State {
             return;
         }
         (self.scope, self.page, self.view) = (scope, page, View::Pages);
+        self.came = None;
         self.unplayed = None;
         self.preview();
         self.flash = match what {
