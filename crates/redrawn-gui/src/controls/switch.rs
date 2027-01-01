@@ -1,13 +1,15 @@
 //! On or off.
 use super::row::{Control, Parts, Row, Side};
+use super::way;
 use super::{has_ring, marked, ringed};
 use crate::model::{Gesture, Value};
 use crate::picture::{Icon, icon};
-use crate::theme::{Theme, dip, halo, theme};
+use crate::theme::{dip, halo, theme};
 use crate::words::{W, t};
 use gpui::{App, Context, FocusHandle, Hsla, InteractiveElement as _, IntoElement, Render};
 use gpui::{ParentElement as _, SharedString, Styled as _, Window, div};
-use gpui::{prelude::FluentBuilder as _, px, relative};
+use gpui::{RenderOnce, prelude::FluentBuilder as _, px, relative};
+use gpui_base::motion::transition;
 use gpui_base::{Checkbox, Switch, SwitchThumb, SwitchTrack};
 
 /// `on` is what lies around it.
@@ -32,37 +34,56 @@ pub fn switch(
         .px(px(2.))
         .map(|all| ringed(all.rounded(px(4.)), has_ring(focus, window), on, theme))
         .child(word)
-        .child(track(is_on, on, theme))
+        .child(Track { is_on, on })
 }
 
-fn track(is_on: bool, on: Hsla, theme: Theme) -> impl IntoElement {
-    let (ground, line, dot) = match is_on {
-        true => (theme.accent, theme.accent, theme.on_accent),
-        false => (on.blend(theme.well), theme.outline, theme.dim),
-    };
-    SwitchTrack::new("track")
-        .checked(is_on)
-        .relative()
-        .flex_none()
-        .w(dip(40.))
-        .h(dip(20.))
-        .rounded_full()
-        .bg(ground)
-        .border_1()
-        .border_color(line)
-        .child(
-            SwitchThumb::new(is_on)
-                .absolute()
-                .top(relative(0.5))
-                .mt(dip(-6.))
-                .map(|thumb| match is_on {
-                    true => thumb.right(dip(3.)),
-                    false => thumb.left(dip(3.)),
-                })
-                .size(dip(12.))
-                .rounded_full()
-                .bg(dot),
-        )
+/// The part that moves. Its dot goes as Windows moves things, and its colours change as in ToggleSwitch.
+#[derive(IntoElement)]
+struct Track {
+    is_on: bool,
+    /// What lies around it.
+    on: Hsla,
+}
+
+impl RenderOnce for Track {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let (theme, is_on) = (theme(cx), self.is_on);
+        let to = if is_on { 1. } else { 0. };
+        // TAS_REPOSITION of Windows 11, which RepositionThemeAnimation goes by, and ControlFasterAnimationDuration.
+        let (move_it, fade) = (way(367, [0.1, 0.9, 0.2, 1.]), way(83, [0., 0., 1., 1.]));
+        let at = transition("moved", to, move_it, window, cx);
+        let lit = transition("lit", to, fade, window, cx);
+        let mixed = |off: Hsla, on: Hsla| off.blend(on.opacity(lit));
+        let ground = mixed(self.on.blend(theme.well), theme.accent);
+        // So far is the dot from both ends, and so large is it, in DIP.
+        let (away, large) = (3., 12.);
+        SwitchTrack::new("track")
+            .checked(is_on)
+            .relative()
+            .flex_none()
+            .w(dip(40.))
+            .h(dip(20.))
+            .rounded_full()
+            .bg(ground)
+            .border_1()
+            .border_color(mixed(theme.outline, theme.accent))
+            .child(
+                div()
+                    .debug_selector(|| "thumb".into())
+                    .absolute()
+                    .top(relative(0.5))
+                    .mt(dip(-large / 2.))
+                    .left(relative(at))
+                    .ml(dip(away - (2. * away + large) * at))
+                    .size(dip(large))
+                    .child(
+                        SwitchThumb::new(is_on)
+                            .size_full()
+                            .rounded_full()
+                            .bg(mixed(theme.dim, theme.on_accent)),
+                    ),
+            )
+    }
 }
 
 /// How high it is, in DIP, with its name on one line.

@@ -17,8 +17,16 @@ use gpui::{BorderStyle, Edges, InteractiveElement, ParentElement, transparent_bl
 use gpui::{FocusHandle, ScrollHandle, SharedString, Stateful, StatefulInteractiveElement as _};
 use gpui::{Styled, Window, canvas, div, point, prelude::FluentBuilder as _, px, quad};
 use gpui_base::Button;
+use gpui_base::motion::{Easing, Transition};
 use std::cell::Cell;
 use std::rc::Rc;
+use std::time::Duration;
+
+/// To move something for so long, and with the two points of this curve.
+pub fn way(ms: u64, [x1, y1, x2, y2]: [f32; 4]) -> Transition {
+    let curve = Easing::cubic_bezier(x1, y1, x2, y2).expect("the curves here go forward in time");
+    Transition::new(Duration::from_millis(ms)).easing(curve)
+}
 
 /// How a control gets to what it shows.
 pub type Read<T> = Rc<dyn Fn(&App) -> T>;

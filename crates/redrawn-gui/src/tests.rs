@@ -71,6 +71,8 @@ fn zh_tw() -> LocaleId {
 
 fn dress(locale: LocaleId, cx: &mut gpui::App) {
     gpui_base::init(cx);
+    // Nobody waits for something to move here, but for the tests of just that.
+    cx.set_reduce_motion(true);
     bind_keys(cx);
     words::set_locale(locale, cx);
     let system = System {
@@ -244,6 +246,11 @@ impl<'a> Bench<'a> {
 
     fn height(&mut self) -> Pixels {
         self.cx.update(|window, _| window.viewport_size().height)
+    }
+
+    /// Things move as they do for most people.
+    fn with_motion(&mut self) {
+        self.cx.update(|_, cx| cx.set_reduce_motion(false));
     }
 
     /// Tests have no next frame of their own.
@@ -586,6 +593,22 @@ fn a_corner_is_chosen_with_keys(cx: &mut TestAppContext) {
     bench.wait(900);
     let path = "M0,1 C0.333,0.99 0.667,1 1,1 C1,0.667 0.99,0.333 1,0";
     assert_eq!(bench.own("corner"), Some(Value::text(path)));
+}
+
+#[gpui::test]
+fn the_dot_of_a_switch_moves(cx: &mut TestAppContext) {
+    let mut bench = Bench::new("switch-moves", "[look]\nshadow = true\n", cx);
+    let on = bench.place("thumb").left();
+    bench.with_motion();
+    bench.click_on("toggle shadow");
+    bench.wait(50);
+    bench.frames();
+    let between = bench.place("thumb").left();
+    bench.wait(400);
+    bench.frames();
+    let off = bench.place("thumb").left();
+    assert_eq!(on - off, px(20.));
+    assert!(between < on && between > off, "{between:?}");
 }
 
 #[gpui::test]
