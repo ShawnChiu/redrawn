@@ -1351,6 +1351,7 @@ fn uses(code: &ID3DBlob, at: u32) -> Result<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::act;
 
     fn read(name: &str, source: &str) -> std::result::Result<Compiled, String> {
         Compiled::new(source.as_bytes(), &format!("{name}.hlsl"), DECLARATIONS)
@@ -1418,6 +1419,14 @@ mod tests {
         let dim = Compiled::new(dim, "dim.hlsl", DECLARATIONS);
         assert!(dim.unwrap().uses_amount);
         assert!(Compiled::new(COLOURS.as_bytes(), "colours", "").is_ok());
+    }
+
+    /// Otherwise they are only compiled when there is something to draw.
+    #[test]
+    fn the_corners_are_good() {
+        for sort in [act::SORT, resize::SORT] {
+            compile(sort.corners, "corners", s!("vs_5_0")).unwrap();
+        }
     }
 
     #[test]
