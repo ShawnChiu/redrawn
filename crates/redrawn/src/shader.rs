@@ -1277,18 +1277,25 @@ impl Compiled {
         };
         let code = compile(&format!("{before}{source}"), name, s!("ps_5_0"))?;
         let buffers = buffers(&code).map_err(|e| format!("{name}: {e}"))?;
-        // HLSL has a buffer of its own for all that is neither in another one nor `static`.
-        let lost = buffers.iter().filter(|(buffer, _)| buffer == "$Globals");
-        let lost = lost.flat_map(|(_, numbers)| numbers.iter().filter(|number| number.is_used));
-        let lost: Vec<_> = lost.map(|number| &*number.name).collect();
-        if !lost.is_empty() {
+        // HLSL has buffers of its own, `$Globals` and `$Params`, for what is neither in one of the file nor `static`. They
+        // can also take the place at b0, and then it is not the fault of the others that they are not there.
+        let plain = buffers.iter().filter(|b| b.name.starts_with('$'));
+        let plain: Vec<_> = plain.flat_map(|b| &b.used).map(|n| &*n.name).collect();
+        if !plain.is_empty() {
             return Err(format!(
-                "{name}: without \"static const\" in front of them, these do not get their values: {}",
-                lost.join(", ")
+                "{name}: these only get their values with \"static const\" in front, outside of functions: {}",
+                plain.join(", ")
             ));
         }
-        let first = buffers.first().map_or(&[][..], |(_, numbers)| numbers);
-        let uses = |at| first.iter().any(|number| number.at == at && number.is_used);
+        let others = buffers.iter().filter(|b| !b.is_at_b0 && !b.used.is_empty());
+        let others: Vec<_> = others.map(|b| &*b.name).collect();
+        if !others.is_empty() {
+            return Err(format!(
+                "{name}: only the buffer at register(b0) gets values, but not {}",
+                others.join(", ")
+            ));
+        }
+        let uses = |at| buffers.iter().flat_map(|b| &b.used).any(|n| n.at == at);
         let (uses_time, uses_amount) = (uses(TIME), uses(AMOUNT));
         Ok(Self {
             code,
@@ -1336,19 +1343,28 @@ fn bytes(blob: &ID3DBlob) -> &[u8] {
     unsafe { std::slice::from_raw_parts(blob.GetBufferPointer().cast(), blob.GetBufferSize()) }
 }
 
-/// What a shader has in a buffer.
+/// What a shader reads numbers from.
+struct Buffer {
+    name: String,
+    /// It is the one that gets values.
+    is_at_b0: bool,
+    /// Those of its numbers that make a difference.
+    used: Vec<Number>,
+}
+
 struct Number {
     name: String,
     /// In bytes, from the beginning of the buffer.
     at: u32,
-    is_used: bool,
 }
 
-/// The buffers that a shader uses, by their names.
-fn buffers(code: &ID3DBlob) -> Result<Vec<(String, Vec<Number>)>> {
+fn buffers(code: &ID3DBlob) -> Result<Vec<Buffer>> {
     let code = bytes(code);
     let (mut shader, iid) = (None::<ID3D11ShaderReflection>, ID3D11ShaderReflection::IID);
-    let text = |name: PCSTR| String::from_utf8_lossy(unsafe { name.as_bytes() }).into_owned();
+    let text = |name: PCSTR| {
+        let name = (!name.is_null()).then(|| unsafe { name.as_bytes() });
+        String::from_utf8_lossy(name.unwrap_or_default()).into_owned()
+    };
     unsafe {
         D3DReflect(
             code.as_ptr().cast(),
@@ -1359,21 +1375,37 @@ fn buffers(code: &ID3DBlob) -> Result<Vec<(String, Vec<Number>)>> {
         let shader = shader.ok_or(Error::empty())?;
         let mut desc = D3D11_SHADER_DESC::default();
         shader.GetDesc(&mut desc)?;
+        // Pictures can have the same names as buffers, so these cannot be looked up by name.
+        let mut first = None;
+        for i in 0..desc.BoundResources {
+            let mut known = D3D11_SHADER_INPUT_BIND_DESC::default();
+            shader.GetResourceBindingDesc(i, &mut known)?;
+            if known.Type == D3D_SIT_CBUFFER && known.BindPoint == 0 {
+                first = Some(text(known.Name));
+            }
+        }
         let buffers = (0..desc.ConstantBuffers).map(|i| {
             let buffer = shader.GetConstantBufferByIndex(i).ok_or(Error::empty())?;
             let mut known = D3D11_SHADER_BUFFER_DESC::default();
             buffer.GetDesc(&mut known)?;
-            let numbers = (0..known.Variables).map(|i| {
+            let mut used = vec![];
+            for i in 0..known.Variables {
                 let number = buffer.GetVariableByIndex(i).ok_or(Error::empty())?;
                 let mut known = D3D11_SHADER_VARIABLE_DESC::default();
                 number.GetDesc(&mut known)?;
-                Ok(Number {
-                    name: text(known.Name),
-                    at: known.StartOffset,
-                    is_used: known.uFlags & D3D_SVF_USED.0 as u32 != 0,
-                })
-            });
-            Ok((text(known.Name), numbers.collect::<Result<_>>()?))
+                if known.uFlags & D3D_SVF_USED.0 as u32 != 0 {
+                    used.push(Number {
+                        name: text(known.Name),
+                        at: known.StartOffset,
+                    });
+                }
+            }
+            let name = text(known.Name);
+            Ok(Buffer {
+                is_at_b0: known.Type == D3D_CT_CBUFFER && first.as_ref() == Some(&name),
+                name,
+                used,
+            })
         });
         buffers.collect()
     }
@@ -1548,11 +1580,12 @@ mod tests {
             float Unused = 1;
             static const float Good = 3;
             ";
-        let used = body("return Speed * Strength.y * Tint[1].x * Good;");
-        let terminal = "cbuffer Settings { float Time; };".to_string();
+        let used = "return Speed * Strength.y * Tint[1].x * Good";
+        // HLSL puts the others in the place of this one, and `Time` gets no value, but that is not what is wrong.
+        let terminal = ("cbuffer Settings { float Time; };", " * Time;");
         for (sort, declarations) in ALL {
-            for before in ["", &terminal] {
-                let source = format!("{before}{own}{used}");
+            for (before, after) in [("", ";"), terminal] {
+                let source = format!("{before}{own}{}", body(&format!("{used}{after}")));
                 let error = Compiled::new(source.as_bytes(), sort, declarations).err();
                 let error = error.unwrap_or_default();
                 let is_good = error.starts_with(sort) && error.ends_with(": Speed, Strength, Tint");
@@ -1568,6 +1601,48 @@ mod tests {
             &format!("{own}{}", body("return sin(redrawn_time);")),
         );
         assert!(moves.unwrap().uses_time);
+    }
+
+    #[test]
+    fn only_the_buffer_at_b0_gets_values() {
+        let settings = "cbuffer Settings { float Time; float Scale; };";
+        let first = "cbuffer Settings : register(b0) { float Time; float Scale; };";
+        let second = "cbuffer Settings : register(b1) { float Time; float Scale; };";
+        // Written before the other one, and with the same name as a picture.
+        let mine = "Texture2D Mine; cbuffer Mine : register(b1) { float No; float Speed = 0.4; };";
+        let more = "cbuffer More { float Speed = 0.4; };";
+        let many = "StructuredBuffer<float4> Many;";
+        let moves = body("return sin(Time);");
+        let speed = body("return sin(Time) * Speed;");
+        let given = speed.replace("TEXCOORD", "TEXCOORD, uniform float Speed");
+        for (source, wanted) in [
+            (format!("{settings}{moves}"), None),
+            (format!("{mine}{first}{moves}"), None),
+            (
+                format!("{mine}{first}{speed}"),
+                Some("register(b0) gets values, but not Mine"),
+            ),
+            (format!("{settings}{more}{speed}"), Some("but not More")),
+            (format!("{second}{moves}"), Some("but not Settings")),
+            (
+                format!("{settings}{many}{}", body("return Many[0] * Time;")),
+                Some("but not Many"),
+            ),
+            (
+                format!("{settings}{given}"),
+                Some("outside of functions: Speed"),
+            ),
+            (
+                format!("{first}{given}"),
+                Some("outside of functions: Speed"),
+            ),
+        ] {
+            match (read("mine", &source), wanted) {
+                (Ok(read), None) => assert!(read.uses_time, "{source}"),
+                (Err(e), Some(wanted)) => assert!(e.ends_with(wanted), "{source}: {e}"),
+                (read, _) => panic!("{source}: {:?}", read.err()),
+            }
+        }
     }
 
     #[test]
