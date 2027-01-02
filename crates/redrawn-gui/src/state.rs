@@ -431,16 +431,20 @@ impl State {
         if view == self.view {
             return;
         }
-        let was_needed = self.needs_windows();
-        self.view = view;
+        self.show(view);
         self.come(match view {
             View::Pages => Came::Back,
             View::Add | View::Settings => Came::FromBelow,
         });
+        cx.notify();
+    }
+
+    fn show(&mut self, view: View) {
+        let was_needed = self.needs_windows();
+        self.view = view;
         if !was_needed && self.needs_windows() {
             self.ask_list();
         }
-        cx.notify();
     }
 
     pub fn is_wanted(&self, leaf: Leaf) -> bool {
@@ -483,7 +487,8 @@ impl State {
             other => other,
         };
         if scope != self.scope || self.view != View::Pages {
-            (self.scope, self.view, self.flash, self.unplayed) = (scope, View::Pages, None, None);
+            (self.scope, self.flash, self.unplayed) = (scope, None, None);
+            self.show(View::Pages);
             self.corner = None;
             self.come(Came::FromBelow);
             cx.notify();
@@ -616,7 +621,7 @@ impl State {
             return false;
         }
         if self.change_rule(Op::Add(condition), cx) {
-            self.view = View::Pages;
+            self.show(View::Pages);
             self.come(Came::FromBelow);
             if let Scope::Rule(i) = self.scope {
                 let name = self.rule_name(i, cx);
@@ -809,7 +814,8 @@ impl State {
             cx.notify();
             return;
         }
-        (self.scope, self.page, self.view) = (scope, page, View::Pages);
+        (self.scope, self.page) = (scope, page);
+        self.show(View::Pages);
         self.came = None;
         self.unplayed = None;
         self.preview();

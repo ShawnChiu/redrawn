@@ -378,8 +378,8 @@ fn what_cannot_be_drawn_is_kept_and_said(cx: &mut TestAppContext) {
 fn the_curve_editor_works_with_keys_only(cx: &mut TestAppContext) {
     let mut bench = Bench::new("motion-keys", EASE, cx);
     bench.connected(vec![listed("a.exe", "A", true)]);
-    // From the list, reach the tabs with Tab (over both ways to add and More), turn to Motion with arrows, then Tab to Pace.
-    bench.keys("tab tab tab tab right right");
+    // From the list, reach the tabs with Tab (over both ways to add, the switch, Settings and More), turn to Motion with arrows, then Tab to Pace.
+    bench.keys("tab tab tab tab tab tab right right");
     bench.frames();
     assert_eq!(bench.with(|state| state.page()), Page::Motion);
     // Time bar, Time field, the card of Pace, its reset, its menu.
@@ -1040,8 +1040,8 @@ fn an_undo_opens_its_card_again_and_restores_a_replaced_time(cx: &mut TestAppCon
 #[gpui::test]
 fn cards_of_motion_work_with_keys_only(cx: &mut TestAppContext) {
     let mut bench = Bench::new("motion-adv-keys", PLAIN_LOOK, cx);
-    // From list -> Add rule -> From a window -> More -> Tabs -> Motion.
-    bench.keys("tab tab tab tab right right");
+    // From list -> Add rule -> From a window -> Settings -> More -> Tabs -> Motion.
+    bench.keys("tab tab tab tab tab right right");
     bench.frames();
     assert_eq!(bench.with(|s| s.page()), Page::Motion);
     // Time bar and field, then each card and its menu: Pace, Open, Close, Move, Resize, and the card of Transition.

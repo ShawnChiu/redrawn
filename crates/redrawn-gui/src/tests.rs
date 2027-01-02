@@ -294,6 +294,14 @@ impl<'a> Bench<'a> {
         self.cx.update(|_, cx| cx.set_reduce_motion(false));
     }
 
+    fn scale_text(&mut self, to: f32) {
+        self.cx.update(|_, cx| {
+            let mut theme = theme::theme(cx);
+            theme.text_scale = to;
+            theme::set(theme, cx);
+        });
+    }
+
     /// Tests have no next frame of their own.
     fn frames(&mut self) {
         for _ in 0..4 {
@@ -557,9 +565,9 @@ fn what_a_key_goes_to_comes_into_sight(cx: &mut TestAppContext) {
     bench.unfold();
     bench.cx.simulate_resize(size(px(540.), px(500.)));
     // From the list to the end of the page, over the buttons at the top.
-    bench.keys("shift-tab shift-tab shift-tab");
+    bench.keys("shift-tab shift-tab");
     bench.expect_seen("ShadowY");
-    // And around again: the settings, close, list, both ways to add a rule, more, tabs, the first card.
+    // And around again: close, list, both ways to add a rule, the settings, more, tabs, the first card.
     bench.keys("tab tab tab tab tab tab tab tab");
     bench.expect_seen("Corner");
     // It stays away when the user has scrolled it there.
@@ -928,7 +936,7 @@ fn everything_is_reached_with_tab(cx: &mut TestAppContext) {
         seen.push(now);
     }
     // The list, both ways to add a rule, what else there is for it and the tabs; each card, and in it two for the corner
-    // and its reset, three for its size, three for the border and the shadow; and undo is off: the settings, power, close.
+    // and its reset, three for its size, three for the border and the shadow; power, the settings and close, as undo is off.
     assert_eq!(seen.len(), 5 + 4 + 2 + 3 + 3 + 1 + 3);
     for i in (0..seen.len()).rev() {
         bench.keys("shift-tab");
@@ -1476,8 +1484,23 @@ fn the_panel_has_settings_of_its_own(cx: &mut TestAppContext) {
     assert_eq!(bench.with(|state| state.view()), View::Pages);
     bench.press("enter");
     assert_eq!(bench.with(|state| state.view()), View::Settings);
+    // It is one of what can be chosen in the list, and so stays.
+    assert!(bench.cx.debug_bounds("back").is_none());
+    bench.press("enter");
+    assert_eq!(bench.with(|state| state.view()), View::Settings);
+    bench.click_on("scope 0");
+    assert_eq!(bench.with(|state| state.view()), View::Pages);
+    // In a narrow panel it takes the place of the list, and has a way back.
+    bench.cx.simulate_resize(size(px(360.), px(720.)));
+    bench.frames();
+    bench.click_on("scope");
+    bench.click_on("gear");
+    assert_eq!(bench.with(|state| state.view()), View::Settings);
+    assert!(bench.cx.debug_bounds("scope").is_none());
     bench.press("enter");
     assert_eq!(bench.with(|state| state.view()), View::Pages);
+    bench.press("enter");
+    bench.place("gear");
     assert_eq!(bench.file(), SAMPLE);
 }
 
@@ -1506,7 +1529,7 @@ fn the_panel_can_leave_the_top_layer(cx: &mut TestAppContext) {
     assert!(bench.place("on top").size.height > height);
     fs::remove_dir(&own).unwrap();
     // There it is a window like any other, so animations are played on it when it is in front.
-    bench.click_on("back");
+    bench.click_on("scope 0");
     let panel = listed("redrawn-gui.exe", "redrawn", true);
     let id = panel.window;
     bench.connected(vec![
@@ -1565,7 +1588,7 @@ fn redrawn_can_start_with_windows(cx: &mut TestAppContext) {
             })
         };
     });
-    bench.click_on("back");
+    bench.click_on("scope 0");
     bench.click_on("gear");
     turn(&mut bench);
 }
@@ -1929,7 +1952,7 @@ fn a_notice_is_above_the_page_and_not_above_the_list(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn more_has_room_for_its_focus_ring_and_gear_tip_sits_below_the_title_bar(cx: &mut TestAppContext) {
+fn more_has_room_for_its_focus_ring_and_undo_tip_sits_below_the_title_bar(cx: &mut TestAppContext) {
     let mut bench = Bench::new("ring-and-tip", SAMPLE, cx);
     bench.cx.simulate_resize(size(px(540.), px(720.)));
     bench.frames();
@@ -1942,22 +1965,69 @@ fn more_has_room_for_its_focus_ring_and_gear_tip_sits_below_the_title_bar(cx: &m
     let scroll = bench.place("scroll");
     let more = bench.place("More");
     assert!(more.top() >= scroll.top() + px(4.), "{more:?} {scroll:?}");
-    // Hovering the gear shows its tooltip below the title bar, not over the word beside the switch.
+    // The tooltip of a button in the title bar is below that, not over what stands beside it.
     bench.cx.simulate_resize(size(px(540.), px(720.)));
+    bench.change(|state, cx| state.set_plain(true, cx));
     bench.frames();
-    let gear = bench.place("gear").center();
+    let undo = bench.place("undo").center();
     bench
         .cx
-        .simulate_mouse_move(gear, None, Modifiers::default());
+        .simulate_mouse_move(undo, None, Modifiers::default());
     bench.frames();
     bench.wait(1000);
     bench.frames();
-    let power = bench.place("power");
     let tip = bench.place("tip");
-    assert!(
-        tip.top() >= power.bottom() && tip.top() >= px(48.),
-        "{tip:?} {power:?}"
-    );
+    assert!(tip.top() >= px(48.), "{tip:?}");
+}
+
+#[gpui::test]
+fn what_is_for_the_whole_panel_is_at_the_foot_of_the_list(cx: &mut TestAppContext) {
+    let mut bench = Bench::new("foot", SAMPLE, cx);
+    bench.connected(vec![]);
+    bench.cx.simulate_resize(size(px(720.), px(720.)));
+    bench.frames();
+    let (add, power) = (bench.place("add from window"), bench.place("power"));
+    let gear = bench.place("gear");
+    assert!(power.top() > add.bottom() && gear.top() >= power.bottom());
+    assert!(gear.bottom() > px(700.) && gear.right() < bench.place("head").left());
+    // All of it can be got to, however little room there is.
+    for (wide, scale) in [(360., 1.), (360., 2.25), (800., 1.), (800., 2.25)] {
+        bench.cx.simulate_resize(size(px(wide), px(420.)));
+        bench.scale_text(scale);
+        bench.frames();
+        let gear = bench.cx.update(|window, cx| {
+            let list = bench.panel.read(cx).list();
+            let list = list.read(cx);
+            let gear = list.gear.clone();
+            list.scope_focus_handle().focus(window, cx);
+            gear
+        });
+        let is_narrow = bench.cx.debug_bounds("scope").is_some();
+        if is_narrow {
+            bench.click_on("scope");
+        }
+        let is_there = |bench: &mut Bench| bench.cx.update(|window, _| gear.is_focused(window));
+        for _ in 0..40 {
+            if is_there(&mut bench) {
+                break;
+            }
+            bench.press("tab");
+        }
+        assert!(is_there(&mut bench), "{wide} {scale}");
+        bench.frames();
+        let gear = bench.place("gear");
+        assert!(
+            bench.place("power name").right() <= gear.right(),
+            "{wide} {scale}"
+        );
+        assert!(
+            gear.top() >= px(48.) && gear.bottom() <= px(420.),
+            "{wide} {scale}: {gear:?}"
+        );
+        if is_narrow {
+            bench.keys("escape");
+        }
+    }
 }
 
 #[gpui::test]
@@ -2295,12 +2365,12 @@ fn the_title_bar_has_room_for_all_its_buttons_in_the_smallest_panel(cx: &mut Tes
     });
     bench.cx.simulate_resize(size(px(360.), px(420.)));
     bench.frames();
-    let all = ["undo", "redo", "gear", "power", "close"].map(|name| bench.place(name));
+    let all = ["undo", "redo", "close"].map(|name| bench.place(name));
     for pair in all.windows(2) {
         assert!(pair[0].right() <= pair[1].left(), "{all:?}");
     }
     assert!(all[0].left() > px(0.), "{all:?}");
-    assert!(all[4].right() <= px(360.), "{all:?}");
+    assert!(all[2].right() <= px(360.), "{all:?}");
 }
 
 #[gpui::test]
@@ -2361,7 +2431,7 @@ fn polling_pauses_when_minimized_or_in_settings_and_resumes_at_once(cx: &mut Tes
     bench.click_on("gear");
     bench.wait(1100);
     assert!(bench.asked.borrow().is_empty());
-    bench.click_on("back");
+    bench.click_on("scope 0");
     assert!(bench.asked.borrow().contains(&Ask::List));
 
     bench.change(|s, cx| s.set_in_sight(false, cx));

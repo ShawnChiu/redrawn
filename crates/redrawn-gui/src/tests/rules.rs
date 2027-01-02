@@ -497,8 +497,9 @@ fn everything_in_the_rule_list_works_with_keys_only(cx: &mut TestAppContext) {
     assert_eq!(bench.with(|s| s.scope()), Scope::Rule(0));
     assert_eq!(bench.file(), RULES);
 
-    // Tab to More (past both ways to add), duplicate (choice 1), move the copy down, then delete it — all with keys.
-    bench.keys("tab tab tab enter down enter");
+    // Tab to More (past both ways to add and Settings), duplicate (choice 1), move the copy down, then delete it — all with
+    // keys.
+    bench.keys("tab tab tab tab enter down enter");
     assert_eq!(bench.with(|s| s.model().rule_count()), 4);
     assert_eq!(bench.with(|s| s.scope()), Scope::Rule(1));
 
@@ -516,8 +517,8 @@ fn everything_in_the_rule_list_works_with_keys_only(cx: &mut TestAppContext) {
     bench.keys("enter end enter");
     assert_eq!(bench.with(|s| s.model().rule_count()), 3);
 
-    // Back to the list with Shift+Tab (past both ways to add), delete rule 0, then undo.
-    bench.keys("shift-tab shift-tab shift-tab delete");
+    // Back to the list with Shift+Tab (past Settings and both ways to add), delete rule 0, then undo.
+    bench.keys("shift-tab shift-tab shift-tab shift-tab delete");
     assert_eq!(bench.with(|s| s.model().rule_count()), 2);
     bench.keys("ctrl-z");
     assert_eq!(bench.with(|s| s.model().rule_count()), 3);
@@ -703,8 +704,8 @@ fn list_keys_do_not_change_rules_during_add_view(cx: &mut TestAppContext) {
     bench.click_on("add from window");
     assert_eq!(bench.with(|s| s.view()), View::Add);
 
-    // Shift+Tab from Add's back button past both ways to add into the List.
-    bench.keys("shift-tab shift-tab shift-tab delete alt-down alt-up");
+    // Shift+Tab from Add's back button past Settings and both ways to add into the List.
+    bench.keys("shift-tab shift-tab shift-tab shift-tab delete alt-down alt-up");
     assert_eq!(bench.with(|s| s.view()), View::Add);
     assert_eq!(bench.with(|s| s.model().rule_count()), 3);
     assert_eq!(bench.file(), RULES);

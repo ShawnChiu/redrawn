@@ -67,7 +67,7 @@ fn what_is_gone_back_to_is_where_it_was(cx: &mut TestAppContext) {
     bench.click_on("gear");
     let path = bench.way_of("language", 50, 8);
     assert_eq!(path[0].y - path[7].y, px(140.));
-    bench.click_on("back");
+    bench.keys("escape");
     assert_eq!(bench.way_of("radius control", 50, 3), [there; 3]);
     // An undo is to be seen at once.
     bench.click_on("tab 1");
@@ -90,14 +90,16 @@ fn what_is_scrolled_to_on_its_way_in_is_in_sight_later(cx: &mut TestAppContext) 
     bench.click_on("scope");
     bench.frames();
     bench.with_motion();
-    bench.click_on("add rule");
+    // It is not in sight yet, in a panel as low as this.
+    bench.keys("tab");
+    bench.press("enter");
     bench.frames();
     // Only the keyboard scrolls.
     bench.keys("tab shift-tab");
     bench.frames();
     bench.wait(400);
     bench.frames();
-    let (bar, it) = (bench.place("gear"), bench.place("exe control"));
+    let (bar, it) = (bench.place("close"), bench.place("exe control"));
     let is_seen = it.top() > bar.bottom() && it.bottom() < px(300.);
     assert!(is_seen, "{bar:?} {it:?}");
 }
@@ -279,33 +281,34 @@ fn ground(bench: &mut Bench, what: &'static str) -> Option<gpui::Hsla> {
 fn a_button_gets_lighter_bit_by_bit(cx: &mut TestAppContext) {
     let mut bench = Bench::new("moves-button", SAMPLE, cx);
     let (left, none) = (MouseButton::Left, Modifiers::default());
-    let (gear, undo) = (bench.place("gear").center(), bench.place("undo").center());
+    let (undo, redo) = (bench.place("undo").center(), bench.place("redo").center());
+    bench.change(|state, cx| state.set_plain(true, cx));
     bench.click_on("scope 2");
     bench.click_on("tab 3");
     let still = ground(&mut bench, "cond as text").expect("it has a ground");
     bench.with_motion();
     // One that has no ground of its own gets one.
-    assert_eq!(ground(&mut bench, "gear"), None);
-    bench.cx.simulate_mouse_move(gear, None, none);
+    assert_eq!(ground(&mut bench, "undo"), None);
+    bench.cx.simulate_mouse_move(undo, None, none);
     bench.frames();
     bench.wait(40);
-    let half = ground(&mut bench, "gear").unwrap();
+    let half = ground(&mut bench, "undo").unwrap();
     assert!(half.a > 0.3 && half.a < 0.7, "{half:?}");
     bench.wait(50);
-    let over = ground(&mut bench, "gear").unwrap();
+    let over = ground(&mut bench, "undo").unwrap();
     assert_eq!(over.a, 1.);
-    bench.cx.simulate_mouse_down(gear, left, none);
+    bench.cx.simulate_mouse_down(undo, left, none);
     bench.frames();
     bench.wait(90);
-    let down = ground(&mut bench, "gear").unwrap();
+    let down = ground(&mut bench, "undo").unwrap();
     assert!(down.l < over.l, "{down:?} {over:?}");
     // And one that can not be pressed stays as it is.
-    bench.cx.simulate_mouse_move(undo, left, none);
-    bench.cx.simulate_mouse_up(undo, left, none);
+    bench.cx.simulate_mouse_move(redo, left, none);
+    bench.cx.simulate_mouse_up(redo, left, none);
     bench.frames();
     bench.wait(90);
-    assert_eq!(ground(&mut bench, "gear"), None);
     assert_eq!(ground(&mut bench, "undo"), None);
+    assert_eq!(ground(&mut bench, "redo"), None);
     let reset = bench.place("cond as text").center();
     bench.cx.simulate_mouse_move(reset, None, none);
     bench.frames();
@@ -337,10 +340,10 @@ fn a_button_that_was_off_for_a_while_forgets_the_mouse(cx: &mut TestAppContext) 
 fn a_tooltip_fades_in(cx: &mut TestAppContext) {
     let mut bench = Bench::new("moves-tip", SAMPLE, cx);
     bench.with_motion();
-    let gear = bench.place("gear").center();
+    let more = bench.place("More").center();
     bench
         .cx
-        .simulate_mouse_move(gear, None, Modifiers::default());
+        .simulate_mouse_move(more, None, Modifiers::default());
     bench.frames();
     // Until it is there.
     bench.wait(500);

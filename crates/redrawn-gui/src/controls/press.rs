@@ -42,10 +42,6 @@ impl Button {
         }
     }
 
-    pub fn grounds(self, grounds: Grounds) -> Self {
-        Self { grounds, ..self }
-    }
-
     pub fn disabled(self, is_off: bool) -> Self {
         let new = self.with(|base| base.disabled(is_off));
         Self { is_off, ..new }
