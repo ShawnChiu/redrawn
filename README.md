@@ -132,9 +132,9 @@ runs, these commands are for shortcuts and scripts, such as those of a tiling wi
   of User Account Control.
 - If a program that runs as administrator keeps a window on top, redrawn may have to step aside on that screen, too. A
   notification tells you if that lasts. Run redrawn as administrator as well, and it doesn't have to.
-- For ten windows over a wallpaper that never stands still, the built-in look took about 1 % of a GeForce RTX 3070 Ti at
-  2560×1440 and 120 Hz, with one screen. Windows that go through an HLSL file all the time take more, and are seen one
-  frame late.
+- For ten windows over a wallpaper that never stands still, blurred behind all of them, redrawn took about 1 % of a
+  GeForce RTX 3070 Ti at 2560×1440 and 120 Hz, with one screen. Windows that go through an HLSL file all the time take
+  more, and are seen one frame late.
 
 ## Thanks
 
