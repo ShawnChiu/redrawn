@@ -76,8 +76,8 @@ redrawn needs Windows 11 24H2 or later. There is nothing to download yet, so you
    ```
 
 This opens the panel, which can start redrawn, also each time you sign in. While redrawn runs, it has an icon in the
-notification area. A click on it opens the panel, and its menu pauses or ends redrawn. Ctrl+Alt+Backspace hides redrawn
-and shows it again. If another program uses these keys already, that menu and `redrawn.exe toggle` do the same.
+notification area. A click on it opens the panel, and its menu pauses or ends redrawn. Ctrl+Alt+Backspace pauses redrawn
+and resumes it. If another program uses these keys already, that menu and `redrawn.exe toggle` do the same.
 
 To update, end redrawn and close the panel. Then run `git pull` and the build again in the same folder, and start
 redrawn from the panel.
