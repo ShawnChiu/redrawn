@@ -568,7 +568,7 @@ impl Worker {
     fn run(mut self) {
         loop {
             // A new picture never waits for the next frame.
-            let is_next = if self.files.use_time() && !self.jobs.is_empty() {
+            let is_next = if self.files.use_time() && self.jobs.iter().any(Job::is_seen) {
                 wait_for_frame(&self.shared.wake)
             } else {
                 let part = |job: &Job| job.drawn.as_ref().is_some_and(|d| d.0.size != d.2);
@@ -810,6 +810,12 @@ impl Job {
             old: None,
             since: Instant::now(),
         }
+    }
+
+    /// Whether somebody still has it and it is in sight. `Shaded::see` wakes the thread when it comes back.
+    fn is_seen(&self) -> bool {
+        let window = self.window.upgrade();
+        window.is_some_and(|window| window.seen.load(SeqCst))
     }
 
     fn draw(&mut self, gpu: &Gpu, files: &Loaded, shared: &Arc<Shared>, again: bool) -> Result<()> {
@@ -1431,6 +1437,35 @@ mod tests {
         let waits = |ms| is_waited_for(false, Duration::from_millis(ms));
         assert!(waits(0) && waits(499) && !waits(500));
         assert!(!is_waited_for(true, Duration::ZERO));
+    }
+
+    #[test]
+    fn only_a_window_in_sight_is_drawn_with_every_frame() {
+        let shared = Arc::new(Shared {
+            wake: Signal::new(true),
+            new: Mutex::default(),
+            broken: AtomicBool::new(false),
+            lends: AtomicBool::new(false),
+            over: AtomicBool::new(false),
+        });
+        let values = Values {
+            scale: 1.0,
+            dark: false,
+            recipe: Recipe::NONE,
+            round: None,
+        };
+        let window = shared.window(HWND::default(), values);
+        let job = Job::new(&window);
+        assert!(job.is_seen());
+        shared.wake.clear();
+        window.see(false);
+        assert!(!job.is_seen());
+        // It does not wait for the next look at the file when it comes back.
+        shared.wake.clear();
+        window.see(true);
+        assert!(job.is_seen() && shared.wake.is_set());
+        drop(window);
+        assert!(!job.is_seen());
     }
 
     #[test]
