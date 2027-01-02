@@ -9,10 +9,10 @@ use crate::state::State;
 use crate::theme::{dip, ring, theme};
 use crate::words::{W, t};
 use gpui::{
-    Anchor, AnyElement, App, Bounds, Context, Entity, FocusHandle, Hsla, IntoElement, Pixels,
+    Anchor, AnyElement, App, Bounds, Context, Entity, FocusHandle, Hsla, IntoElement, Pixels, Rems,
 };
 use gpui::{AppContext as _, KeyDownEvent, ParentElement as _, Render, Role, ScrollHandle};
-use gpui::{InteractiveElement as _, SharedString, StatefulInteractiveElement as _, Styled as _};
+use gpui::{InteractiveElement as _, SharedString, StatefulInteractiveElement as _, Styled};
 use gpui::{
     Subscription, Window, anchored, canvas, deferred, div, point, prelude::FluentBuilder as _, px,
 };
@@ -201,6 +201,18 @@ impl Named {
     }
 }
 
+/// How much lower words are, in DIP. With the paddings of WinUI the middle of capital letters is in the middle, which is
+/// 0.35 em above the line that they stand on. That of Chinese glyphs is at 0.39 em, which is 0.5 more at this size.
+fn lower(words: &str) -> Rems {
+    let is_chinese = |letter| matches!(letter, '\u{3400}'..='\u{9fff}');
+    dip(if words.contains(is_chinese) { 0.5 } else { 0. })
+}
+
+/// For a picture beside the words of a drop-down list. There is 2 more below them than above, which is not for pictures.
+fn centred<E: Styled>(picture: E) -> E {
+    picture.relative().top(px(1.))
+}
+
 /// How a list and its entries are drawn.
 #[derive(Clone, Copy)]
 struct Looks {
@@ -224,7 +236,7 @@ impl Looks {
     const LIST: Self = Self {
         entry: HEIGHT,
         line: 20.,
-        padding: [px(4.); 2],
+        padding: [px(5.), px(7.)],
         beside: px(5.),
         round: px(3.),
         around: px(4.),
@@ -596,9 +608,12 @@ impl Menu {
                     })
                 })
                 .when(has_pictures, |row| {
-                    row.child(div().size(dip(20.)).flex_none().children(picture))
+                    row.child(centred(div()).size(dip(20.)).flex_none().children(picture))
                 })
-                .child(div().min_w_0().child(item.name))
+                .child({
+                    let name = div().relative().top(lower(&item.name)).min_w_0();
+                    name.child(item.name)
+                })
                 .when(!disabled && is_open, |row| {
                     let row = row.on_mouse_move(cx.listener(move |this, _, _, cx| {
                         if this.at != i {
@@ -714,21 +729,23 @@ impl Render for Menu {
                 None => button
                     .gap(px(8.))
                     .min_h(dip(HEIGHT))
-                    .pl(px(12.))
-                    .pr(px(12.))
-                    .py(px(4.))
+                    .px(px(12.))
+                    // ComboBoxPadding.
+                    .pt(px(5.))
+                    .pb(px(7.))
                     .text_color(theme.text)
-                    .children(now.picture.map(|picture| picture(theme.text)))
+                    .children(now.picture.map(|it| centred(div()).child(it(theme.text))))
                     .child(
                         div()
                             .relative()
+                            .top(lower(&now.name))
                             .flex_1()
                             .min_w_0()
                             .truncate()
                             .child(self.measure(&now.name, window, cx))
                             .child(now.name.clone()),
                     )
-                    .child(icon(Icon::Down, theme.dim).size(dip(12.))),
+                    .child(centred(icon(Icon::Down, theme.dim)).size(dip(12.))),
             })
             .when(!now.disabled, |button| {
                 button.on_click(cx.listener(|this, _, window, cx| {
