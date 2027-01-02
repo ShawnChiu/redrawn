@@ -1,12 +1,55 @@
 //! Small pictures: a window with its look, the shape of a corner, and icons.
 use crate::system::Shades;
 use crate::theme::dip;
+use crate::window::LOGO;
+use gpui::{App, Image, ImageFormat, RenderImage};
 use gpui::{Background, Bounds, Hsla, IntoElement, Path, PathBuilder, Pixels, Point, Rgba, Window};
 use gpui::{BoxShadow, Corners, Styled as _, Svg, black, canvas, fill, point, px, rgb, size, svg};
 use gpui::{ContentMask, ParentElement as _, div, linear_color_stop, linear_gradient, rgba, white};
 use redrawn_config::curve::Curve;
 use redrawn_config::look::{Corner, Look};
 use redrawn_config::mixture::Mixture;
+use std::sync::Arc;
+
+/// In all the sizes that it was drawn for, the smallest first.
+const ICON: &[u8] = include_bytes!("../../../assets/redrawn.ico");
+
+/// The icon of redrawn. Made smaller or larger it would be blurred, so it is taken from the file in the size of the
+/// screen that the panel is on.
+#[derive(Default)]
+pub struct Logo(Option<(f32, Arc<RenderImage>)>);
+
+impl Logo {
+    pub fn at(&mut self, scale: f32, cx: &App) -> Arc<RenderImage> {
+        match &self.0 {
+            Some((of, image)) if *of == scale => image.clone(),
+            _ => {
+                let one = Image::from_bytes(ImageFormat::Ico, one_size(ICON, LOGO * scale));
+                let image = one.to_image_data(cx.svg_renderer());
+                let image = image.expect("the icon is part of the program");
+                self.0 = Some((scale, image.clone()));
+                image
+            }
+        }
+    }
+}
+
+/// An icon file with only the first picture of `file` that is at least so many pixels wide, or else its last.
+fn one_size(file: &[u8], wide: f32) -> Vec<u8> {
+    let count = u16::from_le_bytes([file[4], file[5]]) as usize;
+    let mut entries = file[6..].as_chunks::<16>().0.iter().take(count);
+    // 0 stands for 256.
+    let is_enough = |entry: &&[u8; 16]| entry[0] == 0 || entry[0] as f32 >= wide;
+    let last = entries.clone().next_back();
+    let entry = entries.find(is_enough).or(last).expect("it has a picture");
+    let number = |at: usize| u32::from_le_bytes(entry[at..at + 4].try_into().unwrap()) as usize;
+    let (long, from) = (number(8), number(12));
+    let mut one = vec![0, 0, 1, 0, 1, 0];
+    one.extend(&entry[..12]);
+    one.extend(22u32.to_le_bytes());
+    one.extend(&file[from..from + long]);
+    one
+}
 
 /// Points along the curve of a corner.
 const POINTS: usize = 24;
@@ -319,6 +362,14 @@ pub fn paint(path: PathBuilder, color: impl Into<Background>, window: &mut Windo
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_icon_is_taken_in_the_size_that_it_is_shown_in() {
+        let wide = |scale| one_size(ICON, LOGO * scale)[6];
+        assert_eq!([1., 1.25, 1.5, 1.75, 2.].map(wide), [16, 20, 24, 32, 32]);
+        // 0 stands for 256, the last.
+        assert_eq!(wide(100.), 0);
+    }
 
     #[test]
     fn corners_go_from_the_left_side_to_the_top() {

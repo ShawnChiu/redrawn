@@ -2358,19 +2358,39 @@ fn the_button_of_the_narrow_list_closes_it_again(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_title_bar_has_room_for_all_its_buttons_in_the_smallest_panel(cx: &mut TestAppContext) {
     let mut bench = Bench::new("title-bar", SAMPLE, cx);
-    bench.cx.update(|_, cx| {
-        let mut theme = theme::theme(cx);
-        theme.text_scale = 2.;
-        theme::set(theme, cx);
-    });
+    let names = ["logo", "undo", "redo", "minimise", "maximise", "close"];
     bench.cx.simulate_resize(size(px(360.), px(420.)));
-    bench.frames();
-    let all = ["undo", "redo", "close"].map(|name| bench.place(name));
-    for pair in all.windows(2) {
-        assert!(pair[0].right() <= pair[1].left(), "{all:?}");
+    // Windows makes text at most 2.25 times as large.
+    for scale in [1., 1.5, 2., 2.25] {
+        bench.scale_text(scale);
+        bench.frames();
+        let all = names.map(|name| bench.place(name));
+        for pair in all.windows(2) {
+            assert!(pair[0].right() <= pair[1].left(), "{scale}: {all:?}");
+        }
+        assert!(all[0].left() > px(0.), "{scale}: {all:?}");
+        assert!(all[5].right() <= px(360.), "{scale}: {all:?}");
     }
-    assert!(all[0].left() > px(0.), "{all:?}");
-    assert!(all[2].right() <= px(360.), "{all:?}");
+}
+
+#[gpui::test]
+fn the_title_bar_keeps_room_to_hold_it_beside_the_low_buttons_of_windows(cx: &mut TestAppContext) {
+    let mut bench = Bench::new("title-hold", SAMPLE, cx);
+    for (wide, has_name) in [(720., true), (386., true), (385., false), (360., false)] {
+        bench.cx.simulate_resize(size(px(wide), px(720.)));
+        bench.frames();
+        assert_eq!(bench.cx.debug_bounds("title").is_some(), has_name, "{wide}");
+        let (redo, first) = (bench.place("redo"), bench.place("minimise"));
+        assert!(first.left() - redo.right() >= px(48.), "{wide}: {redo:?}");
+        let close = bench.place("close");
+        assert_eq!((close.top(), close.right()), (px(0.), px(wide)));
+        assert_eq!(close.size, size(px(46.), px(32.)));
+        let logo = bench.place("logo");
+        assert_eq!(
+            logo,
+            Bounds::new(point(px(16.), px(16.)), size(px(16.), px(16.)))
+        );
+    }
 }
 
 #[gpui::test]

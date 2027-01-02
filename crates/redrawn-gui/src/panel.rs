@@ -9,18 +9,21 @@ use crate::list::List;
 use crate::model::{Form, Match, Page};
 use crate::notices::Notices;
 use crate::pages::Sheet;
-use crate::picture::{Icon, icon};
+use crate::picture::{Icon, Logo};
 use crate::settings::Settings;
 use crate::state::{Came, State, View};
 use crate::theme::{Theme, TypeRamp as _, dip, theme, ui_font};
+use crate::window::{LOGO, LOGO_LEFT};
 use crate::words::{ActiveLocale, W, say, t};
 use crate::{names, window};
 use gpui::{AnyElement, AnyView, App, AppContext as _, Context, Entity, FocusHandle, IntoElement};
+use gpui::{ClickEvent, Hsla};
 use gpui::{InteractiveElement as _, KeyBinding, KeyDownEvent, ParentElement as _, Render, Role};
 use gpui::{SharedString, StatefulInteractiveElement as _, Styled as _, Window, WindowControlArea};
-use gpui::{div, prelude::FluentBuilder as _, px};
+use gpui::{div, img, prelude::FluentBuilder as _, px};
 use gpui_base::Button;
 use gpui_base::input::{Redo, Undo};
+use windows::Win32::UI::WindowsAndMessaging::{SC_CLOSE, SC_MAXIMIZE, SC_MINIMIZE, SC_RESTORE};
 
 /// A panel that is not so wide has no room for the list.
 const NARROW: f32 = 480.;
@@ -28,6 +31,16 @@ const NARROW: f32 = 480.;
 const LOW: f32 = 500.;
 /// The title bar, in DIP. That of WinUI is 32 high, or 48 with something in it to press.
 const TITLE: f32 = 48.;
+/// The buttons of every window. In the settings of Windows, too, they stay as high as in a low title bar.
+const CAPTION: f32 = 32.;
+/// Room for "redrawn" and what is between it and the icon. Without that, only the icon is there.
+const NAME: f32 = 72.;
+/// Kept free beside them, to take hold of the window: TitleBarMinDragRegionWidth.
+const HOLD: f32 = 48.;
+/// All of the title bar but the name: the icon and what is beside it, two buttons, what is kept free, and three of 46.
+const BAR: f32 = LOGO_LEFT + LOGO + 8. + 2. * 44. + HOLD + 3. * 46.;
+/// How much is seen of the title bar while another window has the focus: TitleBarDeactivatedOpacity.
+const INACTIVE: f32 = 0.5;
 
 pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
@@ -48,6 +61,7 @@ pub struct Panel {
     sheets: Vec<Entity<Sheet>>,
     /// Has the focus when nothing else has, so that keys are still heard.
     focus: FocusHandle,
+    logo: Logo,
     /// The page that was shown last.
     seen: Page,
 }
@@ -96,6 +110,8 @@ impl Panel {
         list.read(cx).focus.clone().focus(window, cx);
         cx.observe(&state, |_, _, cx| cx.notify()).detach();
         cx.observe_global::<Theme>(|_, cx| cx.notify()).detach();
+        cx.observe_window_activation(window, |_, _, cx| cx.notify())
+            .detach();
         cx.observe_global::<ActiveLocale>(|_, cx| cx.notify())
             .detach();
         cx.on_focus_lost(window, |this, window, cx| this.focus.focus(window, cx))
@@ -110,6 +126,7 @@ impl Panel {
             state,
             list,
             head,
+            logo: Logo::default(),
             notices: cx.new(|_| Notices::new(&its)),
             add,
             condition,
@@ -173,46 +190,96 @@ impl Panel {
         }
     }
 
-    fn title_bar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn title_bar(
+        &mut self,
+        has_name: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
         let theme = theme(cx);
-        let close = Button::new("close")
-            .debug_selector(|| "close".into())
-            .window_control_area(WindowControlArea::Close)
-            .accessibility_label(t(W::Close, cx))
-            .flex_none()
-            .w(px(46.))
-            .h_full()
-            .hover(|style| style.bg(gpui::rgb(0xc42b1c)))
-            .focus_visible(move |style| style.border_2().border_color(theme.focus))
-            // Only by a key. The mouse is Windows' own business there.
-            .on_click(|_, window, _| window::close(window))
-            .child(icon(Icon::Close, theme.text));
-        div()
+        let seen = match window.is_window_active() {
+            true => 1.,
+            false => INACTIVE,
+        };
+        let logo = self.logo.at(window.scale_factor(), cx);
+        let (larger, name, does) = match window.is_maximized() {
+            true => ("\u{e923}", W::Restore, SC_RESTORE),
+            false => ("\u{e922}", W::Maximise, SC_MAXIMIZE),
+        };
+        let caption = [
+            (
+                "minimise",
+                "\u{e921}",
+                W::Minimise,
+                SC_MINIMIZE,
+                WindowControlArea::Min,
+            ),
+            ("maximise", larger, name, does, WindowControlArea::Max),
+            (
+                "close",
+                "\u{e8bb}",
+                W::Close,
+                SC_CLOSE,
+                WindowControlArea::Close,
+            ),
+        ];
+        let caption = caption.map(|(id, glyph, name, does, area)| {
+            caption_button(id, glyph, t(name, cx), seen, theme)
+                .window_control_area(area)
+                // Windows has keys of its own for the others, such as Win+Up.
+                .tab_stop(area == WindowControlArea::Close)
+                // Only by a key. The mouse is Windows' own business there.
+                .on_click(move |event, window, _| {
+                    if let ClickEvent::Keyboard(_) = event {
+                        window::command(window, does);
+                    }
+                })
+        });
+        let hold = || div().window_control_area(WindowControlArea::Drag).min_w_0();
+        let name = has_name.then(|| {
+            div()
+                .debug_selector(|| "title".into())
+                .min_w_0()
+                .truncate()
+                .child(t(W::Redrawn, cx))
+        });
+        let all = div()
             .flex()
-            .flex_none()
+            .flex_1()
+            .min_w_0()
+            .h_full()
             .items_center()
-            .h(dip(TITLE))
+            .opacity(seen)
             .child(
-                div()
-                    .window_control_area(WindowControlArea::Drag)
+                hold()
                     .flex()
-                    .min_w_0()
+                    .flex_none()
                     .h_full()
                     .items_center()
-                    .pl(px(16.))
-                    .pr(px(8.))
+                    .gap(px(16.))
+                    .pl(px(LOGO_LEFT))
                     .caption()
-                    .child(div().min_w_0().truncate().child(t(W::Redrawn, cx))),
+                    .child(
+                        img(logo)
+                            .debug_selector(|| "logo".into())
+                            .flex_none()
+                            .size(px(LOGO)),
+                    )
+                    .children(name),
             )
+            .child(hold().w(px(8.)).h_full())
             .child(self.step_button(true, cx))
             .child(self.step_button(false, cx))
-            .child(
-                div()
-                    .window_control_area(WindowControlArea::Drag)
-                    .flex_1()
-                    .h_full(),
-            )
-            .child(close)
+            .child(hold().flex_1().min_w(px(HOLD)).h_full());
+        div().flex().flex_none().h(dip(TITLE)).child(all).child(
+            div()
+                .flex()
+                .flex_col()
+                .flex_none()
+                .h_full()
+                .child(div().flex().children(caption))
+                .child(hold().flex_1()),
+        )
     }
 
     /// The list and the page. In a low panel, what is above a page scrolls away with it.
@@ -338,6 +405,46 @@ impl Panel {
     }
 }
 
+/// One of those that every window has, with the signs and colours of Windows.
+fn caption_button(
+    id: &'static str,
+    glyph: &'static str,
+    name: SharedString,
+    seen: f32,
+    theme: Theme,
+) -> Button {
+    let (over, down, on) = match (id, theme.contrast) {
+        (_, true) => (theme.accent, theme.accent, theme.on_accent),
+        ("close", _) => {
+            let red = Hsla::from(gpui::rgb(0xc42b1c));
+            (red, red.opacity(0.9), gpui::white())
+        }
+        _ => (theme.hover, theme.hover_down, theme.text),
+    };
+    Button::new(id)
+        .debug_selector(move || id.into())
+        .accessibility_label(name)
+        .group(id)
+        .flex()
+        .items_center()
+        .justify_center()
+        .flex_none()
+        .w(px(46.))
+        .h(dip(CAPTION))
+        .hover(move |style| style.bg(over))
+        .active(move |style| style.bg(down))
+        .focus_visible(move |style| style.border_2().border_color(theme.focus))
+        .child(
+            div()
+                .font_family("Segoe Fluent Icons")
+                .text_size(dip(10.))
+                .line_height(dip(10.))
+                .text_color(theme.text.opacity(seen))
+                .group_hover(id, move |style| style.text_color(on))
+                .child(glyph),
+        )
+}
+
 /// One of the buttons in the title bar, in the size of those in the one of WinUI: 40 wide, and as high as it but for 2 on
 /// each side.
 fn title_button(id: &'static str, picture: Icon, text: SharedString, cx: &App) -> press::Button {
@@ -356,6 +463,7 @@ impl Render for Panel {
         window.set_rem_size(px(16. * theme.text_scale));
         let size = window.viewport_size();
         let is_narrow = size.width < px(NARROW * (0.5 + 0.5 * theme.text_scale));
+        let has_name = size.width >= px(BAR + NAME * theme.text_scale);
         let is_low = size.height < px(LOW * theme.text_scale);
         let arrival = Arrival::sample(self.state.read(cx).came(), window, cx);
         self.head.update(cx, |head, _| {
@@ -440,7 +548,7 @@ impl Render for Panel {
                     }
                 }
             }))
-            .child(self.title_bar(cx))
+            .child(self.title_bar(has_name, window, cx))
             .children(above)
             .child(match is_settings && is_narrow {
                 true => self.settings.clone().into_any_element(),
