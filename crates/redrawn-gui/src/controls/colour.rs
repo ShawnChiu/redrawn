@@ -1,7 +1,7 @@
 //! Colours: two wells, one for the top and one for the bottom, that open to pick one.
 use super::field::{self, Entry, Field, Kind};
 use super::number::{Bar, Number, Range, Reading};
-use super::pop::{From, Popped};
+use super::pop::{From, Popped, lid};
 use super::row::{Control, Parts, Row, Side};
 use super::switch::{CHECK, check};
 use super::{HEIGHT, beside, has_ring, raised, ringed, sheet, wrong};
@@ -220,6 +220,7 @@ impl Well {
             let button = raised(div().id("well"), theme.card, theme)
                 .debug_selector(move || format!("well {number}"))
                 .child(measure.absolute().inset_0())
+                .children(is_open.then(|| lid(window)))
                 .role(gpui::Role::Button)
                 .aria_label(label)
                 .aria_expanded(is_open)

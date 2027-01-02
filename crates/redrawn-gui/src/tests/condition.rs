@@ -27,7 +27,7 @@ fn assert_redrawn_reads(text: &str) {
         .unwrap_or_else(|err| panic!("redrawn refused config: {err:?}\n{text}"));
 }
 
-fn win(id: i64, exe: &str, title: &str, dark: bool, focused: bool) -> Listed {
+pub(super) fn win(id: i64, exe: &str, title: &str, dark: bool, focused: bool) -> Listed {
     Listed {
         window: id,
         exe: exe.into(),

@@ -3,7 +3,8 @@ use super::way;
 use crate::theme::{shadow, theme};
 use gpui::{AnyElement, App, BorderStyle, Bounds, ContentMask, Corners, Element, ElementId};
 use gpui::{GlobalElementId, InspectorElementId, IntoElement, LayoutId, ParentElement as _};
-use gpui::{Pixels, Point, Styled as _, Window, div, point, px, quad};
+use gpui::{InteractiveElement as _, Pixels, Point, Styled as _, Window};
+use gpui::{anchored, deferred, div, point, px, quad};
 use gpui_base::animation::cubic_bezier;
 use gpui_base::motion::{Presence, TransitionState};
 use std::cell::Cell;
@@ -213,4 +214,12 @@ impl Element for Pop {
             self.sheet.paint(window, cx);
         });
     }
+}
+
+/// Lies over all of the panel, just below what has popped up. It takes the press that makes that go away, so that nothing
+/// else is pressed by it, as in Windows. Nor is anything lit or scrolled down there.
+pub fn lid(window: &Window) -> impl IntoElement + use<> {
+    let all = window.viewport_size();
+    let lid = div().w(all.width).h(all.height).occlude();
+    deferred(anchored().position(Point::default()).child(lid))
 }
