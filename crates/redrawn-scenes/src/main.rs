@@ -17,7 +17,7 @@ use windows::core::*;
 /// None when another scene has been picked, or the program is to end.
 type Scene = fn() -> Option<()>;
 
-const SCENES: [(&str, &str, Scene); 19] = [
+const SCENES: [(&str, &str, Scene); 20] = [
     (
         "Open and close",
         "The window comes and goes smoothly. Nothing of it stays behind, and it never flashes.",
@@ -97,6 +97,11 @@ const SCENES: [(&str, &str, Scene); 19] = [
         "Partly transparent",
         "The stripes show through the upper window, blurred if redrawn has glass for it.",
         transparent,
+    ),
+    (
+        "Nothing to show",
+        "For two seconds only the striped window is there, without a grey card on it. Then a blue one comes, and goes.",
+        nothing_to_show,
     ),
     (
         "Across two screens",
@@ -549,6 +554,17 @@ fn transparent() -> Option<()> {
     upper.paint(BLUE);
     loop {
         rest(1000)?;
+    }
+}
+
+/// Of a layered window, no more than a border and a shadow are seen before its program has said how transparent it is.
+fn nothing_to_show() -> Option<()> {
+    let _lower = Window::new(LIGHT | STRIPES, 40, 40, 600, 440);
+    loop {
+        let upper = Window::with(WS_EX_TOOLWINDOW | WS_EX_LAYERED, BLUE, (240, 180, 520, 360));
+        rest(2000)?;
+        let _ = unsafe { SetLayeredWindowAttributes(upper.0, COLORREF(0), 255, LWA_ALPHA) };
+        rest(2000)?;
     }
 }
 
