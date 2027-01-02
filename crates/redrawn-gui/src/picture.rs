@@ -1,8 +1,9 @@
 //! Small pictures: a window with its look, the shape of a corner, and icons.
+use crate::system::Shades;
 use crate::theme::dip;
 use gpui::{Background, Bounds, Hsla, IntoElement, Path, PathBuilder, Pixels, Point, Rgba, Window};
 use gpui::{BoxShadow, Corners, Styled as _, Svg, black, canvas, fill, point, px, rgb, size, svg};
-use gpui::{ContentMask, ParentElement as _, div, linear_color_stop, linear_gradient};
+use gpui::{ContentMask, ParentElement as _, div, linear_color_stop, linear_gradient, rgba, white};
 use redrawn_config::curve::Curve;
 use redrawn_config::look::{Corner, Look};
 use redrawn_config::mixture::Mixture;
@@ -147,7 +148,7 @@ pub fn curve(curve: Curve, color: Hsla, large: f32) -> impl IntoElement {
 
 /// What becomes of three colours.
 pub fn tint(colours: Mixture) -> impl IntoElement {
-    let stripe = |color| div().flex_1().h_full().bg(mixed(&colours, color));
+    let stripe = |color| div().flex_1().h_full().bg(mixed(&colours, rgb(color)));
     let stripes = [0xed544f, 0xfaedcc, 0x3373cc].map(stripe);
     let all = div().flex().w(dip(16.)).h(dip(12.)).children(stripes);
     // As high as a line, so that it is in the middle of one.
@@ -168,13 +169,13 @@ const SWATCHES: [u32; 8] = [
 
 /// Original colours on top and the result of `colours` below, edge to edge for direct comparison.
 pub fn tint_preview(colours: Mixture, border: Hsla) -> impl IntoElement {
-    let row = |paint: fn(&Mixture, u32) -> Hsla, height| {
+    let row = |paint: fn(&Mixture, Rgba) -> Hsla, height| {
         let cells = SWATCHES
             .into_iter()
-            .map(|color| div().flex_1().h_full().bg(paint(&colours, color)));
+            .map(|color| div().flex_1().h_full().bg(paint(&colours, rgb(color))));
         div().flex().w_full().h(height).children(cells)
     };
-    let original = |_: &Mixture, color: u32| -> Hsla { rgb(color).into() };
+    let original = |_: &Mixture, color: Rgba| -> Hsla { color.into() };
     div()
         .flex()
         .flex_col()
@@ -188,12 +189,14 @@ pub fn tint_preview(colours: Mixture, border: Hsla) -> impl IntoElement {
 }
 
 /// The upper left corner of a window on a wallpaper, in real size with the real look.
-pub fn window(look: Look, dark: bool) -> impl IntoElement {
+pub fn window(look: Look, dark: bool, shades: Shades) -> impl IntoElement {
     canvas(
         |_, _, _| {},
         move |bounds, _, window, _| {
             let mask = Some(ContentMask { bounds });
-            window.with_content_mask(mask, |window| paint_window(&look, dark, bounds, window));
+            window.with_content_mask(mask, |window| {
+                paint_window(&look, dark, shades, bounds, window)
+            });
         },
     )
     .size(px(SIZE))
@@ -206,12 +209,18 @@ const ROUND: f32 = 4.;
 /// Where the window begins.
 const INSET: f32 = 7.;
 
-fn paint_window(look: &Look, dark: bool, bounds: Bounds<Pixels>, window: &mut Window) {
+fn paint_window(
+    look: &Look,
+    dark: bool,
+    shades: Shades,
+    bounds: Bounds<Pixels>,
+    window: &mut Window,
+) {
     let at = |x: f32, y: f32| bounds.origin + point(px(x), px(y));
     let wall = linear_gradient(
         180.,
-        linear_color_stop(rgb(0xa5407f), 0.),
-        linear_color_stop(rgb(0xff9a62), 1.),
+        linear_color_stop(shades.dark_1, 0.),
+        linear_color_stop(shades.light_1, 1.),
     );
     window.paint_quad(fill(bounds, wall).corner_radii(px(ROUND)));
 
@@ -230,14 +239,18 @@ fn paint_window(look: &Look, dark: bool, bounds: Bounds<Pixels>, window: &mut Wi
         // Below glass there is no shadow.
         let mut below = PathBuilder::fill();
         outline(&mut below, &look.corner[0], radius, 0., &at);
-        paint(below, rgb(0xd0696f), window);
+        paint(below, shades.accent, window);
     }
     let colours = look.numbers().colours();
-    let through = |color: u32, part: f32| mixed(&colours, color).opacity(look.opacity * part);
-    let [ground, dot, text] = match dark {
-        true => [0x1f1d28, 0xff9e64, 0xe8e6f0],
-        false => [0xfbfaf8, 0x2f9bd8, 0x26242c],
+    let through =
+        |color: Hsla, part: f32| mixed(&colours, color.into()).opacity(look.opacity * part);
+    // SolidBackgroundFillColorBase, AccentFillColorDefault and TextFillColorPrimary.
+    let (ground, dot, text) = match dark {
+        true => (rgb(0x202020), shades.light_2, white()),
+        false => (rgb(0xf3f3f3), shades.dark_1, rgba(0x000000e4).into()),
     };
+    let ground = Hsla::from(ground);
+    let text = ground.blend(text);
     let mut shape = PathBuilder::fill();
     outline(&mut shape, &look.corner[0], radius, 0., &at);
     paint(shape, through(ground, 1.), window);
@@ -289,8 +302,8 @@ fn outline(
     path.close();
 }
 
-fn mixed(colours: &Mixture, color: u32) -> Hsla {
-    let Rgba { r, g, b, .. } = rgb(color);
+fn mixed(colours: &Mixture, color: Rgba) -> Hsla {
+    let Rgba { r, g, b, .. } = color;
     let [r, g, b] = colours.of([r, g, b]).map(|part| part.clamp(0., 1.));
     Rgba { r, g, b, a: 1. }.into()
 }
