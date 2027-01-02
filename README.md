@@ -61,7 +61,7 @@ Every part of all this can be switched off.
 
 ## Getting started
 
-redrawn needs Windows 11 24H2 or later. A first version for testing is among the
+redrawn needs Windows 11 24H2 or later. A test version is among the
 [releases](https://github.com/ShawnChiu/redrawn/releases). Install it with the `.msi` and open redrawn from the Start
 menu, or unpack the `.zip` into any folder and start `redrawn-gui.exe`. The files are not signed, so Windows warns about
 an unknown publisher.
