@@ -1,7 +1,7 @@
 //! The colours and sizes of the panel, which follow Windows while it runs. The colours are those of WinUI, from
 //! `Common_themeresources_any.xaml` of `microsoft/microsoft-ui-xaml`.
 use crate::Args;
-use crate::system::{Contrast, System, Watch};
+use crate::system::{Contrast, Shades, System, Watch};
 use futures::channel::mpsc::UnboundedSender;
 use gpui::{App, BoxShadow, Font, FontFallbacks, FontWeight, Global, Hsla, Rems, Rgba, Styled};
 use gpui::{black, px, rems, rgb, rgba, white};
@@ -54,6 +54,7 @@ pub struct Theme {
     pub bad_fill: Hsla,
     /// Around what has the focus.
     pub focus: Hsla,
+    pub shades: Shades,
     pub text_scale: f32,
     pub dark: bool,
     /// Whether these are the colours of a contrast theme, where only lines tell one part from another.
@@ -65,7 +66,7 @@ impl Global for Theme {}
 impl Theme {
     pub fn new(system: System) -> Self {
         if let Some(colors) = system.contrast {
-            return Self::contrast(colors, system.text_scale);
+            return Self::contrast(colors, &system);
         }
         let pick = |dark: u32, light: u32| Hsla::from(rgba(if system.dark { dark } else { light }));
         // SolidBackgroundFillColorBase, and CardBackgroundFillColorDefault on it.
@@ -134,13 +135,14 @@ impl Theme {
             caution_fill: pick(0x433519ff, 0xfff4ceff),
             bad_fill,
             focus: text,
+            shades: system.shades,
             text_scale: system.text_scale,
             dark: system.dark,
             contrast: false,
         }
     }
 
-    fn contrast(colors: Contrast, text_scale: f32) -> Self {
+    fn contrast(colors: Contrast, system: &System) -> Self {
         let Contrast {
             ground,
             text,
@@ -177,7 +179,9 @@ impl Theme {
             caution_fill: ground,
             bad_fill: ground,
             focus: accent,
-            text_scale,
+            // In pictures, which keep their colours.
+            shades: system.shades,
+            text_scale: system.text_scale,
             dark: ground.l < 0.5,
             contrast: true,
         }
@@ -198,6 +202,17 @@ fn ratio(a: Hsla, b: Hsla) -> f32 {
     a.max(b) / a.min(b)
 }
 
+/// For when Windows does not tell.
+pub fn blue() -> Shades {
+    let accent = rgb(0x0078d4).into();
+    Shades {
+        light_2: rgb(0x60cdff).into(),
+        light_1: accent,
+        accent,
+        dark_1: rgb(0x005fb8).into(),
+    }
+}
+
 /// Keeps `Theme` as Windows wants it. What is given back is to be told of changes that only come to windows.
 pub fn follow_system(args: &Args, cx: &mut App) -> Option<UnboundedSender<()>> {
     let (dark, contrast, text_scale) = (args.dark, args.contrast, args.text_scale);
@@ -207,12 +222,14 @@ pub fn follow_system(args: &Args, cx: &mut App) -> Option<UnboundedSender<()>> {
         let fallback = |dark: bool| System {
             dark,
             accents: [rgb(if dark { 0x60cdff } else { 0x005fb8 }).into(); 3],
+            shades: blue(),
             text_scale: 1.,
             contrast: None,
         };
         let mut system = system.unwrap_or(fallback(false));
         if let Some(dark) = dark.filter(|dark| *dark != system.dark) {
             system = System {
+                shades: system.shades,
                 text_scale: system.text_scale,
                 ..fallback(dark)
             };
@@ -360,6 +377,7 @@ mod tests {
         let system = System {
             dark: true,
             accents: [rgb(0x303030).into(), rgb(0x60cdff).into(), white()],
+            shades: blue(),
             text_scale: 1.,
             contrast: None,
         };
@@ -382,6 +400,7 @@ mod tests {
                 let theme = Theme::new(System {
                     dark,
                     accents: [one(l), one((l + further) / 2.), one(further)],
+                    shades: blue(),
                     text_scale: 1.,
                     contrast: None,
                 });
@@ -401,6 +420,7 @@ mod tests {
         let theme = Theme::new(System {
             dark: true,
             accents: [white(); 3],
+            shades: blue(),
             text_scale: 1.,
             contrast: None,
         });
@@ -420,6 +440,7 @@ mod tests {
             let theme = Theme::new(System {
                 dark,
                 accents: [gpui::blue(); 3],
+                shades: blue(),
                 text_scale: 1.,
                 contrast: None,
             });

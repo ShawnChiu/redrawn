@@ -466,6 +466,7 @@ fn both_languages_work_for_the_curve_editor(cx: &mut TestAppContext) {
             let system = System {
                 dark: true,
                 accents: [gpui::rgb(0x60cdff).into(); 3],
+                shades: theme::blue(),
                 text_scale: 2.,
                 contrast: None,
             };
@@ -1170,6 +1171,7 @@ transition = { opacity = \"none\", blur_saturation = 0.4 }
             let system = System {
                 dark: true,
                 accents: [gpui::rgb(0x60cdff).into(); 3],
+                shades: theme::blue(),
                 text_scale: 2.,
                 contrast: None,
             };

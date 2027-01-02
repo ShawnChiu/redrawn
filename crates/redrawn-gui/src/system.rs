@@ -13,10 +13,20 @@ pub struct System {
     pub dark: bool,
     /// The user's accent colour, and lighter ones on dark ground or darker ones on light ground.
     pub accents: [Hsla; 3],
+    pub shades: Shades,
     /// 1 to 2.25.
     pub text_scale: f32,
     /// None without a contrast theme.
     pub contrast: Option<Contrast>,
+}
+
+/// The user's accent colour and some of its shades, on dark and on light ground the same.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Shades {
+    pub light_2: Hsla,
+    pub light_1: Hsla,
+    pub accent: Hsla,
+    pub dark_1: Hsla,
 }
 
 /// The colours of a contrast theme.
@@ -88,6 +98,12 @@ impl Watch {
         Ok(System {
             dark,
             accents: [color(a)?, color(b)?, color(c)?],
+            shades: Shades {
+                light_2: color(UIColorType::AccentLight2)?,
+                light_1: color(UIColorType::AccentLight1)?,
+                accent: color(UIColorType::Accent)?,
+                dark_1: color(UIColorType::AccentDark1)?,
+            },
             text_scale: self.settings.TextScaleFactor()? as f32,
             contrast: contrast(),
         })

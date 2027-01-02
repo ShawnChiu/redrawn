@@ -83,6 +83,7 @@ fn dress(locale: LocaleId, cx: &mut gpui::App) {
     let system = System {
         dark: true,
         accents: [gpui::rgb(0x60cdff).into(); 3],
+        shades: theme::blue(),
         text_scale: 1.,
         contrast: None,
     };
@@ -1371,6 +1372,7 @@ fn an_open_panel_takes_a_new_accent(cx: &mut TestAppContext) {
         let system = System {
             dark: true,
             accents: [new; 3],
+            shades: theme::blue(),
             text_scale: 1.,
             contrast: None,
         };
@@ -1379,6 +1381,40 @@ fn an_open_panel_takes_a_new_accent(cx: &mut TestAppContext) {
     // Without anything else that would have it painted again.
     bench.cx.run_until_parked();
     assert_eq!([old, new].map(|c| painted(&mut bench, c)), [0, before]);
+}
+
+#[gpui::test]
+fn small_pictures_have_the_accent_behind_them(cx: &mut TestAppContext) {
+    let mut bench = Bench::new("picture-accent", SAMPLE, cx);
+    let red = crate::system::Shades {
+        light_1: gpui::rgb(0xff99a4).into(),
+        dark_1: gpui::rgb(0xc42b1c).into(),
+        ..theme::blue()
+    };
+    let painted = |bench: &mut Bench, shades: crate::system::Shades| {
+        let wall = gpui::linear_gradient(
+            180.,
+            gpui::linear_color_stop(shades.dark_1, 0.),
+            gpui::linear_color_stop(shades.light_1, 1.),
+        );
+        let quads = bench.cx.update(|window, _| window.painted_quads());
+        quads.iter().filter(|q| q.background == wall).count()
+    };
+    let before = painted(&mut bench, theme::blue());
+    assert!(before > 0 && painted(&mut bench, red) == 0);
+    bench.cx.update(|_, cx| {
+        let system = System {
+            dark: true,
+            accents: [gpui::rgb(0x60cdff).into(); 3],
+            shades: red,
+            text_scale: 1.,
+            contrast: None,
+        };
+        theme::set(Theme::new(system), cx);
+    });
+    bench.cx.run_until_parked();
+    let now = [theme::blue(), red].map(|shades| painted(&mut bench, shades));
+    assert_eq!(now, [0, before]);
 }
 
 #[gpui::test]

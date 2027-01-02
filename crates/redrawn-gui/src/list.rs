@@ -544,7 +544,7 @@ impl List {
             .items_center()
             .gap(px(10.))
             .min_w_0()
-            .child(picture::window(look, of.dark))
+            .child(picture::window(look, of.dark, theme.shades))
             .child(
                 div()
                     .flex()
