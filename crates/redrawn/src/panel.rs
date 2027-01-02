@@ -223,6 +223,8 @@ impl App {
         };
         let mut below = desktop::top_level(&[]);
         below.retain(|&hwnd| !desktop::is_topmost(hwnd));
+        self.cards.fit(&monitors);
+        self.cards.leave_out(&mut below);
         let front = self.front(&below, progman);
         let settings = &self.settings;
         let any = |hwnd, dark, focused| {
