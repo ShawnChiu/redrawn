@@ -150,10 +150,10 @@ fn each_part_of_the_form_writes_what_redrawn_reads_and_shows_again_after_reopeni
     bench.click_on("tab 1");
     assert_eq!(
         bench.with(|s| (s.scope(), s.page())),
-        (Scope::Rule(0), Page::Glass)
+        (Scope::Rule(0), Page::Effects)
     );
 
-    bench.click_on("tab 4");
+    bench.click_on("tab 3");
     assert_eq!(bench.with(|s| s.page()), Page::Condition);
     assert!(!bench.is_text_mode());
     bench.place("cond matching");
@@ -240,8 +240,8 @@ fn each_part_of_the_form_writes_what_redrawn_reads_and_shows_again_after_reopeni
 
     // Leave and come back: every field shows again as saved.
     bench.click_on("tab 1");
-    assert_eq!(bench.with(|s| s.page()), Page::Glass);
-    bench.click_on("tab 4");
+    assert_eq!(bench.with(|s| s.page()), Page::Effects);
+    bench.click_on("tab 3");
     assert!(!bench.is_text_mode());
     assert_eq!(bench.form_of(0), Some(expected));
     bench.place("remove exe 0");
@@ -262,7 +262,7 @@ fn several_programs_can_be_added_and_one_removed(cx: &mut TestAppContext) {
         win(2, "notepad.exe", "notes.txt", false, false),
     ]);
     bench.click_on("scope 1");
-    bench.click_on("tab 4");
+    bench.click_on("tab 3");
 
     // Add first program by typing.
     bench.click_on("exe field");
@@ -325,7 +325,7 @@ fn several_programs_can_be_added_and_one_removed(cx: &mut TestAppContext) {
 fn a_wrong_program_name_is_refused_and_changes_nothing(cx: &mut TestAppContext) {
     let mut bench = Bench::new("cond-wrong-exe", SAMPLE, cx);
     bench.click_on("scope 1");
-    bench.click_on("tab 4");
+    bench.click_on("tab 3");
 
     for bad in [
         "notepad",
@@ -372,7 +372,7 @@ fn title_with_quotes_round_trips_and_matches(cx: &mut TestAppContext) {
         false,
     )]);
     bench.click_on("scope 1");
-    bench.click_on("tab 4");
+    bench.click_on("tab 3");
 
     // Title contains with quotes and backslash -> written as expression, read by redrawn, matches window.
     bench.click_on("title op");
@@ -401,7 +401,7 @@ fn title_with_quotes_round_trips_and_matches(cx: &mut TestAppContext) {
 
     // Leave and reopen: still shows the exact title with quotes.
     bench.click_on("tab 0");
-    bench.click_on("tab 4");
+    bench.click_on("tab 3");
     assert_eq!(
         bench.form_of(0).unwrap().title,
         Some((TitleOp::Is, special.into()))
@@ -412,7 +412,7 @@ fn title_with_quotes_round_trips_and_matches(cx: &mut TestAppContext) {
 fn hours_over_midnight_and_same_hour_twice(cx: &mut TestAppContext) {
     let mut bench = Bench::new("cond-hours", SAMPLE, cx);
     bench.click_on("scope 1");
-    bench.click_on("tab 4");
+    bench.click_on("tab 3");
 
     // Turn on Only between -> defaults to 21:00 to 6:00 over midnight alongside !focused.
     bench.pick("time control", 1);
@@ -490,7 +490,7 @@ fn hours_over_midnight_and_same_hour_twice(cx: &mut TestAppContext) {
 fn an_expression_the_form_cannot_say_survives_opening_looking_and_leaving(cx: &mut TestAppContext) {
     let mut bench = Bench::new("cond-odd", ODD_RULE, cx);
     bench.click_on("scope 1");
-    bench.click_on("tab 4");
+    bench.click_on("tab 3");
 
     // Begins as text, explains why, and does NOT offer "Use the form".
     assert!(bench.is_text_mode());
@@ -510,7 +510,7 @@ fn an_expression_the_form_cannot_say_survives_opening_looking_and_leaving(cx: &m
     drop(bench);
     let mut bench = Bench::new("cond-look-text", SAMPLE, cx);
     bench.click_on("scope 1");
-    bench.click_on("tab 4");
+    bench.click_on("tab 3");
     bench.click_on("cond as text");
     assert!(bench.is_text_mode());
     bench.place("cond as form");
@@ -523,7 +523,7 @@ fn an_expression_the_form_cannot_say_survives_opening_looking_and_leaving(cx: &m
     drop(bench);
     let mut bench = Bench::new("cond-odd-to-form", ODD_RULE, cx);
     bench.click_on("scope 1");
-    bench.click_on("tab 4");
+    bench.click_on("tab 3");
     assert!(bench.cx.debug_bounds("cond as form").is_none());
     bench.click_on("expr field");
     bench.keys("ctrl-a");
@@ -546,7 +546,7 @@ fn a_mistake_in_the_expression_shows_redrawn_words_and_keeps_last_good_file(
 ) {
     let mut bench = Bench::new("cond-text-mistake", ODD_RULE, cx);
     bench.click_on("scope 1");
-    bench.click_on("tab 4");
+    bench.click_on("tab 3");
 
     for (bad, expected_fragment) in [
         ("foo == 1", "there is no foo to ask for"),
@@ -584,7 +584,7 @@ fn a_mistake_in_the_expression_shows_redrawn_words_and_keeps_last_good_file(
 fn array_rules_allow_editing_conditions_in_place(cx: &mut TestAppContext) {
     let mut bench = Bench::new("cond-array", ARRAY_RULES, cx);
     bench.click_on("scope 1");
-    bench.click_on("tab 4");
+    bench.click_on("tab 3");
     assert_eq!(bench.with(|s| s.page()), Page::Condition);
 
     // Edit via form (program + focus).
@@ -619,7 +619,7 @@ fn conditions_can_be_seen_but_not_edited_in_a_locked_panel(cx: &mut TestAppConte
     bench.click_on("scope 2");
     bench.click_on("More");
     assert!(bench.cx.debug_bounds("choice 1").is_none());
-    bench.click_on("tab 4");
+    bench.click_on("tab 3");
     assert_eq!(bench.with(|s| s.page()), Page::Condition);
 
     for menu in ["focus control", "shade control", "time control"] {
@@ -637,7 +637,7 @@ fn undo_goes_back_to_the_condition_page(cx: &mut TestAppContext) {
     // Start on Rule 1, Glass tab.
     bench.click_on("scope 2");
     bench.click_on("tab 1");
-    bench.click_on("tab 4");
+    bench.click_on("tab 3");
 
     // Make two condition edits (each one undo step).
     bench.pick("focus control", 2);
@@ -647,7 +647,7 @@ fn undo_goes_back_to_the_condition_page(cx: &mut TestAppContext) {
 
     // All windows have no condition, but the next rule has one again.
     bench.click_on("scope 0");
-    assert!(bench.cx.debug_bounds("tab 4").is_none());
+    assert!(bench.cx.debug_bounds("tab 3").is_none());
     assert_eq!(bench.with(|s| s.page()), Page::Shape);
     bench.click_on("scope 1");
     assert_eq!(bench.with(|s| s.page()), Page::Condition);
@@ -763,7 +763,7 @@ fn condition_and_other_file_speak_both_languages(cx: &mut TestAppContext) {
     );
 
     bench.click_on("scope 1");
-    bench.click_on("tab 4");
+    bench.click_on("tab 3");
     bench.click_on("exe field");
     bench.cx.simulate_input("bad");
     bench.keys("enter");
@@ -861,7 +861,7 @@ fn narrow_panel_with_200_percent_text_lays_out_condition_and_other_file_cleanly(
     // Choose Rule 1 (zen.exe, photos.exe): the tab of its condition is below More and fits.
     bench.change(|state, cx| state.select(Scope::Rule(1), cx));
     bench.frames();
-    let edit = bench.place("tab 4");
+    let edit = bench.place("tab 3");
     let more = bench.place("More");
     assert!(more.bottom() <= edit.top(), "{edit:?} {more:?}");
     assert!(edit.right() <= px(360.), "{edit:?}");
@@ -875,7 +875,7 @@ fn narrow_panel_with_200_percent_text_lays_out_condition_and_other_file_cleanly(
     // Open Condition page (form mode) with title field + hours open, then check 360 x 720 layout.
     bench.cx.simulate_resize(size(px(360.), px(2400.)));
     bench.frames();
-    bench.click_on("tab 4");
+    bench.click_on("tab 3");
     bench.frames();
     bench.click_on("title op");
     bench.click_on("choice 2");
@@ -884,7 +884,7 @@ fn narrow_panel_with_200_percent_text_lays_out_condition_and_other_file_cleanly(
     bench.frames();
     bench.cx.simulate_resize(size(px(360.), px(720.)));
     bench.frames();
-    let tab = bench.place("tab 4");
+    let tab = bench.place("tab 3");
     let exe = bench.place("exe field");
     let title_op = bench.place("title op");
     let title_field = bench.place("title field");
@@ -948,7 +948,7 @@ fn shrinking_open_programs_menu_does_not_panic_on_keys(cx: &mut TestAppContext) 
         win(4, "d.exe", "D", true, false),
     ]);
     bench.click_on("scope 1");
-    bench.click_on("tab 4");
+    bench.click_on("tab 3");
     bench.click_on("exe open");
     bench.keys("down down down");
 
@@ -970,7 +970,7 @@ fn deleting_or_replacing_the_rule_leaves_the_condition_page(cx: &mut TestAppCont
     let single = "[look]\nradius = 20\n\n[[rule]]\nmatch = { focused = false }\n";
     let mut bench = Bench::new("cond-deleted-only", single, cx);
     bench.click_on("scope 1");
-    bench.click_on("tab 4");
+    bench.click_on("tab 3");
     assert_eq!(bench.with(|s| s.page()), Page::Condition);
     bench.click_on("More");
     bench.click_on("choice 4");
@@ -984,7 +984,7 @@ fn deleting_or_replacing_the_rule_leaves_the_condition_page(cx: &mut TestAppCont
     // 2. Externally deleting rule 0 so former rule 1 takes index 0 must not keep Condition open on it.
     let mut bench = Bench::new("cond-replaced", SAMPLE, cx);
     bench.click_on("scope 1");
-    bench.click_on("tab 4");
+    bench.click_on("tab 3");
     assert_eq!(
         bench.with(|s| (s.page(), s.scope())),
         (Page::Condition, Scope::Rule(0))
@@ -1004,7 +1004,7 @@ fn deleting_or_replacing_the_rule_leaves_the_condition_page(cx: &mut TestAppCont
 fn tabbing_down_a_tall_condition_form_scrolls_each_row_into_sight(cx: &mut TestAppContext) {
     let mut bench = Bench::new("cond-tall-reveal", SAMPLE, cx);
     bench.click_on("scope 1");
-    bench.click_on("tab 4");
+    bench.click_on("tab 3");
     bench.cx.simulate_resize(size(px(540.), px(380.)));
     bench.frames();
     assert!(bench.place("time control").bottom() > px(380.));
@@ -1023,7 +1023,7 @@ fn tabbing_down_a_tall_condition_form_scrolls_each_row_into_sight(cx: &mut TestA
 fn opening_a_menu_keeps_typed_program_and_title(cx: &mut TestAppContext) {
     let mut bench = Bench::new("cond-menu-keeps-typing", SAMPLE, cx);
     bench.click_on("scope 1");
-    bench.click_on("tab 4");
+    bench.click_on("tab 3");
     // Type a program name without pressing Enter, then click the menu for Focus within one frame
     // (as with a fast click or touchpad tap where MouseDown and MouseUp arrive before redraw).
     bench.click_on("exe field");

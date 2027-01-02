@@ -11,7 +11,7 @@ fn parse_look(text: &str) {
 
 impl Bench<'_> {
     fn open_tint(&mut self) {
-        self.click_on("tab 2");
+        self.click_on("tab 1");
         self.unfold();
         self.frames();
     }
@@ -62,9 +62,10 @@ fn matrix(rows: [[f64; 4]; 3]) -> Option<Value> {
 fn custom_in_tint_opens_its_card_without_changing_file(cx: &mut TestAppContext) {
     // 1. Named diagonal tint ("warm") opens in Amounts mode with its values, file untouched.
     let warm = "[look]\nshader = \"warm\"\n";
+    let panel_size = size(px(window::SIZE.0 as f32), px(window::SIZE.1 as f32));
     let mut bench = Bench::new("colour-custom-warm", warm, cx);
-    bench.cx.simulate_resize(size(px(540.), px(720.)));
-    bench.click_on("tab 2");
+    bench.cx.simulate_resize(panel_size);
+    bench.click_on("tab 1");
     bench.frames();
     bench.click_menu("Tint");
     bench.keys("end up up enter");
@@ -91,8 +92,8 @@ fn custom_in_tint_opens_its_card_without_changing_file(cx: &mut TestAppContext) 
     drop(bench);
     let invert = "[look]\nshader = \"invert\"\n";
     let mut bench = Bench::new("colour-custom-invert", invert, cx);
-    bench.cx.simulate_resize(size(px(540.), px(720.)));
-    bench.click_on("tab 2");
+    bench.cx.simulate_resize(panel_size);
+    bench.click_on("tab 1");
     bench.click_menu("Tint");
     bench.keys("end up up enter");
     bench.frames();
@@ -105,7 +106,7 @@ fn custom_in_tint_opens_its_card_without_changing_file(cx: &mut TestAppContext) 
     // 3. Built-in default ("") opens in Amounts mode, file untouched.
     drop(bench);
     let mut bench = Bench::new("colour-custom-default", BASE, cx);
-    bench.click_on("tab 2");
+    bench.click_on("tab 1");
     bench.click_menu("Tint");
     bench.keys("end up up enter");
     bench.frames();
@@ -119,7 +120,7 @@ fn custom_in_tint_opens_its_card_without_changing_file(cx: &mut TestAppContext) 
     drop(bench);
     let own = "[look]\nshader = [0.9, 0.8, 0.7]\n";
     let mut bench = Bench::new("colour-custom-own", own, cx);
-    bench.click_on("tab 2");
+    bench.click_on("tab 1");
     bench.click_menu("Tint");
     bench.keys("end up up enter");
     bench.frames();
@@ -133,7 +134,7 @@ fn chosen_hlsl_file_is_never_replaced_without_a_click(cx: &mut TestAppContext) {
     let start = "[look]\nshader = \"mine.hlsl\"\n";
     let mut bench = Bench::new("colour-keep-file", start, cx);
     fs::write(bench.folder.join("mine.hlsl"), "// shader").unwrap();
-    bench.click_on("tab 2");
+    bench.click_on("tab 1");
     bench.frames();
     bench.place("shader file");
 
@@ -306,13 +307,13 @@ fn mixture_cells_validate_convert_and_keep_three_by_three_until_edited(cx: &mut 
 
 #[gpui::test]
 fn tint_works_with_keys_only_and_both_languages(cx: &mut TestAppContext) {
-    // 1. Keys-only navigation from list -> Colour -> Tint Custom… -> Amounts -> Mixture -> Amounts.
+    // 1. Keys-only navigation from list -> Effects -> Tint Custom… -> Amounts -> Mixture -> Amounts.
     let mut bench = Bench::new("colour-keys", "[look]\nradius = 12\n", cx);
-    bench.keys("tab tab tab tab right right");
+    bench.keys("tab tab tab tab right");
     bench.frames();
-    assert_eq!(bench.with(|s| s.page()), Page::Colour);
-    // Saturation bar, Saturation field, the card of Tint, its menu.
-    bench.keys("tab tab tab tab");
+    assert_eq!(bench.with(|s| s.page()), Page::Effects);
+    // Opacity (bar, field), ShowsThrough, Blur (card, bar, field), Saturation (bar, field), the card of Tint, its menu.
+    bench.keys("tab tab tab tab tab tab tab tab tab tab");
     bench.keys("enter end up up enter");
     bench.frames();
     assert!(bench.is_open("tint"));

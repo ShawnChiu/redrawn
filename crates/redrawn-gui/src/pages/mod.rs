@@ -256,8 +256,11 @@ impl Sheet {
         };
         let cards = match page {
             Page::Shape => shape::cards(&mut make),
-            Page::Glass => glass::cards(&mut make),
-            Page::Colour => colour::cards(&mut make),
+            Page::Effects => {
+                let mut cards = glass::cards(&mut make);
+                cards.extend(colour::cards(&mut make));
+                cards
+            }
             Page::Motion => motion::cards(&mut make),
             Page::Condition => vec![],
         };
@@ -486,8 +489,7 @@ impl Render for Sheet {
             .collect();
         let page_name = match self.page {
             Page::Shape => W::Shape,
-            Page::Glass => W::Glass,
-            Page::Colour => W::Colour,
+            Page::Effects => W::Effects,
             Page::Motion => W::Motion,
             Page::Condition => W::Condition,
         };

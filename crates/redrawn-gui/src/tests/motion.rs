@@ -6,7 +6,7 @@ const EASE: &str = "[look]\ncurve = \"ease\"\n";
 
 impl Bench<'_> {
     fn open_curve(&mut self) {
-        self.click_on("tab 3");
+        self.click_on("tab 2");
         self.change(|state, cx| {
             state.reach.outside = true;
             state.go_on(Leaf::of("curve"), cx);
@@ -90,7 +90,7 @@ fn custom_in_pace_opens_the_curve_editor_with_the_set_curve_and_play_in_sight(
     let mut bench = Bench::new("motion-custom", EASE, cx);
     bench.connected(vec![listed("a.exe", "A", true)]);
     bench.cx.simulate_resize(size(px(540.), px(720.)));
-    bench.click_on("tab 3");
+    bench.click_on("tab 2");
     bench.frames();
     // Open Custom… from the Pace menu.
     bench.click_menu("Pace");
@@ -129,7 +129,7 @@ fn custom_in_pace_opens_the_curve_editor_with_the_set_curve_and_play_in_sight(
     drop(bench);
     let list_text = "[look]\ncurve = [0.3, -0.2, 0.5, 1.4]\n";
     let mut bench = Bench::new("motion-custom-list", list_text, cx);
-    bench.click_on("tab 3");
+    bench.click_on("tab 2");
     bench.click_menu("Pace");
     bench.keys("end enter");
     bench.frames();
@@ -141,7 +141,7 @@ fn custom_in_pace_opens_the_curve_editor_with_the_set_curve_and_play_in_sight(
     drop(bench);
     let path_text = "[look]\ncurve = \"M0,100 L30,70 L100,0\"\n";
     let mut bench = Bench::new("motion-custom-path", path_text, cx);
-    bench.click_on("tab 3");
+    bench.click_on("tab 2");
     bench.click_menu("Pace");
     bench.keys("end enter");
     bench.frames();
@@ -154,7 +154,7 @@ fn custom_in_pace_opens_the_curve_editor_with_the_set_curve_and_play_in_sight(
     let spring_text = "[look]\ncurve = { stiffness = 500, damping = 1.2 }\n";
     let mut bench = Bench::new("motion-custom-spring", spring_text, cx);
     bench.cx.simulate_resize(size(px(540.), px(720.)));
-    bench.click_on("tab 3");
+    bench.click_on("tab 2");
     bench.click_menu("Pace");
     bench.keys("end enter");
     bench.frames();
@@ -379,7 +379,7 @@ fn the_curve_editor_works_with_keys_only(cx: &mut TestAppContext) {
     let mut bench = Bench::new("motion-keys", EASE, cx);
     bench.connected(vec![listed("a.exe", "A", true)]);
     // From the list, reach the tabs with Tab (over both ways to add and More), turn to Motion with arrows, then Tab to Pace.
-    bench.keys("tab tab tab tab right right right");
+    bench.keys("tab tab tab tab right right");
     bench.frames();
     assert_eq!(bench.with(|state| state.page()), Page::Motion);
     // Time bar, Time field, the card of Pace, its reset, its menu.
@@ -497,7 +497,7 @@ impl Bench<'_> {
     }
 
     fn open_motion(&mut self) {
-        self.click_on("tab 3");
+        self.click_on("tab 2");
         self.frames();
     }
 }
@@ -1041,7 +1041,7 @@ fn an_undo_opens_its_card_again_and_restores_a_replaced_time(cx: &mut TestAppCon
 fn cards_of_motion_work_with_keys_only(cx: &mut TestAppContext) {
     let mut bench = Bench::new("motion-adv-keys", PLAIN_LOOK, cx);
     // From list -> Add rule -> From a window -> More -> Tabs -> Motion.
-    bench.keys("tab tab tab tab right right right");
+    bench.keys("tab tab tab tab right right");
     bench.frames();
     assert_eq!(bench.with(|s| s.page()), Page::Motion);
     // Time bar and field, then each card and its menu: Pace, Open, Close, Move, Resize, and the card of Transition.

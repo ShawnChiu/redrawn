@@ -1,4 +1,4 @@
-//! HLSL files in Tint (Colour) and Open, Close, Move, Resize, Transition (Motion).
+//! HLSL files in Tint (Effects) and Open, Close, Move, Resize, Transition (Motion).
 use super::*;
 use redrawn_config::look::Style;
 use redrawn_config::settings::parse;
@@ -84,7 +84,7 @@ fn from_a_file_in_all_six_menus_writes_what_redrawn_reads(cx: &mut TestAppContex
     bench.allow_outside();
     let cases = [
         (
-            "tab 2",
+            "tab 1",
             "Tint",
             "shader",
             "tint.hlsl",
@@ -93,7 +93,7 @@ fn from_a_file_in_all_six_menus_writes_what_redrawn_reads(cx: &mut TestAppContex
             "shader choose",
         ),
         (
-            "tab 3",
+            "tab 2",
             "Open",
             "open.style",
             "open.hlsl",
@@ -102,7 +102,7 @@ fn from_a_file_in_all_six_menus_writes_what_redrawn_reads(cx: &mut TestAppContex
             "open.style choose",
         ),
         (
-            "tab 3",
+            "tab 2",
             "CloseIt",
             "close.style",
             "sub/Close.HLSL",
@@ -111,7 +111,7 @@ fn from_a_file_in_all_six_menus_writes_what_redrawn_reads(cx: &mut TestAppContex
             "close.style choose",
         ),
         (
-            "tab 3",
+            "tab 2",
             "Move",
             "move.style",
             "move.hlsl",
@@ -120,7 +120,7 @@ fn from_a_file_in_all_six_menus_writes_what_redrawn_reads(cx: &mut TestAppContex
             "move.style choose",
         ),
         (
-            "tab 3",
+            "tab 2",
             "Resize",
             "resize.style",
             "resize.hlsl",
@@ -129,7 +129,7 @@ fn from_a_file_in_all_six_menus_writes_what_redrawn_reads(cx: &mut TestAppContex
             "resize.style choose",
         ),
         (
-            "tab 3",
+            "tab 2",
             "Transition",
             "transition.style",
             "spread.hlsl",
@@ -173,7 +173,7 @@ fn a_file_in_another_folder_is_written_and_opened(cx: &mut TestAppContext) {
     let other = TempDir::new("other");
     let external = other.0.join("glow.hlsl");
     fs::write(&external, "// external shader").unwrap();
-    bench.click_on("tab 2");
+    bench.click_on("tab 1");
     bench.pick_from_file("Tint", external.clone());
     let Some(Value::Text(stored)) = bench.own("shader") else {
         panic!("shader not written: {:?}", bench.own("shader"));
@@ -216,7 +216,7 @@ fn a_name_that_is_too_long_for_the_menu_is_below_it(cx: &mut TestAppContext) {
         "soft-evening-light-with-warm-shadows.hlsl",
     ];
     let mut bench = Bench::new("hlsl-long", BASE, cx);
-    bench.click_on("tab 2");
+    bench.click_on("tab 1");
     let mut seen = vec![];
     for name in names {
         fs::write(bench.folder.join(name), "// shader").unwrap();
@@ -245,7 +245,7 @@ fn a_wrong_ending_or_missing_file_is_said_and_not_written(cx: &mut TestAppContex
     let not_hlsl = bench.folder.join("notes.txt");
     fs::write(&not_hlsl, "hello").unwrap();
     let missing = bench.folder.join("gone.hlsl");
-    bench.click_on("tab 2");
+    bench.click_on("tab 1");
     // Wrong ending is refused and shown, and config.toml is untouched.
     bench.pick_from_file("Tint", not_hlsl);
     assert_eq!(bench.own("shader"), None);
@@ -276,7 +276,7 @@ fn a_wrong_ending_or_missing_file_is_said_and_not_written(cx: &mut TestAppContex
     assert_eq!(bench.file(), before);
     bench.place("shader wrong");
     // Also on Motion: a wrong ending via From a file… keeps the setting untouched and says why.
-    bench.click_on("tab 3");
+    bench.click_on("tab 2");
     let before = bench.file();
     bench.pick_from_file("Open", bad_replace);
     assert_eq!(bench.own("open.style"), None);
@@ -290,7 +290,7 @@ fn starting_from_an_example_copies_under_a_free_name_and_selects_it(cx: &mut Tes
     // Pre-existing user file must never be overwritten.
     let user_file = "// my own colours shader";
     fs::write(bench.folder.join("colours.hlsl"), user_file).unwrap();
-    bench.click_on("tab 2");
+    bench.click_on("tab 1");
     bench.pick_example("Tint");
     assert_eq!(bench.own("shader"), Some(Value::text("colours-2.hlsl")));
     assert_eq!(
@@ -302,7 +302,7 @@ fn starting_from_an_example_copies_under_a_free_name_and_selects_it(cx: &mut Tes
     bench.place("shader file");
     assert!(bench.cx.debug_bounds("shader path").is_none());
     // All five Motion menus copy their fitting example under a free name.
-    bench.click_on("tab 3");
+    bench.click_on("tab 2");
     let motion_cases = [
         ("Open", "open.style", "open.hlsl", "redrawn_window(uv)"),
         ("CloseIt", "close.style", "close.hlsl", "redrawn_window(uv)"),
@@ -345,13 +345,13 @@ fn a_set_file_that_is_missing_on_disk_is_shown_and_said(cx: &mut TestAppContext)
     let mut bench = Bench::new("hlsl-missing", text, cx);
     bench.allow_outside();
     // On Colour: shown and said, Open in editor is disabled, Choose another… works.
-    bench.click_on("tab 2");
+    bench.click_on("tab 1");
     bench.place("shader file");
     bench.place("shader missing");
     bench.click_on("shader open");
     assert!(bench.cx.opened_path().is_none());
     // On Motion: same for open.style.
-    bench.click_on("tab 3");
+    bench.click_on("tab 2");
     bench.place("open.style file");
     bench.place("open.style missing");
     bench.click_on("open.style open");
@@ -376,7 +376,7 @@ fn undo_and_picking_a_name_again_replace_the_file(cx: &mut TestAppContext) {
     let f = bench.folder.join("mine.hlsl");
     fs::write(&f, "// mine").unwrap();
     // Pick file on Tint, then undo restores "warm", redo restores "mine.hlsl".
-    bench.click_on("tab 2");
+    bench.click_on("tab 1");
     bench.pick_from_file("Tint", f);
     assert_eq!(bench.own("shader"), Some(Value::text("mine.hlsl")));
     bench.place("shader file");
@@ -398,7 +398,7 @@ fn undo_and_picking_a_name_again_replace_the_file(cx: &mut TestAppContext) {
     assert_eq!(bench.own("shader"), Some(Value::text("mine.hlsl")));
     bench.place("shader file");
     // Same on Motion: start from example, then pick "fade" from the menu, then undo.
-    bench.click_on("tab 3");
+    bench.click_on("tab 2");
     bench.pick_example("Open");
     assert_eq!(bench.own("open.style"), Some(Value::text("open.hlsl")));
     bench.place("open.style file");
@@ -418,7 +418,7 @@ fn cloaked_panel_opens_neither_dialog_nor_editor(cx: &mut TestAppContext) {
     let mut bench = Bench::new("hlsl-cloak", text, cx);
     fs::write(bench.folder.join("mine.hlsl"), "// mine").unwrap();
     // Default in Bench is reach.outside == false (cloaked).
-    bench.click_on("tab 2");
+    bench.click_on("tab 1");
     bench.click_on("shader open");
     assert!(bench.cx.opened_path().is_none());
     bench.click_on("shader choose");
@@ -453,7 +453,7 @@ fn both_languages_work_for_hlsl_files(cx: &mut TestAppContext) {
             assert!(!text.is_empty(), "{code} {word:?}");
         }
         // Colour page: missing file shown and said.
-        bench.click_on("tab 2");
+        bench.click_on("tab 1");
         let file = bench.place("shader file");
         let open = bench.place("shader open");
         let choose = bench.place("shader choose");
@@ -466,7 +466,7 @@ fn both_languages_work_for_hlsl_files(cx: &mut TestAppContext) {
             "{code} {open:?} {choose:?} {missing:?}"
         );
         // Motion page: existing file with Open in editor, Choose another…, and ▶ button.
-        bench.click_on("tab 3");
+        bench.click_on("tab 2");
         bench.place("play Open");
         let open_row = bench.place("Open");
         let close_row = bench.place("CloseIt");

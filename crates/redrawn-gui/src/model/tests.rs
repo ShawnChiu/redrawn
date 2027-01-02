@@ -1327,12 +1327,12 @@ fn steps_go_back_and_forth_and_say_where_they_were() {
     let opacity = Leaf::of("opacity");
     let apply = |model: &mut Model, value: f64, gesture| {
         model
-            .apply(Op::Set(ALL, opacity, number(value)), Page::Glass, gesture)
+            .apply(Op::Set(ALL, opacity, number(value)), Page::Effects, gesture)
             .unwrap()
     };
     let at = At {
         scope: ALL,
-        page: Page::Glass,
+        page: Page::Effects,
         what: What::Setting(opacity),
     };
     for value in [0.9, 0.8, 0.7] {

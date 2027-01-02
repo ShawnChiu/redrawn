@@ -14,8 +14,7 @@ pub enum Scope {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Page {
     Shape,
-    Glass,
-    Colour,
+    Effects,
     Motion,
     Condition,
 }

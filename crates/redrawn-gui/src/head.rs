@@ -18,10 +18,9 @@ use gpui::{prelude::FluentBuilder as _, px};
 use gpui_base::motion::transition;
 use std::rc::Rc;
 
-pub const PAGES: [(Page, W); 5] = [
+pub const PAGES: [(Page, W); 4] = [
     (Page::Shape, W::Shape),
-    (Page::Glass, W::Glass),
-    (Page::Colour, W::Colour),
+    (Page::Effects, W::Effects),
     (Page::Motion, W::Motion),
     (Page::Condition, W::Condition),
 ];
@@ -30,7 +29,7 @@ pub const PAGES: [(Page, W); 5] = [
 /// there. As it is the last one, the others stay where they are.
 fn pages(scope: Scope) -> &'static [(Page, W)] {
     match scope {
-        Scope::All => &PAGES[..4],
+        Scope::All => &PAGES[..3],
         Scope::Rule(_) => &PAGES,
     }
 }

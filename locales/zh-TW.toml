@@ -165,8 +165,7 @@ quoted = "「{text}」"
 # 頁面。
 pages = "頁面"
 shape = "形狀"
-glass = "玻璃"
-colour = "顏色"
+effects = "效果"
 motion = "動畫"
 more_of = "「{setting}」的更多設定"
 
@@ -238,7 +237,7 @@ upper_right = "右上"
 lower_right = "右下"
 lower_left = "左下"
 
-# 玻璃頁面。
+# 效果頁面：透明與模糊。
 opacity = "不透明度"
 blur = "背景模糊"
 blur_saturation = "背景飽和度"
@@ -246,7 +245,7 @@ shows_through = "穿透背景"
 only_wallpaper = "僅桌布"
 windows_too = "包含後方視窗"
 
-# 顏色頁面。
+# 效果頁面：色彩與著色器。
 saturation = "飽和度"
 tint = "色調與著色器"
 as_they_are = "無"
