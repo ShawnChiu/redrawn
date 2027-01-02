@@ -20,6 +20,10 @@ pub const SIZE: (i32, i32) = (720, 760);
 /// From the edges of the screen.
 const MARGIN: i32 = 24;
 
+/// The icon in the title bar, in DIP: how large it is, and how far from the left.
+pub const LOGO: f32 = 16.;
+pub const LOGO_LEFT: f32 = 16.;
+
 /// How much of its upper side has to be on a screen, in pixels, so that it can be taken hold of.
 const HOLD: i32 = 100;
 
@@ -103,6 +107,10 @@ unsafe extern "system" fn heard(
         return result;
     }
     match message {
+        // Windows then shows its menu at a click on the icon, and closes the window at two.
+        WM_NCHITTEST if result.0 == HTCAPTION as isize && is_over_logo(hwnd, lparam) => {
+            return LRESULT(HTSYSMENU as isize);
+        }
         WM_SETTINGCHANGE | WM_SYSCOLORCHANGE => {
             if let Some(settings) = &guard.settings {
                 let _ = settings.unbounded_send(());
@@ -125,6 +133,20 @@ unsafe extern "system" fn heard(
         _ => {}
     }
     result
+}
+
+/// Only how far from the left, as the title bar has nothing else there. Half of the room between the icon and the name
+/// belongs to it.
+fn is_over_logo(hwnd: HWND, lparam: LPARAM) -> bool {
+    // Screens to the left of the first one have negative places.
+    let [x, y] = [lparam.0, lparam.0 >> 16].map(|part| part as i16 as i32);
+    let mut at = POINT { x, y };
+    let dpi = unsafe {
+        let _ = ScreenToClient(hwnd, &mut at);
+        GetDpiForWindow(hwnd)
+    };
+    let end = (LOGO_LEFT + LOGO + 8.) * dpi as f32 / 96.;
+    (0. ..end).contains(&(at.x as f32))
 }
 
 pub fn is_in_sight(hwnd: HWND) -> bool {
@@ -157,7 +179,11 @@ fn seen(hwnd: HWND) -> Option<RECT> {
     Some(seen)
 }
 
+/// None while it fills the screen: the next panel begins where this one was before.
 fn placed(hwnd: HWND) -> Option<Place> {
+    if unsafe { IsZoomed(hwnd) }.as_bool() {
+        return None;
+    }
     let seen = seen(hwnd)?;
     let dpi = unsafe { GetDpiForWindow(hwnd) };
     if dpi == 0 {
@@ -211,8 +237,6 @@ fn place(hwnd: HWND, wanted: Wanted, cloak: bool) {
     unsafe {
         let ex_style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & !(WS_EX_APPWINDOW.0 as isize);
         SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex_style | more.0 as isize);
-        let style = GetWindowLongPtrW(hwnd, GWL_STYLE) & !(WS_MAXIMIZEBOX.0 as isize);
-        SetWindowLongPtrW(hwnd, GWL_STYLE, style);
 
         let left = wanted.place.and_then(|it| Some((it, screen_of(it)?)));
         let first = || MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY);
@@ -262,9 +286,10 @@ fn set_hwnd_on_top(hwnd: HWND, on: bool) {
     let _ = unsafe { SetWindowPos(hwnd, Some(after), 0, 0, 0, 0, flags) };
 }
 
-/// As if the user had closed it.
-pub fn close(window: &Window) {
-    let _ = unsafe { PostMessageW(Some(hwnd(window)), WM_CLOSE, WPARAM(0), LPARAM(0)) };
+/// As if the user had chosen that in the menu of the window. One of `SC_`.
+pub fn command(window: &Window, what: u32) {
+    let what = WPARAM(what as usize);
+    let _ = unsafe { PostMessageW(Some(hwnd(window)), WM_SYSCOMMAND, what, LPARAM(0)) };
 }
 
 fn set_cloak(hwnd: HWND, on: bool) {
@@ -307,6 +332,74 @@ mod tests {
         let upright = screen(-1080, -400, 0, 1460);
         assert_eq!(corner(upright, (1060, 1140), 36), [-1080, -364]);
         assert_eq!(corner(upright, (1080, 1140), 36), [-1080, -364]);
+    }
+
+    #[test]
+    fn a_click_on_the_icon_is_for_the_menu_of_windows() {
+        unsafe extern "system" fn all_is_title_bar(
+            hwnd: HWND,
+            message: u32,
+            wparam: WPARAM,
+            lparam: LPARAM,
+        ) -> LRESULT {
+            match message {
+                WM_NCHITTEST => LRESULT(HTCAPTION as isize),
+                _ => unsafe { DefWindowProcW(hwnd, message, wparam, lparam) },
+            }
+        }
+
+        unsafe {
+            let class = w!("RedrawnGuiLogoTest");
+            let instance = GetModuleHandleW(None).unwrap().into();
+            let wc = WNDCLASSW {
+                lpfnWndProc: Some(all_is_title_bar),
+                hInstance: instance,
+                lpszClassName: class,
+                ..Default::default()
+            };
+            let _ = RegisterClassW(&wc);
+            let hwnd = CreateWindowExW(
+                WINDOW_EX_STYLE::default(),
+                class,
+                w!(""),
+                WS_POPUP,
+                // On a screen to the left of the first one.
+                -500,
+                0,
+                400,
+                100,
+                Some(HWND_MESSAGE), // Not on the desktop.
+                None,
+                Some(instance),
+                None,
+            )
+            .unwrap();
+            let (settings, _) = unbounded();
+            let (caret, _) = unbounded();
+            let (place, _) = unbounded();
+            let (in_sight, _) = unbounded();
+            let listeners = Listeners {
+                settings: Some(settings),
+                caret,
+                place,
+                in_sight,
+            };
+            listen(hwnd, listeners);
+            let scale = GetDpiForWindow(hwnd) as f32 / 96.;
+            let hit = |x: f32| {
+                let mut at = POINT {
+                    x: (x * scale) as i32,
+                    y: 10,
+                };
+                let _ = ClientToScreen(hwnd, &mut at);
+                let at = (at.x & 0xffff) | (at.y & 0xffff) << 16;
+                SendMessageW(hwnd, WM_NCHITTEST, None, Some(LPARAM(at as isize))).0 as u32
+            };
+            assert_eq!([20., 39., 41., 200.].map(hit), {
+                [HTSYSMENU, HTSYSMENU, HTCAPTION, HTCAPTION]
+            });
+            let _ = DestroyWindow(hwnd);
+        }
     }
 
     #[test]

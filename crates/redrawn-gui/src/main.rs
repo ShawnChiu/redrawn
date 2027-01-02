@@ -179,7 +179,6 @@ fn run(args: Args, settings: PathBuf, first: Option<First>, cx: &mut App) {
         // `window::show` does both, once the window is as it should be.
         show: false,
         focus: false,
-        is_minimizable: false,
         window_min_size: Some(size(px(360.), px(420.))),
         inactive_frame_interval: Some(Duration::from_millis(33)),
         ..Default::default()
