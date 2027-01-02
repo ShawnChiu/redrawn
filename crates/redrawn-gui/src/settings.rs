@@ -32,6 +32,8 @@ fn all_languages() -> impl Iterator<Item = Language> {
     std::iter::once(Language::System).chain(LocaleId::all().map(Language::Locale))
 }
 
+type Action = Box<dyn Fn(&mut Window, &mut gpui::App)>;
+
 pub struct Settings {
     state: Entity<State>,
     /// Where they are kept.
@@ -41,8 +43,10 @@ pub struct Settings {
     on_top: bool,
     keep_on_top: FocusHandle,
     back: FocusHandle,
-    /// The button that leads here.
-    from: FocusHandle,
+    /// Gives the focus to what leads here.
+    on_leave: Action,
+    /// Whether it takes the place of the list, and so needs a way back.
+    pub is_narrow: bool,
     is_unsaved: bool,
     on_top_unsaved: bool,
     startup: Startup,
@@ -61,7 +65,7 @@ pub struct Settings {
 impl Settings {
     pub fn new(
         state: &Entity<State>,
-        from: &FocusHandle,
+        on_leave: impl Fn(&mut Window, &mut gpui::App) + 'static,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -77,7 +81,8 @@ impl Settings {
             on_top,
             keep_on_top: cx.focus_handle(),
             back: cx.focus_handle(),
-            from: from.clone(),
+            on_leave: Box::new(on_leave),
+            is_narrow: false,
             is_unsaved: false,
             on_top_unsaved: false,
             startup: Startup::default(),
@@ -95,13 +100,15 @@ impl Settings {
     pub fn enter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.look(cx);
         self.scroll.set_offset(Default::default());
-        self.back.focus(window, cx);
+        if self.is_narrow {
+            self.back.focus(window, cx);
+        }
         self.state
             .update(cx, |state, cx| state.go(View::Settings, cx));
     }
 
     pub fn leave(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.from.focus(window, cx);
+        (self.on_leave)(window, cx);
         self.state.update(cx, |state, cx| state.go(View::Pages, cx));
     }
 
@@ -337,17 +344,19 @@ impl Render for Settings {
             }
         }
         let theme = theme(cx);
-        let back = icon_button("back", Icon::Left, t(W::Back, cx), theme.ground, cx)
-            .debug_selector(|| "back".into())
-            .track_focus(&self.back)
-            .on_click(cx.listener(|this, _, window, cx| this.leave(window, cx)));
+        let back = self.is_narrow.then(|| {
+            icon_button("back", Icon::Left, t(W::Back, cx), theme.ground, cx)
+                .debug_selector(|| "back".into())
+                .track_focus(&self.back)
+                .on_click(cx.listener(|this, _, window, cx| this.leave(window, cx)))
+        });
         let head = div()
             .flex()
             .flex_none()
             .items_center()
             .gap(px(6.))
-            .ml(px(-6.))
-            .child(back)
+            .when(self.is_narrow, |head| head.ml(px(-6.)))
+            .children(back)
             .child(div().subtitle().child(t(W::Settings, cx)));
         let unsaved = self.is_unsaved.then(|| wrong(t(W::PanelNotSaved, cx), cx));
         let language = div()

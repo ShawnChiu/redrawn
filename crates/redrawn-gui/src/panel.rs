@@ -3,8 +3,7 @@ use crate::add::Add;
 use crate::condition::Condition;
 use crate::controls::arrival::Arrival;
 use crate::controls::field::finish_typing;
-use crate::controls::switch::switch;
-use crate::controls::{marked, press, silent_icon_button, tip_below};
+use crate::controls::{press, silent_icon_button, tip_below};
 use crate::head::{Head, PAGES, more};
 use crate::list::List;
 use crate::model::{Form, Match, Page};
@@ -12,7 +11,7 @@ use crate::notices::Notices;
 use crate::pages::Sheet;
 use crate::picture::{Icon, icon};
 use crate::settings::Settings;
-use crate::state::{Came, Redrawn, State, View};
+use crate::state::{Came, State, View};
 use crate::theme::{Theme, TypeRamp as _, dip, theme, ui_font};
 use crate::words::{ActiveLocale, W, say, t};
 use crate::{names, window};
@@ -49,8 +48,6 @@ pub struct Panel {
     sheets: Vec<Entity<Sheet>>,
     /// Has the focus when nothing else has, so that keys are still heard.
     focus: FocusHandle,
-    power: FocusHandle,
-    gear: FocusHandle,
     /// The page that was shown last.
     seen: Page,
 }
@@ -68,11 +65,22 @@ impl Panel {
         let looks = PAGES.iter().filter(|(page, _)| *page != Page::Condition);
         let sheets = looks.map(|(page, _)| cx.new(|cx| Sheet::new(&state, *page, window, cx)));
         let sheets = sheets.collect();
-        let (focus, gear) = (cx.focus_handle(), cx.focus_handle());
+        let focus = cx.focus_handle();
         let more = more(&state);
-        let list = cx.new(|cx| List::new(&state, more, on_add, on_pick, window, cx));
+        let weak = cx.weak_entity();
+        let on_settings = move |window: &mut Window, cx: &mut App| {
+            let _ = weak.update(cx, |panel, cx| panel.open_settings(window, cx));
+        };
+        let ways = (on_add, on_pick, on_settings);
+        let list = cx.new(|cx| List::new(&state, more, ways, window, cx));
         let head = cx.new(|cx| Head::new(&state, window, cx));
-        let settings = cx.new(|cx| Settings::new(&state, &gear, window, cx));
+        let its = list.clone();
+        let settings = cx.new(|cx| {
+            let on_leave = move |window: &mut Window, cx: &mut App| {
+                its.read(cx).gear_focus_handle().focus(window, cx);
+            };
+            Settings::new(&state, on_leave, window, cx)
+        });
         let leave_list = list.clone();
         let added_list = list.clone();
         let add = cx.new(|cx| {
@@ -108,8 +116,6 @@ impl Panel {
             settings,
             sheets,
             focus,
-            power: cx.focus_handle(),
-            gear,
             seen: Page::Shape,
         }
     }
@@ -150,56 +156,25 @@ impl Panel {
     }
 
     #[cfg(test)]
+    pub fn list(&self) -> Entity<List> {
+        self.list.clone()
+    }
+
+    #[cfg(test)]
     pub fn condition(&self) -> Entity<Condition> {
         self.condition.clone()
     }
 
-    fn toggle_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         finish_typing(cx);
-        let is_open = self.state.read(cx).view() == View::Settings;
-        self.settings.update(cx, |settings, cx| match is_open {
-            true => settings.leave(window, cx),
-            false => settings.enter(window, cx),
-        });
-    }
-
-    fn status(&self, cx: &App) -> Option<bool> {
-        match self.state.read(cx).redrawn() {
-            Redrawn::Here(status) => Some(status.on),
-            _ => None,
+        if self.state.read(cx).view() != View::Settings {
+            self.settings
+                .update(cx, |settings, cx| settings.enter(window, cx));
         }
     }
 
-    fn title_bar(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn title_bar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = theme(cx);
-        let status = self.status(cx);
-        let state = self.state.clone();
-        // It is on its way as soon as the user has asked for it.
-        let is_on = status == Some(true) || state.read(cx).is_starting();
-        let is_off = status.is_none() && !state.read(cx).can_start();
-        let name = t(W::Power, cx);
-        let power = switch(name, (is_on, is_off), theme.ground, &self.power, window, cx)
-            .debug_selector(|| "power".into())
-            .mr(px(10.))
-            .on_change(move |on, _, _, cx| match status {
-                Some(_) => state.read(cx).power(on),
-                None => state.update(cx, |state, cx| state.start(cx)),
-            });
-        let is_open = self.state.read(cx).view() == View::Settings;
-        let gear = title_button("gear", Icon::Gear, t(W::Settings, cx), cx)
-            .debug_selector(|| "gear".into())
-            .track_focus(&self.gear)
-            .aria_expanded(is_open)
-            .when(is_open, |gear| {
-                let lit = theme.ground.blend(theme.hover);
-                let grounds = press::Grounds {
-                    still: Some(lit),
-                    over: lit,
-                    down: theme.ground.blend(theme.hover_down),
-                };
-                marked(gear.grounds(grounds), theme)
-            })
-            .on_click(cx.listener(|this, _, window, cx| this.toggle_settings(window, cx)));
         let close = Button::new("close")
             .debug_selector(|| "close".into())
             .window_control_area(WindowControlArea::Close)
@@ -237,8 +212,6 @@ impl Panel {
                     .flex_1()
                     .h_full(),
             )
-            .child(gear)
-            .child(power)
             .child(close)
     }
 
@@ -268,7 +241,14 @@ impl Panel {
                     .min_h_0()
                     .child(self.add.clone())
             }
-            View::Pages | View::Settings => {
+            View::Settings => div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w_0()
+                .min_h_0()
+                .child(self.settings.clone()),
+            View::Pages => {
                 let page = self.state.read(cx).page();
                 let above: Vec<AnyView> = match (scrolls_all, is_low) {
                     (true, _) => vec![
@@ -377,7 +357,6 @@ impl Render for Panel {
         let size = window.viewport_size();
         let is_narrow = size.width < px(NARROW * (0.5 + 0.5 * theme.text_scale));
         let is_low = size.height < px(LOW * theme.text_scale);
-        self.list.update(cx, |list, _| list.is_narrow = is_narrow);
         let arrival = Arrival::sample(self.state.read(cx).came(), window, cx);
         self.head.update(cx, |head, _| {
             head.is_narrow = is_narrow;
@@ -394,8 +373,13 @@ impl Render for Panel {
         let is_settings = self.state.read(cx).view() == View::Settings;
         // In a narrow panel with large text or little height, notices and the list scroll with the page rather than shrinking.
         let scrolls_all = is_narrow && (is_low || theme.text_scale > 1.);
+        self.list.update(cx, |list, _| {
+            list.is_narrow = is_narrow;
+            // What is below the rules stays in sight as long as that leaves enough room for them.
+            list.scrolls_all = scrolls_all || (is_low && theme.text_scale > 1.);
+        });
         // Otherwise they are above the page, but not above the list beside it.
-        let (above, beside) = match (scrolls_all, is_settings || is_narrow) {
+        let (above, beside) = match (scrolls_all, is_narrow) {
             (true, _) => (None, None),
             (false, true) => (Some(notices), None),
             (false, false) => (None, Some(notices)),
@@ -403,6 +387,7 @@ impl Render for Panel {
         self.settings.update(cx, |settings, _| {
             settings.notices = scrolls_all.then(|| self.notices.clone());
             settings.arrival = arrival;
+            settings.is_narrow = is_narrow;
         });
         let live = self.state.read(cx).announcement().map(|(seq, text)| {
             div()
@@ -455,9 +440,9 @@ impl Render for Panel {
                     }
                 }
             }))
-            .child(self.title_bar(window, cx))
+            .child(self.title_bar(cx))
             .children(above)
-            .child(match is_settings {
+            .child(match is_settings && is_narrow {
                 true => self.settings.clone().into_any_element(),
                 false => self
                     .body((is_narrow, is_low, scrolls_all), arrival, beside, cx)

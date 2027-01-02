@@ -685,8 +685,8 @@ fn undo_goes_back_to_the_condition_page(cx: &mut TestAppContext) {
 #[gpui::test]
 fn condition_page_works_with_keys_only(cx: &mut TestAppContext) {
     let mut bench = Bench::new("cond-keys", SAMPLE, cx);
-    // From List: End to Rule 0 -> Tab (Add rule, From a window) -> Tab (More) -> Tab (tabs) -> the last one.
-    bench.keys("end tab tab tab tab end");
+    // From List: End to Rule 0 -> Tab (Add rule, From a window, Settings) -> Tab (More) -> Tab (tabs) -> the last one.
+    bench.keys("end tab tab tab tab tab end");
     assert_eq!(bench.with(|s| s.page()), Page::Condition);
 
     // Tab to exe field -> type "app.exe" + Enter.

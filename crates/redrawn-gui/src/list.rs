@@ -3,10 +3,11 @@ use crate::controls::choice::{Choices, Menu};
 use crate::controls::field::finish_typing;
 use crate::controls::mark::Mark;
 use crate::controls::pop::{From, Popping, lid};
+use crate::controls::switch::switch;
 use crate::controls::{Reveal, code, has_ring, marked, raised, sheet, tip};
 use crate::model::{Name, Scope};
 use crate::picture::{self, Icon, icon};
-use crate::state::{State, View};
+use crate::state::{Redrawn, State, View};
 use crate::theme::{TypeRamp as _, dip, ring, theme};
 use crate::words::{W, say, t};
 use crate::{names, words};
@@ -18,7 +19,7 @@ use gpui::{
 };
 use gpui::{canvas, div, point, prelude::FluentBuilder as _, px};
 use gpui_base::Button;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -79,9 +80,12 @@ pub struct List {
     button: FocusHandle,
     add_focus: FocusHandle,
     pick_focus: FocusHandle,
+    power: FocusHandle,
+    pub gear: FocusHandle,
     sheet_focus: FocusHandle,
     on_add: Action,
     on_pick: Action,
+    on_settings: Action,
     scroll: ScrollHandle,
     reveal: Reveal,
     /// What was brought into sight last.
@@ -92,6 +96,12 @@ pub struct List {
     /// Whether it hides behind its button, and if so, whether that has opened it.
     pub is_narrow: bool,
     pub is_open: bool,
+    /// Whether what is below the rules scrolls away with them, as there is too little room.
+    pub scrolls_all: bool,
+    /// Where the button is that it hides behind.
+    button_bounds: Rc<Cell<Bounds<Pixels>>>,
+    /// What had the focus in the last frame.
+    focused: Option<FocusHandle>,
     popping: Popping,
     drag: Option<Drag>,
     /// Ignores the click that follows a finished or cancelled drag on the same mouse release.
@@ -108,8 +118,11 @@ impl List {
     pub fn new(
         state: &Entity<State>,
         more: Choices,
-        on_add: impl Fn(&mut Window, &mut App) + 'static,
-        on_pick: impl Fn(&mut Window, &mut App) + 'static,
+        (on_add, on_pick, on_settings): (
+            impl Fn(&mut Window, &mut App) + 'static,
+            impl Fn(&mut Window, &mut App) + 'static,
+            impl Fn(&mut Window, &mut App) + 'static,
+        ),
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -145,9 +158,12 @@ impl List {
             button: cx.focus_handle(),
             add_focus: cx.focus_handle(),
             pick_focus: cx.focus_handle(),
+            power: cx.focus_handle(),
+            gear: cx.focus_handle(),
             sheet_focus,
             on_add: Box::new(on_add),
             on_pick: Box::new(on_pick),
+            on_settings: Box::new(on_settings),
             scroll: ScrollHandle::new(),
             reveal: Reveal::default(),
             seen: Scope::All,
@@ -155,6 +171,9 @@ impl List {
             mark: Mark::default(),
             is_narrow: false,
             is_open: false,
+            scrolls_all: false,
+            button_bounds: Rc::default(),
+            focused: None,
             popping: Popping::default(),
             drag: None,
             suppress_click: false,
@@ -170,6 +189,14 @@ impl List {
             self.button.clone()
         } else {
             self.pick_focus.clone()
+        }
+    }
+
+    pub fn gear_focus_handle(&self) -> FocusHandle {
+        if self.is_narrow {
+            self.button.clone()
+        } else {
+            self.gear.clone()
         }
     }
 
@@ -462,7 +489,7 @@ impl List {
             return;
         }
         let alt_only = mods.alt && !mods.control && !mods.shift && !mods.platform && !mods.function;
-        let shows_ring = self.state.read(cx).view() != View::Add;
+        let shows_ring = self.state.read(cx).view() == View::Pages;
         if alt_only && matches!(key, "up" | "down") {
             cx.stop_propagation();
             if shows_ring && let Scope::Rule(i) = self.state.read(cx).scope() {
@@ -573,7 +600,7 @@ impl List {
         let theme = theme(cx);
         let state = self.state.read(cx);
         let count = state.model().rule_count();
-        let is_chosen = state.scope() == scope && state.view() != View::Add;
+        let is_chosen = state.scope() == scope && state.view() == View::Pages;
         let (name, _) = name(scope, state, cx);
         let rule_index = match scope {
             Scope::Rule(i) => Some(i),
@@ -630,10 +657,12 @@ impl List {
             .when(is_chosen, |item| {
                 let item = marked(item.bg(hover), theme);
                 let item = item.aria_active_descendant().child(self.mark.target());
-                item.child(self.reveal.draw(&self.scroll))
-                    .when(has_ring(&self.focus, window), |item| {
-                        item.shadow(ring(theme.ground, theme)[..1].to_vec())
-                    })
+                item.when(!self.has_low_focus(window), |item| {
+                    item.child(self.reveal.draw(&self.scroll))
+                })
+                .when(has_ring(&self.focus, window), |item| {
+                    item.shadow(ring(theme.ground, theme)[..1].to_vec())
+                })
             })
             .when(is_dragged, |item| {
                 marked(item.bg(hover).opacity(0.6), theme)
@@ -708,19 +737,23 @@ impl List {
                 .child(t(W::NoRules, cx))
         });
         let mark = self.mark.draw(&self.scroll, window, cx);
-        let list_ring = self.state.read(cx).view() == View::Add && has_ring(&self.focus, window);
+        let list_ring = self.state.read(cx).view() != View::Pages && has_ring(&self.focus, window);
         div()
             .id("list")
             .role(Role::ListBox)
             .aria_label(t(W::Scopes, cx))
             .track_focus(&self.focus)
-            .track_scroll(&self.scroll)
-            .overflow_y_scroll()
             .on_key_down(cx.listener(Self::key))
             .flex()
             .flex_col()
-            .flex_initial()
-            .min_h_0()
+            .map(|list| match self.scrolls_all {
+                true => list.flex_none(),
+                false => list
+                    .track_scroll(&self.scroll)
+                    .overflow_y_scroll()
+                    .flex_initial()
+                    .min_h_0(),
+            })
             .w_full()
             .rounded(px(4.))
             .when(list_ring, |list| {
@@ -740,9 +773,20 @@ impl List {
     }
 
     /// Both ways to a new rule: by saying what it is for, and by a window that is open.
-    fn add_buttons(&self, on: Hsla, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let add = self.add_button("add rule", W::AddRule, Icon::Plus, on, cx);
-        let pick = self.add_button("add from window", W::AddFromWindow, Icon::Window, on, cx);
+    fn add_buttons(
+        &self,
+        on: Hsla,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let is_locked = self.state.read(cx).is_locked();
+        let button = |id, name, picture| self.low_button(id, name, picture, is_locked, on, cx);
+        let add = button("add rule", W::AddRule, Icon::Plus)
+            .relative()
+            .children(self.reveals(&self.add_focus, window));
+        let pick = button("add from window", W::AddFromWindow, Icon::Window)
+            .relative()
+            .children(self.reveals(&self.pick_focus, window));
         div()
             .flex()
             .flex_col()
@@ -762,21 +806,148 @@ impl List {
             )))
     }
 
+    /// Whether one of what is below the rules has the focus.
+    fn has_low_focus(&self, window: &Window) -> bool {
+        let all = [&self.add_focus, &self.pick_focus, &self.power, &self.gear];
+        all.iter().any(|focus| focus.is_focused(window))
+    }
+
+    /// To be put into one of them, so that the keyboard brings it into sight.
+    fn reveals(&self, focus: &FocusHandle, window: &Window) -> Option<impl IntoElement + use<>> {
+        (self.scrolls_all && focus.is_focused(window)).then(|| self.reveal.draw(&self.scroll))
+    }
+
+    /// What is for the panel and redrawn as a whole, below everything else as the footer of NavigationView in WinUI.
+    fn foot(
+        &self,
+        on: Hsla,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let theme = theme(cx);
+        let state = self.state.clone();
+        let now = state.read(cx);
+        let status = match now.redrawn() {
+            Redrawn::Here(status) => Some(status.on),
+            _ => None,
+        };
+        // It is on its way as soon as the user has asked for it.
+        let is_on = status == Some(true) || now.is_starting();
+        let is_off = status.is_none() && !now.can_start();
+        let is_open = now.view() == View::Settings;
+        let name = t(W::Power, cx);
+        let power = switch(name.clone(), (is_on, is_off), on, &self.power, window, cx)
+            .debug_selector(|| "power".into())
+            .flex_none()
+            .on_change(move |on, _, _, cx| match status {
+                Some(_) => state.read(cx).power(on),
+                None => state.update(cx, |state, cx| state.start(cx)),
+            });
+        // Below its name if there is no room beside that.
+        let power = div()
+            .relative()
+            .flex()
+            .flex_none()
+            .flex_wrap()
+            .items_center()
+            .justify_between()
+            .gap_x(px(8.))
+            .min_h(dip(36.))
+            .px(px(8.))
+            .py(px(6.))
+            .child(
+                div()
+                    .debug_selector(|| "power name".into())
+                    .max_w_full()
+                    .child(name),
+            )
+            .child(power)
+            .children(self.reveals(&self.power, window));
+        let hover = on.blend(theme.hover);
+        // As high as the one of NavigationView.
+        let bar = is_open.then(|| {
+            div()
+                .absolute()
+                .left_0()
+                .top_0()
+                .bottom_0()
+                .flex()
+                .items_center()
+                .child(div().w(px(3.)).h(px(16.)).rounded(px(2.)).bg(theme.accent))
+        });
+        let gear = self
+            .low_button("gear", W::Settings, Icon::Gear, false, on, cx)
+            .track_focus(&self.gear)
+            .relative()
+            .aria_selected(is_open)
+            .when(is_open, |gear| marked(gear.bg(hover), theme))
+            .children(bar)
+            .children(self.reveals(&self.gear, window))
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.close(cx);
+                (this.on_settings)(window, cx);
+            }));
+        div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .pt(px(4.))
+            .child(power)
+            .child(gear)
+    }
+
+    /// All that scrolls, and what stays below it.
+    fn parts(
+        &self,
+        on: Hsla,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let line = |part: Div| match self.is_narrow {
+            true => part.border_t_1().border_color(theme(cx).line),
+            false => part,
+        };
+        let (add, foot) = (line(div()), line(div()));
+        let low = |part: Div| part.flex_none().px(px(4.)).pb(px(4.));
+        let add = low(add).child(self.add_buttons(on, window, cx));
+        let foot = low(foot).child(self.foot(on, window, cx));
+        let all = div()
+            .id("parts")
+            .flex()
+            .flex_col()
+            .min_h_0()
+            .when(!self.is_narrow, |all| all.flex_1())
+            .when(self.scrolls_all, |all| {
+                all.track_scroll(&self.scroll).overflow_y_scroll()
+            });
+        all.child(self.all(window, cx))
+            .child(add)
+            .when(!self.is_narrow, |all| all.child(div().flex_1()))
+            .child(foot)
+    }
+
     fn close(&mut self, cx: &mut Context<Self>) {
         finish_typing(cx);
         self.is_open = false;
         cx.notify();
     }
 
-    fn add_button(&self, id: &'static str, name: W, picture: Icon, on: Hsla, cx: &App) -> Button {
+    fn low_button(
+        &self,
+        id: &'static str,
+        name: W,
+        picture: Icon,
+        is_off: bool,
+        on: Hsla,
+        cx: &App,
+    ) -> Button {
         let theme = theme(cx);
-        let is_locked = self.state.read(cx).is_locked();
         let label = t(name, cx);
         Button::new(id)
             .debug_selector(move || id.into())
             .accessibility_label(label.clone())
-            .disabled(is_locked)
-            .when(is_locked, |button| button.opacity(0.45))
+            .disabled(is_off)
+            .when(is_off, |button| button.opacity(0.45))
             .flex()
             .flex_none()
             .items_center()
@@ -808,6 +979,7 @@ impl List {
                 cx,
             ))
             .aria_expanded(self.is_open)
+            .relative()
             .w_full()
             .justify_between()
             .gap(px(8.))
@@ -820,6 +992,12 @@ impl List {
             .on_click(cx.listener(|this, _, window, cx| this.open(!this.is_open, window, cx)))
             .child(self.line(scope, cx).flex_1())
             .child(icon(Icon::Down, theme.text))
+            .child({
+                let place = self.button_bounds.clone();
+                canvas(move |it, _, _| place.set(it), |_, _, _, _| {})
+                    .absolute()
+                    .inset_0()
+            })
     }
 }
 
@@ -860,6 +1038,13 @@ impl Render for List {
             self.mark.go_on(came != self.came && !self.is_narrow);
         }
         self.came = came;
+        let focused = window.focused(cx);
+        if focused != self.focused {
+            self.focused = focused;
+            if self.scrolls_all && self.has_low_focus(window) && window.last_input_was_keyboard() {
+                self.reveal.ask();
+            }
+        }
         if !self.is_narrow {
             let ground = theme(cx).ground;
             return div()
@@ -870,19 +1055,16 @@ impl Render for List {
                 .w(px(184.))
                 .h_full()
                 .pl(px(4.))
-                .pb(px(8.))
-                .child(self.all(window, cx))
-                .child(
-                    div()
-                        .flex_none()
-                        .px(px(4.))
-                        .child(self.add_buttons(ground, cx)),
-                )
+                .pb(px(4.))
+                .child(self.parts(ground, window, cx))
                 .child(self.drag_listener(cx))
                 .child(self.more.clone());
         }
         let is_open = self.is_open;
         let popped = self.popping.sample(is_open, From::Above, window, cx);
+        // All that there is below the button, as more would be outside of the panel.
+        let high = window.viewport_size().height;
+        let room = (high - self.button_bounds.get().bottom() - px(12.)).max(high * 0.3);
         let list = popped.map(|popped| {
             let theme = theme(cx);
             let sheet = sheet("rules", cx)
@@ -899,20 +1081,11 @@ impl Render for List {
                     }
                 }))
                 .occlude()
-                .max_h(window.viewport_size().height * 0.6)
+                .max_h(room)
                 .flex()
                 .flex_col()
                 .overflow_hidden()
-                .child(self.all(window, cx))
-                .child(
-                    div()
-                        .flex_none()
-                        .px(px(4.))
-                        .pb(px(4.))
-                        .border_t_1()
-                        .border_color(theme.line)
-                        .child(self.add_buttons(theme.flyout, cx)),
-                );
+                .child(self.parts(theme.flyout, window, cx));
             let place = div().absolute().top_full().left_0().right_0().mt(px(4.));
             // It is not to be used while it goes away.
             let lid = (!is_open).then(|| div().absolute().inset_0().occlude());
