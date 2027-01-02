@@ -432,6 +432,28 @@ fn the_press_that_closes_a_menu_does_nothing_else(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_menu_lights_only_what_the_mouse_or_a_key_is_on(cx: &mut TestAppContext) {
+    let mut bench = Bench::new("moves-lit", SAMPLE, cx);
+    let all = ["choice 0", "choice 1", "choice 2", "choice 3", "choice 4"];
+    let lit = |bench: &mut Bench| -> Vec<usize> {
+        let is_lit = |i: &usize| ground(bench, all[*i]).is_some();
+        (0..all.len()).filter(is_lit).collect()
+    };
+    bench.click_on("scope 2");
+    bench.click_on("More");
+    assert!(lit(&mut bench).is_empty());
+    let (first, last) = (bench.place(all[1]), bench.place(all[4]));
+    assert_eq!(first.size.height, px(28.));
+    let none = Modifiers::default();
+    bench.cx.simulate_mouse_move(last.center(), None, none);
+    assert_eq!(lit(&mut bench), [4]);
+    bench.keys("home");
+    assert_eq!(lit(&mut bench), [0]);
+    bench.keys("down");
+    assert_eq!(lit(&mut bench), [1]);
+}
+
+#[gpui::test]
 fn no_tooltip_covers_the_menu_of_its_button(cx: &mut TestAppContext) {
     let mut bench = Bench::new("moves-menu-tip", SAMPLE, cx);
     bench.click_on("scope 2");

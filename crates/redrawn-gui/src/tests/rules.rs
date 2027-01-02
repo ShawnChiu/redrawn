@@ -1018,8 +1018,7 @@ fn the_right_button_opens_the_menu_of_a_rule_at_the_mouse(cx: &mut TestAppContex
     bench.frames();
     assert_eq!(bench.with(|state| state.scope()), Scope::Rule(0));
     let list = bench.place("list");
-    let away = list.origin - at;
-    assert!(away.x.abs() <= px(1.) && away.y.abs() <= px(5.), "{away:?}");
+    assert_eq!(list.origin, at);
     // It is the lowest one already.
     bench.click_on("choice 3");
     bench.place("list");

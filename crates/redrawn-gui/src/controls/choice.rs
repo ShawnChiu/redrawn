@@ -201,23 +201,69 @@ impl Named {
     }
 }
 
-/// Of an entry in a list, with what is around it.
-fn entry(window: &Window) -> Pixels {
-    window.rem_size() * (HEIGHT / 16.) + px(4.)
+/// How a list and its entries are drawn.
+#[derive(Clone, Copy)]
+struct Looks {
+    /// The height of an entry with one line of text, in DIP.
+    entry: f32,
+    /// Of a line of text, in DIP.
+    line: f32,
+    /// Above and below the text of it.
+    padding: [Pixels; 2],
+    /// What is free at both sides of an entry.
+    beside: Pixels,
+    round: Pixels,
+    /// Above the first entry and below the last one.
+    around: Pixels,
+    /// Of all of it.
+    least_width: Pixels,
 }
 
-/// Of these entries, with the lines between them.
-fn height(items: &[Item], window: &Window) -> Pixels {
-    let lines = items.iter().filter(|item| item.has_line).count();
-    entry(window) * items.len() as f32 + px(3.) * lines as f32
-}
+impl Looks {
+    /// ComboBoxItemThemePadding, ComboBoxItemCornerRadius and ComboBoxDropdownContentMargin of WinUI.
+    const LIST: Self = Self {
+        entry: HEIGHT,
+        line: 20.,
+        padding: [px(4.); 2],
+        beside: px(5.),
+        round: px(3.),
+        around: px(4.),
+        least_width: px(0.),
+    };
+    /// MenuFlyoutItemThemePaddingNarrow around a line as high as Segoe UI has it, 18.6, MenuFlyoutItemMargin, ControlCornerRadius,
+    /// MenuFlyoutPresenterThemePadding and FlyoutThemeMinWidth.
+    const MENU: Self = Self {
+        entry: 28.,
+        line: 19.,
+        padding: [px(4.), px(5.)],
+        beside: px(4.),
+        round: px(4.),
+        around: px(2.),
+        least_width: px(96.),
+    };
+    /// Above and below every entry.
+    const GAP: Pixels = px(2.);
 
-/// Above the first entry and below the last one, with the line around the list.
-const AROUND: Pixels = px(5.);
+    /// Of an entry, with what is around it.
+    fn entry(&self, window: &Window) -> Pixels {
+        window.rem_size() * (self.entry / 16.) + Self::GAP * 2.
+    }
 
-/// Of a list with all of these entries.
-fn whole(items: &[Item], window: &Window) -> Pixels {
-    height(items, window) + AROUND * 2.
+    /// Of these entries, with the lines between them.
+    fn height(&self, items: &[Item], window: &Window) -> Pixels {
+        let lines = items.iter().filter(|item| item.has_line).count();
+        self.entry(window) * items.len() as f32 + px(3.) * lines as f32
+    }
+
+    /// From the edge of the list to its first entry, with the line around it.
+    fn edge(&self) -> Pixels {
+        self.around + px(1.)
+    }
+
+    /// Of a list with all of these entries.
+    fn whole(&self, items: &[Item], window: &Window) -> Pixels {
+        self.height(items, window) + self.edge() * 2.
+    }
 }
 
 /// Where the list of a button opens.
@@ -236,15 +282,15 @@ impl Place {
         const AWAY: Pixels = px(8.);
         /// A longer list is to be scrolled.
         const MOST: usize = 15;
-        let none = px(0.);
+        let (none, looks) = (px(0.), Looks::LIST);
         let room = window.viewport_size().height - AWAY * 2.;
-        let most = whole(&items[..items.len().min(MOST)], window);
+        let most = looks.whole(&items[..items.len().min(MOST)], window);
         let shown = most.min(room);
-        let hidden = whole(items, window) - shown;
+        let hidden = looks.whole(items, window) - shown;
         // From the top of all entries to the middle of the chosen one.
         let chosen = items.iter().position(|item| item.is_chosen).unwrap_or(0);
-        let before = height(&items[..items.len().min(chosen + 1)], window) + AROUND;
-        let middle = before - entry(window) / 2.;
+        let before = looks.height(&items[..items.len().min(chosen + 1)], window) + looks.edge();
+        let middle = before - looks.entry(window) / 2.;
         let at = button.center().y;
         // There are entries on both sides of it, if there are more than are shown.
         let scrolled = (middle - shown / 2.).min(hidden).max(none);
@@ -474,9 +520,16 @@ impl Menu {
         let at = self.at.min(count.saturating_sub(1));
         let has_pictures = items.iter().any(|item| item.picture.is_some());
         // A list says by a mark at its side what is chosen. A menu has only what can be done, and nothing that is chosen.
-        let is_list = self.icon.is_none();
+        let looks = match self.icon {
+            None => Looks::LIST,
+            Some(_) => Looks::MENU,
+        };
+        let by_key = window.last_input_was_keyboard();
+        let line = px(if theme.contrast { 1. } else { 0. });
         let all = items.into_iter().enumerate().map(|(i, item)| {
             let is_here = i == at;
+            // One in a menu is only lit while the mouse is on it.
+            let is_lit = is_here && (self.icon.is_none() || by_key);
             let mark = div()
                 .absolute()
                 .left_0()
@@ -512,18 +565,32 @@ impl Menu {
                 .flex_none()
                 .items_center()
                 .gap(px(8.))
-                .min_h(dip(HEIGHT))
-                .py(px(4.))
-                .px(px(11.))
-                .rounded(px(3.))
-                .when(is_here || is_list && item.is_chosen, |row| {
-                    row.when(!disabled, |row| row.bg(theme.flyout.blend(theme.hover)))
+                .min_h(dip(looks.entry))
+                .line_height(dip(looks.line))
+                // In high contrast there is room for a line around it, so that it stays as large when it is lit.
+                .border(line)
+                .border_color(gpui::transparent_black())
+                .pt(looks.padding[0] - line)
+                .pb(looks.padding[1] - line)
+                .px(px(11.) - line)
+                .rounded(looks.round)
+                .when(!disabled, |row| {
+                    let [over, down] =
+                        [theme.hover, theme.hover_down].map(|it| theme.flyout.blend(it));
+                    row.when(is_lit || item.is_chosen, |row| row.bg(over))
+                        .when(self.icon.is_some(), |row| {
+                            row.hover(move |row| marked(row.bg(over), theme))
+                        })
+                        .active(move |row| row.bg(down))
                 })
-                .when(is_list && item.is_chosen, |row| row.child(mark))
+                .when(item.is_chosen, |row| row.child(mark))
                 .when(is_here, |row| {
                     let row = row.child(self.reveal.draw(&self.list));
-                    let by_key = window.last_input_was_keyboard();
-                    let row = if disabled { row } else { marked(row, theme) };
+                    let row = if disabled || !is_lit {
+                        row
+                    } else {
+                        marked(row, theme)
+                    };
                     row.when(by_key, |row| {
                         row.shadow(ring(theme.flyout, theme)[..1].to_vec())
                     })
@@ -548,7 +615,7 @@ impl Menu {
                 .flex_col()
                 .flex_none()
                 .children(line)
-                .child(div().px(px(5.)).py(px(2.)).child(row))
+                .child(div().px(looks.beside).py(Looks::GAP).child(row))
         });
         sheet("list", cx)
             .debug_selector(|| "list".into())
@@ -559,8 +626,8 @@ impl Menu {
             .when(is_open, |list| list.track_focus(&self.inside).occlude())
             .flex()
             .flex_col()
-            .py(px(4.))
-            .min_w(place.size.width)
+            .py(looks.around)
+            .min_w(place.size.width.max(looks.least_width))
             .max_w(window.viewport_size().width - px(16.))
             .max_h(height)
             .on_action(cx.listener(|this, _: &SelectUp, _, cx| this.go(-1, cx)))
@@ -587,13 +654,16 @@ impl Render for Menu {
         let (items, button_place) = (&self.items, self.place.get());
         let (from, anchor, away, height) = match self.icon {
             Some(_) => {
-                let wanted = whole(items, window) * (16. / f32::from(window.rem_size()));
+                let wanted =
+                    Looks::MENU.whole(items, window) * (16. / f32::from(window.rem_size()));
                 let (anchor, height) = beside(button_place, wanted.into(), window);
                 let from = match anchor {
                     Anchor::BottomLeft => From::Below,
                     _ => From::Above,
                 };
-                (from, anchor, px(4.), height)
+                // At the mouse it begins right there.
+                let is_button = button_place.size.height > px(0.);
+                (from, anchor, px(if is_button { 4. } else { 0. }), height)
             }
             None => {
                 let place = Place::over(button_place, items, window);
