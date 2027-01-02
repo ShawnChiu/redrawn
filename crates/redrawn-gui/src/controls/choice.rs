@@ -473,11 +473,10 @@ impl Menu {
         let count = items.len();
         let at = self.at.min(count.saturating_sub(1));
         let has_pictures = items.iter().any(|item| item.picture.is_some());
-        // A list says what is chosen by a mark at its side, and a menu by a tick, as in Windows.
+        // A list says by a mark at its side what is chosen. A menu has only what can be done, and nothing that is chosen.
         let is_list = self.icon.is_none();
         let all = items.into_iter().enumerate().map(|(i, item)| {
             let is_here = i == at;
-            let tick = item.is_chosen.then(|| icon(Icon::Check, theme.text));
             let mark = div()
                 .absolute()
                 .left_0()
@@ -528,9 +527,6 @@ impl Menu {
                     row.when(by_key, |row| {
                         row.shadow(ring(theme.flyout, theme)[..1].to_vec())
                     })
-                })
-                .when(!is_list, |row| {
-                    row.child(div().size(dip(16.)).flex_none().children(tick))
                 })
                 .when(has_pictures, |row| {
                     row.child(div().size(dip(20.)).flex_none().children(picture))

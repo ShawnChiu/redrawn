@@ -72,11 +72,12 @@ one_window = "1 window"
 no_window = "0 windows"
 now_for = "Active: {window}"
 more = "More"
-# Toggle to skip redrawing matching windows and leave them untouched by redrawn.
+# Menu entry to skip redrawing matching windows and leave them untouched by redrawn.
 leave_as_is = "Exclude from redraw"
 # Banner shown when `leave_as_is` is enabled for the selected scope.
 plain_on = "Redrawing disabled for this scope"
-redraw_again = "Enable"
+# And the same entry while that is so, which is also on the banner.
+redraw_again = "Include in redraw"
 # Available placeholders: {first} (first window name), {total} (total matching window count),
 # and {rest} (total minus 1, for phrasing like "X and N more").
 now_many = "Active: {first} and {rest} more"

@@ -213,10 +213,14 @@ pub fn more(state: &Entity<State>) -> Choices {
         }),
         items: Rc::new(move |cx| {
             let state = list.read(cx);
+            let plain = match state.is_plain() {
+                true => W::RedrawAgain,
+                false => W::LeaveAsIs,
+            };
             let mut items = vec![Item {
-                name: t(W::LeaveAsIs, cx),
+                name: t(plain, cx),
                 picture: None,
-                is_chosen: state.is_plain(),
+                is_chosen: false,
                 has_line: false,
                 disabled: false,
             }];
