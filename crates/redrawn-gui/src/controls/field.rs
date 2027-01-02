@@ -324,7 +324,9 @@ impl<M: Lines> Render for Field<M> {
             .items_center()
             .min_h(dip(HEIGHT))
             .px(px(8. - border))
-            .py(px(4. - border))
+            // TextControlThemePadding.
+            .pt(px(5. - border))
+            .pb(px(6. - border))
             .rounded(super::ROUND)
             .bg(theme.card.blend(fill))
             .border(px(border))

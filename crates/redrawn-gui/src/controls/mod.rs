@@ -150,7 +150,9 @@ fn worded(button: Button, text: SharedString) -> Button {
     button
         .min_h(dip(HEIGHT))
         .px(px(BESIDE))
-        .py(px(4.))
+        // ButtonPadding.
+        .pt(px(5.))
+        .pb(px(6.))
         .accessibility_label(text.clone())
         .child(div().min_w_0().child(text))
 }

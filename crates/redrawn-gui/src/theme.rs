@@ -344,7 +344,9 @@ pub fn code_font() -> Font {
 
 fn with_chinese(name: &'static str) -> Font {
     let mut font = font(name);
-    let chinese = vec!["Microsoft JhengHei UI".into()];
+    // Its twin for user interfaces has the same glyphs, but less room above them (1.02 em, not 1.08 as Segoe UI). A line
+    // with only Chinese in it would be higher than others.
+    let chinese = vec!["Microsoft JhengHei".into()];
     font.fallbacks = Some(FontFallbacks::from_fonts(chinese));
     font
 }
