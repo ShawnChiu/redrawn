@@ -99,12 +99,12 @@ plain = false                       # true for windows as Windows draws them, wi
 # of them: if several are for the same window, the later ones win, and all of them win over [look]. The panel shows the
 # one that wins on top, so its list begins with the last one here.
 #
-# This is the only rule that there is without a file. All windows are a little like glass, and it makes the one with the
-# focus clearer and lifts it up. Rules of your own belong below it, so that they win:
+# This is the only rule that there is without a file. All windows are a little like glass, and it keeps the one with the
+# focus opaque and lifts it up. Rules of your own belong below it, so that they win:
 
 [[rule]]
 match = { focused = true }
-opacity = 0.92
+opacity = 1
 shadow_size = 11.3
 shadow_y = 3.3
 

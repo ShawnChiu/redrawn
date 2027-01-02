@@ -901,7 +901,7 @@ mod tests {
         // The program need not be known for that.
         assert!(!looks.needs_exe && !looks.needs_title);
         let focused = Look {
-            opacity: 0.92,
+            opacity: 1.0,
             shadow_size: 11.3,
             shadow_y: 3.3,
             ..LOOK.clone()
