@@ -256,25 +256,27 @@ impl Looks {
     /// Above and below every entry.
     const GAP: Pixels = px(2.);
 
-    /// Of an entry, with what is around it.
+    /// Of an entry, with what is around it. Every length is a whole number of pixels on its own, as it is when drawn, or
+    /// the last ones of many would be far from where they are.
     fn entry(&self, window: &Window) -> Pixels {
-        window.rem_size() * (self.entry / 16.) + Self::GAP * 2.
+        let entry = window.pixel_snap(window.rem_size() * (self.entry / 16.));
+        entry + window.pixel_snap(Self::GAP) * 2.
     }
 
     /// Of these entries, with the lines between them.
     fn height(&self, items: &[Item], window: &Window) -> Pixels {
         let lines = items.iter().filter(|item| item.has_line).count();
-        self.entry(window) * items.len() as f32 + px(3.) * lines as f32
+        self.entry(window) * items.len() as f32 + window.pixel_snap(px(1.)) * 3. * lines as f32
     }
 
     /// From the edge of the list to its first entry, with the line around it.
-    fn edge(&self) -> Pixels {
-        self.around + px(1.)
+    fn edge(&self, window: &Window) -> Pixels {
+        window.pixel_snap(self.around) + window.pixel_snap(px(1.))
     }
 
     /// Of a list with all of these entries.
     fn whole(&self, items: &[Item], window: &Window) -> Pixels {
-        self.height(items, window) + self.edge() * 2.
+        self.height(items, window) + self.edge(window) * 2.
     }
 }
 
@@ -301,7 +303,8 @@ impl Place {
         let hidden = looks.whole(items, window) - shown;
         // From the top of all entries to the middle of the chosen one.
         let chosen = items.iter().position(|item| item.is_chosen).unwrap_or(0);
-        let before = looks.height(&items[..items.len().min(chosen + 1)], window) + looks.edge();
+        let before =
+            looks.height(&items[..items.len().min(chosen + 1)], window) + looks.edge(window);
         let middle = before - looks.entry(window) / 2.;
         let at = button.center().y;
         // There are entries on both sides of it, if there are more than are shown.
@@ -682,7 +685,10 @@ impl Render for Menu {
             }
             None => {
                 let place = Place::over(button_place, items, window);
-                let from = From::Chosen(button_place.center().y);
+                let from = From::Chosen {
+                    at: button_place.center().y,
+                    top: button_place.bottom() + place.away,
+                };
                 (from, Anchor::TopLeft, place.away, place.height)
             }
         };

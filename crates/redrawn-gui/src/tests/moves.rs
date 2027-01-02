@@ -474,3 +474,32 @@ fn no_tooltip_covers_the_menu_of_its_button(cx: &mut TestAppContext) {
         bench.frames();
     }
 }
+
+#[gpui::test]
+fn what_is_chosen_stays_where_it_is_at_any_scale(cx: &mut TestAppContext) {
+    let mut bench = Bench::new("moves-scale", "", cx);
+    let all = ["round", "squircle", "square", "bevel"];
+    for scale in [1., 1.25, 1.5, 1.75, 2., 2.25] {
+        bench.cx.update(|window, _| window.set_scale_factor(scale));
+        for name in all {
+            let corner = Value::text(name);
+            let _ =
+                bench.change(|state, cx| state.set(Leaf::of("corner"), corner, Gesture::Once, cx));
+            bench.frames();
+            let button = bench.control("Corner");
+            bench.click_menu("Corner");
+            bench.frames();
+            let i = all.iter().position(|it| *it == name).unwrap();
+            let entry = bench.place(["choice 0", "choice 1", "choice 2", "choice 3"][i]);
+            let away = (entry.center().y - button.center().y).abs() * scale;
+            // Half units are not always whole pixels at the other scales, and then it may be one beside it.
+            let most = match [1., 1.25, 1.5, 2.].contains(&scale) {
+                true => px(0.1),
+                false => px(1.1),
+            };
+            assert!(away < most, "{away:?} at {scale}, {name}");
+            bench.keys("escape");
+            bench.frames();
+        }
+    }
+}
