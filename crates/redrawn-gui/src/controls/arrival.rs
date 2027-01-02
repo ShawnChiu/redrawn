@@ -1,6 +1,6 @@
 //! How a page comes in, as the NavigationTransitionInfos of WinUI have it. Without the part before it, in which the old
 //! page leaves: its values are gone by then, and so the new one is there at once.
-use super::{Reveal, way};
+use super::{Reveal, readable, way};
 use crate::state::Came;
 use gpui::{AnyElement, App, Bounds, ContentMask, Element, ElementId, GlobalElementId};
 use gpui::{InspectorElementId, IntoElement, LayoutId, ParentElement as _, Pixels, Point};
@@ -65,7 +65,12 @@ impl Arrival {
         if let Some(reveal) = reveal {
             reveal.put_off(self.by.y);
         }
-        let page = div().flex().flex_col().flex_none().w_full().child(page);
+        let page = div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .w_full()
+            .child(readable(page));
         Arriving {
             by: self.by,
             page: page.opacity(self.seen).into_any_element(),

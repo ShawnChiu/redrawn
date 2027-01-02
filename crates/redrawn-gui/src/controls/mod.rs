@@ -220,6 +220,12 @@ pub fn link(id: impl Into<ElementId>, text: SharedString, on: Hsla, cx: &App) ->
         .ml(px(-BESIDE))
 }
 
+/// In the middle of a panel that is wider than can be read well, as in one that fills the screen. Microsoft says 1000 to
+/// 1100 for the settings of a program.
+pub fn readable(what: impl IntoElement) -> gpui::Div {
+    div().w_full().max_w(dip(1000.)).mx_auto().child(what)
+}
+
 /// The place of the arrow at the end of a card, in DIP: how wide it is, and what is after and before it, as in
 /// SettingsExpander. The arrow grows with the text and still has room there.
 pub const ARROW: f32 = 32.;
