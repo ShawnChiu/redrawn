@@ -529,8 +529,7 @@ impl List {
     fn line(&self, scope: Scope, cx: &App) -> Div {
         let theme = theme(cx);
         let state = self.state.read(cx);
-        let (look, from) = state.model().picture(scope, state.desk());
-        let is_dark = from.is_none_or(|i| state.desk().windows[i].dark);
+        let (look, of) = state.model().picture(scope, state.desk(), theme.dark);
         let (name, is_text) = name(scope, state, cx);
         let count = match scope {
             Scope::All => None,
@@ -545,7 +544,7 @@ impl List {
             .items_center()
             .gap(px(10.))
             .min_w_0()
-            .child(picture::window(look, is_dark))
+            .child(picture::window(look, of.dark))
             .child(
                 div()
                     .flex()

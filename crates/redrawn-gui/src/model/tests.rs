@@ -896,8 +896,8 @@ fn a_rule_for_programs_that_are_not_open_is_for_all_their_windows() {
     assert!(model.kinds(rule(3), &desk).is_empty());
     let opacity = model.shown(rule(3), Leaf::of("opacity"), &desk);
     assert_eq!(opacity.inherited, (number(0.854), Source::BuiltIn));
-    let (look, window) = model.picture(rule(3), &desk);
-    assert_eq!(window, None);
+    let (look, of) = model.picture(rule(3), &desk, true);
+    assert_eq!(of.exe, OTHER);
     assert_eq!(look.opacity, LOOK.opacity);
 }
 
@@ -909,14 +909,41 @@ fn a_small_picture_is_of_the_rule_and_those_before_it() {
          [[rule]]\nmatch = { focused = false }\ncorner = 'round'\nradius = 3\n",
     );
     let desk = desk();
-    let (look, window) = model.picture(rule(0), &desk);
+    let (look, of) = model.picture(rule(0), &desk, false);
     // The one that the other rule leaves alone.
-    assert_eq!(window, Some(0));
+    assert_eq!(of.exe, "zen.exe");
     assert_eq!(look.corner, [const { Corner::Power(f32::INFINITY) }; 4]);
     assert_eq!(look.radius, LOOK.radius);
-    assert_eq!(model.picture(rule(1), &desk).0.radius, [3.0; 4]);
+    assert_eq!(model.picture(rule(1), &desk, true).0.radius, [3.0; 4]);
     // That of all windows is without any of them.
-    assert_eq!(model.picture(ALL, &desk), (LOOK.clone(), None));
+    assert_eq!(model.picture(ALL, &desk, true).0, LOOK);
+}
+
+#[test]
+fn a_small_picture_is_dark_or_light_as_its_window_is() {
+    let folder = Folder::new("picture-dark");
+    let model = folder.model(
+        "[[rule]]\nmatch = { dark = true }\nradius = 3\n\
+         [[rule]]\nmatch = { exe = 'notepad.exe' }\n\
+         [[rule]]\nmatch = { exe = 'absent.exe', dark = false }\n\
+         [[rule]]\nmatch = { exe = 'absent.exe', dark = true }\n",
+    );
+    let is_dark = |scope, desk: &Desk, dark| model.picture(scope, desk, dark).1.dark;
+    for dark in [true, false] {
+        // As Windows is, also where there is a rule for the others.
+        assert_eq!(is_dark(ALL, &desk(), dark), dark);
+        // As the one that is open.
+        assert!(!is_dark(rule(1), &desk(), dark));
+        // As the rule wants it where none is open.
+        assert!(!is_dark(rule(2), &desk(), dark));
+        assert!(is_dark(rule(3), &desk(), dark));
+    }
+    // As Windows is if the rule is for both.
+    let folder = Folder::new("picture-both");
+    let model = folder.model("[[rule]]\nmatch = { exe = 'absent.exe' }\n");
+    for dark in [true, false] {
+        assert_eq!(model.picture(rule(0), &desk(), dark).1.dark, dark);
+    }
 }
 
 // Conditions.

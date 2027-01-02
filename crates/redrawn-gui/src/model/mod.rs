@@ -558,15 +558,20 @@ impl Model {
         matches!(text::get(&self.text, &path), Some(Value::Table(_)))
     }
 
-    /// What a scope itself makes of a window, for a small picture of it, and the open window that it is taken from: one
-    /// that other rules leave alone if there is any. Rules after it do not count.
-    pub fn picture(&self, scope: Scope, desk: &Desk) -> (Look, Option<usize>) {
+    /// What a scope itself makes of a window, for a small picture of it, and that window: one that other rules leave
+    /// alone if there is any, and an open one if the scope is for any. Else it is dark if `dark`, unless the scope is
+    /// only for others. Rules after it do not count.
+    pub fn picture(&self, scope: Scope, desk: &Desk, dark: bool) -> (Look, Facts) {
         let places = self.places();
         let first = places.first_rule();
-        let others = |facts: &Facts| {
-            let holding = self.read.looks.holding(facts);
-            let rules = (0..self.rule_count()).filter(|i| scope != Scope::Rule(*i));
-            rules.filter(|i| holding[first + i]).count()
+        let others = |facts: &Facts| match scope {
+            // Nothing is seen of any rule.
+            Scope::All => 0,
+            Scope::Rule(own) => {
+                let holding = self.read.looks.holding(facts);
+                let rules = (0..self.rule_count()).filter(|i| *i != own);
+                rules.filter(|i| holding[first + i]).count()
+            }
         };
         let window = match scope {
             Scope::All => None,
@@ -583,7 +588,7 @@ impl Model {
             None => self
                 .some_kinds(scope, desk)
                 .into_iter()
-                .min_by_key(others)
+                .min_by_key(|facts| (others(facts), facts.dark != dark))
                 .expect("there is always some window"),
         };
         let mut holding = self.read.looks.holding(&facts);
@@ -593,7 +598,7 @@ impl Model {
         let look = pictures
             .entry(holding)
             .or_insert_with_key(|holding| self.read.looks.look(holding));
-        (look.clone(), window)
+        (look.clone(), facts)
     }
 
     fn check_scope(text: &str, scope: Scope) -> Result<(), Refused> {
