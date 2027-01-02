@@ -367,3 +367,88 @@ fn a_tooltip_fades_in(cx: &mut TestAppContext) {
     assert!(seen[2] > 0.5 && seen[2] < 0.7, "{seen:?}");
     assert_eq!(seen[4], 1.);
 }
+
+#[gpui::test]
+fn what_popped_up_goes_away_when_its_button_is_pressed_again(cx: &mut TestAppContext) {
+    let mut bench = Bench::new("moves-again", SAMPLE, cx);
+    bench.connected(vec![condition::win(1, "a.exe", "A", true, false)]);
+    let mut wrong = vec![];
+    let mut again = |bench: &mut Bench, button: &'static str, popped: &'static str| {
+        for has_motion in [false, true] {
+            bench.cx.update(|_, cx| cx.set_reduce_motion(!has_motion));
+            let at = bench.place(button).center();
+            for turn in 0..4 {
+                bench.click(at);
+                bench.wait(400);
+                bench.frames();
+                let is_there = bench.cx.debug_bounds(popped).is_some();
+                if is_there != (turn % 2 == 0) {
+                    wrong.push((button, has_motion, turn));
+                }
+            }
+            bench.keys("escape");
+            bench.wait(400);
+            bench.frames();
+        }
+    };
+    again(&mut bench, "More", "list");
+    bench.click_on("scope 2");
+    again(&mut bench, "More", "list");
+    again(&mut bench, "more 2", "list");
+    bench.click_on("tab 4");
+    again(&mut bench, "Down", "list");
+    bench.click_on("scope 0");
+    bench.click_on("tab 0");
+    bench.unfold();
+    bench.frames();
+    bench.wait(400);
+    bench.frames();
+    again(&mut bench, "well 0", "picker");
+    bench.cx.simulate_resize(size(px(479.), px(720.)));
+    bench.frames();
+    again(&mut bench, "scope", "scope 1");
+    assert!(wrong.is_empty(), "{wrong:?}");
+}
+
+#[gpui::test]
+fn the_press_that_closes_a_menu_does_nothing_else(cx: &mut TestAppContext) {
+    let mut bench = Bench::new("moves-lid", SAMPLE, cx);
+    bench.click_on("scope 2");
+    let (scope, page) = bench.with(|state| (state.scope(), state.page()));
+    let tab = bench.place("tab 1").center();
+    for button in ["More", "more 2"] {
+        for other in ["tab 1", "scope 0"] {
+            bench.click_on(button);
+            bench.click_on(other);
+            bench.frames();
+            assert!(bench.cx.debug_bounds("list").is_none());
+            let now = bench.with(|state| (state.scope(), state.page()));
+            assert_eq!(now, (scope, page), "{button} {other}");
+        }
+    }
+    // The next one counts again.
+    bench.click(tab);
+    assert_ne!(bench.with(|state| state.page()), page);
+}
+
+#[gpui::test]
+fn no_tooltip_covers_the_menu_of_its_button(cx: &mut TestAppContext) {
+    let mut bench = Bench::new("moves-menu-tip", SAMPLE, cx);
+    bench.click_on("scope 2");
+    for button in ["More", "more 2"] {
+        let at = bench.place(button).center();
+        for is_open in [false, true] {
+            bench.cx.simulate_mouse_move(at, None, Modifiers::default());
+            if is_open {
+                bench.click(at);
+            }
+            bench.frames();
+            bench.wait(1000);
+            bench.frames();
+            let has_tip = bench.cx.debug_bounds("tip").is_some();
+            assert_eq!(has_tip, !is_open, "{button}");
+        }
+        bench.keys("escape");
+        bench.frames();
+    }
+}

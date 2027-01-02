@@ -1,5 +1,5 @@
 //! A choice out of a list that drops down.
-use super::pop::{From, Popping};
+use super::pop::{From, Popping, lid};
 use super::row::{Parts, Row, Side};
 use super::{HEIGHT, Read, Reveal, beside, has_ring, marked, raised, ringed, sheet, tip};
 use crate::model::{Gesture, Value};
@@ -338,7 +338,7 @@ impl Menu {
         }
     }
 
-    /// Below or above this, which closes it when it is pressed again.
+    /// Below or above this.
     pub fn open_at(&mut self, it: Bounds<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         self.place.set(it);
         self.open(true, window, cx);
@@ -347,6 +347,10 @@ impl Menu {
     /// Where the focus is without its list.
     fn home(&self) -> &FocusHandle {
         self.back.as_ref().unwrap_or(&self.focus)
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.is_open
     }
 
     pub fn is_cut(&self) -> bool {
@@ -566,15 +570,12 @@ impl Menu {
             .on_action(cx.listener(|this, _: &SelectUp, _, cx| this.go(-1, cx)))
             .on_action(cx.listener(|this, _: &SelectDown, _, cx| this.go(1, cx)))
             .on_key_down(cx.listener(Self::key))
-            .on_mouse_down_out(
-                cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
-                    // The button closes it by itself.
-                    if !place.contains(&event.position) {
-                        this.is_open = false;
-                        cx.notify();
-                    }
-                }),
-            )
+            .on_mouse_down_out(cx.listener(|this, _, window, cx| {
+                // Not while it goes away.
+                if this.is_open {
+                    this.open(false, window, cx);
+                }
+            }))
             .children(all)
     }
 }
@@ -631,12 +632,10 @@ impl Render for Menu {
                 ringed(button, is_seen, on, theme)
             })
             .child(measure.absolute().inset_0())
+            .children(is_open.then(|| lid(window)))
             .map(|button| match self.icon {
-                // What it opens at is drawn by somebody else, and lies below this.
-                _ if let Some(given) = given => {
-                    let button = button.w(given.size.width).h(given.size.height);
-                    button.when(is_open, |button| button.occlude())
-                }
+                // What it opens at is drawn by somebody else.
+                _ if let Some(given) = given => button.w(given.size.width).h(given.size.height),
                 Some(picture) => button
                     .debug_selector(move || format!("{picture:?}"))
                     .size(dip(if self.is_raised { HEIGHT } else { 28. }))

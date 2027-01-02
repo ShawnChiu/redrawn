@@ -164,7 +164,11 @@ impl<'a> Bench<'a> {
     }
 
     fn click(&mut self, at: Point<Pixels>) {
-        self.cx.simulate_click(at, Modifiers::default());
+        let (left, none) = (MouseButton::Left, Modifiers::default());
+        self.cx.simulate_mouse_down(at, left, none);
+        // A finger is slower than a frame.
+        self.frames();
+        self.cx.simulate_mouse_up(at, left, none);
         self.cx.run_until_parked();
     }
 

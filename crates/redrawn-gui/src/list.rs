@@ -2,7 +2,7 @@
 use crate::controls::choice::{Choices, Menu};
 use crate::controls::field::finish_typing;
 use crate::controls::mark::Mark;
-use crate::controls::pop::{From, Popping};
+use crate::controls::pop::{From, Popping, lid};
 use crate::controls::{Reveal, code, has_ring, marked, raised, sheet, tip};
 use crate::model::{Name, Scope};
 use crate::picture::{self, Icon, icon};
@@ -18,7 +18,7 @@ use gpui::{
 };
 use gpui::{canvas, div, point, prelude::FluentBuilder as _, px};
 use gpui_base::Button;
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -92,7 +92,6 @@ pub struct List {
     /// Whether it hides behind its button, and if so, whether that has opened it.
     pub is_narrow: bool,
     pub is_open: bool,
-    button_place: Rc<Cell<Bounds<Pixels>>>,
     popping: Popping,
     drag: Option<Drag>,
     /// Ignores the click that follows a finished or cancelled drag on the same mouse release.
@@ -156,7 +155,6 @@ impl List {
             mark: Mark::default(),
             is_narrow: false,
             is_open: false,
-            button_place: Rc::default(),
             popping: Popping::default(),
             drag: None,
             suppress_click: false,
@@ -436,7 +434,10 @@ impl List {
                 it.invisible()
                     .group_hover(row_group(rule), |style| style.visible())
             })
-            .tooltip(tip(t(W::More, cx)))
+            // It would cover the menu.
+            .when(!self.more.read(cx).is_open(), |it| {
+                it.tooltip(tip(t(W::More, cx)))
+            })
             .child(measure(places.clone(), row))
             .child(icon(Icon::More, theme.text))
             .on_click(cx.listener(move |this, _, window, cx| {
@@ -799,8 +800,6 @@ impl List {
         let theme = theme(cx);
         let scope = self.state.read(cx).scope();
         let (name, _) = name(scope, self.state.read(cx), cx);
-        let place = self.button_place.clone();
-        let measure = canvas(move |bounds, _, _| place.set(bounds), |_, _, _, _| {});
         raised(Button::new("scope"), theme.ground, theme)
             .debug_selector(|| "scope".into())
             .track_focus(&self.button)
@@ -820,7 +819,6 @@ impl List {
             .line_height(dip(20.))
             .focus_visible(move |style| style.shadow(ring(theme.ground, theme)))
             .on_click(cx.listener(|this, _, window, cx| this.open(!this.is_open, window, cx)))
-            .child(measure.absolute().inset_0())
             .child(self.line(scope, cx).flex_1())
             .child(icon(Icon::Down, theme.text))
     }
@@ -888,7 +886,6 @@ impl Render for List {
         let popped = self.popping.sample(is_open, From::Above, window, cx);
         let list = popped.map(|popped| {
             let theme = theme(cx);
-            let button_place = self.button_place.get();
             let sheet = sheet("rules", cx)
                 .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                     if event.keystroke.key == "escape" && !event.keystroke.modifiers.modified() {
@@ -896,11 +893,10 @@ impl Render for List {
                         this.open(false, window, cx);
                     }
                 }))
-                .on_mouse_down_out(cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                    // The button closes it by itself.
-                    if !button_place.contains(&event.position) {
-                        this.is_open = false;
-                        cx.notify();
+                .on_mouse_down_out(cx.listener(|this, _, window, cx| {
+                    // Not while it goes away.
+                    if this.is_open {
+                        this.open(false, window, cx);
                     }
                 }))
                 .occlude()
@@ -933,6 +929,7 @@ impl Render for List {
             .mx(px(12.))
             .mb(px(8.))
             .child(self.button(cx))
+            .children(is_open.then(|| lid(window)))
             .children(list)
     }
 }
