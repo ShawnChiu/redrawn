@@ -101,7 +101,7 @@ radius = 28
 border = 2
 border_color = ["#ffffffa0", "#ffffff20"]
 shadow_size = 26
-opacity = 0.72
+opacity = 0.6
 blur = 24
 ```
 
