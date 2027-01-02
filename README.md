@@ -24,10 +24,10 @@ where they are and take every click and key. Nothing about them is changed, so w
 
 Corners can be round, squircle, square, bevel, scoop, notch, anything in between, or a curve that you draw yourself. You
 set all this in a small panel, and your real windows change while you move a slider. Every step can be undone, and with
-one button you see the windows as Windows draws them. Whoever would rather write settings can do so, too, and windows
+one switch you see the windows as Windows draws them. Whoever would rather write settings can do so, too, and windows
 change as soon as the file is saved.
 
-![Sliders in the panel change the borders, corners and opacity of all windows, until all is undone](https://github.com/user-attachments/assets/69579c7a-972e-4df5-bdfa-a1a799531851)
+![Sliders in the panel change the borders, corners and opacity of all windows, until all is undone](https://github.com/user-attachments/assets/ef60cb84-f1f9-403a-9e8c-6e03983e88db)
 
 ### Choose how they move
 
@@ -47,7 +47,7 @@ Any setting can be for some windows only. Choose them by program or title, by wh
 whether they have the focus. A rule can also be for a time of day. For a new rule, say in the panel which windows it is
 for, or just click one of them. Going from one look to the next can take as long as you like.
 
-![A slider in the panel turns windows without the focus pale, but the favourites keep their colours](https://github.com/user-attachments/assets/9df34150-2c43-4d0b-b458-3836d767776c)
+![A slider in the panel turns windows without the focus pale, but the favourites keep their colours](https://github.com/user-attachments/assets/c6278a51-0868-4bd6-97f0-8ce9135d4f8b)
 
 ### Draw the rest yourself
 
