@@ -265,7 +265,6 @@ mix_green = "綠"
 mix_blue = "藍"
 mix_add = "偏移"
 mix_cell = "輸出 {channel}：{input}"
-file_in_use = "使用著色器檔案中"
 
 # 動畫頁面。
 time = "時長（秒）"

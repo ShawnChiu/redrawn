@@ -55,6 +55,7 @@ pub struct Choices {
 
 type Pictured = fn(&Value, &State) -> Option<Picture>;
 type Action = Rc<dyn Fn(&mut Window, &mut App)>;
+type BeforeCustom = Rc<dyn Fn(&mut State, &mut Context<State>)>;
 
 /// An extra entry at the bottom of a menu, after a line.
 #[derive(Clone)]
@@ -69,6 +70,7 @@ pub struct Named {
     names: Vec<&'static str>,
     pictured: Pictured,
     is_custom: bool,
+    before_custom: Option<BeforeCustom>,
     extras: Vec<Extra>,
 }
 
@@ -78,6 +80,7 @@ impl Named {
             names,
             pictured: |_, _| None,
             is_custom: false,
+            before_custom: None,
             extras: vec![],
         }
     }
@@ -90,6 +93,15 @@ impl Named {
     pub fn custom(self) -> Self {
         Self {
             is_custom: true,
+            ..self
+        }
+    }
+
+    /// The same, after changing the setting first when needed so that the card can open.
+    pub fn custom_with(self, before: impl Fn(&mut State, &mut Context<State>) + 'static) -> Self {
+        Self {
+            is_custom: true,
+            before_custom: Some(Rc::new(before)),
             ..self
         }
     }
@@ -192,7 +204,12 @@ impl Named {
                         });
                     }
                     Pick::Custom => {
-                        state.update(cx, |state, cx| state.go_on(leaf, cx));
+                        state.update(cx, |state, cx| {
+                            if let Some(before) = &how.before_custom {
+                                before(state, cx);
+                            }
+                            state.go_on(leaf, cx);
+                        });
                     }
                     Pick::Extra(act) => act(window, cx),
                 }

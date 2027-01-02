@@ -47,10 +47,22 @@ pub struct Setting {
     view: AnyView,
 }
 
+type When = fn(&Entity<State>, &App) -> bool;
+
 /// A setting, and those that go with it, which are there when the card is open.
 pub struct Card {
     head: Setting,
     more: Option<More>,
+}
+
+impl Card {
+    /// Leaves out the expander and its settings while `when` holds.
+    pub fn without_more_when(mut self, when: When) -> Self {
+        if let Some(more) = &mut self.more {
+            more.hidden_when = Some(when);
+        }
+        self
+    }
 }
 
 struct More {
@@ -60,6 +72,7 @@ struct More {
     name: W,
     items: Vec<Setting>,
     leaves: Vec<Leaf>,
+    hidden_when: Option<When>,
 }
 
 /// Makes the rows of one page.
@@ -99,6 +112,7 @@ impl<'b> Maker<'_, 'b> {
             name,
             items,
             leaves,
+            hidden_when: None,
         });
         Card { head, more }
     }
@@ -217,7 +231,18 @@ struct Folded {
     leaves: Vec<Leaf>,
     /// Those of them that are to be seen nowhere else on the page.
     hidden: Vec<Leaf>,
+    hidden_when: Option<When>,
     expander: Expander,
+}
+
+impl Folded {
+    fn is_hidden(&self, state: &Entity<State>, cx: &App) -> bool {
+        self.hidden_when.is_some_and(|when| when(state, cx))
+    }
+
+    fn label(&self, cx: &App) -> SharedString {
+        say(W::MoreOf, &[("setting", &t(self.name, cx))], cx)
+    }
 }
 
 /// One page.
@@ -276,6 +301,7 @@ impl Sheet {
                 name: more.name,
                 hidden: hidden.copied().collect(),
                 leaves: more.leaves,
+                hidden_when: more.hidden_when,
                 items: more.items.into_iter().map(placed).collect(),
                 expander: Expander::default(),
             }
@@ -305,8 +331,26 @@ impl Sheet {
         self.scroll.set_offset(Default::default());
     }
 
-    /// Opens the card with what an undo has just changed, or what the user wants to go on with.
+    /// Opens the card with what an undo has just changed, or what the user wants to go on with, and closes those whose
+    /// settings no longer apply.
     fn open_for_user(&mut self, cx: &mut Context<Self>) {
+        let mut to_close = vec![];
+        for more in self.cards.iter_mut().filter_map(|card| card.more.as_mut()) {
+            if more.is_hidden(&self.state, cx) {
+                more.expander = Expander::default();
+                if self.state.read(cx).unfolded.contains(more.id) {
+                    to_close.push(more.id);
+                }
+            }
+        }
+        if !to_close.is_empty() {
+            self.state.update(cx, |state, cx| {
+                for id in to_close {
+                    state.unfolded.remove(id);
+                }
+                cx.notify();
+            });
+        }
         let state = self.state.read(cx);
         if state.page() != self.page {
             return;
@@ -319,7 +363,20 @@ impl Sheet {
                 true => Leaf::of("curve"),
                 false => leaf,
             });
-        let all = self.cards.iter_mut().filter_map(|card| card.more.as_mut());
+        let hidden: Vec<bool> = self
+            .cards
+            .iter()
+            .map(|card| {
+                card.more
+                    .as_ref()
+                    .is_some_and(|more| more.is_hidden(&self.state, cx))
+            })
+            .collect();
+        let all = self
+            .cards
+            .iter_mut()
+            .zip(hidden)
+            .filter_map(|(card, is_hidden)| (!is_hidden).then_some(card.more.as_mut()).flatten());
         let closed = all.filter(|more| !state.unfolded.contains(more.id));
         let asked = closed.filter(|more| {
             framed.is_some_and(|leaf| more.hidden.contains(&leaf))
@@ -339,6 +396,13 @@ impl Sheet {
     }
 
     fn turn(&mut self, i: usize, cx: &mut Context<Self>) {
+        if self.cards[i]
+            .more
+            .as_ref()
+            .is_none_or(|more| more.is_hidden(&self.state, cx))
+        {
+            return;
+        }
         let Some(more) = &mut self.cards[i].more else {
             return;
         };
@@ -370,7 +434,11 @@ impl Sheet {
         let (card, theme) = (&self.cards[i], theme(cx));
         let head = div().flex_1().min_w_0().py(inside).pl(inside);
         let head = head.child(card.head.item.view.clone());
-        let Some(more) = &card.more else {
+        let Some(more) = card
+            .more
+            .as_ref()
+            .filter(|more| !more.is_hidden(&self.state, cx))
+        else {
             let head = self.place(head.pr(inside), &card.head.focus, window, cx);
             return card_of(&card.head, theme).child(head);
         };
@@ -456,12 +524,6 @@ fn arrow(more: &Folded, turned: f32, cx: &App) -> impl IntoElement + use<> {
         .debug_selector(move || format!("fold {id}"))
         .tooltip(tip(more.label(cx)))
         .child(picture.with_transformation(Transformation::rotate(half)))
-}
-
-impl Folded {
-    fn label(&self, cx: &App) -> SharedString {
-        say(W::MoreOf, &[("setting", &t(self.name, cx))], cx)
-    }
 }
 
 impl Render for Sheet {

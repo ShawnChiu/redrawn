@@ -130,62 +130,52 @@ fn custom_in_tint_opens_its_card_without_changing_file(cx: &mut TestAppContext) 
 }
 
 #[gpui::test]
-fn chosen_hlsl_file_is_never_replaced_without_a_click(cx: &mut TestAppContext) {
+fn hlsl_file_hides_custom_tint_expander_until_custom_is_chosen(cx: &mut TestAppContext) {
     let start = "[look]\nshader = \"mine.hlsl\"\n";
-    let mut bench = Bench::new("colour-keep-file", start, cx);
+    let mut bench = Bench::new("colour-hlsl-hides-expander", start, cx);
     fs::write(bench.folder.join("mine.hlsl"), "// shader").unwrap();
     bench.click_on("tab 1");
     bench.frames();
     bench.place("shader file");
+    assert!(bench.cx.debug_bounds("fold tint").is_none());
+    assert!(bench.cx.debug_bounds("head tint").is_none());
+    assert!(bench.cx.debug_bounds("body tint").is_none());
 
-    // Clicking Custom… in Tint opens its card without replacing the HLSL file.
+    // Choosing Custom… from an HLSL file switches to RGB amounts, opens the card, and Ctrl+Z brings the file back.
     bench.click_menu("Tint");
     bench.keys("end up up enter");
     bench.frames();
     assert!(bench.is_open("tint"));
-    assert_eq!(bench.file(), start);
-    assert_eq!(bench.own("shader"), Some(Value::text("mine.hlsl")));
-    bench.place("shader file");
-    bench.place("tint file note");
-    assert!(bench.cx.debug_bounds("tint preview").is_none());
-    assert!(bench.cx.debug_bounds("tint red").is_none());
-    assert!(bench.cx.debug_bounds("tint matrix").is_none());
-
-    // Only an explicit click on Amounts replaces the file, and Ctrl+Z brings it back.
-    bench.pick("KindOfTint control", 0);
-    bench.frames();
     assert_eq!(bench.own("shader"), amounts(1., 1., 1.));
     parse_look(&bench.file());
+    bench.place("fold tint");
     bench.place("tint preview");
     bench.place("tint red");
-    assert!(bench.cx.debug_bounds("tint file note").is_none());
     assert!(bench.cx.debug_bounds("shader file").is_none());
 
     bench.keys("ctrl-z");
     bench.frames();
     assert_eq!(bench.file(), start);
     assert_eq!(bench.own("shader"), Some(Value::text("mine.hlsl")));
-    bench.place("tint file note");
+    assert!(!bench.is_open("tint"));
+    assert!(bench.cx.debug_bounds("fold tint").is_none());
+    assert!(bench.cx.debug_bounds("body tint").is_none());
     bench.place("shader file");
-    assert!(bench.cx.debug_bounds("tint preview").is_none());
 
-    // Only an explicit click on Mixture replaces the file, and Ctrl+Z brings it back.
-    bench.pick("KindOfTint control", 1);
+    // Picking an HLSL file while the custom tint card is open closes and hides its expander.
+    bench.click_menu("Tint");
+    bench.keys("home down down enter");
     bench.frames();
-    assert_eq!(
-        bench.own("shader"),
-        matrix([[1., 0., 0., 0.], [0., 1., 0., 0.], [0., 0., 1., 0.]])
-    );
-    parse_look(&bench.file());
-    bench.place("tint preview");
-    bench.place("tint matrix");
-
-    bench.keys("ctrl-z");
+    bench.click_on("fold tint");
     bench.frames();
-    assert_eq!(bench.file(), start);
-    assert_eq!(bench.own("shader"), Some(Value::text("mine.hlsl")));
-    bench.place("tint file note");
-    assert!(bench.cx.debug_bounds("tint preview").is_none());
+    assert!(bench.is_open("tint"));
+    bench.click_menu("Tint");
+    bench.keys("end enter");
+    bench.frames();
+    assert!(!bench.is_open("tint"));
+    assert!(bench.cx.debug_bounds("fold tint").is_none());
+    assert!(bench.cx.debug_bounds("body tint").is_none());
+    bench.place("shader file");
 }
 
 #[gpui::test]
@@ -363,7 +353,6 @@ fn tint_works_with_keys_only_and_both_languages(cx: &mut TestAppContext) {
         W::MixBlue,
         W::MixAdd,
         W::MixCell,
-        W::FileInUse,
     ];
     for locale in LocaleId::all() {
         let code = locale.code();

@@ -39,15 +39,29 @@ pub fn cards(make: &mut Maker) -> Vec<Card> {
             W::Tint,
             |make| {
                 let tint = make.row("shader", W::Tint);
-                let tints = Named::new(TINTS.into()).pictured(picture_of).custom();
+                let tints =
+                    Named::new(TINTS.into())
+                        .pictured(picture_of)
+                        .custom_with(|state, cx| {
+                            let leaf = Leaf::of("shader");
+                            if classify(&state.shown(leaf)) == TintKind::File {
+                                let _ =
+                                    state.set(leaf, amounts_value([1., 1., 1.]), Gesture::Once, cx);
+                            }
+                        });
                 make.file_choice(tint, FileKind::Tint, tints)
             },
             |make| {
                 let tint = make.row("shader", W::KindOfTint).second();
                 vec![make.make::<TintEditor>(tint)]
             },
-        ),
+        )
+        .without_more_when(has_shader_file),
     ]
+}
+
+fn has_shader_file(state: &Entity<State>, cx: &App) -> bool {
+    classify(&state.read(cx).shown(Leaf::of("shader"))) == TintKind::File
 }
 
 /// None for a file, whose colours only the graphics card knows.
@@ -514,14 +528,7 @@ impl Render for TintEditor {
         let body = match kind {
             TintKind::Amounts(_) => Some(self.amounts_body(cx).into_any_element()),
             TintKind::Mixture(_) => Some(self.mixture_body(cx).into_any_element()),
-            TintKind::File => Some(
-                div()
-                    .debug_selector(|| "tint file note".into())
-                    .caption()
-                    .text_color(theme.dim)
-                    .child(t(W::FileInUse, cx))
-                    .into_any_element(),
-            ),
+            TintKind::File => None,
         };
         let border = match theme.contrast {
             true => theme.outline,

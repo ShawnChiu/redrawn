@@ -284,7 +284,6 @@ mix_blue = "Blue"
 # Constant additive offset column in the 3x4 colour matrix.
 mix_add = "Bias"
 mix_cell = "Output {channel}: {input}"
-file_in_use = "Using shader file"
 
 # Motion page: window animation timing, easing, and styles.
 time = "Duration (s)"
