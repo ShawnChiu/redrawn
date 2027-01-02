@@ -128,7 +128,8 @@ fn picture_of(value: &Value, state: &State) -> Option<Picture> {
         value => match power(value) {
             Some(n) => Corner::Power(n as f32),
             None => {
-                let (look, _) = state.model().picture(state.scope(), state.desk());
+                // Its own corner is the same in dark and light windows.
+                let (look, _) = state.model().picture(state.scope(), state.desk(), true);
                 look.corner[0].clone()
             }
         },
