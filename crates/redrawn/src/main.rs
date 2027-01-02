@@ -5,6 +5,7 @@ mod act;
 mod args;
 mod blocked;
 mod capture;
+mod card;
 mod close;
 mod coming;
 mod command;
@@ -44,6 +45,7 @@ mod turn;
 mod view;
 
 use args::Args;
+use card::Cards;
 use command::{Asked, Commands};
 use desktop::Dwm;
 use events::{CHANGED, Ears, Signal, URGENT};
@@ -243,6 +245,7 @@ struct App {
     /// One for each monitor.
     screens: Vec<Screen>,
     fronts: Fronts,
+    cards: Cards,
     /// The program for whose window redrawn steps aside, because Windows does not let it go below that. Empty if nobody knows
     /// its name.
     blocked: Option<String>,
@@ -282,6 +285,7 @@ impl App {
             dwm: Dwm::find(),
             screens,
             fronts: Fronts::default(),
+            cards: Cards::default(),
             blocked: None,
             notices: blocked::Notices::default(),
             pipe: args.pipe_name().map(|name| Pipe::new(name, reading)),
@@ -403,6 +407,7 @@ impl App {
     fn draw(&mut self, screens: &mut Vec<Screen>, start: Instant, since: Instant) -> Result<()> {
         let before = events::places();
         let monitors = desktop::monitors()?;
+        self.cards.fit(&monitors);
         let make = |monitor| Screen::new(monitor, &self.args);
         if screen::follow(screens, monitors, |screen| &mut screen.monitor, make)? {
             // Places may count from another point now, and windows go along with their monitor. None of them glides for that.
@@ -420,6 +425,7 @@ impl App {
         let ours = screens.iter().flat_map(|screen| screen.overlay.windows());
         let ours: Vec<HWND> = ours.collect();
         let mut list = desktop::top_level(&ours);
+        self.cards.leave_out(&mut list);
         let mut shown = vec![];
         for screen in screens.iter_mut().filter(|s| !s.is_waiting(start)) {
             let monitor = &screen.monitor.place;
@@ -444,6 +450,7 @@ impl App {
         });
         if has_changed {
             list = desktop::top_level(&ours);
+            self.cards.leave_out(&mut list);
         }
         // Still out of place when others were faster; then the next look has to do it.
         let mut forbidden_by = None;

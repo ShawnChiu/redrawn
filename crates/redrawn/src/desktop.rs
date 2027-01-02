@@ -623,7 +623,7 @@ fn has_frame(style: WINDOW_STYLE) -> bool {
 }
 
 /// Not of windows with per-pixel alpha, whose attributes cannot be read.
-fn has_known_alpha(hwnd: HWND) -> bool {
+pub fn has_known_alpha(hwnd: HWND) -> bool {
     !ex_style(hwnd).contains(WS_EX_LAYERED)
         || unsafe { GetLayeredWindowAttributes(hwnd, None, None, None) }.is_ok()
 }

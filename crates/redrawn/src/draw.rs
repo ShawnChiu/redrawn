@@ -433,7 +433,7 @@ pub struct Thumbnail {
 
 impl Thumbnail {
     /// No part of what is committed, so it has to go at once.
-    fn public(id: isize) -> Self {
+    pub fn public(id: isize) -> Self {
         let lasts = Duration::ZERO;
         Self { id, lasts }
     }
