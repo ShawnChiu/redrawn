@@ -238,6 +238,10 @@ impl Panel {
                         window::command(window, does);
                     }
                 })
+                // A screen reader's press would otherwise come as a click of the mouse.
+                .on_a11y_action(gpui::AccessibleAction::Click, move |_, window, _| {
+                    window::command(window, does);
+                })
         });
         let hold = || div().window_control_area(WindowControlArea::Drag).min_w_0();
         let name = has_name.then(|| {
