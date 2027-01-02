@@ -472,7 +472,7 @@ fn both_languages_work_for_the_curve_editor(cx: &mut TestAppContext) {
             };
             theme::set(Theme::new(system), cx);
         });
-        bench.cx.simulate_resize(size(px(360.), px(720.)));
+        bench.cx.simulate_resize(size(px(330.), px(720.)));
         bench.frames();
         let stiff = bench.place("Stiffness");
         let damp = bench.place("Damping");
@@ -1166,7 +1166,7 @@ transition = { opacity = \"none\", blur_saturation = 0.4 }
         bench.keys("end enter");
         bench.frames();
 
-        // Narrow (360 DIP) with 200% text scale: nothing overlaps vertically or clips past 360 DIP.
+        // Narrow (330 DIP) with 200% text scale: nothing overlaps vertically or clips past 330 DIP.
         bench.cx.update(|_, cx| {
             let system = System {
                 dark: true,
@@ -1177,7 +1177,7 @@ transition = { opacity = \"none\", blur_saturation = 0.4 }
             };
             theme::set(Theme::new(system), cx);
         });
-        bench.cx.simulate_resize(size(px(360.), px(720.)));
+        bench.cx.simulate_resize(size(px(330.), px(720.)));
         bench.frames();
 
         let stacked = |bench: &mut Bench, names: &[&'static str]| {
@@ -1241,8 +1241,8 @@ transition = { opacity = \"none\", blur_saturation = 0.4 }
         ] {
             let bounds = bench.place(item);
             assert!(
-                bounds.right() <= px(360.5),
-                "{code} {item} overflows 360 wide: {bounds:?}"
+                bounds.right() <= px(330.5),
+                "{code} {item} overflows 330 wide: {bounds:?}"
             );
         }
     }

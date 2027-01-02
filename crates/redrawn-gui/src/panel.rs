@@ -42,6 +42,10 @@ const BAR: f32 = LOGO_LEFT + LOGO + 8. + 2. * 44. + HOLD + 3. * 46.;
 /// How much is seen of the title bar while another window has the focus: TitleBarDeactivatedOpacity.
 const INACTIVE: f32 = 0.5;
 
+/// How narrow the panel can be made, in DIP. Windows can put one that needs no more than this beside others in all of its
+/// snap layouts.
+pub const LEAST_WIDTH: f32 = 330.;
+
 pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("ctrl-z", Undo, None),

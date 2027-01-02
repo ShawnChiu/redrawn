@@ -126,7 +126,7 @@ fn what_is_in_a_card_keeps_its_place_in_it_while_it_moves(cx: &mut TestAppContex
         ),
     ];
     let mut bench = Bench::new("cards-places", SHADOW, cx);
-    for width in [720., 540., 360.] {
+    for width in [720., 540., 330.] {
         bench.cx.simulate_resize(size(px(width), px(2400.)));
         for (tab, fold, body, parts) in cards {
             bench.click_on(tab);
