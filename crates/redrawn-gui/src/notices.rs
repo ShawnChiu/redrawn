@@ -1,5 +1,5 @@
 //! What is to be known about the panel as a whole, above everything else.
-use crate::controls::{button, code, icon_button, link};
+use crate::controls::{button, code, icon_button, link, readable};
 use crate::link::Why;
 use crate::model;
 use crate::picture::{Icon, icon};
@@ -324,8 +324,8 @@ impl Render for Notices {
             .flex_none()
             .gap(px(8.))
             .children(all);
-        all.when(!is_empty, |all| {
+        readable(all.when(!is_empty, |all| {
             all.pt(px(4.)).pl(px(14.)).pr(px(12.)).pb(px(8.))
-        })
+        }))
     }
 }

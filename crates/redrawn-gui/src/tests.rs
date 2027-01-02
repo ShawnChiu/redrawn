@@ -2283,6 +2283,26 @@ fn the_title_bar_has_room_for_all_its_buttons_in_the_smallest_panel(cx: &mut Tes
 }
 
 #[gpui::test]
+fn a_panel_as_wide_as_the_screen_can_still_be_read(cx: &mut TestAppContext) {
+    let mut bench = Bench::new("wide", SAMPLE, cx);
+    bench.change(|state, cx| state.hear(News::Gone(Why::NotRunning), cx));
+    bench.cx.simulate_resize(size(px(1920.), px(1000.)));
+    bench.frames();
+    let (notice, head) = (bench.place("notice"), bench.place("head"));
+    let (scroll, row) = (bench.place("scroll"), bench.place("Radius"));
+    assert_eq!(head.size.width, px(1000.));
+    // In the middle of what is beside the list, and what scrolls goes on to the side.
+    assert_eq!(head.center().x, scroll.center().x);
+    assert_eq!(scroll.right(), px(1920.));
+    for it in [notice, row] {
+        assert!(
+            it.left() >= head.left() && it.right() <= head.right(),
+            "{it:?}"
+        );
+    }
+}
+
+#[gpui::test]
 fn undo_frame_reveals_once_and_allows_scrolling_away(cx: &mut TestAppContext) {
     let mut bench = Bench::new("undo-scroll-away", SAMPLE, cx);
     bench.change(|state, cx| state.go_on(Leaf::of("shadow_y"), cx));
