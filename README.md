@@ -61,7 +61,12 @@ Every part of all this can be switched off.
 
 ## Getting started
 
-redrawn needs Windows 11 24H2 or later. There is nothing to download yet, so you have to build it:
+redrawn needs Windows 11 24H2 or later. A first version for testing is among the
+[releases](https://github.com/ShawnChiu/redrawn/releases). Install it with the `.msi` and open redrawn from the Start
+menu, or unpack the `.zip` into any folder and start `redrawn-gui.exe`. The files are not signed, so Windows warns about
+an unknown publisher.
+
+You can also build the newest redrawn yourself:
 
 1. Install [Git](https://git-scm.com/downloads/win) and [Rust](https://rustup.rs). On Windows, Rust needs Microsoft's
    C++ tools as well. If they are missing, its installer offers to get them. By hand, they are "Desktop development with
@@ -75,12 +80,13 @@ redrawn needs Windows 11 24H2 or later. There is nothing to download yet, so you
    target\release\redrawn-gui.exe
    ```
 
-This opens the panel, which can start redrawn, also each time you sign in. While redrawn runs, it has an icon in the
+Either way, the panel opens. It can start redrawn, also each time you sign in. While redrawn runs, it has an icon in the
 notification area. A click on it opens the panel, and its menu pauses or ends redrawn. Ctrl+Alt+Backspace pauses redrawn
 and resumes it. If another program uses these keys already, that menu and `redrawn.exe toggle` do the same.
 
-To update, end redrawn and close the panel. Then run `git pull` and the build again in the same folder, and start
-redrawn from the panel.
+To update, install the new `.msi`, which ends redrawn and closes the panel first. Without the `.msi`, do that yourself,
+and then unpack the new `.zip` into the same folder, or run `git pull` and the build again. Afterwards, start redrawn
+from the panel.
 
 If redrawn does not start, or is suddenly gone, look into `%LOCALAPPDATA%\redrawn\redrawn.log`. It writes there what
 goes wrong. The panel's own settings, behind the gear, have a button that opens it.
