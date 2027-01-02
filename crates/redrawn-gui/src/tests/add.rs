@@ -151,12 +151,12 @@ fn window_list_puts_front_one_first_and_choosing_in_list_adds_rule_and_undoes(
             [200, 80, 900, 680],
         ),
     ]);
-    // Start on Rule 0 and Glass so undo has to go back right there.
+    // Start on Rule 0 and Effects so undo has to go back right there.
     bench.click_on("scope 1");
     bench.click_on("tab 1");
     assert_eq!(
         bench.with(|s| (s.scope(), s.page())),
-        (Scope::Rule(0), Page::Glass)
+        (Scope::Rule(0), Page::Effects)
     );
 
     bench.click_on("add from window");
@@ -197,7 +197,7 @@ fn window_list_puts_front_one_first_and_choosing_in_list_adds_rule_and_undoes(
     assert_eq!(bench.with(|s| s.model().rule_count()), 2);
     assert_eq!(
         bench.with(|s| (s.scope(), s.page())),
-        (Scope::Rule(0), Page::Glass)
+        (Scope::Rule(0), Page::Effects)
     );
 
     // Redo restores the rule and chooses it again.

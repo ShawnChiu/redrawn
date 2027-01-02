@@ -281,7 +281,7 @@ fn a_button_gets_lighter_bit_by_bit(cx: &mut TestAppContext) {
     let (left, none) = (MouseButton::Left, Modifiers::default());
     let (gear, undo) = (bench.place("gear").center(), bench.place("undo").center());
     bench.click_on("scope 2");
-    bench.click_on("tab 4");
+    bench.click_on("tab 3");
     let still = ground(&mut bench, "cond as text").expect("it has a ground");
     bench.with_motion();
     // One that has no ground of its own gets one.
@@ -395,7 +395,7 @@ fn what_popped_up_goes_away_when_its_button_is_pressed_again(cx: &mut TestAppCon
     bench.click_on("scope 2");
     again(&mut bench, "More", "list");
     again(&mut bench, "more 2", "list");
-    bench.click_on("tab 4");
+    bench.click_on("tab 3");
     again(&mut bench, "Down", "list");
     bench.click_on("scope 0");
     bench.click_on("tab 0");

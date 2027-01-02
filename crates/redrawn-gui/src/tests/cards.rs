@@ -113,13 +113,13 @@ fn what_is_in_a_card_keeps_its_place_in_it_while_it_moves(cx: &mut TestAppContex
             &["row border_color", "border_color control", "well 0"],
         ),
         (
-            "tab 2",
+            "tab 1",
             "fold tint",
             "body tint",
             &["tint preview", "tint red", "tint blue"],
         ),
         (
-            "tab 3",
+            "tab 2",
             "fold open",
             "body open",
             &["row open.curve", "open.curve control", "open.size control"],

@@ -100,8 +100,7 @@ impl Args {
                 "--page" => {
                     new.page = Some(match args.next()?.as_str() {
                         "shape" => Page::Shape,
-                        "glass" => Page::Glass,
-                        "colour" => Page::Colour,
+                        "effects" => Page::Effects,
                         "motion" => Page::Motion,
                         "condition" => Page::Condition,
                         _ => return None,

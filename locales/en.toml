@@ -177,9 +177,8 @@ quoted = "“{text}”"
 # Settings page navigation tabs.
 pages = "Pages"
 shape = "Shape"
-# Translucent backdrop / blur effects page.
-glass = "Glass"
-colour = "Colour"
+# Transparency, backdrop blur, colour filters, and HLSL shaders page.
+effects = "Effects"
 motion = "Motion"
 more_of = "More settings for {setting}"
 
@@ -254,7 +253,7 @@ upper_right = "Top right"
 lower_right = "Bottom right"
 lower_left = "Bottom left"
 
-# Glass page: opacity and backdrop blur.
+# Effects page: transparency and backdrop blur.
 opacity = "Opacity"
 blur = "Backdrop blur"
 blur_saturation = "Backdrop saturation"
@@ -262,7 +261,7 @@ shows_through = "Backdrop source"
 only_wallpaper = "Wallpaper only"
 windows_too = "Windows behind"
 
-# Colour page: saturation, tint presets, and colour matrix.
+# Effects page: saturation, tint presets, colour matrix, and HLSL shaders.
 saturation = "Saturation"
 # Selector of a colour filter, or of an HLSL shader file of one's own. It has to say that shaders are here.
 tint = "Tint and shader"

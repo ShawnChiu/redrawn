@@ -831,7 +831,7 @@ border = 1
     assert_eq!(bench.with(|s| s.scope()), Scope::Rule(2));
 
     // Condition stays open on the moved rule when the rule count and its condition are unchanged.
-    bench.click_on("tab 4");
+    bench.click_on("tab 3");
     assert_eq!(bench.with(|s| s.page()), Page::Condition);
     fs::write(bench.folder.join("config.toml"), RULES).unwrap();
     bench.wait(600);

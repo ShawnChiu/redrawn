@@ -519,7 +519,7 @@ fn an_undo_goes_to_what_it_changes(cx: &mut TestAppContext) {
     let changed = bench.own("shadow_y");
     assert_eq!(changed, number(15.));
     bench.click_on("scope 0");
-    bench.click_on("tab 3");
+    bench.click_on("tab 2");
     bench.fold();
     assert_eq!(bench.with(|state| state.page()), Page::Motion);
     // From the list, where the focus is now.
@@ -610,7 +610,7 @@ fn tabs_turn_the_page_with_arrows(cx: &mut TestAppContext) {
     let mut bench = Bench::new("tabs", SAMPLE, cx);
     bench.click_on("tab 0");
     bench.keys("right");
-    assert_eq!(bench.with(|state| state.page()), Page::Glass);
+    assert_eq!(bench.with(|state| state.page()), Page::Effects);
     bench.keys("left left");
     assert_eq!(bench.with(|state| state.page()), Page::Motion);
 }
@@ -1049,7 +1049,7 @@ fn a_file_that_others_change_is_read_again(cx: &mut TestAppContext) {
     bench.drop_at("Radius", 0.75);
     assert_eq!(bench.text(), "[look]\nradius = 5\n");
     bench.click_on("tab 1");
-    assert_eq!(bench.with(|state| state.page()), Page::Glass);
+    assert_eq!(bench.with(|state| state.page()), Page::Effects);
     fs::write(&file, "[look]\nradius = 6\n").unwrap();
     bench.wait(600);
     assert_eq!(bench.own("radius"), number(6.));
@@ -1198,7 +1198,7 @@ fn colours_open_where_there_is_room_for_all_of_them(cx: &mut TestAppContext) {
 fn colours_have_names(cx: &mut TestAppContext) {
     let text = "[look]\nshader = \"mine/old film.hlsl\"\n";
     let mut bench = Bench::new("tints", text, cx);
-    bench.click_on("tab 2");
+    bench.click_on("tab 1");
     let own = bench.own("shader");
     let name = |bench: &mut Bench, value: &Value| {
         let shader = Leaf::of("shader");
@@ -1224,7 +1224,7 @@ fn colours_have_names(cx: &mut TestAppContext) {
 fn motion_is_chosen_by_name(cx: &mut TestAppContext) {
     let text = "[look]\ncurve = [0.1, 0.2, 0.3, 1]\n";
     let mut bench = Bench::new("motion", text, cx);
-    bench.click_on("tab 3");
+    bench.click_on("tab 2");
     bench.click_field("Time");
     bench.keys("2 , 5 enter");
     assert_eq!(bench.own("animation"), number(2.5));
@@ -1264,7 +1264,7 @@ fn motion_is_chosen_by_name(cx: &mut TestAppContext) {
 fn an_animation_plays_on_the_front_window_that_has_it(cx: &mut TestAppContext) {
     let text = format!("{SAMPLE}open.style = \"none\"\n");
     let mut bench = Bench::new("play", &text, cx);
-    bench.click_on("tab 3");
+    bench.click_on("tab 2");
     let why = |bench: &mut Bench| bench.with(|state| state.to_play(Act::Open).map(|w| w.id));
     assert_eq!(why(&mut bench), Err(W::Stopped));
     bench.connected(vec![]);
@@ -1347,7 +1347,7 @@ fn a_default_looks_like_any_other_value(cx: &mut TestAppContext) {
     let mut bench = Bench::new("default-look", "", cx);
     for (page, rows) in [
         (Page::Shape, ["Radius", "Shadow"]),
-        (Page::Glass, ["Blur", "Opacity"]),
+        (Page::Effects, ["Blur", "Opacity"]),
     ] {
         bench.change(|state, cx| state.turn_to(page, cx));
         bench.frames();
@@ -1754,7 +1754,7 @@ fn in_a_low_panel_the_head_scrolls_away(cx: &mut TestAppContext) {
     bench.frames();
     assert_eq!(bench.place("tab 0").top(), before - px(200.));
     // Another page begins at its top.
-    bench.change(|state, cx| state.turn_to(Page::Glass, cx));
+    bench.change(|state, cx| state.turn_to(Page::Effects, cx));
     bench.frames();
     assert_eq!(bench.place("tab 0").top(), before);
 }
@@ -1775,7 +1775,7 @@ fn narrow_panel_with_large_text_scrolls_without_overlapping(cx: &mut TestAppCont
         let start = bench.place("start");
         let scope = bench.place("scope");
         let first_tab = bench.place("tab 0");
-        let last_tab = bench.place("tab 3");
+        let last_tab = bench.place("tab 2");
         let corner = bench.place("Corner");
         assert!(
             start.top() >= notice.top() && start.bottom() <= notice.bottom(),
@@ -1850,7 +1850,7 @@ fn a_menu_with_a_long_name_stays_on_its_card(cx: &mut TestAppContext) {
     let long = "a-name-that-is-longer-than-any-menu-in-the-narrowest-panel.hlsl";
     let text = format!("[look]\nshader = \"{long}\"\n");
     let mut bench = Bench::new("long-name", &text, cx);
-    bench.change(|state, cx| state.turn_to(Page::Colour, cx));
+    bench.change(|state, cx| state.turn_to(Page::Effects, cx));
     for (scale, width) in [(1., 540.), (1.5, 360.), (2., 360.), (2., 540.)] {
         bench.cx.update(|_, cx| {
             let mut theme = theme::theme(cx);
@@ -2013,7 +2013,7 @@ curve = { stiffness = 800, damping = 0.8 }
     check_kept(&bench.file());
 
     // Edit Motion -> Change of look beside them.
-    bench.click_on("tab 3");
+    bench.click_on("tab 2");
     bench.click_on("fold transition");
     bench.frames();
 
@@ -2141,7 +2141,7 @@ fn every_leaf_has_a_distinct_undo_name_in_both_languages(cx: &mut TestAppContext
     );
 
     // Live edit on a leaf in a card populates model.undoes() with a named step.
-    bench.click_on("tab 3");
+    bench.click_on("tab 2");
     bench.click_on("fold resize");
     bench.frames();
     bench.click_on("toggle resize.snapshot");
@@ -2375,10 +2375,14 @@ fn accessibility_tree_and_keyboard_gaps_are_fixed(cx: &mut TestAppContext) {
     // A menu of few choices is named, and says what is chosen.
     bench.click_on("tab 1");
     bench.frames();
-    let glass = bench.cx.update(|w, _| w.debug_a11y_tree_json()).unwrap();
-    assert!(glass.contains("\"role\": \"ComboBox\""), "{glass}");
-    assert!(glass.contains("Wallpaper only"), "{glass}");
-    assert!(glass.contains("\"label\": \"Backdrop source\""), "{glass}");
+    let effects = bench.cx.update(|w, _| w.debug_a11y_tree_json()).unwrap();
+    assert!(effects.contains("\"label\": \"Effects\""), "{effects}");
+    assert!(effects.contains("\"role\": \"ComboBox\""), "{effects}");
+    assert!(effects.contains("Wallpaper only"), "{effects}");
+    assert!(
+        effects.contains("\"label\": \"Backdrop source\""),
+        "{effects}"
+    );
 
     // Settings has Region role, ignores Ctrl+Escape, and closes on plain Escape even from outside its body.
     bench.click_on("gear");
@@ -2503,4 +2507,25 @@ fn what_redrawn_steps_aside_for_is_said(cx: &mut TestAppContext) {
         "{paused}"
     );
     assert!(!paused.contains("steps aside"), "{paused}");
+}
+
+#[gpui::test]
+fn effects_page_combines_transparency_and_colour_cards(cx: &mut TestAppContext) {
+    let mut bench = Bench::new("effects-cards", SAMPLE, cx);
+    bench.cx.simulate_resize(size(px(702.), px(900.)));
+    let shape_top = bench.place("card corner").top();
+    bench.click_on("tab 1");
+    bench.frames();
+    let cards = [
+        "card opacity",
+        "card xray",
+        "card blur",
+        "card saturation",
+        "card shader",
+    ]
+    .map(|name| bench.place(name));
+    assert_eq!(cards[0].top(), shape_top);
+    for pair in cards.windows(2) {
+        assert_eq!(pair[1].top() - pair[0].bottom(), px(crate::controls::CARDS));
+    }
 }
