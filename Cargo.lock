@@ -4458,7 +4458,7 @@ dependencies = [
 
 [[package]]
 name = "redrawn"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.2"
 dependencies = [
  "redrawn-config",
  "windows 0.62.2",
@@ -4470,7 +4470,7 @@ dependencies = [
 
 [[package]]
 name = "redrawn-config"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.2"
 dependencies = [
  "regex-lite",
  "toml 1.2.3+spec-1.1.0",
@@ -4480,7 +4480,7 @@ dependencies = [
 
 [[package]]
 name = "redrawn-gui"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.2"
 dependencies = [
  "anyhow",
  "futures",
@@ -4499,7 +4499,7 @@ dependencies = [
 
 [[package]]
 name = "redrawn-scenes"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.2"
 dependencies = [
  "windows 0.62.2",
 ]
