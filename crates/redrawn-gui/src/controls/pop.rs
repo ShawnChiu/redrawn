@@ -195,8 +195,10 @@ impl Element for Pop {
         cx: &mut App,
     ) {
         let (shown, moved) = self.how.shown(bounds);
+        // `bounds` are at whole pixels already. Going on from where they would be without that could end a pixel beside it.
+        let offset = window.pixel_snap_point(window.element_offset()) + moved;
         window.with_content_mask(self.how.mask(shown), |window| {
-            window.with_element_offset(moved, |window| self.sheet.prepaint(window, cx));
+            window.with_absolute_element_offset(offset, |window| self.sheet.prepaint(window, cx));
         });
     }
 
