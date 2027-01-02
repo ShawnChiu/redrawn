@@ -68,7 +68,7 @@ impl Notices {
                 let program = status.blocked.as_deref();
                 all.extend(program.map(|program| blocked(program, cx)));
             }
-            Redrawn::Here(_) => all.push(Bar::new(Kind::Info, t(W::Paused, cx)).draw(cx)),
+            Redrawn::Here(_) => all.push(self.paused(cx)),
             Redrawn::Gone(why) => all.push(self.gone(*why, cx)),
         }
         all
@@ -84,6 +84,16 @@ impl Notices {
             Why::Unreachable => (Kind::Caution, W::Unreachable),
         };
         Bar::new(kind, t(title, cx)).draw(cx)
+    }
+
+    fn paused(&self, cx: &App) -> AnyElement {
+        let state = self.state.clone();
+        let fill = Kind::Info.fill(theme(cx));
+        let resume = button("resume", t(W::Resume, cx), fill, cx)
+            .debug_selector(|| "resume".into())
+            .max_w_full()
+            .on_click(move |_, _, cx| state.read(cx).power(true));
+        Bar::new(Kind::Info, t(W::Paused, cx)).act(resume).draw(cx)
     }
 
     fn stopped(&self, cx: &App) -> AnyElement {
