@@ -15,8 +15,12 @@ pub enum From {
     /// Down from a button above it, or up from one below it. As MenuPopupThemeTransition.
     Above,
     Below,
-    /// To both sides of here, in the window. As SplitOpenThemeAnimation and SplitCloseThemeAnimation.
-    Chosen(Pixels),
+    /// To both sides of `at`. As SplitOpenThemeAnimation and SplitCloseThemeAnimation. Both are from the top of the window.
+    Chosen {
+        at: Pixels,
+        /// Of the sheet. It is laid out at a whole number of units, which may be a pixel beside this.
+        top: Pixels,
+    },
 }
 
 const STEADY: [f32; 4] = [0., 0., 1., 1.];
@@ -38,7 +42,7 @@ impl Popping {
         window: &mut Window,
         cx: &mut App,
     ) -> Option<Popped> {
-        let is_split = matches!(from, From::Chosen(_));
+        let is_split = matches!(from, From::Chosen { .. });
         let (to, way) = match is_open {
             true => (1., way(250, [0., 0., 0., 1.])),
             false => (0., way(if is_split { 167 } else { 83 }, STEADY)),
@@ -118,16 +122,20 @@ impl Popped {
 
     /// The part that is seen of a sheet with these bounds, and how far its content is moved.
     fn shown(&self, all: Bounds<Pixels>) -> (Bounds<Pixels>, Point<Pixels>) {
-        let all = all + self.by;
+        let by = match self.from {
+            From::Chosen { top, .. } => point(px(0.), top - all.top()),
+            _ => self.by,
+        };
+        let all = all + by;
         let (high, least) = (all.size.height, self.least);
         if self.part == 1. || high <= px(0.) {
-            return (all, self.by);
+            return (all, by);
         }
         let hidden = high * (1. - least) * (1. - self.part);
         let (top, bottom, moved) = match self.from {
             From::Above => (all.top(), all.bottom() - hidden, -hidden),
             From::Below => (all.top() + hidden, all.bottom(), hidden),
-            From::Chosen(at) => {
+            From::Chosen { at, .. } => {
                 let off = ((at - all.center().y) / high).clamp(-0.5, 0.5);
                 // So much is always seen, also if what is chosen is near an end.
                 let first = least.max(2. * (off.abs() + least) - 1.);
@@ -140,7 +148,7 @@ impl Popped {
         };
         let from = point(all.left(), top);
         let shown = Bounds::from_corners(from, point(all.right(), bottom));
-        (shown, self.by + point(px(0.), moved))
+        (shown, by + point(px(0.), moved))
     }
 
     /// Within the edge.
