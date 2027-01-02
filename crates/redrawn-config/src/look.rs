@@ -424,8 +424,8 @@ pub const THERE: Far = Far {
     ..FADE
 };
 
-/// Of every window, as long as no setting says otherwise. It is a little like glass, and the rule in `WITHOUT_FILE` makes
-/// the window with the focus clearer and lifts it up.
+/// Of every window, as long as no setting says otherwise. It is a little like glass, and the rule in `WITHOUT_FILE` keeps
+/// the window with the focus opaque and lifts it up.
 pub static LOOK: Look = Look {
     plain: false,
     radius: [21.0; 4],
@@ -457,7 +457,7 @@ pub static LOOK: Look = Look {
 /// with the first change. Nothing of this counts once there is a file.
 pub const WITHOUT_FILE: &str = r##"[[rule]]
 match = { focused = true }
-opacity = 0.92
+opacity = 1
 shadow_size = 11.3
 shadow_y = 3.3
 "##;
