@@ -85,7 +85,7 @@ fn what_is_gone_back_to_is_where_it_was(cx: &mut TestAppContext) {
 #[gpui::test]
 fn what_is_scrolled_to_on_its_way_in_is_in_sight_later(cx: &mut TestAppContext) {
     let mut bench = Bench::new("moves-reveal", SAMPLE, cx);
-    bench.cx.simulate_resize(size(px(360.), px(300.)));
+    bench.cx.simulate_resize(size(px(330.), px(300.)));
     bench.frames();
     bench.click_on("scope");
     bench.frames();

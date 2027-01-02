@@ -66,7 +66,7 @@ fn open_programs_are_listed_where_there_is_room(cx: &mut TestAppContext) {
     bench.connected(open.collect());
     bench.click_on("add rule");
     let mut opened = |height: f32| {
-        bench.cx.simulate_resize(size(px(360.), px(height)));
+        bench.cx.simulate_resize(size(px(330.), px(height)));
         bench.frames();
         bench.click_on("exe open");
         bench.frames();
@@ -839,7 +839,7 @@ fn narrow_panel_with_200_percent_text_lays_out_condition_and_other_file_cleanly(
         theme.text_scale = 2.;
         theme::set(theme, cx);
     });
-    bench.cx.simulate_resize(size(px(360.), px(720.)));
+    bench.cx.simulate_resize(size(px(330.), px(720.)));
     bench.frames();
 
     // Other-file notice and its dismiss button sit cleanly above scope without overlapping.
@@ -856,7 +856,7 @@ fn narrow_panel_with_200_percent_text_lays_out_condition_and_other_file_cleanly(
         notice.bottom() <= scope.top() + px(1.),
         "{notice:?} {scope:?}"
     );
-    assert!(notice.right() <= px(360.), "{notice:?}");
+    assert!(notice.right() <= px(330.), "{notice:?}");
 
     // Choose Rule 1 (zen.exe, photos.exe): the tab of its condition is below More and fits.
     bench.change(|state, cx| state.select(Scope::Rule(1), cx));
@@ -864,16 +864,16 @@ fn narrow_panel_with_200_percent_text_lays_out_condition_and_other_file_cleanly(
     let edit = bench.place("tab 3");
     let more = bench.place("More");
     assert!(more.bottom() <= edit.top(), "{edit:?} {more:?}");
-    assert!(edit.right() <= px(360.), "{edit:?}");
-    assert!(more.right() <= px(360.), "{more:?}");
+    assert!(edit.right() <= px(330.), "{edit:?}");
+    assert!(more.right() <= px(330.), "{more:?}");
 
     // Dismissing the other-file notice works in narrow 200 % layout.
     bench.click_on("dismiss other file");
     bench.frames();
     assert!(bench.cx.debug_bounds("other file").is_none());
 
-    // Open Condition page (form mode) with title field + hours open, then check 360 x 720 layout.
-    bench.cx.simulate_resize(size(px(360.), px(2400.)));
+    // Open Condition page (form mode) with title field + hours open, then check 330 x 720 layout.
+    bench.cx.simulate_resize(size(px(330.), px(2400.)));
     bench.frames();
     bench.click_on("tab 3");
     bench.frames();
@@ -882,7 +882,7 @@ fn narrow_panel_with_200_percent_text_lays_out_condition_and_other_file_cleanly(
     bench.frames();
     bench.pick("time control", 1);
     bench.frames();
-    bench.cx.simulate_resize(size(px(360.), px(720.)));
+    bench.cx.simulate_resize(size(px(330.), px(720.)));
     bench.frames();
     let tab = bench.place("tab 3");
     let exe = bench.place("exe field");
@@ -913,19 +913,19 @@ fn narrow_panel_with_200_percent_text_lays_out_condition_and_other_file_cleanly(
         matching.bottom() <= as_text.top() + px(2.),
         "{matching:?} {as_text:?}"
     );
-    assert!(exe.right() <= px(360.), "{exe:?}");
-    assert!(title_field.right() <= px(360.), "{title_field:?}");
-    assert!(hour_to.right() <= px(360.), "{hour_to:?}");
+    assert!(exe.right() <= px(330.), "{exe:?}");
+    assert!(title_field.right() <= px(330.), "{title_field:?}");
+    assert!(hour_to.right() <= px(330.), "{hour_to:?}");
 
-    // Text mode at 360 x 720 200 % with mistake below it.
-    bench.cx.simulate_resize(size(px(360.), px(2400.)));
+    // Text mode at 330 x 720 200 % with mistake below it.
+    bench.cx.simulate_resize(size(px(330.), px(2400.)));
     bench.frames();
     bench.click_on("cond as text");
     bench.frames();
     bench.keys("ctrl-a");
     bench.cx.simulate_input("foo == 1");
     bench.wait(750);
-    bench.cx.simulate_resize(size(px(360.), px(720.)));
+    bench.cx.simulate_resize(size(px(330.), px(720.)));
     bench.frames();
     let expr = bench.place("expr field");
     let wrong = bench.place("expr wrong");
@@ -935,7 +935,7 @@ fn narrow_panel_with_200_percent_text_lays_out_condition_and_other_file_cleanly(
         wrong.bottom() <= as_form.top() + px(2.),
         "{wrong:?} {as_form:?}"
     );
-    assert!(wrong.right() <= px(360.), "{wrong:?}");
+    assert!(wrong.right() <= px(330.), "{wrong:?}");
 }
 
 #[gpui::test]

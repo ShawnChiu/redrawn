@@ -5,7 +5,7 @@ use crate::controls::field::{carets, compose, put_caret};
 use crate::link::{News, Why};
 use crate::model::{Gesture, Language, Leaf, LocaleId, Model, Page, Scope, Value};
 use crate::pages::CARDS;
-use crate::panel::{Panel, bind_keys};
+use crate::panel::{LEAST_WIDTH, Panel, bind_keys};
 use crate::start::{Start, Startup};
 use crate::state::{Reach, Redrawn, State, Trouble, Unstarted, View};
 use crate::system::System;
@@ -1491,7 +1491,7 @@ fn the_panel_has_settings_of_its_own(cx: &mut TestAppContext) {
     bench.click_on("scope 0");
     assert_eq!(bench.with(|state| state.view()), View::Pages);
     // In a narrow panel it takes the place of the list, and has a way back.
-    bench.cx.simulate_resize(size(px(360.), px(720.)));
+    bench.cx.simulate_resize(size(px(LEAST_WIDTH), px(720.)));
     bench.frames();
     bench.click_on("scope");
     bench.click_on("gear");
@@ -1617,7 +1617,7 @@ fn the_log_is_opened_from_the_settings(cx: &mut TestAppContext) {
         });
         bench.frames();
     };
-    bench.cx.simulate_resize(size(px(360.), px(2400.)));
+    bench.cx.simulate_resize(size(px(330.), px(2400.)));
     scale(&mut bench, 2.);
     let (why, button) = (bench.place("no log"), bench.place("log control"));
     assert!(why.bottom() <= button.top(), "{why:?} {button:?}");
@@ -1765,7 +1765,7 @@ fn a_redrawn_that_runs_already_is_waited_for(cx: &mut TestAppContext) {
 fn in_a_low_panel_the_head_scrolls_away(cx: &mut TestAppContext) {
     let mut bench = Bench::new("low", SAMPLE, cx);
     bench.change(|state, cx| state.hear(News::Gone(Why::NotRunning), cx));
-    bench.cx.simulate_resize(size(px(360.), px(420.)));
+    bench.cx.simulate_resize(size(px(330.), px(420.)));
     bench.frames();
     let before = bench.place("tab 0").top();
     let delta = gpui::ScrollDelta::Pixels(point(px(0.), px(-200.)));
@@ -1792,7 +1792,7 @@ fn narrow_panel_with_large_text_scrolls_without_overlapping(cx: &mut TestAppCont
         theme::set(theme, cx);
     });
     for height in [720., 800., 926.] {
-        bench.cx.simulate_resize(size(px(360.), px(height)));
+        bench.cx.simulate_resize(size(px(330.), px(height)));
         bench.frames();
         let notice = bench.place("notice");
         let start = bench.place("start");
@@ -1806,7 +1806,7 @@ fn narrow_panel_with_large_text_scrolls_without_overlapping(cx: &mut TestAppCont
         );
         let text = bench.place("notice text");
         assert!(
-            text.right() <= notice.right() && notice.right() <= px(360.),
+            text.right() <= notice.right() && notice.right() <= px(330.),
             "height {height}: {text:?} {notice:?}"
         );
         assert!(
@@ -1874,7 +1874,7 @@ fn a_menu_with_a_long_name_stays_on_its_card(cx: &mut TestAppContext) {
     let text = format!("[look]\nshader = \"{long}\"\n");
     let mut bench = Bench::new("long-name", &text, cx);
     bench.change(|state, cx| state.turn_to(Page::Effects, cx));
-    for (scale, width) in [(1., 540.), (1.5, 360.), (2., 360.), (2., 540.)] {
+    for (scale, width) in [(1., 540.), (1.5, 330.), (2., 330.), (2., 540.)] {
         bench.cx.update(|_, cx| {
             let mut theme = theme::theme(cx);
             theme.text_scale = scale;
@@ -1893,7 +1893,7 @@ fn a_menu_with_a_long_name_stays_on_its_card(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_list_stays_in_the_panel(cx: &mut TestAppContext) {
     let mut bench = Bench::new("list-inside", SAMPLE, cx);
-    for width in [702., 540., 360.] {
+    for width in [702., 540., 330.] {
         bench.cx.simulate_resize(size(px(width), px(900.)));
         bench.frames();
         bench.click_menu("Corner");
@@ -1991,7 +1991,7 @@ fn what_is_for_the_whole_panel_is_at_the_foot_of_the_list(cx: &mut TestAppContex
     assert!(power.top() > add.bottom() && gear.top() >= power.bottom());
     assert!(gear.bottom() > px(700.) && gear.right() < bench.place("head").left());
     // All of it can be got to, however little room there is.
-    for (wide, scale) in [(360., 1.), (360., 2.25), (800., 1.), (800., 2.25)] {
+    for (wide, scale) in [(330., 1.), (330., 2.25), (800., 1.), (800., 2.25)] {
         bench.cx.simulate_resize(size(px(wide), px(420.)));
         bench.scale_text(scale);
         bench.frames();
@@ -2359,7 +2359,7 @@ fn the_button_of_the_narrow_list_closes_it_again(cx: &mut TestAppContext) {
 fn the_title_bar_has_room_for_all_its_buttons_in_the_smallest_panel(cx: &mut TestAppContext) {
     let mut bench = Bench::new("title-bar", SAMPLE, cx);
     let names = ["logo", "undo", "redo", "minimise", "maximise", "close"];
-    bench.cx.simulate_resize(size(px(360.), px(420.)));
+    bench.cx.simulate_resize(size(px(LEAST_WIDTH), px(420.)));
     // Windows makes text at most 2.25 times as large.
     for scale in [1., 1.5, 2., 2.25] {
         bench.scale_text(scale);
@@ -2369,14 +2369,14 @@ fn the_title_bar_has_room_for_all_its_buttons_in_the_smallest_panel(cx: &mut Tes
             assert!(pair[0].right() <= pair[1].left(), "{scale}: {all:?}");
         }
         assert!(all[0].left() > px(0.), "{scale}: {all:?}");
-        assert!(all[5].right() <= px(360.), "{scale}: {all:?}");
+        assert!(all[5].right() <= px(LEAST_WIDTH), "{scale}: {all:?}");
     }
 }
 
 #[gpui::test]
 fn the_title_bar_keeps_room_to_hold_it_beside_the_low_buttons_of_windows(cx: &mut TestAppContext) {
     let mut bench = Bench::new("title-hold", SAMPLE, cx);
-    for (wide, has_name) in [(720., true), (386., true), (385., false), (360., false)] {
+    for (wide, has_name) in [(720., true), (386., true), (385., false), (330., false)] {
         bench.cx.simulate_resize(size(px(wide), px(720.)));
         bench.frames();
         assert_eq!(bench.cx.debug_bounds("title").is_some(), has_name, "{wide}");

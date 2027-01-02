@@ -826,7 +826,7 @@ fn narrow_panel_with_200_percent_text_lays_out_add_page_without_overlapping(
         theme.text_scale = 2.;
         theme::set(theme, cx);
     });
-    bench.cx.simulate_resize(size(px(360.), px(720.)));
+    bench.cx.simulate_resize(size(px(330.), px(720.)));
     bench.frames();
 
     // Narrow list menu has Add from a window… below the rules without overlapping.
@@ -838,7 +838,7 @@ fn narrow_panel_with_200_percent_text_lays_out_add_page_without_overlapping(
         "{first_scope:?} {add_btn:?}"
     );
     assert!(
-        add_btn.left() >= px(0.) && add_btn.right() <= px(360.),
+        add_btn.left() >= px(0.) && add_btn.right() <= px(330.),
         "{add_btn:?}"
     );
 
@@ -855,7 +855,7 @@ fn narrow_panel_with_200_percent_text_lays_out_add_page_without_overlapping(
     );
     assert!(back.bottom() <= w0.top() + px(2.), "{back:?} {w0:?}");
     assert!(w0.bottom() <= w1.top() + px(2.), "{w0:?} {w1:?}");
-    assert!(w0.right() <= px(360.), "{w0:?}");
+    assert!(w0.right() <= px(330.), "{w0:?}");
 
     // Step 2 on Add page: chosen window, radios and primary button stack cleanly and fit width.
     bench.click_on("pick window 0");
@@ -881,7 +881,7 @@ fn narrow_panel_with_200_percent_text_lays_out_add_page_without_overlapping(
         when.bottom() <= confirm.top() + px(2.),
         "{when:?} {confirm:?}"
     );
-    assert!(confirm.right() <= px(360.), "{confirm:?}");
+    assert!(confirm.right() <= px(330.), "{confirm:?}");
 
     // Also works with Traditional Chinese at 200% text.
     bench
@@ -889,5 +889,5 @@ fn narrow_panel_with_200_percent_text_lays_out_add_page_without_overlapping(
         .update(|_, cx| words::speak(Language::Locale(zh_tw()), cx));
     bench.frames();
     let confirm_zh = bench.place("add confirm");
-    assert!(confirm_zh.right() <= px(360.), "{confirm_zh:?}");
+    assert!(confirm_zh.right() <= px(330.), "{confirm_zh:?}");
 }

@@ -340,7 +340,7 @@ fn tint_works_with_keys_only_and_both_languages(cx: &mut TestAppContext) {
     );
     drop(bench);
 
-    // 2. Both languages and narrow 360 DIP + 200% text scale.
+    // 2. Both languages and narrow 330 DIP + 200% text scale.
     let words_to_check = [
         W::KindOfTint,
         W::Amounts,
@@ -374,13 +374,13 @@ fn tint_works_with_keys_only_and_both_languages(cx: &mut TestAppContext) {
             theme::set(Theme::new(system), cx);
         });
         // So high that all of it is in sight.
-        bench.cx.simulate_resize(size(px(360.), px(2400.)));
+        bench.cx.simulate_resize(size(px(330.), px(2400.)));
         bench.frames();
 
-        // Preview and Amounts rows do not overlap vertically and stay within 360 DIP.
+        // Preview and Amounts rows do not overlap vertically and stay within 330 DIP.
         let preview = bench.place("tint preview");
         let red = bench.place("tint red");
-        assert!(preview.right() <= px(360.5), "{code} {preview:?}");
+        assert!(preview.right() <= px(330.5), "{code} {preview:?}");
         assert!(
             preview.bottom() <= red.top() + px(0.5),
             "{code} {preview:?} {red:?}"
@@ -388,10 +388,10 @@ fn tint_works_with_keys_only_and_both_languages(cx: &mut TestAppContext) {
         for pair in [["tint red", "tint green"], ["tint green", "tint blue"]] {
             let (a, b) = (bench.place(pair[0]), bench.place(pair[1]));
             assert!(a.bottom() <= b.top() + px(0.5), "{code} {a:?} {b:?}");
-            assert!(a.right() <= px(360.5) && b.right() <= px(360.5));
+            assert!(a.right() <= px(330.5) && b.right() <= px(330.5));
         }
 
-        // Mixture grid cells do not overlap horizontally or vertically and stay within 360 DIP.
+        // Mixture grid cells do not overlap horizontally or vertically and stay within 330 DIP.
         bench.pick("KindOfTint control", 1);
         bench.frames();
         let cells: [[Bounds<Pixels>; 4]; 3] = [
@@ -424,8 +424,8 @@ fn tint_works_with_keys_only_and_both_languages(cx: &mut TestAppContext) {
                 );
             }
             assert!(
-                row[3].right() <= px(360.5),
-                "{code} row {r} overflows 360: {:?}",
+                row[3].right() <= px(330.5),
+                "{code} row {r} overflows 330: {:?}",
                 row[3]
             );
         }

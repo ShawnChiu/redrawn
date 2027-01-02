@@ -474,7 +474,7 @@ fn both_languages_work_for_hlsl_files(cx: &mut TestAppContext) {
             open_row.bottom() <= close_row.top(),
             "{code} {open_row:?} {close_row:?}"
         );
-        // Narrow 360 DIP + 200% text scale: buttons wrap without overlapping the next row.
+        // Narrow 330 DIP + 200% text scale: buttons wrap without overlapping the next row.
         bench.cx.update(|_, cx| {
             let system = System {
                 dark: true,
@@ -485,7 +485,7 @@ fn both_languages_work_for_hlsl_files(cx: &mut TestAppContext) {
             };
             theme::set(Theme::new(system), cx);
         });
-        bench.cx.simulate_resize(size(px(360.), px(720.)));
+        bench.cx.simulate_resize(size(px(330.), px(720.)));
         bench.frames();
         let open_row = bench.place("Open");
         let close_row = bench.place("CloseIt");
