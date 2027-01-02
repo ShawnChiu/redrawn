@@ -1961,6 +1961,27 @@ fn more_has_room_for_its_focus_ring_and_gear_tip_sits_below_the_title_bar(cx: &m
 }
 
 #[gpui::test]
+fn a_pause_can_be_ended_where_it_is_said(cx: &mut TestAppContext) {
+    let mut bench = Bench::new("resume", SAMPLE, cx);
+    bench.connected(vec![]);
+    assert!(bench.cx.debug_bounds("resume").is_none());
+    bench.change(|state, cx| {
+        let Redrawn::Here(status) = state.redrawn() else {
+            panic!("it is connected")
+        };
+        let status = Status {
+            on: false,
+            ..status.clone()
+        };
+        state.hear(News::Report(Report::Status(status)), cx);
+    });
+    bench.frames();
+    bench.asked.borrow_mut().clear();
+    bench.click_on("resume");
+    assert_eq!(*bench.asked.borrow(), [Ask::On(true)]);
+}
+
+#[gpui::test]
 fn every_kept_look_key_survives_edits_beside_it(cx: &mut TestAppContext) {
     let start = "\
 # Kept subtables and comments

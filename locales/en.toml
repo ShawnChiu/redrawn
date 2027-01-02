@@ -28,6 +28,8 @@ says = "{label}: {value}"
 part = "{first}, {second}"
 # Separator between alternative items in a list.
 or = " / "
+# A button in the notice that redrawing is paused.
+resume = "Resume"
 close = "Close panel"
 undo = "Undo"
 redo = "Redo"
